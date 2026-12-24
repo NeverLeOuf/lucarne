@@ -1,0 +1,1192 @@
+//! La barre : des îlots, une pilule au centre, et des panneaux qui naissent des îlots.
+mod extras;
+pub(crate) mod guide;
+mod panels;
+mod pill;
+pub(crate) mod search;
+use crate::{icons as ic, services::*, state::*, theme::*, ui::*};
+pub(crate) use crate::{state::Event, theme::Theme};
+use chrono::{DateTime, Datelike, Local, NaiveDate, Timelike};
+use egui::*;
+use std::{sync::Arc, time::Instant};
+
+pub const HEIGHT: f32 = 720.0;
+pub const BAR: f32 = 48.0;
+const Y: f32 = 6.0;
+const H: f32 = 36.0;
+const M: f32 = 10.0;
+
+/// Présence d'un bord : caché, appelé, et depuis quand.
+#[derive(Clone, Copy, Default)]
+struct Vis { summoned: bool, hidden: bool, edge_since: Option<f64>, away_since: Option<f64>, grace: f64 }
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Open { None, Search, Switch, Clip, Hub, Quick, Calendar, Monitor, Prefs, App, Tray, Sound, Music, Guide, Layout }
+impl Open {
+    fn island(self) -> usize {
+        // 4 : la pilule se transforme. 3 : une bulle sort de la barre, qui reste utilisable.
+        match self { Open::Monitor | Open::Quick | Open::Prefs | Open::Tray | Open::Sound | Open::App => 3, _ => 4 }
+    }
+}
+
+/// Instantané de l'état partagé, pris une fois par image.
+#[derive(Default)]
+pub(crate) struct View {
+    cfg: Config,
+    st: Status,
+    desktop: bool, windows: Vec<Win>,
+    tray: Vec<Tray>,
+    menu: Option<(String, Vec<MenuItem>)>,
+    badges: std::collections::HashMap<String, Badge>,
+    desks: Vec<(String, String, bool)>,
+    streams: Vec<Stream>,
+    outputs: Vec<(String, String, bool)>,
+    media: Option<Media>,
+    media_pos: (f64, Option<Instant>),
+    lyric: Option<(String, f64)>,
+    lyrics: Arc<Vec<(f64, String)>>,
+    lyric_state: u8,
+    notifs: Vec<Notif>,
+    notif_seq: u64,
+    weather: Option<Weather>,
+    weather_err: Option<String>,
+    apps: Arc<Vec<App>>,
+    todos: Vec<Todo>,
+    events: Vec<Event>,
+    stash: Vec<std::path::PathBuf>,
+    timer: Option<Timer>,
+    toast: Option<(String, Instant)>,
+    drag: bool,
+    drag_pos: Option<Pos2>,
+    awake: bool,
+    quiet: bool,
+    edge: [bool; 2],
+    zen: bool,
+    edge_hit: [bool; 2],
+    edge_kwin: bool,
+    cpu: Vec<f32>,
+    ram: Vec<f32>,
+    down: Vec<f32>,
+    up: Vec<f32>,
+    alert: Option<(&'static str, f32)>,
+}
+
+pub struct Shell {
+    pub(crate) s: S,
+    pub(crate) img: Images,
+    pub(crate) t: Theme,
+    from: Theme,
+    to: Theme,
+    fade: f32,
+    pub(crate) v: View,
+    pub open: Open,
+    shown: [Open; 5],
+    rects: [SpringRect; 5],
+    prog: [f32; 5],
+    first: bool,
+    hover_since: Option<f64>,
+    leave_since: Option<f64>,
+    pub(crate) pill: pill::PillState,
+    pub(crate) search: search::SearchState,
+    pub(crate) cal: panels::CalState,
+    pub(crate) todo_input: String,
+    pub super_held: bool,
+    pub(crate) held_open: bool,
+    active: Option<String>,
+    focus_seen: bool,
+    pub quit: bool,
+    prefs: Option<crate::tools::Prefs>,
+    /// La barre est appelée par le curseur alors qu'une fenêtre la recouvre.
+    vis: [Vis; 2], // barre, pilule
+    app_key: String,
+    /// Volume réglé à la molette sur une icône : anneau montré un instant.
+    vol_ring: Option<(String, f64)>,
+    outs: bool,
+    anim: std::collections::HashMap<String, extras::Anim>,
+    gen_: u64,
+    glide: Option<SpringRect>,
+    pub(crate) peek: extras::Peek,
+    now: f64,
+    menu_id: String,
+    menu_path: Vec<i32>,
+    shown_w: Vec<(String, f32)>,
+    sound_sel: i32,
+    hub_tab: usize,
+    wave: f64,        // début de l'arrivée des cartes
+    wave_from: Vec2,  // d'où elles arrivent
+    day_sel: Option<NaiveDate>,
+    ticked: Option<(String, f64)>,
+    recents: Vec<std::path::PathBuf>,
+    drag_app: Option<(String, f64)>,
+    spin: f32,
+    width: f32,
+    want: u8,
+    pub panes: Vec<(Rect, f32)>, // vitres de cette image : le compositeur floute derrière
+    light: Vec2,
+    by_key: bool, // panneau central ouvert au clavier : il attend la souris ou Échap
+    dial: f32,
+    lyric_at: Option<Spring>,
+}
+
+impl Shell {
+    pub fn new(ctx: &Context, s: S) -> Shell {
+        install_fonts(ctx);
+        let t = Self::target(&s);
+        t.apply(ctx);
+        let z = SpringRect::new(Rect::from_center_size(pos2(0.0, 0.0), vec2(1.0, 1.0)));
+        Shell {
+            img: Images::new(ctx), s, t, from: t, to: t, fade: 1.0, v: View::default(), open: Open::None, shown: [Open::None; 5], rects: [z; 5], prog: [0.0; 5],
+            first: true, hover_since: None, leave_since: None, pill: Default::default(), search: Default::default(), cal: Default::default(), todo_input: String::new(),
+            super_held: false, held_open: false, active: None, focus_seen: false, quit: false, prefs: None, vis: Default::default(), app_key: String::new(), vol_ring: None, outs: false,
+            anim: Default::default(), gen_: 0, glide: None, peek: Default::default(), now: 0.0, menu_id: String::new(), menu_path: vec![], shown_w: vec![], sound_sel: 0, hub_tab: 0, wave: -9.0, wave_from: Vec2::ZERO, day_sel: None, ticked: None, recents: vec![], drag_app: None, spin: 0.0, width: 1280.0, want: 0, panes: vec![], light: vec2(-0.5, -0.85), by_key: false, dial: 0.0, lyric_at: None,
+        }
+    }
+    fn target(s: &S) -> Theme {
+        let t = crate::tools::theme(s);
+        let d = s.get();
+        if d.cfg.glass { t.glass(Self::density(&d.cfg, d.blur)) } else { t }
+    }
+    /// Sans flou derrière, une vitre claire serait illisible : elle devient presque pleine.
+    fn density(c: &Config, blur: bool) -> f32 { let k = 0.34 + 0.52 * c.tint.clamp(0.0, 1.0); if blur { k } else { k.max(0.9) } }
+    /// Fond d'un îlot ou d'un panneau, dans la matière choisie.
+    fn plate(&mut self, p: &Painter, r: Rect, radius: f32, skin: &Theme, lift: f32) {
+        if !self.v.cfg.glass { return island(p, r, radius, skin, lift) }
+        if p.opacity() > 0.3 { self.panes.push((r, radius.min(r.height() / 2.0))) }
+        pane(p, r, radius, skin, lift, self.light);
+    }
+    /// Contours visibles : sous Windows, le reste de la fenêtre laisse passer les clics.
+    #[cfg(windows)]
+    pub fn islands(&self) -> Vec<(Rect, f32)> {
+        let mut v: Vec<(Rect, f32)> = (0..5).map(|i| (self.fl_h(self.rects[i].rect(), self.low(i)), lerp(24.0..=R_PANEL, self.prog[i]))).collect();
+        v.extend(self.peek.area().map(|r| (self.fl_h(r, self.low(0)), 18.0)));
+        v.extend(self.strip().map(|r| (self.fl_h(r, self.low(0)), 0.0)));
+        v.retain(|r| r.0.width() > 2.0 && r.0.height() > 9.0 && r.0.bottom() > 0.0 && r.0.top() < self.pill.screen_h);
+        v
+    }
+    /// Tout ce qui est peint : le reste de la surface est transparent.
+    #[cfg(target_os = "linux")]
+    pub fn drawn(&self) -> Vec<Rect> {
+        let mut v: Vec<Rect> = (0..5).filter(|i| *i != 3 || self.prog[3] > 0.0).map(|i| self.fl_h(self.rects[i].rect(), self.low(i))).collect();
+        v.extend(self.peek.area().map(|r| self.fl_h(r, self.low(0))));
+        v.extend(self.strip().map(|r| self.fl_h(r, self.low(0))));
+        v
+    }
+    #[cfg(target_os = "linux")]
+    /// Zones qui reçoivent la souris ; plein écran quand un panneau attend un clic extérieur.
+    pub fn regions(&self) -> Vec<Rect> {
+        if self.modal() { return vec![Rect::from_min_size(Pos2::ZERO, vec2(16000.0, 16000.0))] }
+        let mut v: Vec<Rect> = (0..5).filter(|i| *i != 3 || self.prog[3] > 0.0).map(|i| self.fl_h(self.rects[i].rect(), self.low(i))).filter(|r| r.bottom() > 0.0 && r.top() < self.pill.screen_h).collect();
+        if let Some(r) = self.peek.area() { v.push(self.fl_h(r.with_min_y(self.band() - 6.0), self.low(0))) }
+        // Barre cachée : deux pixels au bord suffisent à la rappeler.
+        // KWin s'en charge s'il le peut : aucun clic volé aux onglets d'un navigateur.
+        for (g, i) in [(0, 0), (1, 4)] {
+            if (self.vis[g].hidden && !self.v.edge_kwin && self.v.cfg.edge != "jamais") || self.vis[g].summoned { v.push(self.fl_h(Rect::from_min_size(Pos2::ZERO, vec2(16000.0, 2.0)), self.low(i))) }
+        }
+        v.extend(self.strip().map(|r| self.fl_h(r, self.low(0))));
+        v
+    }
+    fn low(&self, i: usize) -> bool { if i == 4 { self.v.cfg.low_pill() } else { self.v.cfg.low_main() } }
+    fn vis_of(&self, i: usize) -> &Vis { &self.vis[(i == 4 && self.v.cfg.split) as usize] }
+    fn bar_h(&self) -> f32 { self.v.cfg.bar_h() }
+    /// Bande occupée par la barre des tâches, marges comprises.
+    fn band(&self) -> f32 { self.bar_h() + 12.0 }
+    /// Côté d'une case d'application.
+    fn unit(&self) -> f32 { if self.bar_h() > 40.0 { 46.0 } else { 34.0 } }
+    /// Fond continu, si les îlots sont réunis en une barre pleine. Il suit leur glissement.
+    fn strip(&self) -> Option<Rect> {
+        let y = self.rects[0].rect().top() - Y;
+        (self.v.cfg.solid && y > -self.band()).then(|| Rect::from_min_size(pos2(0.0, y), vec2(self.width, self.band())))
+    }
+    /// D'où sort la bulle d'un panneau.
+    fn pop_x(&self, o: Open) -> f32 {
+        match o {
+            Open::App => self.anim.iter().find(|a| a.0.split('/').next() == Some(self.app_key.as_str()) || a.0.starts_with(&self.app_key)).map_or(self.rects[0].rect().center().x, |a| self.rects[0].rect().left() + a.1.x.x + self.unit() / 2.0),
+            Open::Monitor => self.rects[1].rect().center().x,
+            _ => self.rects[2].rect().center().x,
+        }
+    }
+    fn modal(&self) -> bool { !matches!(self.open, Open::None | Open::Hub) || self.by_key }
+    /// Vrai tant qu'un panneau est ouvert ou se referme (hôte Windows : fenêtre agrandie).
+    pub fn expanded(&self) -> bool { self.open != Open::None || self.rects.iter().any(|r| !r.done()) || self.pill.tall || self.peek.visible() }
+    /// Barre toujours visible : elle réserve sa place, les fenêtres s'arrêtent dessous.
+    pub fn fixed(&self) -> bool { self.v.cfg.mode == "fixe" }
+    /// La pilule prend la forme d'une encoche soudée au bord.
+    pub fn notched(&self) -> bool { self.v.cfg.notch }
+    pub fn keyboard(&self) -> bool { self.modal() || (self.open == Open::Hub && self.pill.typing) }
+
+    pub fn set_open(&mut self, o: Open) {
+        if o == self.open { return }
+        self.open = o;
+        self.by_key = false;
+        self.focus_seen = false;
+        self.leave_since = None;
+        self.hover_since = None;
+        self.pill.typing = false;
+        if o != Open::None { self.shown[o.island()] = o; (self.wave, self.wave_from) = (self.now + 0.05, vec2(0.0, 16.0)) }
+        match o {
+            Open::Search | Open::Switch | Open::Clip => {
+                self.search.reset();
+                if o == Open::Search {
+                    let s = self.s.clone();
+                    spawn("index", move || reindex(&s));
+                }
+            }
+            Open::Calendar => self.cal = Default::default(),
+            Open::Hub => self.day_sel = None,
+            Open::App => self.recents = self.app_item().and_then(|i| i.app).map(|a| crate::sys::recents(&a)).unwrap_or_default(),
+            Open::Sound => self.sound_sel = 0,
+            Open::Music => self.lyric_at = None,
+            Open::Prefs => self.prefs = Some(crate::tools::Prefs::new(&self.s)),
+            _ => {}
+        }
+        self.s.get().want_net = o == Open::Quick;
+        self.s.poke();
+    }
+    /// Arrivée en cascade : la n-ième carte part un peu après la précédente.
+    fn rise(&self, ui: &mut Ui, base: f32, r: Rect, n: usize) -> (Rect, Painter) {
+        let k = (((self.now - self.wave) as f32 - n as f32 * 0.022) / 0.30).clamp(0.0, 1.0);
+        let e = 1.0 - (1.0 - k).powi(4);
+        if k < 1.0 { ui.ctx().request_repaint() }
+        ui.set_opacity(base * e);
+        (r.translate(self.wave_from * (1.0 - e)), ui.painter().clone())
+    }
+    fn set_tab(&mut self, i: usize) {
+        if i == self.hub_tab || i > 4 { return }
+        (self.wave, self.wave_from) = (self.now, vec2(if i > self.hub_tab { 34.0 } else { -34.0 }, 0.0));
+        self.hub_tab = i;
+    }
+    /// Les mesures du PC, là où l'utilisateur les a rangées.
+    fn monitor(&mut self) {
+        if !self.v.cfg.info_in_pill() { self.toggle(Open::Monitor) } else if self.open == Open::Hub && self.hub_tab != 3 { self.set_tab(3) } else { self.hub_tab = 3; self.toggle(Open::Hub); self.by_key = self.open == Open::Hub }
+    }
+    fn toggle(&mut self, o: Open) { self.set_open(if self.open == o { Open::None } else { o }) }
+
+    fn snapshot(&mut self) {
+        let mut d = self.s.get();
+        // Déposé sur une icône : ouvrir avec cette application.
+        if !d.drops.is_empty() && let Some(m) = d.drop_pos.take() && let Some(a) = self.app_at(m) {
+            self.s.act(Action::Launch(Box::new(a.with_files(&std::mem::take(&mut d.drops)))));
+        }
+        let v = &mut self.v;
+        v.alert = d.stats.alert;
+        let turned = v.cfg != d.cfg || v.zen != d.zen;
+        if v.cfg != d.cfg { v.cfg = d.cfg.clone() }
+        if v.st != d.status { v.st = d.status.clone() }
+        v.desktop = d.desktop;
+        if v.windows != d.windows { v.windows = d.windows.clone() }
+        if v.tray != d.tray { v.tray = d.tray.clone() }
+        if v.menu != d.menu { v.menu = d.menu.clone() }
+        if v.badges != d.badges { v.badges = d.badges.clone() }
+        let cur = |v: &[(String, String, bool)]| v.iter().find(|x| x.2).map(|x| x.0.clone());
+        let moved = !v.desks.is_empty() && cur(&v.desks) != cur(&d.desks) && d.desks.len() > 1;
+        if v.desks != d.desks { v.desks = d.desks.clone() }
+        if v.streams != d.streams { v.streams = d.streams.clone() }
+        if v.outputs != d.outputs { v.outputs = d.outputs.clone() }
+        v.media = d.media.clone();
+        // « Artiste - Titre (Official Video) » → un titre lisible.
+        if let Some(m) = &mut v.media { let (a, t) = clean_song(&m.artist, &m.title); if !t.is_empty() { (m.artist, m.title) = (a, t) } }
+        v.media_pos = d.media_pos;
+        let pos = d.media_pos.0 + d.media_pos.1.map_or(0.0, |t| t.elapsed().as_secs_f64());
+        let i = d.lyrics.partition_point(|l| l.0 <= pos);
+        (v.lyrics, v.lyric_state) = (d.lyrics.clone(), d.lyric_state);
+        v.lyric = (i > 0).then(|| (d.lyrics[i - 1].1.clone(), d.lyrics.get(i).map_or(5.0, |n| n.0 - pos)));
+        if v.notif_seq != d.notif_seq || v.notifs.len() != d.notifs.len() { v.notifs = d.notifs.clone() }
+        v.notif_seq = d.notif_seq;
+        v.weather = d.weather.clone();
+        v.weather_err = d.weather_err.clone();
+        v.apps = d.apps.clone();
+        v.todos = d.store.todos.clone();
+        v.events = d.store.events.clone();
+        v.stash = d.store.stash.clone();
+        v.timer = d.store.timer.clone();
+        v.toast = d.toast.clone();
+        (v.drag, v.drag_pos, v.awake, v.quiet) = (d.drag_over, d.drag_pos, d.awake, d.quiet);
+        v.edge = d.edge;
+        (v.edge_hit, v.edge_kwin, v.zen) = (std::mem::take(&mut d.edge_hit), d.edge_kwin, d.zen);
+        let f = |q: &std::collections::VecDeque<f32>| q.iter().copied().collect::<Vec<_>>();
+        (v.cpu, v.ram, v.down, v.up) = (f(&d.stats.cpu), f(&d.stats.ram), f(&d.stats.down), f(&d.stats.up));
+        let drops = std::mem::take(&mut d.drops);
+        let cmds = std::mem::take(&mut d.cmds);
+        let ask = d.ask_menu.take();
+        if !drops.is_empty() {
+            for p in drops { if !d.store.stash.contains(&p) { d.store.stash.insert(0, p) } }
+            d.store.stash.truncate(24);
+            v.stash = d.store.stash.clone();
+        }
+        let saved = v.stash.len();
+        drop(d);
+        if turned { self.s.poke() }
+        if moved && let Some(i) = self.v.desks.iter().position(|x| x.2) { let s = self.desk_label(i); self.pill.note(ic::DESKTOP, s) }
+        if saved != self.pill.stash_n {
+            if self.pill.stash_n != usize::MAX { self.s.save_store() }
+            self.pill.stash_n = saved;
+        }
+        if let Some(id) = ask { self.open_menu(&id) }
+        for c in cmds {
+            match c {
+                Cmd::Search => self.toggle(Open::Search),
+                Cmd::Clip => self.toggle(Open::Clip),
+                Cmd::Hub => { self.toggle(Open::Hub); self.by_key = self.open == Open::Hub }
+                Cmd::Quick => self.toggle(Open::Quick),
+                Cmd::Calendar => self.toggle(Open::Calendar),
+                Cmd::Monitor => self.monitor(),
+                Cmd::Switch if self.open == Open::Switch => self.search.step(1),
+                Cmd::Switch => { self.set_open(Open::Switch); self.search.sel = 1; self.held_open = self.super_held }
+                Cmd::Close => self.set_open(Open::None),
+                Cmd::Quit => self.quit = true,
+                Cmd::Prefs => self.toggle(Open::Prefs),
+                Cmd::Sound => self.toggle(Open::Sound),
+                Cmd::Music => self.toggle(Open::Music),
+                Cmd::Guide => self.toggle(Open::Guide),
+                Cmd::Do(c) => self.guide_do(c),
+                Cmd::App(n) => if let Some(it) = self.dock(self.v.cfg.labels).get(n - 1).cloned() { self.activate(&it) },
+            }
+        }
+    }
+
+    pub fn ui(&mut self, root: &mut Ui) {
+        let ctx = root.ctx().clone();
+        let dt = ctx.input(|i| i.stable_dt).min(0.05);
+        self.now = ctx.input(|i| i.time);
+        self.img.poll(&ctx);
+        self.snapshot();
+        self.panes.clear();
+        if self.v.cfg.glass {
+            // Le reflet suit la souris, avec un peu d'inertie.
+            let to = ctx.input(|i| i.pointer.hover_pos()).map_or(vec2(-0.5, -0.85), |m| { let c = self.rects.iter().map(|r| r.rect()).chain(None).enumerate().map(|(i, r)| self.fl(&ctx, r, self.low(i))).min_by(|a, b| a.distance_to_pos(m).total_cmp(&b.distance_to_pos(m))).unwrap_or(Rect::NOTHING); let d = (m - c.center()) / vec2(c.width().max(1.0), c.height().max(1.0)); (vec2(-0.5, -0.85) + d * 1.6).normalized() });
+            self.light += (to - self.light) * (1.0 - (-dt * 9.0).exp());
+            if (to - self.light).length() > 0.02 { ctx.request_repaint() }
+        }
+        let tgt = Self::target(&self.s);
+        if tgt != self.to { self.from = self.t; self.to = tgt; self.fade = 0.0 }
+        if self.fade < 1.0 {
+            self.fade = (self.fade + dt / 0.6).min(1.0);
+            self.t = self.from.lerp(&self.to, self.fade * self.fade * (3.0 - 2.0 * self.fade));
+            self.t.apply(&ctx);
+            ctx.request_repaint();
+        }
+        let now = Local::now();
+        let screen = ctx.viewport_rect();
+        let dropped: Vec<_> = ctx.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).collect());
+        let hovering = ctx.input(|i| !i.raw.hovered_files.is_empty());
+        if !dropped.is_empty() { self.s.get().drops.extend(dropped); ctx.request_repaint() }
+        self.v.drag |= hovering;
+
+        // Fermetures : Échap, perte de focus, clic à côté, autre fenêtre activée.
+        let act = self.v.windows.iter().find(|w| w.active).map(|w| w.id.clone());
+        if act != self.active {
+            if self.modal() && act.is_some() && !matches!(self.open, Open::Search | Open::App) { self.set_open(Open::None) }
+            self.active = act;
+        }
+        let focused = ctx.input(|i| i.focused);
+        if focused { self.focus_seen = true }
+        if self.keyboard() && self.focus_seen && !focused { self.set_open(Open::None) }
+        if ctx.input(|i| i.key_pressed(Key::Escape)) { self.set_open(Open::None) }
+
+        // Dispositions fermées, de gauche à droite.
+        let p = root.painter().clone();
+        let mut closed = [Rect::NOTHING; 5];
+        let (hb, u, split) = (self.bar_h(), self.unit(), self.v.cfg.split);
+        self.width = screen.width();
+        let mk = |x: f32, w: f32| Rect::from_min_size(pos2(x, Y), vec2(w, hb));
+        let mkp = |x: f32, w: f32| Rect::from_min_size(pos2(x, Y), vec2(w, H));
+        self.pill.update(&self.v, now, &ctx, self.open != Open::None, !self.vis_of(4).hidden);
+        let pw = self.pill_width(&p, now);
+        let mut dock = if self.v.cfg.show_apps { self.dock(self.v.cfg.labels) } else { vec![] };
+        // Les titres se partagent la place libre à gauche de la pilule, à largeur égale.
+        let lw = |d: &[DockItem], w: f32| hb + d.iter().map(|d| d.w).sum::<f32>() + if d.is_empty() { 0.0 } else { 6.0 } + w;
+        let sw = 16.0 + self.status_zones().iter().map(|z| z.4).sum::<f32>() + self.tray_width();
+        let mid = split && self.v.cfg.center;
+        // Place de la barre : jusqu'à la pilule en haut, toute la largeur quand elle a le bas pour elle.
+        let left = if mid { screen.width() - 2.0 * (M + sw + 16.0) } else if split { screen.width() - 2.0 * M - sw - 16.0 } else { screen.width() / 2.0 - pill::WIDE / 2.0 - M };
+        let base = if self.v.cfg.labels { (left * 0.45).min(lw(&dock, self.desks_width())) } else { lw(&dock, self.desks_width()) };
+        let ww = self.fit_widgets(&p, if mid { (screen.width() - base) / 2.0 - M - 16.0 } else { left - base - 16.0 });
+        let titled = dock.iter().filter(|d| d.titled).count() as f32;
+        if titled > 0.0 {
+            let side = if mid { 2.0 * (ww - sw).max(0.0) } else { ww };
+            let free = left - 24.0 - side - hb - 6.0 - self.desks_width() - (dock.len() as f32 - titled) * u;
+            let w = (free / titled).min(if split { 190.0 } else { 168.0 });
+            for d in &mut dock { if d.titled { d.w = if w < u + 30.0 { u } else { w } } }
+        }
+        let w0 = lw(&dock, self.desks_width());
+        closed[0] = mk(if mid { (screen.width() - w0) / 2.0 } else { M }, w0);
+        closed[1] = mk(if mid { M } else { closed[0].right() + 8.0 }, ww);
+        closed[2] = mk(screen.right() - M - sw, sw);
+        closed[4] = mkp((screen.width() - pw) / 2.0, pw);
+        // Une bulle naît au ras de la barre, sous l'élément qui l'appelle.
+        let pop = if self.open.island() == 3 { self.open } else { self.shown[3] };
+        closed[3] = Rect::from_center_size(pos2(self.pop_x(pop), Y + hb + 6.0), vec2(70.0, 8.0));
+        let nh = self.notched();
+        if nh { closed[4] = Rect::from_min_max(pos2(closed[4].left(), 0.0), pos2(closed[4].right(), Y + H)) }
+
+        self.visibility(&ctx, 0);
+        if split { self.visibility(&ctx, 1) } else { self.vis[1] = self.vis[0] }
+        // Les îlots glissent hors de l'écran ; une alerte peut laisser la pilule seule.
+        let keep = self.v.cfg.peek && !self.v.zen && self.pill.alert();
+        for (i, r) in closed.iter_mut().enumerate() { if self.vis_of(i).hidden && (i != 4 || !keep) { *r = r.translate(vec2(0.0, -(Y + hb + 14.0))) } }
+        // Devant un navigateur, l'alerte flotte sous les onglets et l'adresse au lieu de les couvrir.
+        if self.vis_of(4).hidden && keep && self.over_tabs(self.low(4)) { closed[4] = mkp((screen.width() - pw) / 2.0, pw).translate(vec2(0.0, 96.0 / self.v.cfg.zoom())) }
+        let mut targets = closed;
+        if self.open != Open::None {
+            let i = self.open.island();
+            let sz = self.panel_size(self.open);
+            let x = if i == 3 { (self.pop_x(self.open) - sz.x / 2.0).clamp(M, (screen.right() - M - sz.x).max(M)) } else { (screen.width() - sz.x) / 2.0 };
+            targets[i] = Rect::from_min_size(pos2(x, if i == 3 { Y + hb + 8.0 } else if nh { 0.0 } else { Y }), sz);
+        }
+        for i in 0..5 {
+            if self.first { self.rects[i] = SpringRect::new(targets[i]) }
+            self.rects[i].to(targets[i]);
+            self.rects[i].step(dt);
+            if !self.rects[i].done() { ctx.request_repaint() }
+            let h = self.rects[i].rect().height();
+            let full = if self.open != Open::None && self.open.island() == i { targets[i].height() } else { self.panel_size(self.shown[i]).y };
+            let base = closed[i].height();
+            self.prog[i] = if self.shown[i] == Open::None { 0.0 } else { ((h - base) / (full - base).max(1.0)).clamp(0.0, 1.0) };
+            if self.prog[i] == 0.0 && (self.open == Open::None || self.open.island() != i) { self.shown[i] = Open::None }
+        }
+        self.first = false;
+
+        // Choix de la disposition, une fois, quand rien d'autre n'est ouvert.
+        if self.v.cfg.guide_seen && !self.v.cfg.layout_seen && self.now > 1.5 && self.open == Open::None {
+            let c = { let mut d = self.s.get(); d.cfg.layout_seen = true; d.cfg.clone() };
+            save_config(&c);
+            self.set_open(Open::Layout);
+        }
+        // Premier lancement : le guide se présente une fois.
+        if !self.v.cfg.guide_seen && self.now > 1.5 && self.open == Open::None {
+            let c = { let mut d = self.s.get(); d.cfg.guide_seen = true; d.cfg.clone() };
+            save_config(&c);
+            self.set_open(Open::Guide);
+        }
+        self.hover_logic(&ctx, now);
+        // L'îlot ouvert passe au-dessus des autres.
+        let mut order = [0, 1, 2, 3, 4];
+        order.sort_by(|a, b| self.prog[*a].total_cmp(&self.prog[*b]));
+        if let Some(r) = self.strip() {
+            let (r, low) = (self.fl(&ctx, r, self.low(0)), self.low(0));
+            if self.v.cfg.glass {
+                // Ses trois autres côtés débordent de l'écran : seule la tranche visible brille.
+                let q = Rect::from_min_max(pos2(r.left() - 24.0, if low { r.top() } else { r.top() - 24.0 }), pos2(r.right() + 24.0, if low { r.bottom() + 24.0 } else { r.bottom() }));
+                let (p, t) = (root.painter().clone(), self.t);
+                self.plate(&p, q, 0.5, &t, 0.0);
+            } else {
+            root.painter().rect_filled(r, 0.0, self.t.bg.gamma_multiply(self.v.cfg.opacity.clamp(0.3, 1.0)));
+            }
+            if !self.v.cfg.glass { root.painter().hline(r.x_range(), if low { r.top() } else { r.bottom() }, Stroke::new(1.0, self.t.line)); }
+        }
+        for i in order {
+            if (i == 1 && ww < 1.0) || (i == 3 && self.open.island() != 3 && self.prog[3] < 0.02) || self.rects[i].rect().bottom() < -8.0 { continue }
+            self.draw_island(root, i, targets[i], &dock, now);
+        }
+        self.peek_ui(root, &dock);
+        // Les mesures ne tournent vraiment que si quelqu'un les regarde.
+        let want = if self.open == Open::Monitor || (self.open == Open::Hub && self.hub_tab == 3) { 2 } else if !self.shown_w.is_empty() && !self.vis[0].hidden { 1 } else { 0 };
+        if want != self.want { self.want = want; self.s.get().want = want; self.s.poke() }
+        // Clic à côté d'un panneau.
+        if self.modal() && ctx.input(|i| i.pointer.any_pressed()) && let Some(m) = ctx.input(|i| i.pointer.interact_pos())
+            && !self.fl(&ctx, targets[self.open.island()], self.low(self.open.island())).contains(m) && ![0, 1, 2, 4].iter().any(|i| self.fl(&ctx, closed[*i], self.low(*i)).contains(m)) {
+            self.set_open(Open::None);
+            ctx.request_repaint();
+        }
+        let ms = 60_000 - (now.second() * 1000 + now.timestamp_subsec_millis()) as u64 % 60_000;
+        ctx.request_repaint_after(std::time::Duration::from_millis(ms + 20));
+    }
+
+    /// Barre en bas : tout le dessin est calculé en haut puis retourné verticalement.
+    fn fl(&self, ctx: &Context, r: Rect, low: bool) -> Rect {
+        if !low { return r }
+        let h = ctx.viewport_rect().height();
+        Rect::from_min_max(pos2(r.left(), h - r.bottom()), pos2(r.right(), h - r.top()))
+    }
+    fn fl_h(&self, r: Rect, low: bool) -> Rect {
+        if !low { return r }
+        let h = self.pill.screen_h;
+        Rect::from_min_max(pos2(r.left(), h - r.bottom()), pos2(r.right(), h - r.top()))
+    }
+
+    /// Décide si la barre se montre : jamais devant une application, sauf appel du curseur au bord.
+    /// `g` : 0 la barre, 1 la pilule quand elle a son propre bord.
+    fn visibility(&mut self, ctx: &Context, g: usize) {
+        let i = [0, 4][g];
+        let low = self.low(i);
+        let covered = self.v.zen || match if g == 1 { self.v.cfg.pill_mode.as_str() } else { self.v.cfg.mode.as_str() } {
+            "fixe" => false,
+            "cachee" => true,
+            _ => !self.v.desktop && self.v.windows.iter().any(|w| if low { w.low } else { w.top }),
+        };
+        let t = ctx.input(|i| i.time);
+        let m = ctx.input(|i| i.pointer.hover_pos());
+        let mut v = self.vis[g];
+        if self.v.edge_hit[low as usize] && covered && !v.summoned { v.summoned = true; v.grace = t + 0.9; v.away_since = None }
+        let edge = (self.v.edge[low as usize] && self.v.cfg.edge != "jamais") || m.is_some_and(|m| if low { m.y >= ctx.viewport_rect().bottom() - 2.0 } else { m.y < 2.0 });
+        if !covered { self.vis[g] = Vis::default(); return }
+        if v.summoned {
+            let split = self.v.cfg.split;
+            // Chaque bord ne retient que ce qui en sort : ses îlots, sa bulle, son aperçu.
+            let mine = |i: usize| !split || (i == 4) == (g == 1);
+            let on = t < v.grace || edge || (mine(0) && self.peek.on()) || (self.open != Open::None && mine(self.open.island())) || ctx.input(|i| i.pointer.any_down())
+                || m.is_some_and(|m| (0..5).any(|i| mine(i) && (i != 3 || self.prog[3] > 0.0) && self.fl(ctx, self.rects[i].rect(), low).expand(6.0).contains(m)) || (mine(0) && self.strip().is_some_and(|r| self.fl(ctx, r, low).contains(m))));
+            if on { v.away_since = None } else {
+                let st = *v.away_since.get_or_insert(t);
+                if t - st > if self.over_tabs(low) { 0.22 } else { 0.45 } { v.summoned = false; v.away_since = None } else { ctx.request_repaint_after_secs(0.05) }
+            }
+        } else if edge {
+            let st = *v.edge_since.get_or_insert(t);
+            if t - st >= self.v.cfg.delay as f64 { v.summoned = true; v.edge_since = None } else { ctx.request_repaint_after_secs(0.02) }
+        } else { v.edge_since = None }
+        if v.summoned && t < v.grace { ctx.request_repaint_after_secs((v.grace - t) as f32 + 0.02) }
+        v.hidden = !v.summoned;
+        self.vis[g] = v;
+    }
+    /// La fenêtre sous la barre a ses propres onglets ou boutons contre le bord.
+    fn over_tabs(&self, low: bool) -> bool { !low && !self.v.desktop && self.v.windows.iter().find(|w| w.top).is_some_and(|w| w.bare) }
+
+    fn hover_logic(&mut self, ctx: &Context, _now: DateTime<Local>) {
+        self.pill.screen_h = ctx.viewport_rect().height();
+        let t = ctx.input(|i| i.time);
+        let over = ctx.input(|i| i.pointer.hover_pos()).is_some_and(|m| self.fl(ctx, self.rects[4].rect(), self.low(4)).expand(4.0).contains(m));
+        if over { self.by_key = false }
+        match self.open {
+            Open::None if self.v.cfg.hub_hover && over && !self.v.drag && self.pill.hoverable() => {
+                let st = *self.hover_since.get_or_insert(t);
+                if t - st > 0.32 { if let Some(c) = self.pill.cell { self.hub_tab = c.tab() } self.set_open(Open::Hub) }
+                ctx.request_repaint();
+            }
+            Open::Hub if !over && !self.by_key && !self.pill.typing && !ctx.input(|i| i.pointer.any_down()) => {
+                let st = *self.leave_since.get_or_insert(t);
+                if t - st > 0.35 { self.set_open(Open::None) }
+                ctx.request_repaint();
+            }
+            _ => { self.hover_since = None; self.leave_since = None }
+        }
+    }
+
+    fn draw_island(&mut self, root: &mut Ui, i: usize, target: Rect, dock: &[DockItem], now: DateTime<Local>) {
+        let ctx = root.ctx().clone();
+        let (r, k) = (self.fl(&ctx, self.rects[i].rect(), self.low(i)), self.prog[i]);
+        let radius = lerp(24.0..=R_PANEL, k);
+        let mut skin = self.t;
+        if !self.v.cfg.glass { skin.bg = skin.bg.gamma_multiply(lerp(self.v.cfg.opacity.clamp(0.3, 1.0)..=1.0, k)) }
+        // Un panneau porte du texte : sa vitre est plus dense que celle de la barre.
+        else { skin.bg = skin.bg.lerp_to_gamma(crate::tools::theme(&self.s).bg, 0.30 * k) }
+        if i == 4 && self.v.cfg.glass && self.notched() && self.rects[4].rect().top() < 1.5 {
+            // Languette de verre : le haut sort de l'écran, seuls les bords visibles accrochent la lumière.
+            let low = self.low(4);
+            let q = if low { r.with_max_y(r.bottom() + radius) } else { r.with_min_y(r.top() - radius) };
+            let p = root.painter().clone();
+            self.plate(&p, q, radius, &skin, k);
+        } else if i == 4 && self.notched() && self.rects[4].rect().top() < 1.5 {
+            // Plus sombre que les îlots : elle prolonge le bord de l'écran.
+            let c = if self.t.dark { self.t.bg.lerp_to_gamma(Color32::BLACK, 0.55 * (1.0 - k)) } else { self.t.bg };
+            extras::notch_shape(root.painter(), r, radius, c, Color32::from_black_alpha(if self.t.dark { 110 } else { 50 }), self.low(4));
+        } else if !(self.v.cfg.solid && i < 3) {
+            let mut p = root.painter().clone();
+            if i == 3 { p.set_opacity((k * 5.0).min(1.0)) }
+            self.plate(&p, r, radius, &skin, k)
+        }
+        let clip = r.shrink(1.0);
+        // Contenu fermé : s'efface dès que l'îlot grandit.
+        let a = (1.0 - k * 3.0).clamp(0.0, 1.0);
+        if a > 0.0 {
+            let mut u = root.new_child(UiBuilder::new().max_rect(r).id_salt(("ilot", i)));
+            u.set_clip_rect(clip);
+            u.set_opacity(a);
+            match i {
+                0 => self.draw_dock(&mut u, r, dock),
+                1 => self.draw_widgets(&mut u, r),
+                2 => self.draw_status(&mut u, r),
+                3 => {}
+                _ => self.draw_pill(&mut u, r, now),
+            }
+        }
+        // Panneau : posé à sa taille finale, révélé par la découpe de l'îlot.
+        let b = ((k - 0.25) / 0.6).clamp(0.0, 1.0);
+        if b > 0.0 && self.shown[i] != Open::None {
+            let what = self.shown[i];
+            let mut full = if self.open == what { target } else { Rect::from_min_size(self.rects[i].rect().min, self.panel_size(what)) };
+            if self.open != what { full = Rect::from_center_size(pos2(self.rects[i].rect().center().x, full.center().y), full.size()) }
+            let full = self.fl(&ctx, full, self.low(i));
+            let mut u = root.new_child(UiBuilder::new().max_rect(full).id_salt(("panneau", i)));
+            u.set_clip_rect(clip);
+            u.set_opacity(b);
+            if self.open != what { u.disable() }
+            match what {
+                Open::Search => self.search_ui(&mut u, full, now),
+                Open::Switch => self.switch_ui(&mut u, full),
+                Open::Clip => self.clip_ui(&mut u, full),
+                Open::Hub => self.hub_ui(&mut u, full, now),
+                Open::Quick => self.quick_ui(&mut u, full),
+                Open::Prefs => if let Some(p) = &mut self.prefs {
+                    let mut c = u.new_child(UiBuilder::new().max_rect(full.shrink2(vec2(18.0, 16.0))));
+                    c.set_clip_rect(clip);
+                    p.body(&mut c, true);
+                },
+                Open::Calendar => self.calendar_ui(&mut u, full, now),
+                Open::Monitor => self.monitor_ui(&mut u, full),
+                Open::App => self.app_ui(&mut u, full),
+                Open::Tray => self.tray_ui(&mut u, full),
+                Open::Sound => self.sound_ui(&mut u, full),
+                Open::Music => self.music_ui(&mut u, full),
+                Open::Guide => self.guide_ui(&mut u, full),
+                Open::Layout => self.layout_ui(&mut u, full),
+                Open::None => {}
+            }
+        }
+    }
+
+    fn panel_size(&self, o: Open) -> Vec2 {
+        match o {
+            Open::Search => vec2(680.0, self.search.height()),
+            Open::Switch => self.switch_size(),
+            Open::Clip => vec2(560.0, 460.0),
+            Open::Hub => self.hub_size(),
+            Open::App => self.app_size(),
+            Open::Tray => self.tray_size(),
+            Open::Sound => self.sound_size(),
+            Open::Music => self.music_size(),
+            Open::Guide => vec2(1040.0, 610.0),
+            Open::Layout => vec2(660.0, 314.0),
+            Open::Quick => vec2(372.0, 362.0 + self.mixer_height() + if self.v.st.brightness.is_some() { 52.0 } else { 0.0 } + if self.v.st.battery.is_some() { 26.0 } else { 0.0 }),
+            Open::Calendar => vec2(344.0, 520.0),
+            Open::Prefs => vec2(560.0, 640.0f32.min(self.pill.screen_h - self.band() - 14.0)),
+            Open::Monitor => vec2(440.0, 520.0),
+            Open::None => vec2(10.0, H),
+        }
+    }
+
+    fn date_label(&self, now: DateTime<Local>) -> String {
+        format!("{} {}", day_short(now.weekday()), now.day())
+    }
+
+    /// Case de la barre sous un point.
+    fn item_at(&self, m: Pos2) -> Option<DockItem> {
+        let r = self.fl_h(self.rects[0].rect(), self.low(0));
+        if !r.contains(m) { return None }
+        self.dock(self.v.cfg.labels).into_iter().find(|i| self.anim.get(&i.id()).is_some_and(|a| (a.x.x..a.x.x + a.w.x).contains(&(m.x - r.left()))))
+    }
+    fn app_at(&self, m: Pos2) -> Option<App> { self.item_at(m).and_then(|i| i.app) }
+
+    // ---------- applications ----------
+    /// `split` : un élément par fenêtre, avec son titre, au lieu d'un par application.
+    fn dock(&self, split: bool) -> Vec<DockItem> {
+        let new = |app: Option<App>, key: String, name: String| DockItem { app, key, name, wins: vec![], titled: false, w: self.unit() };
+        let mut v: Vec<DockItem> = self.v.cfg.pinned.iter().filter_map(|id| self.v.apps.iter().find(|a| a.id == *id)).map(|a| new(Some(a.clone()), a.id.clone(), a.name.clone())).collect();
+        // Ordre stable : les fenêtres arrivent triées par empilement.
+        let mut wins: Vec<&Win> = self.v.windows.iter().collect();
+        wins.sort_by(|a, b| a.app.cmp(&b.app).then(a.id.cmp(&b.id)));
+        for w in wins {
+            let app = find_app(&self.v.apps, &w.app);
+            let key = app.map_or(w.app.clone(), |a| a.id.clone());
+            let last = v.iter().rposition(|i| i.key == key);
+            if let Some(i) = last && (!split || v[i].wins.is_empty()) { v[i].wins.push(w.clone()); v[i].titled = split; continue }
+            let mut it = new(app.cloned(), key, app.map_or_else(|| w.title.clone(), |a| a.name.clone()));
+            it.wins.push(w.clone());
+            it.titled = split;
+            v.insert(last.map_or(v.len(), |i| i + 1), it);
+        }
+        v.truncate(if split { 20 } else { 14 });
+        v
+    }
+    /// Le son d'une application vient de ses processus ; à défaut, du même nom.
+    fn sound(&self, it: &DockItem) -> Vec<&Stream> {
+        let v: Vec<&Stream> = self.v.streams.iter().filter(|s| it.wins.iter().any(|w| s.from(w))).collect();
+        if !v.is_empty() { return v }
+        self.v.streams.iter().filter(|s| !it.wins.is_empty() && s.name.eq_ignore_ascii_case(&it.name)).collect()
+    }
+    fn set_streams(&self, ids: Vec<String>, vol: Option<f32>, mute: Option<bool>) {
+        // Moins d'un point d'écart : rien à envoyer au système.
+        let shift = vol.is_some_and(|v| self.v.streams.iter().any(|s| ids.contains(&s.id) && (s.vol * 100.0).round() != (v * 100.0).round()));
+        let mut d = self.s.get();
+        for s in d.streams.iter_mut().filter(|s| ids.contains(&s.id)) { if let Some(v) = vol { s.vol = v } if let Some(m) = mute { s.muted = m } }
+        drop(d);
+        if let Some(v) = vol.filter(|_| shift) { self.s.act(Action::StreamVolume(ids.clone(), v)) }
+        if let Some(m) = mute { self.s.act(Action::StreamMute(ids, m)) }
+    }
+    fn draw_dock(&mut self, ui: &mut Ui, r: Rect, dock: &[DockItem]) {
+        let (u, hb) = (self.unit(), self.bar_h());
+        let z = u / 34.0;
+        let c = pos2(r.left() + hb / 2.0, r.center().y);
+        let (resp, h) = hot(ui, Rect::from_center_size(c, vec2(hb - 4.0, hb)), "loupe");
+        ui.painter().circle_filled(c, hb / 2.0 - 4.0 + h, self.t.accent.gamma_multiply(0.16 + 0.2 * h));
+        text(ui.painter(), c, Align2::CENTER_CENTER, ic::MAGNIFYING_GLASS, icon(16.0 + h), self.t.accent);
+        if resp.hovered() { self.peek.hover = Some(("loupe".into(), "Rechercher\nApplications, fichiers, calculs · Alt+Espace".into(), c.x)) }
+        if resp.clicked() { self.peek.dismiss(); self.toggle(Open::Search) }
+        let (now, dt) = ui.input(|i| (i.time, i.stable_dt.min(0.05)));
+        let mut left = hb;
+        let centers: Vec<(String, f32)> = dock.iter().scan(r.left() + left, |x, d| { let c = *x + d.w / 2.0; *x += d.w; Some((d.key.clone(), c)) }).collect();
+        // Ressorts : une icône qui arrive grandit, celles qui la suivent s'écartent.
+        self.gen_ += 1;
+        let cold = self.anim.is_empty();
+        let mouse = ui.input(|i| i.pointer.hover_pos()).filter(|m| r.contains(*m) && self.open == Open::None);
+        let mut moving = false;
+        let mut place = vec![];
+        for it in dock {
+            let a = self.anim.entry(it.id()).or_insert_with(|| extras::Anim { x: Spring::new(left), w: Spring::new(it.w), s: Spring::new(if cold { 100.0 } else { 0.0 }), near: 0.0, jump: None, seen: 0 });
+            (a.x.to, a.w.to, a.s.to, a.seen) = (left, it.w, 100.0, self.gen_);
+            left += it.w;
+            a.x.step(dt, 22.0, 0.82);
+            a.w.step(dt, 22.0, 0.95);
+            a.s.step(dt, 20.0, 0.62);
+            // Loupe douce : l'icône sous la souris grossit, ses voisines un peu.
+            let near = mouse.map_or(0.0, |m| { let d = ((m.x - r.left() - a.x.x - u / 2.0) / (58.0 * z)).abs().min(1.0); (1.0 - d * d).powi(2) });
+            a.near += (near - a.near) * (1.0 - (-dt * 18.0).exp());
+            if a.near < 0.004 { a.near = near }
+            if !a.x.done() || !a.w.done() || !a.s.done() || (a.near - near).abs() > 0.01 { moving = true }
+            // Lancement : l'icône rebondit jusqu'à ce que la fenêtre arrive.
+            let mut dy = 0.0;
+            if let Some(t0) = a.jump {
+                let k = (now - t0) as f32;
+                if (!it.wins.is_empty() && (k * 1.8).fract() < 0.1) || k > 5.0 { a.jump = None } else { dy = -((k * 1.8).fract() * std::f32::consts::PI).sin() * 7.0; moving = true }
+            }
+            place.push((a.x.x, a.w.x, (a.s.x / 100.0).max(0.0), a.near, dy));
+        }
+        // Un fichier tenu sur une icône fait venir sa fenêtre, pour l'y déposer.
+        let over = self.v.drag_pos.filter(|_| self.v.drag).and_then(|m| self.item_at(m));
+        match over {
+            Some(i) => {
+                if self.drag_app.as_ref().is_none_or(|d| d.0 != i.id()) { self.drag_app = Some((i.id(), now)) }
+                let t0 = self.drag_app.as_ref().map_or(now, |d| d.1);
+                if now - t0 > 0.7 { if let Some(w) = i.wins.first().filter(|w| !w.active && t0 > 0.0) { self.s.act(Action::Focus(w.id.clone())) } if let Some(d) = &mut self.drag_app { d.1 = f64::MAX } }
+                else { ui.ctx().request_repaint_after_secs(0.1) }
+            }
+            None => self.drag_app = None,
+        }
+        let g = self.gen_;
+        self.anim.retain(|_, a| a.seen == g);
+        if moving { ui.ctx().request_repaint() }
+        // Une seule surbrillance, qui glisse d'une fenêtre à l'autre.
+        let act = dock.iter().position(|d| d.wins.iter().any(|w| w.active));
+        let k = ui.ctx().animate_bool_with_time(ui.scope_id().with("actif"), act.is_some(), 0.15);
+        if let Some(i) = act {
+            let to = Rect::from_min_size(pos2(place[i].0, 0.0), vec2(place[i].1, 1.0));
+            let s = self.glide.get_or_insert_with(|| SpringRect::new(to));
+            s.to(to);
+            s.step(dt);
+            if !s.done() { ui.ctx().request_repaint() }
+        }
+        if let Some(s) = &self.glide && k > 0.0 {
+            let q = s.rect();
+            let cell = Rect::from_min_size(pos2(r.left() + q.left(), r.top()), vec2(q.width(), r.height()));
+            rr(ui.painter(), cell.shrink2(vec2(2.0, 3.0)), 10.0, self.t.raised.gamma_multiply(0.8 * k));
+            rr(ui.painter(), Rect::from_center_size(pos2(cell.left() + u / 2.0, r.bottom() - 4.0), vec2(13.0, 3.0)), 2.0, self.t.accent.gamma_multiply(k));
+        }
+        for (n, it) in dock.iter().enumerate() {
+            let (x, w, grow, near, dy) = place[n];
+            let cell = Rect::from_min_size(pos2(r.left() + x, r.top()), vec2(w, hb));
+            let c = pos2(cell.left() + u / 2.0, r.center().y);
+            let id = ui.scope_id().with(("app", it.id()));
+            let resp = ui.interact(cell, id, Sense::click_and_drag());
+            let h = ui.ctx().animate_bool_with_time(id.with("h"), resp.hovered(), 0.12);
+            let press = ui.ctx().animate_bool_with_time(id.with("p"), resp.is_pointer_button_down_on(), 0.07);
+            let active = act == Some(n);
+            let ak = ui.ctx().animate_bool_with_time(id.with("a"), active, 0.18);
+            let p = ui.painter();
+            if !active { rr(p, cell.shrink2(vec2(2.0, 3.0)), 10.0, self.t.raised.gamma_multiply(0.6 * h)); }
+            if self.drag_app.as_ref().is_some_and(|d| d.0 == it.id()) { p.rect_stroke(cell.shrink2(vec2(1.0, 2.0)), CornerRadius::same(10), Stroke::new(2.0, self.t.accent), StrokeKind::Inside); }
+            let s = (21.0 * z + 5.0 * near) * grow * (1.0 - 0.14 * press);
+            let at = c + vec2(0.0, dy - 1.0);
+            app_icon(p, Rect::from_center_size(at, Vec2::splat(s)), &mut self.img, &it.icon_key(), &it.name, &self.t);
+            if w > u + 26.0 && let Some(x) = it.wins.first() { text_clip(p, pos2(c.x + u / 2.0, c.y), Align2::LEFT_CENTER, &x.title, semi(12.0), self.t.dim.lerp_to_gamma(self.t.text, h.max(ak)), w - u - 8.0); }
+            // Un point par fenêtre, trois au plus.
+            if !it.wins.is_empty() && !active {
+                let m = it.wins.len().min(3);
+                for j in 0..m { p.circle_filled(pos2(c.x + (j as f32 - (m - 1) as f32 / 2.0) * 5.0, r.bottom() - 4.0), 1.7, self.t.dim); }
+            }
+            let b = self.badge(it).cloned().unwrap_or_default();
+            if b.show_progress {
+                let q = Rect::from_center_size(pos2(c.x, r.bottom() - 4.0), vec2(24.0, 3.0));
+                rr(p, q, 2.0, self.t.bg);
+                rr(p, q.with_max_x(lerp(q.left()..=q.right(), b.progress.clamp(0.0, 1.0))), 2.0, self.t.accent);
+            }
+            // Son de l'application : pastille, molette pour le volume, Ctrl + clic du milieu pour couper.
+            let (ids, vol, muted, live) = { let v = self.sound(it); (v.iter().map(|s| s.id.clone()).collect::<Vec<_>>(), v.iter().map(|s| s.vol).fold(0.0, f32::max), !v.is_empty() && v.iter().all(|s| s.muted), v.iter().any(|s| s.live)) };
+            if b.show_count && b.count > 0 {
+                let s = if b.count > 99 { "99+".into() } else { b.count.to_string() };
+                let q = Rect::from_center_size(c + vec2(9.0, -9.0) * z, vec2((width(p, &s, semi(10.0)) + 8.0).max(15.0), 15.0));
+                rr(p, q.expand(1.5), 10.0, self.t.bg);
+                rr(p, q, 10.0, self.t.accent);
+                text(p, q.center(), Align2::CENTER_CENTER, s, semi(10.0), self.t.on_accent);
+            } else if live || muted {
+                let q = c + vec2(9.0, -9.0) * z;
+                p.circle_filled(q, 7.0, self.t.bg);
+                text(p, q, Align2::CENTER_CENTER, if muted { ic::SPEAKER_X } else { ic::SPEAKER_HIGH }, icon(12.0), if muted { self.t.warn } else { self.t.accent });
+            }
+            if !active && (b.urgent || it.wins.iter().any(|w| w.urgent)) {
+                p.circle_filled(c + vec2(-10.0, -9.0) * z, 5.0, self.t.bg);
+                p.circle_filled(c + vec2(-10.0, -9.0) * z, 3.5, self.t.warn);
+            }
+            let d = ui.input(|i| i.smooth_scroll_delta().y);
+            if resp.hovered() && d != 0.0 && !ids.is_empty() {
+                self.set_streams(ids.clone(), Some((vol + d / 500.0).clamp(0.0, 1.0)), None);
+                self.vol_ring = Some((it.key.clone(), now));
+            }
+            // Sans son à régler, la molette passe d'une fenêtre à l'autre.
+            if resp.hovered() && d != 0.0 && ids.is_empty() && it.wins.len() > 1 {
+                self.spin += d;
+                if self.spin.abs() > 40.0 {
+                    let n = it.wins.len();
+                    let i = it.wins.iter().position(|w| w.active).map_or(0, |i| if self.spin < 0.0 { (i + 1) % n } else { (i + n - 1) % n });
+                    self.spin = 0.0;
+                    self.s.act(Action::Focus(it.wins[i].id.clone()));
+                }
+            }
+            if let Some((k, at)) = &self.vol_ring && *k == it.key && now - at < 1.2 {
+                let p = ui.painter();
+                p.circle_filled(c, 16.0 * z, self.t.bg);
+                ring(p, c, 13.5 * z, vol, 3.0, self.t.accent, self.t.raised);
+                text(p, c, Align2::CENTER_CENTER, format!("{:.0}", vol * 100.0), semi(10.0), self.t.text);
+                ui.ctx().request_repaint_after_secs(0.2);
+            }
+            if resp.hovered() && !resp.dragged() { self.peek.hover = Some((it.id(), format!("{}{}\n{}", it.name, self.app_key_label(n + 1), if it.wins.is_empty() { "Clic : ouvrir · Clic droit : options" } else if ids.is_empty() { if it.wins.len() > 1 { "Molette : changer de fenêtre · Clic droit : options" } else { "Clic droit : options" } } else { "Molette : volume · Clic droit : options" }), c.x)) }
+            if resp.clicked() { self.peek.dismiss(); if self.open == Open::App { self.set_open(Open::None) } self.activate(it) }
+            if resp.middle_clicked() {
+                self.peek.dismiss();
+                if ui.input(|i| i.modifiers.command) && !ids.is_empty() { self.set_streams(ids, None, Some(!muted)) }
+                else if self.v.cfg.middle_close && !it.wins.is_empty() { let w = it.wins.iter().find(|w| w.active).unwrap_or(&it.wins[0]); self.s.act(Action::CloseWin(w.id.clone())) }
+                else if let Some(a) = &it.app { self.s.act(Action::Launch(Box::new(a.clone()))) }
+            }
+            if resp.secondary_clicked() { self.set_open(Open::None); self.app_key = it.key.clone(); self.set_open(Open::App) }
+            // Glisser une icône épinglée la range à sa nouvelle place.
+            if resp.dragged_by(PointerButton::Primary) && self.v.cfg.pinned.contains(&it.key) && let Some(m) = resp.interact_pointer_pos() {
+                self.peek.dismiss();
+                let near = centers.iter().filter(|x| self.v.cfg.pinned.contains(&x.0)).min_by(|a, b| (a.1 - m.x).abs().total_cmp(&(b.1 - m.x).abs())).map(|x| x.0.clone());
+                if let Some(to) = near.filter(|k| *k != it.key) {
+                    let mut d = self.s.get();
+                    let v = &mut d.cfg.pinned;
+                    if let (Some(a), Some(b)) = (v.iter().position(|k| *k == it.key), v.iter().position(|k| *k == to)) { let k = v.remove(a); v.insert(b, k) }
+                }
+            }
+            if resp.drag_stopped() { let c = self.s.get().cfg.clone(); save_config(&c) }
+        }
+        self.draw_desks(ui, r.right(), r.center().y);
+    }
+
+    // ---------- menu d'une application ----------
+    fn app_item(&self) -> Option<DockItem> { self.dock(false).into_iter().find(|i| i.key == self.app_key) }
+    fn app_size(&self) -> Vec2 {
+        let i = self.app_item();
+        let n = i.as_ref().map_or(0, |i| i.wins.len().min(8)) as f32;
+        let snap = if n > 0.0 && cfg!(target_os = "linux") { 78.0 } else { 0.0 };
+        let list = |n: usize| if n > 0 { 28.0 + n as f32 * 34.0 } else { 0.0 };
+        let acts = i.as_ref().and_then(|i| i.app.as_ref()).map_or(0, |a| a.acts.len().min(5));
+        vec2(360.0, 58.0 + n * 40.0 + snap + if i.as_ref().is_some_and(|i| !self.sound(i).is_empty()) { 50.0 } else { 0.0 } + list(acts) + list(self.recents.len()) + if i.as_ref().is_some_and(|i| i.app.is_some() || i.wins.len() > 1) { 52.0 } else { 6.0 })
+    }
+    fn app_ui(&mut self, ui: &mut Ui, r: Rect) {
+        let t = self.t;
+        let Some(it) = self.app_item() else { if self.open == Open::App { self.set_open(Open::None) } return };
+        let p = ui.painter().clone();
+        let (l, w) = (r.left() + 14.0, r.width() - 28.0);
+        let key = it.app.as_ref().map(|a| format!("icon:{}", a.icon)).unwrap_or_else(|| format!("icon:{}", it.key));
+        app_icon(&p, Rect::from_center_size(r.min + vec2(32.0, 31.0), Vec2::splat(30.0)), &mut self.img, &key, &it.name, &t);
+        text_clip(&p, r.min + vec2(56.0, 31.0), Align2::LEFT_CENTER, &it.name, semi(15.0), t.text, w - 50.0);
+        let mut y = r.top() + 58.0;
+        let (base, mut row) = (ui.opacity(), 0);
+        for x in it.wins.iter().take(8) {
+            let (q, p) = self.rise(ui, base, Rect::from_min_size(pos2(l, y), vec2(w, 36.0)), row);
+            row += 1;
+            let (resp, h) = hot(ui, q.with_max_x(q.right() - 36.0), ("fen", &x.id));
+            rr(&p, q, 10.0, t.surface.lerp_to_gamma(t.raised, h));
+            if x.active { rr(&p, Rect::from_min_size(q.min + vec2(5.0, 10.0), vec2(3.0, 16.0)), 2.0, t.accent) }
+            text_clip(&p, pos2(q.left() + 16.0, q.center().y), Align2::LEFT_CENTER, &x.title, regular(13.0), t.text, w - 60.0);
+            if icon_btn(ui, pos2(q.right() - 18.0, q.center().y), 12.0, ic::X, &t, ("fermer", &x.id)).clicked() { self.s.act(Action::CloseWin(x.id.clone())) }
+            if resp.clicked() { self.s.act(Action::Focus(x.id.clone())); self.set_open(Open::None) }
+            y += 40.0;
+        }
+        // Ranger la fenêtre sans chercher le raccourci.
+        if let Some(x) = it.wins.iter().find(|w| w.active).or(it.wins.first()).filter(|_| cfg!(target_os = "linux")) {
+            let mut acts = vec![(ic::ARROW_LEFT, "Gauche", "Window Quick Tile Left"), (ic::CORNERS_OUT, "Agrandir", "Window Maximize"), (ic::ARROW_RIGHT, "Droite", "Window Quick Tile Right"), (ic::ARROW_LINE_UP, "Devant", "Window Above Other Windows")];
+            // La fenêtre part à droite, et on la suit.
+            if self.v.desks.len() > 1 { acts.push((ic::DESKTOP, "Bureau", "Window One Desktop to the Right")) }
+            let bw = (w + 10.0) / acts.len() as f32 - 10.0;
+            for (i, (g, name, act)) in acts.into_iter().enumerate() {
+                let (mut q, p) = self.rise(ui, base, Rect::from_min_size(pos2(l + i as f32 * (bw + 10.0), y + 6.0), vec2(bw, 58.0)), row + i);
+                let (resp, h) = tap(ui, &mut q, ("ranger", i));
+                rr(&p, q, 14.0, t.surface.lerp_to_gamma(t.raised, h));
+                text(&p, q.center() - vec2(0.0, 9.0), Align2::CENTER_CENTER, g, icon(18.0), t.text);
+                text(&p, q.center() + vec2(0.0, 14.0), Align2::CENTER_CENTER, name, regular(12.0), t.dim);
+                if resp.clicked() { self.set_open(Open::None); self.s.act(Action::Focus(x.id.clone())); self.s.act(Action::Kwin(act)) }
+            }
+            row += 3;
+            y += 78.0;
+        }
+        let (ids, vol, muted) = { let v = self.sound(&it); (v.iter().map(|s| s.id.clone()).collect::<Vec<_>>(), v.iter().map(|s| s.vol).fold(0.0, f32::max), v.iter().all(|s| s.muted)) };
+        if !ids.is_empty() { self.stream_row(ui, Rect::from_min_size(pos2(l, y), vec2(w, 40.0)), ids, vol, muted, "app"); y += 50.0 }
+        // Actions de l'application, puis ses derniers fichiers.
+        let acts: Vec<(String, App)> = it.app.iter().flat_map(|a| a.acts.iter().take(5).map(|(n, e)| (n.clone(), App { exec: e.clone(), ..a.clone() }))).collect();
+        let files: Vec<(String, App)> = it.app.iter().flat_map(|a| self.recents.iter().map(|f| (f.file_name().unwrap_or_default().to_string_lossy().into_owned(), a.with_files(std::slice::from_ref(f))))).collect();
+        for (title, list, g) in [("Actions", acts, ic::ARROW_SQUARE_OUT), ("Récents", files, ic::FILE_TEXT)] {
+            if list.is_empty() { continue }
+            let (q, p) = self.rise(ui, base, Rect::from_min_size(pos2(l, y), vec2(w, 28.0)), row);
+            text(&p, pos2(q.left() + 6.0, q.center().y), Align2::LEFT_CENTER, title, semi(12.0), t.dim);
+            y += 28.0;
+            for (i, (name, a)) in list.into_iter().enumerate() {
+                row += 1;
+                let (q, p) = self.rise(ui, base, Rect::from_min_size(pos2(l, y), vec2(w, 32.0)), row);
+                let (resp, h) = hot(ui, q, (title, i));
+                rr(&p, q, 10.0, t.raised.gamma_multiply(h));
+                text(&p, pos2(q.left() + 18.0, q.center().y), Align2::CENTER_CENTER, g, icon(14.0), t.accent);
+                text_clip(&p, pos2(q.left() + 36.0 + 3.0 * h, q.center().y), Align2::LEFT_CENTER, &name, regular(13.0), t.text, w - 50.0);
+                if resp.clicked() { self.s.act(Action::Launch(Box::new(a))); self.set_open(Open::None) }
+                y += 34.0;
+            }
+        }
+        ui.set_opacity(base);
+        let pinned = self.v.cfg.pinned.contains(&it.key);
+        let mut u = ui.new_child(UiBuilder::new().max_rect(Rect::from_min_size(pos2(l, y + 4.0), vec2(w, 34.0))).layout(Layout::left_to_right(Align::Center)));
+        u.spacing_mut().item_spacing.x = 6.0;
+        if let Some(a) = &it.app {
+            if button(&mut u, ic::PLUS, if it.wins.is_empty() { "Ouvrir" } else { "Nouvelle" }, false, &t).clicked() { self.s.act(Action::Launch(Box::new(a.clone()))); self.set_open(Open::None) }
+            if button(&mut u, ic::PUSH_PIN, if pinned { "Retirer" } else { "Épingler" }, pinned, &t).clicked() { self.pin(&a.id.clone()); if it.wins.is_empty() { self.set_open(Open::None) } }
+        }
+        if it.wins.len() > 1 && button(&mut u, ic::X, "Tout fermer", false, &t).clicked() { for w in &it.wins { self.s.act(Action::CloseWin(w.id.clone())) } self.set_open(Open::None) }
+    }
+    /// Curseur de volume d'une application, avec son bouton muet.
+    fn stream_row(&mut self, ui: &mut Ui, r: Rect, ids: Vec<String>, vol: f32, muted: bool, id: &str) {
+        let t = self.t;
+        if let Some(v) = slider(ui, r.with_max_x(r.right() - r.height() - 8.0), vol.min(1.0), vol_icon(vol, muted), &t, id) { self.set_streams(ids.clone(), Some(v), None) }
+        let m = Rect::from_min_size(pos2(r.right() - r.height(), r.top()), Vec2::splat(r.height()));
+        let (resp, h) = hot(ui, m, (id, "muet"));
+        rr(ui.painter(), m, 14.0, if muted { t.accent } else { t.surface.lerp_to_gamma(t.raised, h) });
+        text(ui.painter(), m.center(), Align2::CENTER_CENTER, ic::SPEAKER_X, icon(18.0), if muted { t.on_accent } else { t.text });
+        if resp.clicked() { self.set_streams(ids, None, Some(!muted)) }
+    }
+    /// Une ligne par application, même si elle ouvre plusieurs flux.
+    fn mixer(&self) -> Vec<(String, Vec<String>, f32, bool)> {
+        let mut v: Vec<(String, Vec<String>, f32, bool)> = vec![];
+        for s in &self.v.streams {
+            if let Some(x) = v.iter_mut().find(|x| x.0 == s.name) { x.1.push(s.id.clone()); x.2 = x.2.max(s.vol); x.3 &= s.muted } else { v.push((s.name.clone(), vec![s.id.clone()], s.vol, s.muted)) }
+        }
+        v.truncate(5);
+        v
+    }
+    fn mixer_height(&self) -> f32 {
+        let o = self.v.outputs.len().min(7) as f32;
+        self.mixer().len() as f32 * 52.0 + if self.mixer().is_empty() { 0.0 } else { 6.0 } + if o > 1.0 { 42.0 + if self.outs { o * 34.0 } else { 0.0 } } else { 0.0 }
+    }
+    /// Choix de la sortie ; renvoie la position suivante.
+    fn output_ui(&mut self, ui: &mut Ui, l: f32, w: f32, mut y: f32) -> f32 {
+        let t = self.t;
+        let p = ui.painter().clone();
+        if self.v.outputs.len() > 1 {
+            let q = Rect::from_min_size(pos2(l, y - 4.0), vec2(w, 32.0)).translate(vec2(0.0, 4.0));
+            let (resp, h) = hot(ui, q, "sortie");
+            rr(&p, q, 10.0, t.surface.lerp_to_gamma(t.raised, h));
+            text(&p, pos2(q.left() + 18.0, q.center().y), Align2::CENTER_CENTER, ic::HEADPHONES, icon(14.0), t.accent);
+            let cur = self.v.outputs.iter().find(|o| o.2).map_or("Choisir une sortie", |o| o.1.as_str());
+            text_clip(&p, pos2(q.left() + 36.0, q.center().y), Align2::LEFT_CENTER, cur, semi(12.0), t.text, w - 70.0);
+            text(&p, pos2(q.right() - 18.0, q.center().y), Align2::CENTER_CENTER, if self.outs { ic::CARET_UP } else { ic::CARET_DOWN }, icon(12.0), t.dim);
+            if resp.clicked() { self.outs ^= true }
+            y += 42.0;
+            if self.outs { for (id, name, on) in self.v.outputs.clone().into_iter().take(7) {
+                let q = Rect::from_min_size(pos2(l + 8.0, y), vec2(w - 8.0, 32.0));
+                let (resp, h) = hot(ui, q, ("sortie", &id));
+                rr(&p, q, 10.0, t.raised.gamma_multiply(h));
+                if on { text(&p, pos2(q.left() + 14.0, q.center().y), Align2::CENTER_CENTER, ic::CHECK, icon(14.0), t.accent); }
+                text_clip(&p, pos2(q.left() + 28.0, q.center().y), Align2::LEFT_CENTER, &name, regular(12.0), t.text, w - 50.0);
+                if resp.clicked() { self.s.act(Action::Output(id)); self.outs = false }
+                y += 34.0;
+            } }
+            y += 4.0;
+        }
+        y
+    }
+    fn mixer_ui(&mut self, ui: &mut Ui, l: f32, w: f32, mut y: f32) {
+        let t = self.t;
+        let p = ui.painter().clone();
+        y = self.output_ui(ui, l, w, y);
+        for (name, ids, vol, muted) in self.mixer() {
+            text_clip(&p, pos2(l + 4.0, y + 4.0), Align2::LEFT_CENTER, &name, regular(12.0), t.dim, w - 8.0);
+            self.stream_row(ui, Rect::from_min_size(pos2(l, y + 14.0), vec2(w, 30.0)), ids, vol, muted, &name);
+            y += 52.0;
+        }
+    }
+    pub(crate) fn pin(&mut self, id: &str) {
+        let c = {
+            let mut d = self.s.get();
+            let had = d.cfg.pinned.iter().any(|p| p == id);
+            if had { d.cfg.pinned.retain(|p| p != id) } else { d.cfg.pinned.push(id.into()) }
+            d.cfg.clone()
+        };
+        save_config(&c);
+        let on = c.pinned.iter().any(|p| p == id);
+        self.s.toast(if on { "Épinglée à la barre" } else { "Retirée de la barre" });
+    }
+
+    // ---------- widgets ----------
+    fn widget(&self, name: &str) -> Option<(&'static str, String, f32)> {
+        let pct = |v: &[f32]| v.last().map(|x| (format!("{:.0} %", x * 100.0), 40.0));
+        Some(match name {
+            "cpu" => { let (s, w) = pct(&self.v.cpu)?; (ic::CPU, s, w) }
+            "ram" => { let (s, w) = pct(&self.v.ram)?; (ic::MEMORY, s, w) }
+            "net" => (ic::ARROW_DOWN, format!("{}/s", human(*self.v.down.last()? as u64)), 62.0),
+            "up" => (ic::ARROW_UP, format!("{}/s", human(*self.v.up.last()? as u64)), 62.0),
+            "temp" => (ic::THERMOMETER, format!("{:.0} °C", self.s.get().stats.temp?), 42.0),
+            "disk" => { let d = self.s.get(); let x = d.stats.disks.first()?; (ic::HARD_DRIVE, human(x.2 - x.1), 48.0) }
+            "weather" => { let w = self.v.weather.as_ref()?; (sky(w.code, w.day).0, format!("{:.0}°", w.temp), 28.0) }
+            "todo" => (ic::CHECK_CIRCLE, self.v.todos.iter().filter(|t| !t.done).count().to_string(), 14.0),
+            "event" => { let e = self.v.events.iter().filter(|e| e.at > Local::now()).min_by_key(|e| e.at)?; (ic::CALENDAR_BLANK, format!("{} {}", e.at.format("%H:%M"), e.title.chars().take(10).collect::<String>()), 110.0) }
+            "uptime" => { let u = self.s.get().stats.uptime; (ic::HOURGLASS, format!("{} h {:02}", u / 3600, u / 60 % 60), 60.0) }
+            _ => return None,
+        })
+    }
+    /// Mot affiché à la place d'une icône trop obscure, et explication au survol.
+    fn widget_text(name: &str) -> (&'static str, &'static str) {
+        match name {
+            "cpu" => ("CPU", "Processeur utilisé"), "ram" => ("RAM", "Mémoire utilisée"), "net" => ("", "Vitesse de réception"), "up" => ("", "Vitesse d'envoi"),
+            "temp" => ("", "Température du processeur"), "disk" => ("Libre", "Place libre sur le disque"), "weather" => ("", "Météo"), "todo" => ("À faire", "Tâches en attente"),
+            "event" => ("", "Prochain rendez-vous"), "uptime" => ("Allumé", "Durée depuis l'allumage"), _ => ("", ""),
+        }
+    }
+    fn widget_w(&self, p: &Painter, name: &str) -> Option<f32> {
+        let (_, s, _) = self.widget(name)?;
+        let k = Self::widget_text(name).0;
+        // Chiffres comptés à la même largeur, deux au moins : rien ne danse, les écarts restent égaux.
+        let s = s.replace(|c: char| c.is_ascii_digit(), "0");
+        let s = if name != "todo" && s.starts_with("0 ") { format!("0{s}") } else { s };
+        Some(width(p, &s, semi(12.0)) + if k.is_empty() { 22.0 } else { width(p, k, regular(12.0)) + 5.0 } + 16.0)
+    }
+    /// Garde les premiers widgets qui tiennent : rien ne passe jamais sous la pilule.
+    fn fit_widgets(&mut self, p: &Painter, room: f32) -> f32 {
+        let mut x = 16.0;
+        self.shown_w.clear();
+        if self.v.cfg.info_in_pill() { return 0.0 }
+        for n in &self.v.cfg.widgets {
+            let Some(w) = self.widget_w(p, n) else { continue };
+            if x + w > room { continue }
+            x += w;
+            self.shown_w.push((n.clone(), w));
+        }
+        if self.shown_w.is_empty() { 0.0 } else { x }
+    }
+    fn draw_widgets(&mut self, ui: &mut Ui, r: Rect) {
+        let (resp, h) = hot(ui, r, "widgets");
+        let mut x = r.left() + 16.0;
+        let m = ui.input(|i| i.pointer.hover_pos());
+        for (name, w) in self.shown_w.clone() {
+            let Some((g, s, _)) = self.widget(&name) else { continue };
+            let (k, tip) = Self::widget_text(&name);
+            let high = matches!(name.as_str(), "cpu" | "ram") && s.trim_end_matches(" %").parse::<f32>().is_ok_and(|v| v > 88.0);
+            let y = r.center().y;
+            let at = if k.is_empty() { text(ui.painter(), pos2(x + 8.0, y), Align2::CENTER_CENTER, g, icon(18.0), if high { self.t.warn } else { self.t.accent }); x + 20.0 } else { text(ui.painter(), pos2(x, y), Align2::LEFT_CENTER, k, regular(12.0), self.t.dim).right() + 5.0 };
+            text(ui.painter(), pos2(at, y), Align2::LEFT_CENTER, s, semi(12.0), if high { self.t.warn } else { self.t.dim.lerp_to_gamma(self.t.text, 0.7 + 0.3 * h) });
+            if resp.hovered() && m.is_some_and(|m| m.x >= x - 8.0 && m.x < x + w - 8.0) { self.peek.hover = Some((format!("widget {name}"), format!("{tip}\nClic : tout voir"), x + w / 2.0 - 8.0)) }
+            x += w;
+        }
+        if resp.clicked() { self.peek.dismiss(); self.toggle(Open::Monitor) }
+    }
+
+    // ---------- îlot d'état ----------
+    /// Zones de l'îlot : (nom, icône, texte, explication, largeur).
+    fn status_zones(&self) -> Vec<(&'static str, &'static str, String, String, f32)> {
+        let s = &self.v.st;
+        let (g, net) = match s.wifi {
+            Some(false) if s.net_name.is_empty() => (ic::WIFI_SLASH, "Wi-Fi désactivé".into()),
+            Some(true) => (ic::WIFI_HIGH, if s.net_name.is_empty() { "Wi-Fi non connecté".into() } else { format!("Wi-Fi : {}", s.net_name) }),
+            _ if s.net_name.is_empty() => (ic::WIFI_SLASH, "Hors ligne".into()),
+            _ => (ic::NETWORK, format!("Réseau : {}", s.net_name)),
+        };
+        let mut v = vec![("rapide", g, String::new(), format!("{net}\nClic : réseau, Bluetooth, éteindre"), 30.0)];
+        if let Some((n, _)) = &s.bt_dev { v.push(("rapide", ic::HEADPHONES, String::new(), format!("{n}\nClic : panneau rapide"), 28.0)) } else if s.bt == Some(true) { v.push(("rapide", ic::BLUETOOTH, String::new(), "Bluetooth activé\nClic : panneau rapide".into(), 28.0)) }
+        if self.v.awake { v.push(("rapide", ic::COFFEE, String::new(), "Le PC reste éveillé\nClic : panneau rapide".into(), 28.0)) }
+        if self.v.quiet { v.push(("rapide", ic::BELL_SLASH, String::new(), "Silence : notifications en attente\nClic : panneau rapide".into(), 28.0)) }
+        if s.mic_muted { v.push(("rapide", ic::MICROPHONE_SLASH, String::new(), "Micro coupé\nClic : panneau rapide".into(), 28.0)) }
+        if let Some((b, ch)) = s.battery { v.push(("rapide", if ch { ic::BATTERY_CHARGING } else if b > 0.5 { ic::BATTERY_HIGH } else { ic::BATTERY_LOW }, format!("{:.0} %", b * 100.0), if ch { "Batterie en charge" } else { "Batterie" }.into(), 66.0)) }
+        v.push(("son", vol_icon(s.vol, s.muted), if s.muted { "Coupé".into() } else { format!("{:.0} %", s.vol * 100.0) }, "Son\nClic : volume de chaque application · Molette : régler".into(), if s.muted { 74.0 } else { 68.0 }));
+        v.push(("guide", "?", String::new(), format!("Guide des raccourcis\n{}", self.s.get().guide_key), 30.0));
+        v.push(("reglages", ic::GEAR_SIX, String::new(), "Réglages\nTaille, couleurs, contenu de la barre".into(), 30.0));
+        v
+    }
+    fn draw_status(&mut self, ui: &mut Ui, r: Rect) {
+        let tw = self.tray_width();
+        if tw > 0.0 { self.draw_tray(ui, r) }
+        let mut x = r.left() + tw + 8.0;
+        for (i, (what, g, s, tip, w)) in self.status_zones().into_iter().enumerate() {
+            let q = Rect::from_min_size(pos2(x, r.top()), vec2(w, r.height()));
+            let (resp, h) = hot(ui, q, ("etat", i));
+            rr(ui.painter(), q.shrink2(vec2(1.0, 4.0)), 10.0, self.t.raised.gamma_multiply(h));
+            let warn = (what == "son" && self.v.st.muted) || g == ic::MICROPHONE_SLASH || g == ic::BATTERY_LOW;
+            let c = if warn { self.t.warn } else { self.t.dim.lerp_to_gamma(self.t.text, 0.75 + 0.25 * h) };
+            let cx = if s.is_empty() { q.center().x } else { x + 15.0 };
+            if g == "?" { ui.painter().circle_stroke(q.center(), 8.5, Stroke::new(1.4, c)); text(ui.painter(), q.center(), Align2::CENTER_CENTER, "?", semi(12.0), c); }
+            else { text(ui.painter(), pos2(cx, q.center().y), Align2::CENTER_CENTER, g, icon(18.0), c); }
+            if !s.is_empty() { text(ui.painter(), pos2(x + 28.0, q.center().y), Align2::LEFT_CENTER, s, semi(12.0), c); }
+            if resp.hovered() { self.peek.hover = Some((format!("etat {i}"), tip, q.center().x)) }
+            if resp.clicked() { self.peek.dismiss(); self.toggle(match what { "son" => Open::Sound, "guide" => Open::Guide, "reglages" => Open::Prefs, _ => Open::Quick }) }
+            // Molette : volume.
+            let d = ui.input(|i| i.smooth_scroll_delta().y);
+            if what == "son" && resp.hovered() && d != 0.0 {
+                let v = (self.v.st.vol + d / 900.0).clamp(0.0, 1.0);
+                self.s.get().status.vol = v;
+                self.s.act(Action::Volume(v));
+            }
+            x += w;
+        }
+    }
+}
+
+#[derive(Clone)]
+pub(crate) struct DockItem { app: Option<App>, key: String, name: String, wins: Vec<Win>, titled: bool, w: f32 }
+impl DockItem {
+    fn id(&self) -> String { if self.titled { format!("{}#{}", self.key, self.wins.first().map_or("", |w| &w.id)) } else { self.key.clone() } }
+    fn icon_key(&self) -> String { format!("icon:{}", self.app.as_ref().map_or(&self.key, |a| &a.icon)) }
+}
+
+pub(crate) fn find_app<'a>(apps: &'a [App], w: &str) -> Option<&'a App> {
+    if w.is_empty() { return None }
+    let l = w.to_lowercase();
+    // Identifiants Windows du type « {GUID}\\dossier\\app.exe ».
+    if let Some(f) = l.rsplit('\\').next().filter(|f| f.ends_with(".exe")) && let Some(a) = apps.iter().find(|a| a.id.to_lowercase().ends_with(f)) { return Some(a) }
+    apps.iter().find(|a| a.id.eq_ignore_ascii_case(w) || a.class.eq_ignore_ascii_case(w) || a.exec.eq_ignore_ascii_case(w))
+        .or_else(|| apps.iter().find(|a| a.id.to_lowercase().rsplit('.').next() == Some(&l)))
+        .or_else(|| { let f = std::path::Path::new(&l).file_stem()?.to_str()?.to_owned(); apps.iter().find(|a| a.name.to_lowercase() == f) })
+}
+
+/// Icône d'application, ou pastille avec l'initiale en attendant.
+pub(crate) fn app_icon(p: &Painter, r: Rect, img: &mut Images, key: &str, name: &str, t: &Theme) {
+    // Nos propres outils : le glyphe suffit.
+    let own = key.rsplit("lucarne-").next().filter(|_| key.contains("lucarne-")).and_then(|k| search::TOOLS.iter().find(|t| t.0 == k));
+    if let Some(o) = own {
+        rr(p, r, r.width() * 0.3, t.accent);
+        text(p, r.center(), Align2::CENTER_CENTER, o.3, icon_fill(r.height() * 0.62), t.on_accent);
+    } else if let Some(x) = img.get(key, 96) {
+        p.image(x.id(), r, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
+    } else {
+        rr(p, r, r.width() * 0.3, t.accent.gamma_multiply(0.25));
+        let c = name.chars().next().unwrap_or('?').to_uppercase().to_string();
+        text(p, r.center(), Align2::CENTER_CENTER, c, semi(r.height() * 0.5), t.accent);
+    }
+}
+pub(crate) fn vol_icon(v: f32, muted: bool) -> &'static str {
+    if muted { ic::SPEAKER_X } else if v <= 0.01 { ic::SPEAKER_NONE } else if v < 0.5 { ic::SPEAKER_LOW } else { ic::SPEAKER_HIGH }
+}
+pub(crate) fn sky(code: u32, day: bool) -> (&'static str, &'static str) {
+    match code {
+        0 => (if day { ic::SUN } else { ic::MOON_STARS }, "Dégagé"),
+        1 | 2 => (if day { ic::CLOUD_SUN } else { ic::MOON }, "Éclaircies"),
+        3 => (ic::CLOUD, "Couvert"),
+        45 | 48 => (ic::CLOUD_FOG, "Brouillard"),
+        71..=77 | 85 | 86 => (ic::CLOUD_SNOW, "Neige"),
+        95..=99 => (ic::CLOUD_LIGHTNING, "Orage"),
+        _ => (ic::CLOUD_RAIN, "Pluie"),
+    }
+}
+pub(crate) fn hms(s: i64) -> String {
+    let s = s.max(0);
+    if s >= 3600 { format!("{}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60) } else { format!("{:02}:{:02}", s / 60, s % 60) }
+}
+pub(crate) fn month_days(y: i32, m: u32) -> (u32, u32) {
+    let first = NaiveDate::from_ymd_opt(y, m, 1).unwrap_or_default();
+    let next = if m == 12 { NaiveDate::from_ymd_opt(y + 1, 1, 1) } else { NaiveDate::from_ymd_opt(y, m + 1, 1) }.unwrap_or_default();
+    (first.weekday().num_days_from_monday(), (next - first).num_days() as u32)
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn calendrier() {
+        assert_eq!(month_days(2026, 12), (1, 31)); // mardi
+        assert_eq!(month_days(2028, 2), (1, 29));
+    }
+    #[test]
+    fn durees() { assert_eq!((hms(59), hms(3661)), ("00:59".into(), "1:01:01".into())) }
+}

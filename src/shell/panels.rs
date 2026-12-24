@@ -1,0 +1,492 @@
+//! Panneaux : vue d'ensemble, contrôles rapides, calendrier, moniteur.
+use super::*;
+use crate::query::{self, Intent};
+
+#[derive(Default)]
+pub(crate) struct CalState { shift: i32, day: Option<NaiveDate>, input: String }
+
+fn title(p: &Painter, pos: Pos2, s: &str, t: &Theme) { text(p, pos, Align2::LEFT_CENTER, s, semi(12.0), t.dim); }
+
+impl Shell {
+    pub(super) fn hub_size(&self) -> Vec2 { vec2(620.0, 14.0 + 36.0 + 10.0 + 230.0 + 14.0) }
+    /// Panneau central : un sujet par onglet, toujours la même taille.
+    pub(super) fn hub_ui(&mut self, ui: &mut Ui, r: Rect, now: DateTime<Local>) {
+        let t = self.t;
+        let p = ui.painter().clone();
+        let bar = Rect::from_min_size(r.min + vec2(14.0, 14.0), vec2(r.width() - 28.0, 36.0));
+        rr(&p, bar, 14.0, t.surface);
+        let n = self.v.notifs.len();
+        let names = ["Journée".to_owned(), "Musique".into(), "Outils".into(), "Système".into(), if n > 0 { format!("Notifications  {n}") } else { "Notifications".into() }];
+        let cw = (bar.width() - 8.0) / 5.0;
+        let x = ui.ctx().animate_value_with_time(ui.scope_id().with("onglet"), self.hub_tab as f32, 0.16);
+        rr(&p, Rect::from_min_size(pos2(bar.left() + 4.0 + x * cw, bar.top() + 4.0), vec2(cw, 28.0)), 10.0, t.raised);
+        for (i, s) in names.iter().enumerate() {
+            let q = Rect::from_min_size(pos2(bar.left() + 4.0 + i as f32 * cw, bar.top()), vec2(cw, 36.0));
+            let (resp, h) = hot(ui, q, ("onglet", i));
+            text(&p, q.center(), Align2::CENTER_CENTER, s, semi(13.0), t.dim.lerp_to_gamma(t.text, if i == self.hub_tab { 1.0 } else { h }));
+            if resp.clicked() { self.set_tab(i) }
+        }
+        // Molette sur les onglets, ou glissement latéral n'importe où.
+        let (d, over) = ui.input(|i| (i.smooth_scroll_delta(), i.pointer.hover_pos().is_some_and(|m| bar.contains(m))));
+        self.spin = if d == Vec2::ZERO { 0.0 } else { self.spin + d.x + if over { d.y } else { 0.0 } };
+        if self.spin.abs() > 45.0 { let up = self.spin < 0.0; self.spin = 0.0; self.set_tab(if up { self.hub_tab + 1 } else { self.hub_tab.saturating_sub(1) }) }
+        let b = Rect::from_min_max(pos2(bar.left(), bar.bottom() + 10.0), pos2(bar.right(), r.bottom() - 14.0));
+        let base = ui.opacity();
+        match self.hub_tab { 0 => self.hub_day(ui, b, now), 1 => self.hub_music(ui, b), 2 => self.hub_tools(ui, b, now), 3 => self.hub_sys(ui, b), _ => self.hub_notifs(ui, b) }
+        ui.set_opacity(base);
+    }
+
+    fn hub_day(&mut self, ui: &mut Ui, b: Rect, now: DateTime<Local>) {
+        let t = self.t;
+        let base = ui.opacity();
+        let today = now.date_naive();
+        let sel = self.day_sel.unwrap_or(today);
+        let dw = (b.width() - 6.0 * 10.0) / 7.0;
+        for i in 0..7 {
+            let d = now.date_naive() + chrono::Duration::days(i);
+            let (mut q, p) = self.rise(ui, base, Rect::from_min_size(pos2(b.left() + i as f32 * (dw + 10.0), b.top()), vec2(dw, 60.0)), i as usize);
+            let (resp, h) = tap(ui, &mut q, ("jour", i));
+            let on = d == sel;
+            rr(&p, q, 14.0, if on { t.accent } else { t.surface.lerp_to_gamma(t.raised, h) });
+            text(&p, q.center() - vec2(0.0, 12.0), Align2::CENTER_CENTER, day_short(d.weekday()), regular(12.0), if on { t.on_accent } else { t.dim });
+            text(&p, q.center() + vec2(0.0, 7.0), Align2::CENTER_CENTER, d.day(), semi(15.0), if on { t.on_accent } else if i == 0 { t.accent } else { t.text });
+            if self.v.events.iter().any(|e| e.at.date_naive() == d) { p.circle_filled(q.center_bottom() - vec2(0.0, 7.0), 2.0, if on { t.on_accent } else { t.accent }); }
+            if resp.clicked() { if on { self.set_open(Open::Calendar); self.cal.day = Some(d) } else { self.day_sel = Some(d) } }
+        }
+        let cw = (b.width() - 20.0) / 3.0;
+        let card = |i: f32| Rect::from_min_max(pos2(b.left() + i * (cw + 10.0), b.top() + 70.0), pos2(b.left() + i * (cw + 10.0) + cw, b.bottom()));
+        // Rendez-vous
+        let (c, p) = self.rise(ui, base, card(0.0), 5);
+        rr(&p, c, 14.0, t.surface);
+        title(&p, c.min + vec2(14.0, 20.0), &if sel == today { "Rendez-vous".to_owned() } else { format!("{} {}", DAYS[sel.weekday().num_days_from_monday() as usize], sel.day()) }, &t);
+        let mut ev: Vec<&Event> = self.v.events.iter().filter(|e| if sel == today { e.at > now - chrono::Duration::minutes(5) } else { e.at.date_naive() == sel }).collect();
+        ev.sort_by_key(|e| e.at);
+        if ev.is_empty() { text(&p, c.min + vec2(14.0, 48.0), Align2::LEFT_CENTER, "Rien de prévu.", regular(13.0), t.dim); }
+        for (i, e) in ev.iter().take(3).enumerate() {
+            let y = c.top() + 48.0 + i as f32 * 38.0;
+            let day = if e.at.date_naive() == now.date_naive() { "aujourd'hui".into() } else { format!("{} {}", day_short(e.at.weekday()), e.at.day()) };
+            text_clip(&p, pos2(c.left() + 14.0, y - 2.0), Align2::LEFT_CENTER, &e.title, semi(13.0), t.text, cw - 28.0);
+            text(&p, pos2(c.left() + 14.0, y + 14.0), Align2::LEFT_CENTER, format!("{day}, {}", e.at.format("%H:%M")), regular(12.0), t.dim);
+        }
+        // À faire
+        let (c, p) = self.rise(ui, base, card(1.0), 6);
+        rr(&p, c, 14.0, t.surface);
+        title(&p, c.min + vec2(14.0, 20.0), "À faire", &t);
+        let todo: Vec<(usize, Todo)> = self.v.todos.iter().cloned().enumerate().filter(|t| !t.1.done).take(3).collect();
+        for (n, (i, td)) in todo.iter().enumerate() {
+            let q = Rect::from_min_size(c.min + vec2(8.0, 34.0 + n as f32 * 26.0), vec2(cw - 16.0, 26.0));
+            let (resp, h) = hot(ui, q, ("tache", i));
+            text(&p, pos2(q.left() + 14.0, q.center().y), Align2::CENTER_CENTER, if h > 0.5 { ic::CHECK_CIRCLE } else { ic::CIRCLE }, icon(18.0), t.accent);
+            text_clip(&p, pos2(q.left() + 30.0, q.center().y), Align2::LEFT_CENTER, &td.text, regular(13.0), t.text, q.width() - 34.0);
+            // Cochée : le trait la barre, puis elle s'en va.
+            if let Some(t0) = self.ticked.as_ref().filter(|x| x.0 == td.text).map(|x| x.1) {
+                let k = ((self.now - t0) / 0.25).clamp(0.0, 1.0) as f32;
+                let w = width(&p, &td.text, regular(13.0)).min(q.width() - 34.0);
+                p.hline(q.left() + 30.0..=q.left() + 30.0 + w * k, q.center().y, Stroke::new(1.5, t.accent));
+                ui.ctx().request_repaint();
+                if self.now - t0 > 0.5 {
+                    self.ticked = None;
+                    if let Some(x) = self.s.get().store.todos.get_mut(*i).filter(|x| x.text == td.text) { x.done = true }
+                    self.s.save_store();
+                }
+            } else if resp.clicked() && self.ticked.is_none() { self.ticked = Some((td.text.clone(), self.now)) }
+        }
+        if todo.is_empty() { text(&p, c.min + vec2(14.0, 48.0), Align2::LEFT_CENTER, "Tout est fait.", regular(13.0), t.dim); }
+        let q = Rect::from_min_max(pos2(c.left() + 8.0, c.bottom() - 40.0), c.max - vec2(8.0, 8.0));
+        rr(&p, q, 10.0, t.raised);
+        let e = ui.put(q.shrink2(vec2(10.0, 2.0)), TextEdit::singleline(&mut self.todo_input).frame(Frame::NONE).font(regular(13.0)).align(Align2::LEFT_CENTER).hint_text(RichText::new("Ajouter…").color(t.dim)));
+        // Le clavier n'est demandé au système que si on clique dans le champ.
+        if e.clicked() || e.has_focus() { self.pill.typing = true }
+        if ui.input(|i| i.key_pressed(Key::Enter)) && !self.todo_input.trim().is_empty() {
+            let x = std::mem::take(&mut self.todo_input);
+            self.apply(Intent::Todo(x.trim().into()));
+        }
+        // Météo
+        let (c, p) = self.rise(ui, base, card(2.0), 7);
+        rr(&p, c, 14.0, t.surface);
+        title(&p, c.min + vec2(14.0, 20.0), "Météo", &t);
+        if let Some(m) = &self.v.weather {
+            text_clip(&p, pos2(c.right() - 14.0, c.top() + 20.0), Align2::RIGHT_CENTER, &m.place, regular(12.0), t.dim, cw - 80.0);
+            let (g, name) = sky(m.code, m.day);
+            text(&p, c.min + vec2(28.0, 55.0), Align2::CENTER_CENTER, g, icon_fill(28.0), t.accent);
+            let a = text(&p, c.min + vec2(50.0, 55.0), Align2::LEFT_CENTER, format!("{:.0}°", m.temp), display(28.0), t.text);
+            text_clip(&p, pos2(c.right() - 14.0, c.top() + 56.0), Align2::RIGHT_CENTER, name, regular(13.0), t.text, c.right() - 22.0 - a.right());
+            let n = m.days.len().clamp(1, 4);
+            for (i, (d, code, _, hi)) in m.days.iter().take(4).enumerate() {
+                let x = c.left() + 6.0 + (i as f32 + 0.5) * (cw - 12.0) / n as f32;
+                text(&p, pos2(x, c.top() + 92.0), Align2::CENTER_CENTER, d, regular(12.0), t.dim);
+                text(&p, pos2(x, c.top() + 113.0), Align2::CENTER_CENTER, sky(*code, true).0, icon(18.0), t.text);
+                text(&p, pos2(x, c.top() + 136.0), Align2::CENTER_CENTER, format!("{hi:.0}°"), semi(13.0), t.text);
+            }
+        } else {
+            let wait = self.v.cfg.weather && !self.v.cfg.city.is_empty();
+            text(&p, c.min + vec2(14.0, 48.0), Align2::LEFT_CENTER, if self.v.weather_err.is_some() { "Indisponible pour l'instant." } else if wait { "Chargement…" } else { "Aucune ville choisie." }, regular(13.0), t.dim);
+            if !wait && self.chip(ui, Rect::from_min_max(pos2(c.left() + 8.0, c.bottom() - 40.0), c.max - vec2(8.0, 8.0)), "Choisir une ville", "meteo") { self.set_open(Open::Prefs) }
+        }
+    }
+
+    /// L'état du PC en un coup d'œil : une phrase, quatre repères, ce qui travaille.
+    fn hub_sys(&mut self, ui: &mut Ui, b: Rect) {
+        let t = self.t;
+        let base = ui.opacity();
+        let (used, total, disk, temp, top, up) = { let d = self.s.get(); let s = &d.stats; (s.ram_used, s.ram_total, s.disks.first().cloned(), s.temp, s.top.clone(), s.uptime) };
+        let last = |v: &[f32]| v.last().copied().unwrap_or(0.0);
+        let (cpu, ram) = (last(&self.v.cpu), used as f32 / total.max(1) as f32);
+        let full = disk.as_ref().map_or(0.0, |d| d.1 as f32 / d.2.max(1) as f32);
+        let hot = temp.is_some_and(|x| x > 90.0);
+        let cards: [(&str, String, String, Option<f32>, bool); 4] = [
+            ("Processeur", format!("{:.0} %", cpu * 100.0), temp.map_or(String::new(), |x| format!("{x:.0} °C")), Some(cpu), hot),
+            ("Mémoire", format!("{:.0} %", ram * 100.0), format!("sur {:.0} Go", total as f64 / (1u64 << 30) as f64), Some(ram), ram > 0.9),
+            ("Disque", disk.as_ref().map_or("–".into(), |d| human(d.2 - d.1)), "libres".into(), Some(full), full > 0.92),
+            ("Réseau", format!("{}/s", human(last(&self.v.down) as u64)), String::new(), None, false),
+        ];
+        let cw = (b.width() - 30.0) / 4.0;
+        for (i, (n, v, sub, bar, bad)) in cards.into_iter().enumerate() {
+            let (mut c, p) = self.rise(ui, base, Rect::from_min_size(pos2(b.left() + i as f32 * (cw + 10.0), b.top()), vec2(cw, 96.0)), i);
+            let (resp, h) = tap(ui, &mut c, ("mesure", i));
+            rr(&p, c, 14.0, t.surface.lerp_to_gamma(t.raised, h));
+            title(&p, c.min + vec2(14.0, 20.0), n, &t);
+            let a = text(&p, c.min + vec2(14.0, 48.0), Align2::LEFT_CENTER, v, display(20.0), if bad { t.warn } else { t.text });
+            text_clip(&p, pos2(c.right() - 14.0, c.top() + 50.0), Align2::RIGHT_CENTER, &sub, regular(12.0), t.dim, c.right() - 20.0 - a.right());
+            let q = Rect::from_min_size(pos2(c.left() + 14.0, c.bottom() - 20.0), vec2(cw - 28.0, 6.0));
+            match bar {
+                // La jauge glisse d'une mesure à l'autre au lieu de sauter.
+                Some(f) => {
+                    let f = ui.ctx().animate_value_with_time(ui.scope_id().with(("jauge", i)), f.clamp(0.0, 1.0), 0.5);
+                    rr(&p, q, 3.0, t.raised.lerp_to_gamma(t.line, h));
+                    rr(&p, q.with_max_x(q.left() + (q.width() * f).max(6.0)), 3.0, if bad { t.warn } else { t.accent });
+                }
+                None => { text(&p, q.left_center(), Align2::LEFT_CENTER, format!("envoi {}/s", human(last(&self.v.up) as u64)), regular(12.0), t.dim); }
+            }
+            if resp.clicked() {
+                self.s.act(Action::Tool(match &disk { Some(d) if i == 2 => vec!["files".into(), d.0.clone()], _ => vec!["tasks".into()] }));
+                self.set_open(Open::None);
+            }
+        }
+        let y = b.top() + 106.0;
+        let (c, p) = self.rise(ui, base, Rect::from_min_max(pos2(b.left(), y), pos2(b.left() + 2.0 * cw + 60.0, b.bottom())), 4);
+        rr(&p, c, 14.0, t.surface);
+        title(&p, c.min + vec2(14.0, 20.0), "Ce qui travaille le plus", &t);
+        if top.is_empty() { text(&p, c.min + vec2(14.0, 48.0), Align2::LEFT_CENTER, "Mesure en cours…", regular(13.0), t.dim); }
+        for (i, (n, f, m)) in top.iter().take(3).enumerate() {
+            let y = c.top() + 46.0 + i as f32 * 26.0;
+            text_clip(&p, pos2(c.left() + 14.0, y), Align2::LEFT_CENTER, n, regular(13.0), t.text, c.width() - 170.0);
+            text(&p, pos2(c.right() - 84.0, y), Align2::RIGHT_CENTER, if *f < 9.95 { format!("{f:.1} %").replace('.', ",") } else { format!("{f:.0} %") }, semi(12.0), t.text);
+            text(&p, pos2(c.right() - 14.0, y), Align2::RIGHT_CENTER, human(*m), regular(12.0), t.dim);
+        }
+        let (c, p) = self.rise(ui, base, Rect::from_min_max(pos2(c.right() + 10.0, y), b.max), 5);
+        rr(&p, c, 14.0, t.surface);
+        let (g, say, col) = if ram > 0.9 { (ic::MEMORY, "Mémoire presque pleine", t.warn) } else if full > 0.92 { (ic::HARD_DRIVE, "Disque presque plein", t.warn) } else if hot { (ic::THERMOMETER, "Le processeur chauffe", t.warn) } else if cpu > 0.85 { (ic::CPU, "Ton PC travaille dur", t.accent) } else { (ic::CHECK_CIRCLE, "Tout va bien", t.accent) };
+        text(&p, c.min + vec2(26.0, 28.0), Align2::CENTER_CENTER, g, icon_fill(22.0), col);
+        text_clip(&p, c.min + vec2(46.0, 28.0), Align2::LEFT_CENTER, say, semi(15.0), t.text, c.width() - 58.0);
+        text(&p, c.min + vec2(14.0, 56.0), Align2::LEFT_CENTER, format!("Allumé depuis {} h {:02}", up / 3600, up / 60 % 60), regular(12.0), t.dim);
+        if self.chip(ui, Rect::from_min_max(pos2(c.left() + 8.0, c.bottom() - 42.0), c.max - vec2(8.0, 8.0)), "Moniteur complet", "complet") { self.s.act(Action::Tool(vec!["tasks".into()])); self.set_open(Open::None) }
+    }
+
+    fn hub_music(&mut self, ui: &mut Ui, b: Rect) {
+        let t = self.t;
+        let base = ui.opacity();
+        let (b, p) = self.rise(ui, base, b, 0);
+        let Some(m) = self.v.media.clone() else {
+            rr(&p, b, 14.0, t.surface);
+            text(&p, b.center() - vec2(0.0, 26.0), Align2::CENTER_CENTER, ic::MUSIC_NOTES, icon_fill(28.0), t.accent);
+            text(&p, b.center() + vec2(0.0, 8.0), Align2::CENTER_CENTER, "Aucune musique en cours", semi(15.0), t.text);
+            text(&p, b.center() + vec2(0.0, 30.0), Align2::CENTER_CENTER, "Lance un titre dans ton lecteur ou ton navigateur.", regular(13.0), t.dim);
+            return;
+        };
+        let hue = self.img.tint(&m.art).map_or(t.accent, |c| pill::vivid(c, t.dark));
+        rr(&p, b, 14.0, t.surface.lerp_to_gamma(hue, 0.12));
+        let art = Rect::from_min_size(b.min + vec2(14.0, 14.0), Vec2::splat(b.height() - 28.0));
+        if let Some(x) = self.img.get(&m.art, 256) { cover(&p, art, 10.0, &x, 1.0) } else { rr(&p, art, 10.0, t.raised); text(&p, art.center(), Align2::CENTER_CENTER, ic::MUSIC_NOTES, icon_fill(56.0), hue); }
+        let (x, right) = (art.right() + 20.0, b.right() - 20.0);
+        let tw = right - x;
+        if m.playing { pill::music_bars(&p, pos2(right - 9.0, art.top() + 18.0), 5, 18.0, self.now, hue); ui.ctx().request_repaint_after_secs(0.033) }
+        text_clip(&p, pos2(x, art.top() + 18.0), Align2::LEFT_CENTER, &m.title, display(20.0), t.text, tw - 32.0);
+        text_clip(&p, pos2(x, art.top() + 42.0), Align2::LEFT_CENTER, &m.artist, regular(13.0), t.dim, tw);
+        // La ligne chantée, si on la connaît.
+        if let Some((l, _)) = self.v.lyric.as_ref().filter(|l| !l.0.is_empty()) { text_clip(&p, pos2(x, art.top() + 76.0), Align2::LEFT_CENTER, l, semi(15.0), hue, tw); }
+        let pos = self.v.media_pos.0 + self.v.media_pos.1.map_or(0.0, |t| t.elapsed().as_secs_f64());
+        if m.len > 0.0 {
+            let bar = Rect::from_min_size(pos2(x, art.top() + 106.0), vec2(tw, 4.0));
+            if let Some(x) = seek(ui, bar, pos, m.len, hue, &t, "position") { self.s.act(Action::Seek(x)) }
+            text(&p, bar.left_bottom() + vec2(0.0, 12.0), Align2::LEFT_CENTER, hms(pos.min(m.len) as i64), regular(12.0), t.dim);
+            text(&p, bar.right_bottom() + vec2(0.0, 12.0), Align2::RIGHT_CENTER, hms(m.len as i64), regular(12.0), t.dim);
+        }
+        let y = art.bottom() - 24.0;
+        if icon_btn(ui, pos2(x + 16.0, y), 22.0, ic::SKIP_BACK, &t, "prec").clicked() { self.s.act(Action::Media("Previous")) }
+        let c = pos2(x + 66.0, y);
+        let (resp, h) = hot(ui, Rect::from_center_size(c, Vec2::splat(46.0)), "lecture");
+        p.circle_filled(c, 22.0 + h * 1.5, hue);
+        text(&p, c, Align2::CENTER_CENTER, if m.playing { ic::PAUSE } else { ic::PLAY }, icon_fill(22.0), t.on_accent);
+        if resp.clicked() { self.s.act(Action::Media("PlayPause")) }
+        if icon_btn(ui, pos2(x + 116.0, y), 22.0, ic::SKIP_FORWARD, &t, "suiv").clicked() { self.s.act(Action::Media("Next")) }
+        if self.chip(ui, Rect::from_center_size(pos2(right - 42.0, y), vec2(84.0, 32.0)), "Paroles", "paroles") { self.set_open(Open::Music) }
+    }
+
+    fn hub_tools(&mut self, ui: &mut Ui, b: Rect, now: DateTime<Local>) {
+        let t = self.t;
+        let base = ui.opacity();
+        let cw = (b.width() - 10.0) / 2.0;
+        let (c, p) = self.rise(ui, base, Rect::from_min_size(b.min, vec2(cw, 148.0)), 0);
+        rr(&p, c, 14.0, t.surface);
+        title(&p, c.min + vec2(14.0, 20.0), "Minuteur", &t);
+        let bw = (cw - 38.0) / 2.0;
+        let cell = |i: usize| Rect::from_min_size(c.min + vec2(14.0 + (i % 2) as f32 * (bw + 10.0), 38.0 + (i / 2) as f32 * 50.0), vec2(bw, 44.0));
+        if let Some(tm) = self.v.timer.clone() {
+            let left = (tm.end - now).num_milliseconds() as f32 / 1000.0;
+            let m = c.min + vec2(14.0 + bw / 2.0, 85.0);
+            ring(&p, m, 46.0, left / tm.total.max(1) as f32, 5.0, t.accent, t.raised);
+            text(&p, m - vec2(0.0, 5.0), Align2::CENTER_CENTER, hms(left.ceil() as i64), display(20.0), t.text);
+            text(&p, m + vec2(0.0, 14.0), Align2::CENTER_CENTER, if tm.focus { "Focus" } else { "restant" }, regular(12.0), t.dim);
+            let add = |s: &Self, m: i64| { let mut d = s.s.get(); if let Some(x) = &mut d.store.timer && x.end + chrono::Duration::minutes(m) > now { x.end += chrono::Duration::minutes(m); x.total = x.total.saturating_add_signed(m * 60).max(60) } };
+            if self.chip(ui, cell(1), "+5 min", "plus") { add(self, 5) }
+            if self.chip(ui, cell(3), "Arrêter", "arret") { self.s.get().store.timer = None; self.s.save_store() }
+            // Molette sur le cadran : une minute par cran.
+            let (d, over) = ui.input(|i| (i.smooth_scroll_delta().y, i.pointer.hover_pos().is_some_and(|x| x.distance(m) < 50.0)));
+            if over && d != 0.0 { self.dial += d; if self.dial.abs() > 40.0 { add(self, self.dial.signum() as i64); self.dial = 0.0 } }
+        } else {
+            for (i, (n, m, f)) in [("5 min", 5, false), ("10 min", 10, false), ("30 min", 30, false), ("Focus 25", 25, true)].into_iter().enumerate() {
+                if self.chip(ui, cell(i), n, n) { self.apply(Intent::Timer { secs: m * 60, focus: f }) }
+            }
+        }
+        let (c, p) = self.rise(ui, base, Rect::from_min_size(b.min + vec2(cw + 10.0, 0.0), vec2(cw, 148.0)), 2);
+        rr(&p, c, 14.0, t.surface);
+        title(&p, c.min + vec2(14.0, 20.0), "Réserve de fichiers", &t);
+        if self.v.stash.is_empty() {
+            text(&p, c.center() - vec2(0.0, 4.0), Align2::CENTER_CENTER, ic::TRAY, icon(28.0), t.dim);
+            text(&p, c.center() + vec2(0.0, 24.0), Align2::CENTER_CENTER, "Dépose un fichier au centre de la barre", regular(12.0), t.dim);
+            text(&p, c.center() + vec2(0.0, 40.0), Align2::CENTER_CENTER, "pour le garder sous la main.", regular(12.0), t.dim);
+        }
+        for (i, f) in self.v.stash.clone().iter().take(3).enumerate() {
+            let q = Rect::from_min_size(c.min + vec2(8.0, 36.0 + i as f32 * 35.0), vec2(cw - 16.0, 33.0));
+            let (resp, h) = hot(ui, q, ("reserve", i));
+            rr(&p, q, 10.0, t.raised.gamma_multiply(h));
+            text(&p, pos2(q.left() + 18.0, q.center().y), Align2::CENTER_CENTER, kind_icon(f, f.is_dir()), icon(18.0), t.accent);
+            text_clip(&p, pos2(q.left() + 36.0 + 3.0 * h, q.center().y), Align2::LEFT_CENTER, &f.file_name().unwrap_or_default().to_string_lossy(), regular(13.0), t.text, q.width() - 68.0);
+            let x = Rect::from_center_size(pos2(q.right() - 16.0, q.center().y), vec2(24.0, 24.0));
+            let (rx, hx) = hot(ui, x, ("oter", i));
+            text(&p, x.center(), Align2::CENTER_CENTER, ic::X, icon(14.0), t.dim.lerp_to_gamma(t.text, hx).gamma_multiply(h.max(hx)));
+            // Retire seulement de la réserve : le fichier n'est pas touché.
+            if rx.clicked() { self.s.get().store.stash.retain(|s| s != f) } else if resp.clicked() { self.s.act(Action::Open(f.clone())) } else if resp.secondary_clicked() { self.s.act(Action::Reveal(f.clone())) }
+        }
+        let tw = (b.width() - 30.0) / 4.0;
+        let tools: [(&str, &str, char); 4] = if cfg!(target_os = "linux") { [(ic::EYEDROPPER, "Pipette", 'G'), (ic::CAMERA, "Capture", 'I'), (ic::ARROW_LINE_UP, "Garder devant", 'H'), (ic::CLIPBOARD_TEXT, "Presse-papiers", 'V')] }
+            else { [(ic::CALCULATOR, "Calculatrice", 'C'), (ic::CAMERA, "Capture", 'I'), (ic::NOTE_PENCIL, "Notes", 'N'), (ic::CLIPBOARD_TEXT, "Presse-papiers", 'V')] };
+        for (i, (g, name, k)) in tools.into_iter().enumerate() {
+            let (mut q, p) = self.rise(ui, base, Rect::from_min_size(pos2(b.left() + i as f32 * (tw + 10.0), b.top() + 158.0), vec2(tw, 72.0)), 3 + i);
+            let (resp, h) = tap(ui, &mut q, name);
+            rr(&p, q, 14.0, t.surface.lerp_to_gamma(t.raised, h));
+            text(&p, q.center() - vec2(0.0, 10.0), Align2::CENTER_CENTER, g, icon(22.0), t.text.lerp_to_gamma(t.accent, h));
+            text(&p, q.center() + vec2(0.0, 17.0), Align2::CENTER_CENTER, name, regular(12.0), t.dim);
+            if resp.clicked() { self.guide_do(k) }
+        }
+    }
+
+    fn hub_notifs(&mut self, ui: &mut Ui, b: Rect) {
+        let t = self.t;
+        let p = ui.painter().clone();
+        if self.v.notifs.is_empty() {
+            rr(&p, b, 14.0, t.surface);
+            text(&p, b.center() - vec2(0.0, 16.0), Align2::CENTER_CENTER, ic::BELL, icon(28.0), t.dim);
+            text(&p, b.center() + vec2(0.0, 18.0), Align2::CENTER_CENTER, "Aucune notification", regular(13.0), t.dim);
+            return;
+        }
+        let base = ui.opacity();
+        for (i, n) in self.v.notifs.clone().iter().take(4).enumerate() {
+            let (q, p) = self.rise(ui, base, Rect::from_min_size(b.min + vec2(0.0, i as f32 * 48.0), vec2(b.width(), 42.0)), i);
+            let (resp, h) = hot(ui, q, ("notif", i));
+            rr(&p, q, 14.0, t.surface.lerp_to_gamma(t.raised, h * 0.6));
+            text(&p, pos2(q.left() + 22.0, q.center().y), Align2::CENTER_CENTER, if n.code.is_some() { ic::KEY } else { ic::BELL }, icon(18.0), t.accent);
+            let a = text_clip(&p, pos2(q.left() + 42.0, q.center().y), Align2::LEFT_CENTER, &n.title, semi(13.0), t.text, 220.0);
+            text_clip(&p, pos2(a.right() + 10.0, q.center().y), Align2::LEFT_CENTER, &n.body, regular(13.0), t.dim, q.right() - 66.0 - a.right());
+            // L'heure laisse place à la croix au survol.
+            text(&p, pos2(q.right() - 14.0, q.center().y), Align2::RIGHT_CENTER, n.at.format("%H:%M"), regular(12.0), t.dim.gamma_multiply(1.0 - h));
+            let x = Rect::from_center_size(pos2(q.right() - 24.0, q.center().y), Vec2::splat(28.0));
+            let (rx, hx) = hot(ui, x, ("notif x", i));
+            text(&p, x.center(), Align2::CENTER_CENTER, ic::X, icon(14.0), t.text.gamma_multiply(h.max(hx)));
+            if rx.clicked() { self.s.get().notifs.retain(|m| m.at != n.at || m.title != n.title); (self.wave, self.wave_from) = (self.now, vec2(0.0, 10.0)) }
+            else if resp.clicked() { self.s.act(Action::Copy(n.code.clone().unwrap_or_else(|| n.body.clone()))); self.s.toast(if n.code.is_some() { "Code copié" } else { "Message copié" }) }
+        }
+        if self.chip(ui, Rect::from_min_max(pos2(b.right() - 120.0, b.bottom() - 32.0), b.max), "Tout effacer", "vider") { self.s.get().notifs.clear() }
+    }
+
+    pub(super) fn chip(&self, ui: &Ui, mut r: Rect, s: &str, id: &str) -> bool {
+        let (resp, h) = tap(ui, &mut r, id);
+        rr(ui.painter(), r, 10.0, self.t.raised.lerp_to_gamma(self.t.line, h));
+        text(ui.painter(), r.center(), Align2::CENTER_CENTER, s, semi(12.0), self.t.text);
+        resp.clicked()
+    }
+
+    // ---------- contrôles rapides ----------
+    pub(super) fn quick_ui(&mut self, ui: &mut Ui, r: Rect) {
+        let t = self.t;
+        let p = ui.painter().clone();
+        let st = self.v.st.clone();
+        let (l, w) = (r.left() + 14.0, r.width() - 28.0);
+        let cw = (w - 10.0) / 2.0;
+        let net = if st.net_name.is_empty() { "Hors ligne".to_owned() } else { st.net_name.clone() };
+        let tiles: [(&str, &str, String, bool, Option<Action>, &'static str); 6] = [
+            (if st.wifi.is_some() { ic::WIFI_HIGH } else { ic::NETWORK }, if st.wifi.is_some() { "Wi-Fi" } else { "Réseau" }, if st.wifi == Some(false) { "Désactivé".into() } else { net }, st.wifi.unwrap_or(!st.net_name.is_empty()), st.wifi.map(|w| Action::Wifi(!w)), "wifi"),
+            (ic::BLUETOOTH, "Bluetooth", st.bt_dev.as_ref().map_or(match st.bt { None => "Absent", Some(true) => "Activé", _ => "Désactivé" }.into(), |d| d.0.clone()), st.bt == Some(true), st.bt.map(|b| Action::Bluetooth(!b)), "bluetooth"),
+            (if st.mic_muted { ic::MICROPHONE_SLASH } else { ic::MICROPHONE }, "Micro", if st.mic_muted { "Coupé" } else { "Ouvert" }.into(), !st.mic_muted, Some(Action::MicMute), "sound"),
+            (ic::MOON_STARS, "Nuit", "Éclairage chaud".into(), false, Some(Action::NightLight), ""),
+            (ic::COFFEE, "Éveillé", if self.v.awake { "Ni veille ni verrou" } else { "Veille normale" }.into(), self.v.awake, Some(Action::Awake(!self.v.awake)), ""),
+            (ic::BELL_SLASH, "Silence", if self.v.quiet { "Notifs en attente" } else { "Notifs affichées" }.into(), self.v.quiet, Some(Action::Quiet(!self.v.quiet)), ""),
+        ];
+        let base = ui.opacity();
+        for (i, (g, name, sub, on, act, page)) in tiles.into_iter().enumerate() {
+            let (mut q, p) = self.rise(ui, base, Rect::from_min_size(pos2(l + (i % 2) as f32 * (cw + 10.0), r.top() + 14.0 + (i / 2) as f32 * 72.0), vec2(cw, 62.0)), i);
+            let (resp, h) = tap(ui, &mut q, name);
+            let k = ui.ctx().animate_bool_with_time(resp.id.with("on"), on, 0.2);
+            rr(&p, q, 14.0, t.surface.lerp_to_gamma(t.raised, h * 0.7).lerp_to_gamma(t.accent, k));
+            let (c1, c2) = (t.text.lerp_to_gamma(t.on_accent, k), t.dim.lerp_to_gamma(t.on_accent, k));
+            text(&p, pos2(q.left() + 27.0, q.center().y), Align2::CENTER_CENTER, g, icon_fill(22.0), c1);
+            text(&p, pos2(q.left() + 50.0, q.center().y - 9.0), Align2::LEFT_CENTER, name, semi(13.0), c1);
+            text_clip(&p, pos2(q.left() + 50.0, q.center().y + 9.0), Align2::LEFT_CENTER, &sub, regular(12.0), c2, cw - 60.0);
+            if resp.clicked() && let Some(a) = act {
+                // Réponse immédiate ; le service corrigera si l'action échoue.
+                { let mut d = self.s.get(); match &a { Action::Wifi(b) => d.status.wifi = Some(*b), Action::Bluetooth(b) => d.status.bt = Some(*b), Action::MicMute => d.status.mic_muted ^= true, Action::Awake(b) => d.awake = *b, Action::Quiet(b) => d.quiet = *b, _ => {} } }
+                self.s.act(a);
+            }
+            if resp.secondary_clicked() { if !page.is_empty() { self.s.act(Action::SystemSettings(page)); self.set_open(Open::None) } }
+        }
+        ui.set_opacity(base);
+        let mut y = r.top() + 230.0;
+        let q = Rect::from_min_size(pos2(l, y), vec2(w - 52.0, 42.0));
+        if let Some(v) = slider(ui, q, st.vol.min(1.0), vol_icon(st.vol, st.muted), &t, "volume") { self.s.get().status.vol = v; self.s.act(Action::Volume(v)) }
+        let m = Rect::from_min_size(pos2(q.right() + 10.0, y), vec2(42.0, 42.0));
+        let (resp, h) = hot(ui, m, "muet");
+        rr(&p, m, 14.0, if st.muted { t.accent } else { t.surface.lerp_to_gamma(t.raised, h) });
+        text(&p, m.center(), Align2::CENTER_CENTER, ic::SPEAKER_X, icon(18.0), if st.muted { t.on_accent } else { t.text });
+        if resp.clicked() { self.s.get().status.muted ^= true; self.s.act(Action::Mute) }
+        y += 52.0;
+        if let Some(b) = st.brightness {
+            if let Some(v) = slider(ui, Rect::from_min_size(pos2(l, y), vec2(w, 42.0)), b, ic::SUN, &t, "lum") { self.s.get().status.brightness = Some(v); self.s.act(Action::Brightness(v)) }
+            y += 52.0;
+        }
+        self.mixer_ui(ui, l, w, y);
+        y += self.mixer_height();
+        let bw = (w - 30.0) / 4.0;
+        for (i, (g, name, a)) in [(ic::CAMERA, "Capture", Action::Screenshot), (ic::LOCK, "Verrouiller", Action::Lock), if cfg!(target_os = "linux") { (ic::POWER, "Éteindre…", Action::Power("promptAll")) } else { (ic::MOON, "Veille", Action::Suspend) }, (ic::GEAR_SIX, "Réglages", Action::Tool(vec!["settings".into()]))].into_iter().enumerate() {
+            let (mut q, p) = self.rise(ui, base, Rect::from_min_size(pos2(l + i as f32 * (bw + 10.0), y), vec2(bw, 66.0)), 6 + i);
+            let (resp, h) = tap(ui, &mut q, name);
+            rr(&p, q, 14.0, t.surface.lerp_to_gamma(t.raised, h));
+            text(&p, q.center() - vec2(0.0, 9.0), Align2::CENTER_CENTER, g, icon(22.0), t.text);
+            text(&p, q.center() + vec2(0.0, 17.0), Align2::CENTER_CENTER, name, regular(12.0), t.dim);
+            if resp.clicked() { self.set_open(Open::None); self.s.act(a) }
+        }
+        ui.set_opacity(base);
+        if let Some((b, ch)) = st.battery {
+            let g = if ch { ic::BATTERY_CHARGING } else if b > 0.8 { ic::BATTERY_FULL } else if b > 0.5 { ic::BATTERY_HIGH } else if b > 0.2 { ic::BATTERY_MEDIUM } else { ic::BATTERY_LOW };
+            text(&p, pos2(l + 4.0, y + 82.0), Align2::LEFT_CENTER, format!("{g}  {:.0} %{}", b * 100.0, if ch { ", en charge" } else { "" }), regular(12.0), t.dim);
+        }
+    }
+
+    // ---------- calendrier ----------
+    pub(super) fn calendar_ui(&mut self, ui: &mut Ui, r: Rect, now: DateTime<Local>) {
+        let t = self.t;
+        let p = ui.painter().clone();
+        let today = now.date_naive();
+        let m0 = today.year() * 12 + today.month0() as i32 + self.cal.shift;
+        let (y, m) = (m0.div_euclid(12), m0.rem_euclid(12) as u32 + 1);
+        text(&p, r.min + vec2(20.0, 30.0), Align2::LEFT_CENTER, format!("{} {y}", MONTHS[m as usize - 1]), display(20.0), t.text);
+        if icon_btn(ui, pos2(r.right() - 60.0, r.top() + 30.0), 16.0, ic::CARET_LEFT, &t, "avant").clicked() { self.cal.shift -= 1 }
+        if icon_btn(ui, pos2(r.right() - 28.0, r.top() + 30.0), 16.0, ic::CARET_RIGHT, &t, "apres").clicked() { self.cal.shift += 1 }
+        let (lead, n) = month_days(y, m);
+        let cw = (r.width() - 28.0) / 7.0;
+        for i in 0..7 { text(&p, pos2(r.left() + 14.0 + (i as f32 + 0.5) * cw, r.top() + 64.0), Align2::CENTER_CENTER, ["L", "M", "M", "J", "V", "S", "D"][i], semi(12.0), t.dim); }
+        let sel = self.cal.day.unwrap_or(today);
+        for d in 1..=n {
+            let k = lead + d - 1;
+            let c = pos2(r.left() + 14.0 + ((k % 7) as f32 + 0.5) * cw, r.top() + 92.0 + (k / 7) as f32 * 38.0);
+            let Some(date) = NaiveDate::from_ymd_opt(y, m, d) else { continue };
+            let (resp, h) = hot(ui, Rect::from_center_size(c, vec2(36.0, 36.0)), ("j", d));
+            let (is, on) = (date == today, date == sel);
+            p.circle_filled(c, 17.0, if is { t.accent } else { t.raised.gamma_multiply(if on { 1.0 } else { h * 0.7 }) });
+            if on && is { p.circle_stroke(c, 18.5, Stroke::new(1.5, t.accent)); }
+            text(&p, c, Align2::CENTER_CENTER, d, if is { semi(13.0) } else { regular(13.0) }, if is { t.on_accent } else { t.text });
+            if self.v.events.iter().any(|e| e.at.date_naive() == date) { p.circle_filled(c + vec2(0.0, 12.0), 2.2, if is { t.on_accent } else { t.accent }); }
+            if resp.clicked() { self.cal.day = Some(date) }
+        }
+        let y0 = r.top() + 92.0 + 6.0 * 38.0 - 8.0;
+        p.hline(r.left() + 20.0..=r.right() - 20.0, y0, Stroke::new(1.0, t.line));
+        title(&p, pos2(r.left() + 20.0, y0 + 20.0), &format!("{} {} {}", DAYS[sel.weekday().num_days_from_monday() as usize], sel.day(), MONTHS[sel.month0() as usize]), &t);
+        let ev: Vec<Event> = self.v.events.iter().filter(|e| e.at.date_naive() == sel).cloned().collect();
+        if ev.is_empty() { text(&p, pos2(r.left() + 20.0, y0 + 52.0), Align2::LEFT_CENTER, "Rien de prévu.", regular(13.0), t.dim); }
+        for (i, e) in ev.iter().take(3).enumerate() {
+            let q = Rect::from_min_size(pos2(r.left() + 14.0, y0 + 36.0 + i as f32 * 36.0), vec2(r.width() - 28.0, 32.0));
+            let (_, h) = hot(ui, q, ("ev", i));
+            rr(&p, q, 10.0, t.surface);
+            rr(&p, Rect::from_min_size(q.min + vec2(8.0, 8.0), vec2(3.0, 16.0)), 2.0, t.accent);
+            text(&p, pos2(q.left() + 20.0, q.center().y), Align2::LEFT_CENTER, e.at.format("%H:%M"), semi(12.0), t.dim);
+            text_clip(&p, pos2(q.left() + 64.0, q.center().y), Align2::LEFT_CENTER, &e.title, regular(13.0), t.text, q.width() - 100.0);
+            let x = Rect::from_center_size(pos2(q.right() - 16.0, q.center().y), vec2(24.0, 24.0));
+            let (rx, hx) = hot(ui, x, ("evx", i));
+            text(&p, x.center(), Align2::CENTER_CENTER, ic::TRASH, icon(14.0), t.dim.lerp_to_gamma(t.warn, hx).gamma_multiply(h.max(hx)));
+            if rx.clicked() { self.s.get().store.events.retain(|o| (o.at, &o.title) != (e.at, &e.title)); self.s.save_store() }
+        }
+        let q = Rect::from_min_size(pos2(r.left() + 14.0, r.bottom() - 50.0), vec2(r.width() - 28.0, 36.0));
+        rr(&p, q, 10.0, t.surface);
+        text(&p, pos2(q.left() + 18.0, q.center().y), Align2::CENTER_CENTER, ic::PLUS, icon(14.0), t.accent);
+        ui.put(Rect::from_min_max(q.min + vec2(34.0, 4.0), q.max - vec2(10.0, 4.0)), TextEdit::singleline(&mut self.cal.input).frame(Frame::NONE).font(regular(13.0)).align(Align2::LEFT_CENTER).hint_text(RichText::new("Sport 7h, Dentiste 12/01 14h30").color(t.dim)));
+        if ui.is_enabled() && ui.input(|i| i.key_pressed(Key::Enter)) && !self.cal.input.trim().is_empty() {
+            // Sans date écrite, le rendez-vous va au jour sélectionné.
+            let s = self.cal.input.trim().to_owned();
+            let with_day = format!("{s} {}", sel.format("%d/%m/%Y"));
+            let plain = query::parse(&s, now);
+            let dated = s.contains('/') || sel == today || matches!(&plain, Some(Intent::Event { title, .. }) if title.split_whitespace().count() + 1 < s.split_whitespace().count());
+            match if dated { plain } else { query::parse(&with_day, now) } {
+                Some(i @ Intent::Event { .. }) => { if let Intent::Event { at, .. } = &i { self.cal.day = Some(at.date_naive()) } self.apply(i); self.cal.input.clear() }
+                _ => self.s.toast("Précise une heure, par exemple « Sport 7h »"),
+            }
+        }
+    }
+
+    // ---------- moniteur ----------
+    pub(super) fn monitor_ui(&mut self, ui: &mut Ui, r: Rect) {
+        let t = self.t;
+        let p = ui.painter().clone();
+        let (l, w) = (r.left() + 14.0, r.width() - 28.0);
+        let (cores, used, total, disks, temp, top) = { let d = self.s.get(); let s = &d.stats; (s.cores.clone(), s.ram_used, s.ram_total, s.disks.clone(), s.temp, s.top.clone()) };
+        let cw = (w - 10.0) / 2.0;
+        let peak = |v: &[f32]| v.iter().copied().fold(64_000.0, f32::max);
+        let (mx, last) = (peak(&self.v.down).max(peak(&self.v.up)), |v: &[f32]| v.last().copied().unwrap_or(0.0));
+        let norm = |v: &[f32]| v.iter().map(|x| x / mx).collect::<Vec<_>>();
+        let cards: [(&str, String, String, Vec<f32>); 4] = [
+            ("Processeur", format!("{:.0} %", last(&self.v.cpu) * 100.0), temp.map_or(format!("{} cœurs", cores.len()), |x| format!("{x:.0} °C")), self.v.cpu.clone()),
+            ("Mémoire", format!("{:.0} %", last(&self.v.ram) * 100.0), format!("{} sur {}", human(used), human(total)), self.v.ram.clone()),
+            ("Réception", format!("{}/s", human(last(&self.v.down) as u64)), String::new(), norm(&self.v.down)),
+            ("Envoi", format!("{}/s", human(last(&self.v.up) as u64)), String::new(), norm(&self.v.up)),
+        ];
+        for (i, (n, v, sub, g)) in cards.into_iter().enumerate() {
+            let q = Rect::from_min_size(pos2(l + (i % 2) as f32 * (cw + 10.0), r.top() + 14.0 + (i / 2) as f32 * 108.0), vec2(cw, 98.0));
+            rr(&p, q, 14.0, t.surface);
+            title(&p, q.min + vec2(14.0, 18.0), n, &t);
+            text(&p, q.min + vec2(14.0, 40.0), Align2::LEFT_CENTER, v, display(20.0), t.text);
+            text(&p, pos2(q.right() - 14.0, q.top() + 18.0), Align2::RIGHT_CENTER, sub, regular(12.0), t.dim);
+            sparkline(&p, Rect::from_min_max(pos2(q.left() + 14.0, q.top() + 56.0), pos2(q.right() - 14.0, q.bottom() - 12.0)), &g, if i % 2 == 0 { t.accent } else { t.second });
+        }
+        let mut y = r.top() + 244.0;
+        for (m, u, tot) in disks.iter().take(2) {
+            text_clip(&p, pos2(l + 4.0, y), Align2::LEFT_CENTER, m, semi(12.0), t.text, w - 190.0);
+            text(&p, pos2(l + w - 4.0, y), Align2::RIGHT_CENTER, format!("{} libres sur {}", human(tot - u), human(*tot)), regular(12.0), t.dim);
+            let b = Rect::from_min_size(pos2(l + 4.0, y + 11.0), vec2(w - 8.0, 5.0));
+            rr(&p, b, 3.0, t.raised);
+            let f = *u as f32 / (*tot).max(1) as f32;
+            rr(&p, b.with_max_x(lerp(b.left()..=b.right(), f)), 3.0, if f > 0.92 { t.warn } else { t.accent });
+            y += 34.0;
+        }
+        y += 8.0;
+        p.hline(l + 4.0..=l + w - 4.0, y - 8.0, Stroke::new(1.0, t.line));
+        y += 12.0;
+        if top.is_empty() { text(&p, pos2(l + 4.0, y), Align2::LEFT_CENTER, "Mesure en cours…", regular(13.0), t.dim); }
+        for (n, c, m) in top.iter().take(((r.bottom() - 70.0 - y) / 26.0).max(0.0) as usize + 1) {
+            text_clip(&p, pos2(l + 4.0, y), Align2::LEFT_CENTER, n, regular(13.0), t.text, w - 170.0);
+            text(&p, pos2(l + w - 84.0, y), Align2::RIGHT_CENTER, format!("{c:.1} %").replace('.', ","), semi(12.0), t.text);
+            text(&p, pos2(l + w - 4.0, y), Align2::RIGHT_CENTER, human(*m), regular(12.0), t.dim);
+            y += 26.0;
+        }
+        let q = Rect::from_min_size(pos2(l, r.bottom() - 52.0), vec2(w, 38.0));
+        if self.chip(ui, q, "Ouvrir le moniteur complet", "complet") { self.s.act(Action::Tool(vec!["tasks".into()])); self.set_open(Open::None) }
+    }
+}

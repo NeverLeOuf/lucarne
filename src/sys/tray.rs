@@ -1,0 +1,335 @@
+//! Ce qu'il faut pour se passer de la barre de KDE : icônes de notification et leurs menus,
+//! pastilles des applications, bureaux virtuels, miniatures, et la mise en retrait réversible du panneau.
+use super::linux::*;
+use crate::{services::{load_file, spawn}, state::*};
+use std::{collections::HashMap, io::Read, path::{Path, PathBuf}, sync::mpsc, time::Duration};
+use zbus::{blocking::MessageIterator, zvariant::{Fd, OwnedValue, Value}};
+
+const ITEM: &str = "org.kde.StatusNotifierItem";
+const WATCHER: &str = "org.kde.StatusNotifierWatcher";
+const MENU: &str = "com.canonical.dbusmenu";
+
+fn e(e: zbus::Error) -> String { e.to_string() }
+
+pub fn start(s: &S) {
+    let (tx, rx) = mpsc::channel::<u8>();
+    for (k, rule) in [(0u8, "type='signal',interface='org.kde.StatusNotifierItem'"), (0, "type='signal',interface='org.kde.StatusNotifierWatcher'"), (1, "type='signal',path='/VirtualDesktopManager'")] {
+        let tx = tx.clone();
+        spawn("signaux", move || {
+            let Some(it) = session().and_then(|c| MessageIterator::for_match_rule(rule, c, Some(64)).ok()) else { return };
+            for m in it { if m.is_ok() && tx.send(k).is_err() { return } }
+        });
+    }
+    let c = s.clone();
+    spawn("pastilles", move || { let _ = badges(&c); });
+    let c = s.clone();
+    spawn("zone", move || {
+        if let (Some(b), Some(p)) = (session(), session().and_then(|b| proxy(b, WATCHER, "/StatusNotifierWatcher", WATCHER))) && let Some(n) = b.unique_name() {
+            let _ = p.call_method("RegisterStatusNotifierHost", &(n.as_str(),));
+        }
+        let (mut tray, mut desks) = (true, true);
+        loop {
+            if tray { let v = items(); c.update(|d| { let ch = d.tray != v; d.tray = v; ch }); }
+            if desks { let v = desktops(); c.update(|d| { let ch = d.desks != v; d.desks = v; ch }); }
+            let Ok(k) = rx.recv() else { return };
+            (tray, desks) = (k == 0, k == 1);
+            // Une application bavarde n'impose pas plus de cinq lectures par seconde.
+            std::thread::sleep(Duration::from_millis(if tray { 200 } else { 10 }));
+            while let Ok(k) = rx.try_recv() { tray |= k == 0; desks |= k == 1 }
+        }
+    });
+    let c = s.clone();
+    spawn("panneau", move || {
+        let key = |g: &Config, zen: bool| (format!("{} {} {} {} {} {} {}", g.zoom(), g.delay, g.edge, g.layout(), g.bar_h(), g.mode, g.pill_mode), zen);
+        let look = || { let g = c.get(); (g.cfg.clone(), g.zen) };
+        // Lancement : reprend la gestion, ou défait celle d'une session où elle a été coupée.
+        let mut auto = c.get().cfg.desks_auto;
+        super::linux::auto_desks(auto);
+        let (mut was, mut last) = (false, { let (g, z) = look(); key(&g, z) });
+        loop {
+            let (g, zen) = look();
+            let k = key(&g, zen);
+            if k != last { last = k; watch(&g, zen) }
+            if g.desks_auto != auto { auto = g.desks_auto; super::linux::auto_desks(auto) }
+            let on = c.get().cfg.hide_taskbar;
+            if on != was || (!on && saved_path().exists()) {
+                if let Err(m) = replace_panel(on) { c.toast(m) }
+                was = on;
+            }
+            c.pause(Duration::from_secs(5), |d| d.cfg.hide_taskbar != was || d.cfg.desks_auto != auto || key(&d.cfg, d.zen) != last);
+        }
+    });
+}
+
+// ---------- icônes de notification ----------
+fn split(id: &str) -> (&str, &str) { id.find('/').map_or((id, "/StatusNotifierItem"), |i| id.split_at(i)) }
+fn item(id: &str) -> Option<zbus::blocking::Proxy<'static>> { let (a, b) = split(id); proxy(session()?, a, b, ITEM) }
+fn items() -> Vec<Tray> {
+    let Some(p) = session().and_then(|c| proxy(c, WATCHER, "/StatusNotifierWatcher", WATCHER)) else { return vec![] };
+    p.get_property::<Vec<String>>("RegisteredStatusNotifierItems").unwrap_or_default().iter().filter_map(|id| read(id)).collect()
+}
+fn read(id: &str) -> Option<Tray> {
+    let (dest, path) = split(id);
+    let m: HashMap<String, OwnedValue> = proxy(session()?, dest, path, "org.freedesktop.DBus.Properties")?.call("GetAll", &(ITEM,)).ok()?;
+    let t = |k: &str| m.get(k).and_then(|v| s_of(v)).unwrap_or_default();
+    let status = t("Status");
+    if status == "Passive" { return None }
+    let alert = status == "NeedsAttention";
+    let mut name = if alert { t("AttentionIconName") } else { String::new() };
+    if name.is_empty() { name = t("IconName") }
+    let theme = t("IconThemePath");
+    let icon = if !name.is_empty() && tray_file(&name, &theme).is_some() { format!("tray:{name}|{theme}") } else {
+        let px = if alert { m.get("AttentionIconPixmap").and_then(|v| pixmap(v)) } else { None }.or_else(|| m.get("IconPixmap").and_then(|v| pixmap(v)));
+        px.map_or(String::new(), |p| format!("tray:{}|", p.display()))
+    };
+    // Titre lisible : celui de l'infobulle, sinon Title, sinon l'identifiant.
+    let tip = m.get("ToolTip").and_then(|v| if let Value::Structure(x) = &**v { x.fields().get(2).and_then(s_of) } else { None }).unwrap_or_default();
+    let label = [tip, t("Title"), t("Id")].into_iter().find(|x| !x.trim().is_empty()).unwrap_or_default();
+    let menu = t("Menu");
+    Some(Tray { id: id.into(), name: strip_tags(&label), icon, alert, menu: if menu == "/NO_DBUSMENU" { String::new() } else { menu }, only_menu: m.get("ItemIsMenu").is_some_and(|v| b_of(v)) })
+}
+/// Images brutes ARGB (ordre réseau) : on garde la plus proche de 48 px, rangée une fois sur le disque de session.
+fn pixmap(v: &Value) -> Option<PathBuf> {
+    let Value::Array(a) = v else { return None };
+    let l: Vec<(i32, i32, Vec<u8>)> = a.iter().filter_map(|x| {
+        let Value::Structure(x) = x else { return None };
+        let [w, h, Value::Array(b)] = x.fields() else { return None };
+        Some((n_of(w)? as i32, n_of(h)? as i32, b.iter().filter_map(|b| if let Value::U8(b) = b { Some(*b) } else { None }).collect::<Vec<u8>>()))
+    }).filter(|x| x.0 > 0 && x.1 > 0 && x.0 <= 1024 && x.1 <= 1024 && x.2.len() == (x.0 * x.1 * 4) as usize).collect();
+    let (w, h, mut b) = l.into_iter().min_by_key(|x| (x.0 - 48).abs() + if x.0 < 24 { 100 } else { 0 })?;
+    use std::hash::{Hash, Hasher};
+    let mut k = std::collections::hash_map::DefaultHasher::new();
+    (w, &b).hash(&mut k);
+    let f = dirs::runtime_dir()?.join("lucarne").join(format!("zone-{:x}.png", k.finish()));
+    if !f.exists() {
+        let _ = std::fs::create_dir_all(f.parent()?);
+        for p in b.chunks_exact_mut(4) { p.rotate_left(1) }
+        image::save_buffer(&f, &b, w as u32, h as u32, image::ColorType::Rgba8).ok()?;
+    }
+    Some(f)
+}
+fn tray_file(name: &str, theme: &str) -> Option<PathBuf> {
+    if name.starts_with('/') { return Path::new(name).is_file().then(|| name.into()) }
+    let mut roots: Vec<PathBuf> = vec![];
+    if !theme.is_empty() { roots.extend([theme.into(), Path::new(theme).join("hicolor")]) }
+    roots.extend(icon_theme().iter().cloned());
+    // « nom-précis-symbolic » → « nom-précis » → « nom ».
+    let mut names = vec![name.to_owned()];
+    if let Some(n) = name.strip_suffix("-symbolic") { names.push(n.into()) }
+    for n in &names { for r in &roots {
+        for ext in ["svg", "png"] {
+            let f = r.join(format!("{n}.{ext}"));
+            if f.is_file() { return Some(f) }
+        }
+        for c in ["status", "apps", "devices", "actions", "panel", "preferences"] { for z in ["22", "24", "scalable", "symbolic", "32", "48", "16", "64", "128"] {
+            let zz = format!("{z}x{z}");
+            for d in [r.join(c).join(z), r.join(z).join(c), r.join(&zz).join(c)] { for ext in ["svg", "png"] {
+                let f = d.join(format!("{n}.{ext}"));
+                if f.is_file() { return Some(f) }
+            } }
+        } }
+    } }
+    None
+}
+/// Une icône d'une seule teinte devient blanche : la barre la colore selon le thème.
+pub fn tray_icon(key: &str, px: u32) -> Option<egui::ColorImage> {
+    let (n, t) = key.rsplit_once('|').unwrap_or((key, ""));
+    let i = load_file(&tray_file(n, t)?, px)?;
+    let (mut lo, mut hi, mut tint) = (255i32, 0i32, 0i32);
+    for p in i.pixels().iter().filter(|p| p.a() > 200) {
+        let [r, g, b, _] = p.to_array().map(|x| x as i32);
+        tint = tint.max(r.max(g).max(b) - r.min(g).min(b));
+        lo = lo.min(g); hi = hi.max(g);
+    }
+    if tint < 24 && hi - lo < 40 { return Some(egui::ColorImage::new(i.resolution(), i.pixels().iter().map(|p| { let a = p.a(); egui::Color32::from_rgba_premultiplied(a, a, a, a) }).collect::<Vec<_>>())) }
+    Some(i)
+}
+/// `how` : Activate, SecondaryActivate ou ContextMenu.
+pub fn tray_do(id: &str, how: &'static str) -> Result<(), String> {
+    item(id).ok_or("icône absente")?.call_method(how, &(0i32, 0i32)).map(|_| ()).map_err(e)
+}
+pub fn tray_scroll(id: &str, d: i32) -> Result<(), String> { item(id).ok_or("icône absente")?.call_method("Scroll", &(d, "vertical")).map(|_| ()).map_err(e) }
+
+// ---------- menus ----------
+fn menu_of(v: &Value) -> Option<MenuItem> {
+    let v = if let Value::Value(x) = v { x } else { v };
+    let Value::Structure(x) = v else { return None };
+    let [id, Value::Dict(p), Value::Array(kids)] = x.fields() else { return None };
+    let get = |k: &str| p.iter().find(|(a, _)| s_of(a).as_deref() == Some(k)).map(|(_, v)| v);
+    if get("visible").is_some_and(|v| !b_of(v)) { return None }
+    let label = get("label").and_then(s_of).unwrap_or_default();
+    // « _ » marque la lettre d'accès, « __ » un vrai trait bas.
+    let label = label.replace("__", "\u{1}").replace('_', "").replace('\u{1}', "_");
+    let on = get("toggle-type").and_then(s_of).filter(|t| !t.is_empty()).map(|_| get("toggle-state").and_then(n_of) == Some(1.0));
+    Some(MenuItem { id: n_of(id)? as i32, label, on, enabled: get("enabled").is_none_or(b_of), sep: get("type").and_then(s_of).as_deref() == Some("separator"), sub: kids.iter().filter_map(menu_of).collect() })
+}
+pub fn tray_menu(s: &S, id: &str, path: &str) -> Result<(), String> {
+    let p = proxy(session().ok_or("D-Bus")?, split(id).0, path, MENU).ok_or("menu absent")?;
+    let _ = p.call_method("AboutToShow", &(0i32,));
+    let r = p.call_method("GetLayout", &(0i32, -1i32, &["type", "label", "visible", "enabled", "toggle-type", "toggle-state", "children-display"][..])).map_err(e)?;
+    let b = r.body();
+    let st: zbus::zvariant::Structure = b.deserialize().map_err(e)?;
+    let mut v = st.fields().get(1).and_then(menu_of).map(|m| m.sub).unwrap_or_default();
+    tidy(&mut v);
+    s.update(|d| { d.menu = Some((id.into(), v)); true });
+    Ok(())
+}
+/// Ni séparateur en tête, ni en queue, ni deux de suite.
+fn tidy(v: &mut Vec<MenuItem>) {
+    v.dedup_by(|a, b| a.sep && b.sep);
+    if v.first().is_some_and(|m| m.sep) { v.remove(0); }
+    if v.last().is_some_and(|m| m.sep) { v.pop(); }
+    for m in v { tidy(&mut m.sub) }
+}
+pub fn tray_pick(id: &str, path: &str, n: i32) -> Result<(), String> {
+    let p = proxy(session().ok_or("D-Bus")?, split(id).0, path, MENU).ok_or("menu absent")?;
+    p.call_method("Event", &(n, "clicked", Value::I32(0), 0u32)).map(|_| ()).map_err(e)
+}
+
+// ---------- pastilles (nombre de messages, progression) ----------
+fn badges(s: &S) -> Option<()> {
+    let it = MessageIterator::for_match_rule("type='signal',interface='com.canonical.Unity.LauncherEntry',member='Update'", session()?, Some(64)).ok()?;
+    for m in it.flatten() {
+        let b = m.body();
+        let Ok((uri, p)) = b.deserialize::<(String, HashMap<String, OwnedValue>)>() else { continue };
+        let app = uri.trim_start_matches("application://").trim_end_matches(".desktop").to_owned();
+        s.update(|d| {
+            let old = d.badges.get(&app).cloned().unwrap_or_default();
+            let mut x = old.clone();
+            let n = |k: &str| p.get(k).and_then(|v| n_of(v));
+            if let Some(v) = n("count") { x.count = v as i64 }
+            if let Some(v) = n("progress") { x.progress = v as f32 }
+            if let Some(v) = p.get("count-visible") { x.show_count = b_of(v) }
+            if let Some(v) = p.get("progress-visible") { x.show_progress = b_of(v) }
+            if let Some(v) = p.get("urgent") { x.urgent = b_of(v) }
+            let ch = x != old;
+            d.badges.insert(app.clone(), x);
+            ch
+        });
+    }
+    Some(())
+}
+
+// ---------- bureaux virtuels ----------
+fn vdm() -> Option<zbus::blocking::Proxy<'static>> { proxy(session()?, "org.kde.KWin", "/VirtualDesktopManager", "org.kde.KWin.VirtualDesktopManager") }
+fn desktops() -> Vec<(String, String, bool)> {
+    let Some(p) = vdm() else { return vec![] };
+    let cur: String = p.get_property("current").unwrap_or_default();
+    p.get_property::<Vec<(u32, String, String)>>("desktops").unwrap_or_default().into_iter().map(|(_, id, n)| { let on = id == cur; (id, n, on) }).collect()
+}
+pub(super) fn desk_count() -> Option<u32> { vdm()?.get_property("count").ok() }
+pub fn set_desktop(id: &str) -> Result<(), String> { vdm().ok_or("KWin ne répond pas")?.set_property("current", id).map_err(|e| e.to_string()) }
+
+// ---------- miniatures ----------
+/// KWin ne l'accorde qu'aux programmes dont le .desktop le demande (install.sh s'en charge).
+pub fn shot(id: &str) -> Result<egui::ColorImage, String> {
+    let p = proxy(session().ok_or("D-Bus")?, "org.kde.KWin", "/org/kde/KWin/ScreenShot2", "org.kde.KWin.ScreenShot2").ok_or("KWin")?;
+    let (mut rd, wr) = std::io::pipe().map_err(|e| e.to_string())?;
+    let h = std::thread::spawn(move || { let mut b = vec![]; let _ = rd.read_to_end(&mut b); b });
+    let opt: HashMap<&str, Value> = [("include-decoration", Value::Bool(false)), ("include-shadow", Value::Bool(false)), ("native-resolution", Value::Bool(false))].into();
+    let r = p.call_method("CaptureWindow", &(id, opt, Fd::from(&wr)));
+    drop(wr); // sans quoi la lecture n'a pas de fin
+    let px = h.join().map_err(|_| "lecture")?;
+    let m: HashMap<String, OwnedValue> = r.map_err(e)?.body().deserialize().map_err(e)?;
+    let n = |k: &str| m.get(k).and_then(|v| n_of(v)).unwrap_or(0.0) as usize;
+    shrink(&px, n("width"), n("height"), n("stride"), (16..=18).contains(&n("format"))).ok_or_else(|| "image vide".into())
+}
+/// Réduction par moyenne, au plus 440 × 280. `rgba` : ordre des canaux annoncé par KWin (sinon BGRA).
+fn shrink(px: &[u8], w: usize, h: usize, stride: usize, rgba: bool) -> Option<egui::ColorImage> {
+    if w == 0 || h == 0 || stride < w * 4 || px.len() < stride * h { return None }
+    let k = (w as f32 / 440.0).max(h as f32 / 280.0).max(1.0);
+    let (nw, nh) = (((w as f32 / k) as usize).max(1), ((h as f32 / k) as usize).max(1));
+    let mut out = Vec::with_capacity(nw * nh);
+    for y in 0..nh { for x in 0..nw {
+        let (y0, x0) = ((y as f32 * k) as usize, (x as f32 * k) as usize);
+        let (y1, x1) = ((((y + 1) as f32 * k) as usize).clamp(y0 + 1, h), (((x + 1) as f32 * k) as usize).clamp(x0 + 1, w));
+        let mut a = [0u32; 4];
+        for yy in y0..y1 { for q in px[yy * stride + x0 * 4..yy * stride + x1 * 4].chunks_exact(4) { for i in 0..4 { a[i] += q[i] as u32 } } }
+        let c = ((y1 - y0) * (x1 - x0)) as u32;
+        let [b, g, r, _] = a.map(|v| (v / c) as u8);
+        out.push(if rgba { egui::Color32::from_rgb(b, g, r) } else { egui::Color32::from_rgb(r, g, b) });
+    } }
+    Some(egui::ColorImage::new([nw, nh], out))
+}
+
+// ---------- la barre de KDE en retrait ----------
+#[derive(serde::Serialize, serde::Deserialize, Default)]
+struct Saved { panels: Vec<(i64, String)>, #[serde(default)] shapes: Vec<(i64, String, String, i64, i64, i64)>, keys: Vec<(String, Vec<i32>)> }
+fn saved_path() -> PathBuf { data_dir().join("barre-kde.json") }
+fn plasma(js: &str) -> Result<String, String> {
+    proxy(session().ok_or("D-Bus")?, "org.kde.plasmashell", "/PlasmaShell", "org.kde.PlasmaShell").ok_or("Plasma absent")?.call("evaluateScript", &(js,)).map_err(|_| "La barre de KDE ne répond pas".into())
+}
+const META_KEY: i32 = 16_777_250; // la touche Meta seule
+/// Raccourci de Plasma → action de Lucarne. Seules les touches Meta+chiffre et Meta seule changent de main.
+fn moves() -> Vec<(String, String, String)> {
+    let mut v: Vec<_> = (1..=9).map(|n| (format!("activate task manager entry {n}"), format!("app{n}"), format!("Application {n}"))).collect();
+    v.push(("activate application launcher".into(), "search".into(), "Rechercher".into()));
+    v
+}
+/// Range le panneau du bas (il reste joignable au bord de l'écran) et reprend ses touches. L'état d'origine
+/// est écrit avant tout changement : même après un arrêt brutal, le prochain lancement sait le rendre.
+pub fn replace_panel(on: bool) -> Result<(), String> {
+    let f = saved_path();
+    let a = accel().ok_or("KGlobalAccel indisponible")?;
+    let keys = |id: &[&str; 4]| -> Vec<i32> { a.call::<_, _, Vec<i32>>("shortcut", &(&id[..],)).unwrap_or_default().into_iter().filter(|k| *k != 0).collect() };
+    let set = |id: &[&str; 4], k: &[i32]| a.call_method("setForeignShortcut", &(&id[..], k)).map(|_| ()).map_err(e);
+    if on {
+        if !f.exists() {
+            let mut sv = Saved { panels: serde_json::from_str(&plasma("print(JSON.stringify(panels().filter(p => p.location == 'bottom').map(p => [p.id, p.hiding])))")?).map_err(|e| e.to_string())?,
+                shapes: serde_json::from_str(&plasma("print(JSON.stringify(panels().filter(p => p.location == 'bottom').map(p => [p.id, String(p.lengthMode), String(p.alignment), p.offset, p.minimumLength, p.maximumLength])))")?).unwrap_or_default(), keys: vec![] };
+            for (from, _, _) in moves() { sv.keys.push((from.clone(), keys(&["plasmashell", &from, "plasmashell", &from]))) }
+            let _ = std::fs::create_dir_all(data_dir());
+            std::fs::write(&f, serde_json::to_vec(&sv).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+        }
+        plasma("panels().filter(p => p.location == 'bottom').forEach(p => { p.hiding = 'autohide'; p.lengthMode = 'custom'; p.alignment = 'right'; p.minimumLength = 1; p.maximumLength = 1; })")?;
+        for (from, to, label) in moves() {
+            let (src, dst) = (["plasmashell", &from, "plasmashell", &from], ["lucarne", &to, "Lucarne", &label]);
+            let have = keys(&src);
+            let (take, stay): (Vec<i32>, Vec<i32>) = have.into_iter().partition(|k| to != "search" || *k == META_KEY);
+            if take.is_empty() { continue }
+            set(&src, &stay)?;
+            let mut mine = keys(&dst);
+            mine.extend(take);
+            mine.dedup();
+            set(&dst, &mine)?;
+        }
+        return Ok(());
+    }
+    let Ok(b) = std::fs::read(&f) else { return Ok(()) };
+    let sv: Saved = serde_json::from_slice(&b).map_err(|e| e.to_string())?;
+    let mut js = String::new();
+    let word = |h: &str| h.chars().all(|c| c.is_ascii_alphabetic());
+    for (id, m, a, off, min, max) in &sv.shapes { if word(m) && word(a) { js += &format!("(function(){{ const p = panelById({id}); if (p) {{ p.minimumLength = {min}; p.maximumLength = {max}; p.alignment = '{a}'; p.offset = {off}; p.lengthMode = '{m}'; }} }})();") } }
+    for (id, h) in &sv.panels { if h.chars().all(|c| c.is_ascii_alphabetic()) { js += &format!("(function(){{ const p = panelById({id}); if (p) p.hiding = '{h}'; }})();") } }
+    plasma(&js)?;
+    for ((from, to, label), (_, old)) in moves().iter().zip(&sv.keys) {
+        let dst = ["lucarne", to, "Lucarne", label];
+        let mut mine: Vec<i32> = keys(&dst).into_iter().filter(|k| !old.contains(k)).collect();
+        if mine.is_empty() && let Some(n) = to.strip_prefix("app").and_then(|n| n.parse::<i32>().ok()) { mine.push(app_fallback(n)) }
+        set(&dst, &mine)?;
+        set(&["plasmashell", from, "plasmashell", from], old)?;
+    }
+    std::fs::remove_file(&f).map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn miniature() {
+        // 880 × 560 bleu (BGRA) → 440 × 280, canaux remis dans l'ordre.
+        let px = [200u8, 10, 20, 255].repeat(880 * 560);
+        let i = shrink(&px, 880, 560, 880 * 4, false).unwrap();
+        assert_eq!(i.resolution(), [440, 280]);
+        assert_eq!(i.pixels()[1234], egui::Color32::from_rgb(20, 10, 200));
+        assert!(shrink(&px, 880, 561, 880 * 4, false).is_none() && shrink(&[], 0, 0, 0, true).is_none());
+    }
+    #[test]
+    fn menu_range() {
+        let sep = || MenuItem { sep: true, ..Default::default() };
+        let it = |l: &str| MenuItem { label: l.into(), ..Default::default() };
+        let mut v = vec![sep(), it("a"), sep(), sep(), it("b"), sep()];
+        tidy(&mut v);
+        assert_eq!(v.iter().map(|m| if m.sep { "-" } else { &m.label }).collect::<String>(), "a-b");
+    }
+}

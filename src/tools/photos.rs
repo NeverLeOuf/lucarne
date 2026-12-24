@@ -1,0 +1,100 @@
+//! Photos : navigation instantanée (voisines préchargées), zoom sous le curseur.
+use super::{Tool, theme};
+use crate::{icons as ic, services::*, state::*, theme::*, ui::*};
+use egui::*;
+use std::path::{Path, PathBuf};
+
+pub struct Photos { s: S, img: Images, list: Vec<PathBuf>, cur: usize, zoom: f32, shown: f32, pan: Vec2 }
+fn ok(p: &Path) -> bool { p.extension().and_then(|e| e.to_str()).is_some_and(|e| ["png", "jpg", "jpeg", "webp", "gif", "bmp", "svg"].contains(&e.to_lowercase().as_str())) }
+impl Photos {
+    pub fn new(ctx: &Context, s: &S, arg: &str) -> Photos {
+        let p = if arg.is_empty() { dirs::picture_dir().or_else(dirs::home_dir).unwrap_or_default() } else { std::path::absolute(arg).unwrap_or(arg.into()) };
+        let mut f = Photos { s: s.clone(), img: Images::new(ctx), list: vec![], cur: 0, zoom: 1.0, shown: 1.0, pan: Vec2::ZERO };
+        f.open(&p);
+        f
+    }
+    fn open(&mut self, p: &Path) {
+        let d = if p.is_dir() { p } else { p.parent().unwrap_or(p) };
+        self.list = std::fs::read_dir(d).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| ok(p)).collect();
+        self.list.sort_by_key(|p| p.file_name().map(|n| n.to_string_lossy().to_lowercase()));
+        self.cur = self.list.iter().position(|x| x == p).unwrap_or(0);
+        self.reset();
+    }
+    fn reset(&mut self) { self.zoom = 1.0; self.shown = 1.0; self.pan = Vec2::ZERO }
+    fn step(&mut self, n: i32) { if !self.list.is_empty() { self.cur = (self.cur as i32 + n).rem_euclid(self.list.len() as i32) as usize; self.reset() } }
+}
+impl Tool for Photos {
+    fn ui(&mut self, ui: &mut Ui) {
+        let t = theme(&self.s);
+        let c = ui.ctx().clone();
+        self.img.poll(&c);
+        if let Some(f) = c.input(|i| i.raw.dropped_files.first().map(|f| f.path().to_owned())) { self.open(&f) }
+        let k = |k| c.input(|i| i.key_pressed(k));
+        if k(Key::ArrowRight) || k(Key::Space) { self.step(1) }
+        if k(Key::ArrowLeft) { self.step(-1) }
+        if k(Key::Escape) { c.send_viewport_cmd(ViewportCommand::Close) }
+        CentralPanel::default().frame(Frame::NONE.fill(t.bg)).show(ui, |ui| {
+            let r = ui.available_rect_before_wrap();
+            let Some(p) = self.list.get(self.cur).cloned() else {
+                text(ui.painter(), r.center() - vec2(0.0, 26.0), Align2::CENTER_CENTER, ic::IMAGE, icon(44.0), t.line);
+                text(ui.painter(), r.center() + vec2(0.0, 16.0), Align2::CENTER_CENTER, "Aucune image ici. Dépose un fichier ou un dossier.", regular(13.0), t.dim);
+                return;
+            };
+            let strip = if self.list.len() > 1 { 92.0 } else { 0.0 };
+            let view = Rect::from_min_max(r.min + vec2(0.0, 44.0), r.max - vec2(0.0, strip));
+            let resp = ui.interact(view, ui.scope_id().with("vue"), Sense::click_and_drag());
+            // Clé distincte des vignettes : même fichier, autre résolution.
+            let key = |p: &Path| format!("file://{}", p.display().to_string().replace('%', "%25"));
+            let n = self.list.len();
+            if n > 1 { for d in [1, n - 1] { self.img.get(&key(&self.list[(self.cur + d) % n]), 4096); } }
+            let tex = self.img.get(&key(&p), 4096);
+            if let Some(x) = &tex {
+                let s = x.resolution_vec2();
+                let fit = (view.width() / s.x).min(view.height() / s.y).min(1.0) * 0.98;
+                let m = c.input(|i| i.pointer.hover_pos()).filter(|m| view.contains(*m)).unwrap_or(view.center());
+                let (d, pinch) = c.input(|i| (i.smooth_scroll_delta().y, i.zoom_delta()));
+                let z = self.zoom * (d * 0.004).exp() * pinch;
+                self.zoom = z.clamp(1.0, 24.0 / fit.min(1.0));
+                if resp.double_clicked() { self.zoom = if self.zoom > 1.01 { 1.0 } else { 1.0 / fit * if fit > 0.9 { 2.0 } else { 1.0 } } }
+                let old = self.shown;
+                self.shown += (self.zoom - self.shown) * (1.0 - (-c.input(|i| i.stable_dt).min(0.05) * 18.0).exp());
+                if (self.shown - self.zoom).abs() > 0.001 { c.request_repaint() } else { self.shown = self.zoom }
+                // Le point sous le curseur reste sous le curseur.
+                let rel = m - view.center() - self.pan;
+                self.pan -= rel * (self.shown / old - 1.0);
+                if resp.dragged() { self.pan += resp.drag_delta() }
+                let sz = s * fit * self.shown;
+                let lim = ((sz - view.size()) * 0.5).max(Vec2::ZERO);
+                self.pan = self.pan.clamp(-lim, lim);
+                let q = Rect::from_center_size(view.center() + self.pan, sz);
+                let a = c.animate_value_with_time(Id::unique(("fondu", &p)), 1.0, 0.18);
+                cover(&ui.painter().with_clip_rect(view), q, if self.shown > 1.01 { 0.0 } else { 10.0 }, x, a);
+            } else { text(ui.painter(), view.center(), Align2::CENTER_CENTER, "Chargement… ou format non pris en charge", regular(13.0), t.dim); }
+            if self.zoom > 1.01 && resp.hovered() { c.set_cursor_icon(if resp.dragged() { CursorIcon::Grabbing } else { CursorIcon::Grab }) }
+            // En-tête
+            let y = r.top() + 22.0;
+            let a = text_clip(ui.painter(), pos2(r.left() + 18.0, y), Align2::LEFT_CENTER, &p.file_name().unwrap_or_default().to_string_lossy(), semi(13.0), t.text, r.width() * 0.5);
+            let dim = tex.as_ref().map(|x| { let s = x.resolution(); format!("{} / {n}    {} × {}    {:.0} %", self.cur + 1, s[0], s[1], self.shown * 100.0) }).unwrap_or_default();
+            text(ui.painter(), pos2(a.right() + 14.0, y), Align2::LEFT_CENTER, dim, regular(12.0), t.dim);
+            if icon_btn(ui, pos2(r.right() - 24.0, y), 17.0, ic::FOLDER, &t, "dossier").on_hover_text("Montrer dans Fichiers").clicked() { let _ = tool(&["files".into(), p.display().to_string()]); }
+            if n > 1 {
+                if icon_btn(ui, pos2(view.left() + 28.0, view.center().y), 22.0, ic::CARET_LEFT, &t, "g").clicked() { self.step(-1) }
+                if icon_btn(ui, pos2(view.right() - 28.0, view.center().y), 22.0, ic::CARET_RIGHT, &t, "d").clicked() { self.step(1) }
+                // Pellicule centrée, glissante
+                let pos = c.animate_value_with_time(Id::unique("pellicule"), self.cur as f32, 0.2);
+                let half = (r.width() / 2.0 / 78.0).ceil() as i32 + 1;
+                let mut pick = None;
+                for i in (self.cur as i32 - half - 2).max(0)..(self.cur as i32 + half + 3).min(n as i32) {
+                    let q = Rect::from_center_size(pos2(r.center().x + (i as f32 - pos) * 78.0, r.bottom() - 46.0), vec2(70.0, 62.0));
+                    if q.right() < r.left() || q.left() > r.right() { continue }
+                    let (resp, h) = hot(ui, q, ("v", i));
+                    let on = i as usize == self.cur;
+                    if let Some(x) = self.img.get(&format!("file:{}", self.list[i as usize].display()), 192) { cover(ui.painter(), q, 10.0, &x, if on { 1.0 } else { 0.55 + 0.35 * h }) } else { rr(ui.painter(), q, 10.0, t.surface) }
+                    if on { ui.painter().rect_stroke(q, CornerRadius::same(10), Stroke::new(2.0, t.accent), StrokeKind::Outside); }
+                    if resp.clicked() { pick = Some(i as usize) }
+                }
+                if let Some(i) = pick { self.cur = i; self.reset() }
+            }
+        });
+    }
+}

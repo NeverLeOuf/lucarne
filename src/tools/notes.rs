@@ -1,0 +1,176 @@
+//! Notes : onglets, brouillons conservés automatiquement, vrais fichiers si on veut.
+use super::{Tool, theme};
+use crate::{icons as ic, state::*, theme::*, ui::*};
+use egui::*;
+use serde::{Deserialize, Serialize};
+use std::{path::{Path, PathBuf}, time::Instant};
+
+#[derive(Serialize, Deserialize, Clone, Default)]
+struct Doc { path: Option<PathBuf>, text: String, #[serde(default)] dirty: bool, #[serde(default)] crlf: bool }
+#[derive(Serialize, Deserialize, Default)]
+#[serde(default)]
+struct Session { docs: Vec<Doc>, cur: usize, mono: bool, size: f32 }
+
+pub struct Notes { s: S, file: PathBuf, st: Session, saved: Instant, pending: bool, ask: Option<(bool, String)>, msg: Option<(String, bool, Instant)>, find: Option<String>, last_find: usize }
+
+fn load(p: &Path) -> Result<Doc, String> {
+    if std::fs::metadata(p).map_err(|e| e.to_string())?.len() > 20 << 20 { return Err("Fichier trop gros pour Notes (20 Mo au plus)".into()) }
+    let t = String::from_utf8(std::fs::read(p).map_err(|e| e.to_string())?).map_err(|_| "Ce fichier n'est pas du texte UTF-8")?;
+    let crlf = t.contains("\r\n");
+    Ok(Doc { path: Some(p.into()), text: if crlf { t.replace("\r\n", "\n") } else { t }, dirty: false, crlf })
+}
+impl Notes {
+    pub fn new(ctx: &Context, s: &S, arg: &str) -> Notes { Self::with(ctx, s, arg, data_dir().join("notes.json")) }
+    fn with(_: &Context, s: &S, arg: &str, file: PathBuf) -> Notes {
+        let st: Session = std::fs::read(&file).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+        let mut n = Notes { s: s.clone(), file, st, saved: Instant::now(), pending: false, ask: None, msg: None, find: None, last_find: 0 };
+        if n.st.size < 8.0 { n.st.size = 15.0 }
+        // Un fichier non modifié est relu : il a pu changer entre-temps.
+        for d in &mut n.st.docs { if !d.dirty && let Some(p) = &d.path && let Ok(x) = load(p) { *d = x } }
+        if !arg.is_empty() { n.open(Path::new(arg)) }
+        if n.st.docs.is_empty() { n.st.docs.push(Doc::default()) }
+        n.st.cur = n.st.cur.min(n.st.docs.len() - 1);
+        n
+    }
+    fn open(&mut self, p: &Path) {
+        let p = std::path::absolute(p).unwrap_or(p.into());
+        if let Some(i) = self.st.docs.iter().position(|d| d.path.as_ref() == Some(&p)) { self.st.cur = i; return }
+        match load(&p) { Ok(d) => { self.st.docs.push(d); self.st.cur = self.st.docs.len() - 1; self.pending = true } Err(e) => self.msg = Some((e, true, Instant::now())) }
+    }
+    fn write(&mut self, to: Option<PathBuf>) {
+        let d = &mut self.st.docs[self.st.cur];
+        let Some(p) = to.or(d.path.clone()) else { self.ask = Some((true, dirs::document_dir().unwrap_or_default().join("note.txt").display().to_string())); return };
+        let t = if d.crlf { d.text.replace('\n', "\r\n") } else { d.text.clone() };
+        // Écriture directe : conserve les liens et les droits du fichier.
+        match std::fs::write(&p, t) {
+            Ok(()) => { self.msg = Some((format!("Enregistré dans {}", p.display()), false, Instant::now())); d.path = Some(p); d.dirty = false; self.pending = true }
+            Err(e) => self.msg = Some((e.to_string(), true, Instant::now())),
+        }
+    }
+    fn session(&mut self) { save(&self.file, &self.st); self.pending = false; self.saved = Instant::now() }
+    fn close_tab(&mut self, i: usize) {
+        let d = &self.st.docs[i];
+        if d.dirty && !d.text.trim().is_empty() { self.st.cur = i; self.msg = Some(("Enregistre (Ctrl+S) ou vide la note avant de fermer l'onglet".into(), true, Instant::now())); return }
+        self.st.docs.remove(i);
+        if self.st.docs.is_empty() { self.st.docs.push(Doc::default()) }
+        if self.st.cur > i || self.st.cur >= self.st.docs.len() { self.st.cur = self.st.cur.saturating_sub(1) }
+        self.pending = true;
+    }
+}
+fn title(d: &Doc) -> String {
+    d.path.as_ref().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned()).or_else(|| d.text.lines().find(|l| !l.trim().is_empty()).map(|l| l.trim().chars().take(24).collect())).unwrap_or_else(|| "Nouvelle note".into())
+}
+impl Tool for Notes {
+    fn close(&mut self) { self.session() }
+    fn ui(&mut self, ui: &mut Ui) {
+        let t = theme(&self.s);
+        let c = ui.ctx().clone();
+        let cmd = |k| c.input_mut(|i| i.consume_key(Modifiers::COMMAND, k));
+        if cmd(Key::S) { self.write(None) }
+        if cmd(Key::N) || cmd(Key::T) { self.st.docs.push(Doc::default()); self.st.cur = self.st.docs.len() - 1 }
+        if cmd(Key::W) { self.close_tab(self.st.cur) }
+        if cmd(Key::O) { self.ask = Some((false, dirs::document_dir().unwrap_or_default().display().to_string() + std::path::MAIN_SEPARATOR_STR)) }
+        if cmd(Key::F) { self.find = Some(String::new()) }
+        if cmd(Key::Tab) { self.st.cur = (self.st.cur + 1) % self.st.docs.len() }
+        for f in c.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_owned()).collect::<Vec<_>>()) { self.open(&f) }
+        let area_id = Id::unique(("texte", self.st.cur));
+        CentralPanel::default().frame(Frame::NONE.fill(t.bg).inner_margin(Margin::same(12))).show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 4.0;
+                let w = ((ui.available_width() - 190.0) / self.st.docs.len() as f32 - 4.0).clamp(70.0, 190.0);
+                let (mut pick, mut close) = (None, None);
+                for (i, d) in self.st.docs.iter().enumerate() {
+                    let (r, resp) = ui.allocate_exact_size(vec2(w, 32.0), Sense::click());
+                    let on = ui.ctx().animate_bool_with_time(resp.id, i == self.st.cur, 0.15);
+                    rr(ui.painter(), r, 10.0, t.surface.gamma_multiply(if resp.hovered() { 1.0 } else { 0.4 }).lerp_to_gamma(t.raised, on));
+                    text_clip(ui.painter(), pos2(r.left() + 12.0, r.center().y), Align2::LEFT_CENTER, &title(d), semi(12.0), t.dim.lerp_to_gamma(t.text, on), w - 44.0);
+                    if d.dirty && d.path.is_some() && !resp.hovered() { ui.painter().circle_filled(pos2(r.right() - 16.0, r.center().y), 3.5, t.accent); }
+                    else if icon_btn(ui, pos2(r.right() - 16.0, r.center().y), 11.0, ic::X, &t, ("x", i)).clicked() || resp.middle_clicked() { close = Some(i) }
+                    if resp.clicked() { pick = Some(i) }
+                }
+                if let Some(i) = pick { self.st.cur = i }
+                if let Some(i) = close { self.close_tab(i) }
+                let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 32.0), Sense::hover());
+                let y = r.center().y;
+                if icon_btn(ui, pos2(r.left() + 14.0, y), 15.0, ic::PLUS, &t, "plus").on_hover_text("Nouvelle note (Ctrl+N)").clicked() { self.st.docs.push(Doc::default()); self.st.cur = self.st.docs.len() - 1 }
+                if icon_btn(ui, pos2(r.right() - 16.0, y), 17.0, ic::FLOPPY_DISK, &t, "save").on_hover_text("Enregistrer (Ctrl+S)").clicked() { self.write(None) }
+                if icon_btn(ui, pos2(r.right() - 50.0, y), 17.0, ic::FOLDER_OPEN, &t, "open").on_hover_text("Ouvrir (Ctrl+O)").clicked() { self.ask = Some((false, dirs::document_dir().unwrap_or_default().display().to_string() + std::path::MAIN_SEPARATOR_STR)) }
+                if icon_btn(ui, pos2(r.right() - 84.0, y), 17.0, ic::TEXT_AA, &t, "mono").on_hover_text("Chasse fixe").clicked() { self.st.mono ^= true; self.pending = true }
+            });
+            ui.add_space(6.0);
+            // Saisie d'un chemin (ouvrir / enregistrer) ou recherche
+            if let Some((sv, mut p)) = self.ask.take() {
+                let e = ui.add(TextEdit::singleline(&mut p).desired_width(f32::INFINITY).font(regular(13.0)).margin(Margin::symmetric(12, 9)).hint_text(if sv { "Enregistrer sous…" } else { "Fichier à ouvrir…" }));
+                let ok = ui.input(|i| i.key_pressed(Key::Enter));
+                if ok {
+                    let q = PathBuf::from(p.trim());
+                    if !sv { self.open(&q) } else if q.exists() { self.msg = Some(("Ce fichier existe déjà : choisis un autre nom".into(), true, Instant::now())); self.ask = Some((sv, p)) } else { self.write(Some(q)) }
+                } else if !ui.input(|i| i.key_pressed(Key::Escape)) { if !e.has_focus() { e.request_focus() } self.ask = Some((sv, p)) }
+            }
+            if let Some(mut q) = self.find.take() {
+                let e = ui.add(TextEdit::singleline(&mut q).desired_width(f32::INFINITY).font(regular(13.0)).margin(Margin::symmetric(12, 9)).hint_text("Chercher, Entrée pour le suivant"));
+                if ui.input(|i| i.key_pressed(Key::Enter)) && !q.is_empty() {
+                    // Recherche caractère par caractère : les positions egui sont en caractères.
+                    let low = |s: &str| s.chars().map(|c| c.to_lowercase().next().unwrap_or(c)).collect::<Vec<_>>();
+                    let (h, n) = (low(&self.st.docs[self.st.cur].text), low(&q));
+                    let at = |from: usize| (from..h.len().saturating_sub(n.len() - 1)).find(|i| h[*i..].starts_with(&n));
+                    if let Some(i) = at(self.last_find).or_else(|| at(0)) {
+                        self.last_find = i + 1;
+                        let mut st = TextEdit::load_state(ui.ctx(), area_id).unwrap_or_default();
+                        st.cursor.set_char_range(Some(text::CCursorRange::two(text::CCursor::new(i), text::CCursor::new(i + n.len()))));
+                        TextEdit::store_state(ui.ctx(), area_id, st);
+                        ui.memory_mut(|m| m.request_focus(area_id));
+                    } else { self.msg = Some(("Introuvable".into(), true, Instant::now())) }
+                    self.find = Some(q);
+                } else if ui.input(|i| i.key_pressed(Key::Escape)) { self.last_find = 0 } else { if !e.has_focus() && self.last_find == 0 { e.request_focus() } self.find = Some(q) }
+            }
+            let full = ui.available_rect_before_wrap();
+            let body = full.with_max_y(full.bottom() - 26.0);
+            rr(ui.painter(), body, 14.0, t.surface);
+            let font = if self.st.mono { FontId::monospace(self.st.size) } else { regular(self.st.size) };
+            let mut u = ui.new_child(UiBuilder::new().max_rect(body.shrink2(vec2(20.0, 16.0))));
+            let d = &mut self.st.docs[self.st.cur];
+            ScrollArea::vertical().id_salt(self.st.cur).auto_shrink(false).show(&mut u, |ui| {
+                let e = ui.add_sized(ui.available_size(), TextEdit::multiline(&mut d.text).id(area_id).frame(Frame::NONE).font(font).margin(Margin::symmetric(14, 8)).desired_width(f32::INFINITY).lock_focus(true).hint_text(RichText::new("Écris ici. Tout est gardé automatiquement.").color(t.dim)));
+                if e.changed() { d.dirty = true; self.pending = true }
+            });
+            let y = full.bottom() - 10.0;
+            let words = d.text.split_whitespace().count();
+            text(ui.painter(), pos2(full.left() + 8.0, y), Align2::LEFT_CENTER, format!("{} lignes   ·   {} mots   ·   {} caractères", d.text.lines().count(), words, d.text.chars().count()), regular(12.0), t.dim);
+            if let Some((m, bad, at)) = &self.msg && at.elapsed().as_secs() < 5 { text_clip(ui.painter(), pos2(full.right() - 8.0, y), Align2::RIGHT_CENTER, m, semi(12.0), if *bad { t.warn } else { t.accent }, full.width() * 0.6); ui.ctx().request_repaint_after_secs(1.0) }
+        });
+        let z = c.input(|i| if i.modifiers.command { i.smooth_scroll_delta().y } else { 0.0 });
+        if z != 0.0 { self.st.size = (self.st.size + z * 0.02).clamp(9.0, 40.0) }
+        // Brouillon enregistré au plus toutes les deux secondes.
+        if self.pending { if self.saved.elapsed().as_secs() >= 2 { self.session() } else { c.request_repaint_after_secs(2.0) } }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn brouillon_et_fins_de_ligne() {
+        let d = std::env::temp_dir().join(format!("lucarne-notes-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let (f, sess) = (d.join("a.txt"), d.join("s.json"));
+        std::fs::write(&f, "un\r\ndeux\r\n").unwrap();
+        let (c, s) = (Context::default(), Shared::demo());
+        let mut n = Notes::with(&c, &s, f.to_str().unwrap(), sess.clone());
+        let i = n.st.cur;
+        assert_eq!(n.st.docs[i].text, "un\ndeux\n");
+        n.st.docs[i].text.push_str("trois");
+        n.st.docs[i].dirty = true;
+        n.close();
+        // le brouillon survit, le fichier n'est pas touché tant qu'on n'enregistre pas
+        assert_eq!(std::fs::read_to_string(&f).unwrap(), "un\r\ndeux\r\n");
+        let mut n = Notes::with(&c, &s, "", sess);
+        n.st.cur = n.st.docs.iter().position(|d| d.path.as_ref() == Some(&f)).unwrap();
+        assert!(n.st.docs[n.st.cur].text.ends_with("trois"));
+        n.close_tab(n.st.cur);
+        assert!(n.st.docs.iter().any(|d| d.path.as_ref() == Some(&f)), "un onglet modifié ne se ferme pas");
+        n.write(None);
+        assert_eq!(std::fs::read_to_string(&f).unwrap(), "un\r\ndeux\r\ntrois");
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+}

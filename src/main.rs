@@ -1,0 +1,63 @@
+#![cfg_attr(windows, windows_subsystem = "windows")]
+mod host;
+mod icons;
+mod index;
+mod query;
+mod services;
+mod shell;
+#[cfg(target_os = "linux")]
+mod shot;
+mod state;
+mod sys;
+mod theme;
+mod tools;
+mod ui;
+
+const HELP: &str = "lucarne                     lance la barre
+lucarne search|switch|clip|hub|quick|calendar|monitor|prefs|close|quit
+                            pilote la barre en cours
+lucarne files [dossier]     explorateur
+lucarne tasks               moniteur
+lucarne notes [fichier]     bloc-notes
+lucarne calc                calculatrice
+lucarne photos [image]      visionneuse
+lucarne settings            réglages
+lucarne hotkey [restore]    donne Alt+Espace à Lucarne, ou le rend
+lucarne kde                 remet la barre de KDE, si Lucarne s'est arrêtée brutalement";
+
+fn main() {
+    // Deux réserves de mémoire au plus, au lieu d'une par thread.
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    unsafe { libc::mallopt(libc::M_ARENA_MAX, 2); }
+    let a: Vec<String> = std::env::args().skip(1).collect();
+    if let Err(e) = match a.first().map(String::as_str) {
+        #[cfg(target_os = "linux")]
+        Some("shot") => shot::run(&a[1..]),
+        None => bar(),
+        Some("--help" | "-h" | "help") => { println!("{HELP}"); Ok(()) }
+        Some("settings") if sys::send("prefs") => Ok(()),
+        Some(t @ ("files" | "tasks" | "notes" | "calc" | "photos" | "settings")) => tools::run(t, a.get(1).map_or("", String::as_str)),
+        #[cfg(target_os = "linux")]
+        Some("kde") => sys::replace_panel(false),
+        Some("hotkey") => sys::alt_space(a.get(1).is_none_or(|x| x != "restore")),
+        Some(c) if state::Cmd::parse(c).is_none() => Err(format!("commande inconnue : {c}\n{HELP}")),
+        Some(c) => if sys::send(c) { Ok(()) } else { Err("Lucarne ne tourne pas".into()) },
+    } {
+        eprintln!("lucarne : {e}");
+        std::process::exit(1);
+    }
+}
+fn bar() -> Result<(), String> {
+    let s = state::Shared::new();
+    if !sys::single(&s) { return Err("déjà lancée".into()) }
+    let _ = rayon::ThreadPoolBuilder::new().num_threads(4).thread_name(|_| "index".into()).build_global();
+    services::start(&s);
+    #[cfg(target_os = "linux")]
+    let r = if std::env::var_os("LUCARNE_WINDOW").is_some() { host::run(s) } else {
+        sys::layer::run(s.clone()).or_else(|e| { eprintln!("lucarne : pas de layer-shell ({e}), mode fenêtre"); host::run(s) })
+    };
+    #[cfg(windows)]
+    let r = host::run(s);
+    sys::stop();
+    r
+}

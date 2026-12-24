@@ -1,0 +1,300 @@
+//! Ce qu'on peut taper dans la recherche : calculs, conversions, minuteurs, rendez-vous, tâches.
+use chrono::{DateTime, Datelike, Duration, Local, NaiveDate, NaiveTime, TimeZone};
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Intent {
+    Value(String),
+    Timer { secs: u64, focus: bool },
+    Event { title: String, at: DateTime<Local> },
+    Todo(String),
+}
+
+pub fn parse(q: &str, now: DateTime<Local>) -> Option<Intent> {
+    let q = q.trim();
+    let low = q.to_lowercase();
+    for p in ["todo ", "tâche ", "tache ", "+ "] {
+        if low.starts_with(p) {
+            let t = q.get(p.len()..)?.trim();
+            return (!t.is_empty()).then(|| Intent::Todo(t.into()));
+        }
+    }
+    for (p, focus) in [("minuteur", false), ("timer", false), ("focus", true)] {
+        if let Some(rest) = low.strip_prefix(p) && (rest.is_empty() || rest.starts_with(' ')) {
+            let secs = if rest.trim().is_empty() { focus.then_some(25 * 60)? } else { duration(rest)? };
+            return Some(Intent::Timer { secs, focus });
+        }
+    }
+    if let Some(v) = convert(&low).or_else(|| calc_line(&low)) {
+        return Some(Intent::Value(v));
+    }
+    event(q, now)
+}
+
+/// « 10 min », « 1h30 », « 90s », « 25 » (minutes par défaut).
+pub fn duration(s: &str) -> Option<u64> {
+    let s: String = s.chars().filter(|c| !c.is_whitespace()).collect();
+    let (mut total, mut num, mut unit) = (0f64, String::new(), String::new());
+    let mut flush = |num: &mut String, unit: &mut String| -> Option<()> {
+        if num.is_empty() {
+            return unit.is_empty().then_some(());
+        }
+        let n: f64 = num.replace(',', ".").parse().ok()?;
+        let u = match unit.as_str() {
+            "" => 60.0,
+            "h" | "heure" | "heures" | "hour" | "hours" => 3600.0,
+            "m" | "mn" | "min" | "mins" | "minute" | "minutes" => 60.0,
+            "s" | "sec" | "secs" | "seconde" | "secondes" | "seconds" => 1.0,
+            _ => return None,
+        };
+        total += n * u;
+        num.clear();
+        unit.clear();
+        Some(())
+    };
+    for c in s.chars() {
+        if c.is_ascii_digit() || c == ',' || c == '.' {
+            if !unit.is_empty() { flush(&mut num, &mut unit)? }
+            num.push(c);
+        } else {
+            unit.push(c);
+        }
+    }
+    flush(&mut num, &mut unit)?;
+    (1.0..=86400.0 * 2.0).contains(&total).then_some(total as u64)
+}
+
+// ---------- calcul ----------
+struct P<'a> { s: &'a [u8], i: usize, depth: u32 }
+impl P<'_> {
+    fn ws(&mut self) { while self.s.get(self.i) == Some(&b' ') { self.i += 1 } }
+    fn eat(&mut self, c: u8) -> bool { self.ws(); let k = self.s.get(self.i) == Some(&c); if k { self.i += 1 } k }
+    fn word(&mut self, w: &str) -> bool {
+        self.ws();
+        let k = self.s[self.i..].starts_with(w.as_bytes()) && !self.s.get(self.i + w.len()).is_some_and(|c| c.is_ascii_alphabetic());
+        if k { self.i += w.len() }
+        k
+    }
+    fn sum(&mut self) -> Option<f64> {
+        self.depth += 1;
+        if self.depth > 64 { return None }
+        let (mut a, _) = self.prod()?;
+        loop {
+            let sg = if self.eat(b'+') { 1.0 } else if self.eat(b'-') { -1.0 } else { break };
+            let (b, pct) = self.prod()?;
+            // « 240 + 18% » ajoute 18 % de 240, comme sur une calculatrice.
+            a += sg * if pct { a * b } else { b };
+        }
+        self.depth -= 1;
+        Some(a)
+    }
+    fn prod(&mut self) -> Option<(f64, bool)> {
+        let (mut a, mut pct) = self.unary()?;
+        loop {
+            if self.eat(b'*') || (pct && (self.word("de") || self.word("of"))) { a *= self.unary()?.0 }
+            else if self.eat(b'/') { a /= self.unary()?.0 }
+            else if self.word("mod") { a %= self.unary()?.0 }
+            else { break }
+            pct = false;
+        }
+        Some((a, pct))
+    }
+    fn unary(&mut self) -> Option<(f64, bool)> {
+        self.depth += 1;
+        if self.depth > 64 { return None }
+        let r = if self.eat(b'-') { let (a, p) = self.unary()?; (-a, p) } else { self.pow()? };
+        self.depth -= 1;
+        Some(r)
+    }
+    fn pow(&mut self) -> Option<(f64, bool)> {
+        let mut a = self.atom()?;
+        if self.eat(b'^') { a = a.powf(self.unary()?.0) }
+        while self.eat(b'!') {
+            if a < 0.0 || a > 170.0 || a.fract() != 0.0 { return None }
+            a = (1..=a as u32).map(f64::from).product();
+        }
+        let pct = self.eat(b'%');
+        Some((if pct { a / 100.0 } else { a }, pct))
+    }
+    fn atom(&mut self) -> Option<f64> {
+        self.ws();
+        if self.eat(b'(') { let v = self.sum()?; return self.eat(b')').then_some(v) }
+        let st = self.i;
+        while self.s.get(self.i).is_some_and(|c| c.is_ascii_digit() || *c == b'.') { self.i += 1 }
+        if self.i > st { return std::str::from_utf8(&self.s[st..self.i]).ok()?.parse().ok() }
+        while self.s.get(self.i).is_some_and(|c| c.is_ascii_alphabetic()) { self.i += 1 }
+        Some(match &self.s[st..self.i] {
+            b"pi" => std::f64::consts::PI,
+            b"e" => std::f64::consts::E,
+            b"sqrt" | b"racine" => self.atom()?.sqrt(),
+            b"sin" => self.atom()?.sin(),
+            b"cos" => self.atom()?.cos(),
+            b"tan" => self.atom()?.tan(),
+            b"ln" => self.atom()?.ln(),
+            b"log" => self.atom()?.log10(),
+            b"abs" => self.atom()?.abs(),
+            b"round" | b"arrondi" => self.atom()?.round(),
+            _ => return None,
+        })
+    }
+}
+
+pub fn calc(s: &str) -> Option<f64> {
+    let s = s.to_lowercase().replace(['×', '·'], "*").replace(['÷', ':'], "/").replace('−', "-").replace("**", "^").replace(',', ".").replace('√', "sqrt ").replace('π', "pi").replace(['\u{a0}', '\u{202f}'], "");
+    let mut p = P { s: s.as_bytes(), i: 0, depth: 0 };
+    let v = p.sum()?;
+    p.ws();
+    (p.i == p.s.len() && v.is_finite()).then_some(v)
+}
+fn calc_line(s: &str) -> Option<String> {
+    let s = s.trim_end_matches([' ', '=']);
+    // Un nombre seul n'est pas un calcul.
+    let has_op = s.chars().skip(1).any(|c| "+-*/^%×÷!(√:".contains(c)) || s.contains("mod");
+    if !has_op || !s.chars().any(|c| c.is_ascii_digit()) { return None }
+    calc(s).map(fmt)
+}
+
+/// Format français : espace fine pour les milliers, virgule décimale.
+pub fn fmt(v: f64) -> String {
+    if v != 0.0 && (v.abs() >= 1e15 || v.abs() < 1e-6) { return format!("{v:.6e}").replace('.', ",") }
+    let s = format!("{:.8}", v);
+    let s = s.trim_end_matches('0').trim_end_matches('.');
+    let (int, dec) = s.split_once('.').unwrap_or((s, ""));
+    let (neg, int) = int.strip_prefix('-').map_or(("", int), |i| ("-", i));
+    let mut o = String::new();
+    for (i, c) in int.chars().enumerate() {
+        if i > 0 && (int.len() - i) % 3 == 0 { o.push('\u{202f}') }
+        o.push(c);
+    }
+    let r = if dec.is_empty() { format!("{neg}{o}") } else { format!("{neg}{o},{dec}") };
+    if r == "-0" { "0".into() } else { r }
+}
+
+// ---------- conversions ----------
+fn unit(u: &str) -> Option<(u8, f64)> {
+    Some(match u {
+        "mm" => (0, 0.001), "cm" => (0, 0.01), "m" => (0, 1.0), "km" => (0, 1000.0),
+        "in" | "po" | "pouce" | "pouces" | "inch" => (0, 0.0254), "ft" | "pied" | "pieds" => (0, 0.3048), "yd" => (0, 0.9144), "mi" | "mile" | "miles" => (0, 1609.344),
+        "mg" => (1, 1e-6), "g" => (1, 0.001), "kg" => (1, 1.0), "t" | "tonne" | "tonnes" => (1, 1000.0), "lb" | "lbs" | "livre" | "livres" => (1, 0.453_592_37), "oz" => (1, 0.028_349_523_125),
+        "ml" => (2, 0.001), "cl" => (2, 0.01), "l" | "litre" | "litres" => (2, 1.0), "gal" | "gallon" | "gallons" => (2, 3.785_411_784),
+        "o" | "octets" => (3, 1.0), "ko" | "kb" => (3, 1e3), "mo" | "mb" => (3, 1e6), "go" | "gb" => (3, 1e9), "to" | "tb" => (3, 1e12), "kio" | "kib" => (3, 1024.0), "mio" | "mib" => (3, 1048576.0), "gio" | "gib" => (3, 1073741824.0), "tio" | "tib" => (3, 1099511627776.0),
+        "km/h" | "kmh" => (4, 1.0 / 3.6), "m/s" => (4, 1.0), "mph" => (4, 0.44704), "kn" | "noeuds" | "nœuds" => (4, 0.514_444_444),
+        "s" | "sec" => (5, 1.0), "min" => (5, 60.0), "h" | "heures" => (5, 3600.0), "j" | "jours" => (5, 86400.0), "semaines" => (5, 604800.0),
+        _ => return None,
+    })
+}
+pub fn convert(q: &str) -> Option<String> {
+    let w = q.replace('°', "");
+    let (left, to) = [" en ", " to ", " vers ", " -> "].iter().find_map(|s| w.split_once(s))?;
+    let to = to.trim();
+    let left = left.trim();
+    let cut = left.find(|c: char| c.is_alphabetic())?;
+    let (n, from) = (left[..cut].trim(), left[cut..].trim());
+    let n = if n.is_empty() { 1.0 } else { calc(n)? };
+    let temp = |u: &str| match u { "c" | "celsius" => Some(0), "f" | "fahrenheit" => Some(1), "k" | "kelvin" => Some(2), _ => None };
+    if let (Some(a), Some(b)) = (temp(from), temp(to)) {
+        let c = match a { 0 => n, 1 => (n - 32.0) / 1.8, _ => n - 273.15 };
+        let r = match b { 0 => c, 1 => c * 1.8 + 32.0, _ => c + 273.15 };
+        return Some(format!("{} {}", fmt((r * 100.0).round() / 100.0), ["°C", "°F", "K"][b]));
+    }
+    let ((ka, a), (kb, b)) = (unit(from)?, unit(to)?);
+    if ka != kb { return None }
+    let v = n * a / b;
+    let v = if v.abs() >= 1.0 { (v * 1e4).round() / 1e4 } else { v };
+    Some(format!("{} {to}", fmt(v)))
+}
+
+// ---------- rendez-vous ----------
+fn time(w: &str) -> Option<NaiveTime> {
+    let (w, pm) = if let Some(x) = w.strip_suffix("pm") { (x, Some(true)) } else if let Some(x) = w.strip_suffix("am") { (x, Some(false)) } else { (w, None) };
+    let (h, m) = if let Some(x) = w.split_once('h').or_else(|| w.split_once(':')) { x } else if pm.is_some() { (w, "") } else { return None };
+    let mut h: u32 = h.parse().ok()?;
+    let m: u32 = if m.is_empty() { 0 } else { m.parse().ok()? };
+    if let Some(pm) = pm {
+        if !(1..=12).contains(&h) { return None }
+        h = h % 12 + if pm { 12 } else { 0 };
+    }
+    NaiveTime::from_hms_opt(h, m, 0)
+}
+fn day(w: &str, today: NaiveDate) -> Option<NaiveDate> {
+    match w {
+        "aujourd'hui" | "today" => return Some(today),
+        "demain" | "tomorrow" => return Some(today + Duration::days(1)),
+        "après-demain" | "apres-demain" => return Some(today + Duration::days(2)),
+        _ => {}
+    }
+    const D: [&[&str]; 7] = [
+        &["lun", "lundi", "mon", "monday"], &["mar", "mardi", "tue", "tuesday"], &["mer", "mercredi", "wed", "wednesday"],
+        &["jeu", "jeudi", "thu", "thursday"], &["ven", "vendredi", "fri", "friday"], &["sam", "samedi", "sat", "saturday"], &["dim", "dimanche", "sun", "sunday"],
+    ];
+    if let Some(i) = D.iter().position(|d| d.contains(&w.trim_end_matches('.'))) {
+        let delta = (i as i64 - today.weekday().num_days_from_monday() as i64).rem_euclid(7);
+        return Some(today + Duration::days(delta));
+    }
+    let mut p = w.split('/');
+    let (d, m) = (p.next()?.parse().ok()?, p.next()?.parse().ok()?);
+    if let Some(y) = p.next() {
+        let y: i32 = y.parse().ok()?;
+        return NaiveDate::from_ymd_opt(if y < 100 { 2000 + y } else { y }, m, d);
+    }
+    let x = NaiveDate::from_ymd_opt(today.year(), m, d)?;
+    if x < today { NaiveDate::from_ymd_opt(today.year() + 1, m, d) } else { Some(x) }
+}
+fn event(q: &str, now: DateTime<Local>) -> Option<Intent> {
+    let (mut t, mut d, mut title) = (None, None, vec![]);
+    for w in q.split_whitespace() {
+        let l = w.to_lowercase().replace('’', "'");
+        if t.is_none() && let Some(x) = time(&l) { t = Some(x) }
+        else if d.is_none() && let Some(x) = day(&l, now.date_naive()) { d = Some(x) }
+        else { title.push(w) }
+    }
+    let t = t?;
+    title.retain(|w| !["à", "a", "at", "le"].contains(&w.to_lowercase().as_str()));
+    if title.is_empty() { return None }
+    let mut date = d.unwrap_or(now.date_naive());
+    if date.and_time(t) <= now.naive_local() { date += Duration::days(if d.is_some() && date == now.date_naive() { 7 } else { 1 }) }
+    Some(Intent::Event { title: title.join(" "), at: Local.from_local_datetime(&date.and_time(t)).earliest()? })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn now() -> DateTime<Local> { Local.with_ymd_and_hms(2026, 12, 24, 10, 0, 0).unwrap() } // un jeudi
+    fn val(s: &str) -> Option<String> { match parse(s, now()) { Some(Intent::Value(v)) => Some(v), _ => None } }
+    #[test]
+    fn calculs() {
+        for (q, r) in [("18% de 240", "43,2"), ("18% of 240", "43,2"), ("240 + 10%", "264"), ("2+3*4", "14"), ("-2^2", "-4"), ("2^3^2", "512"), ("(1,5+1)*2", "5"), ("1000000/2", "500\u{202f}000"), ("5!", "120"), ("sqrt(16)+1", "5"), ("0,1+0,2", "0,3")] {
+            assert_eq!(val(q).as_deref(), Some(r), "{q}");
+        }
+        for q in ["firefox", "2024", "1/0", "c++", "a-b", "(((", "rapport-2024"] { assert_eq!(val(q), None, "{q}") }
+        assert_eq!(calc(&"(".repeat(5000)), None);
+    }
+    #[test]
+    fn conversions() {
+        assert_eq!(val("10 km en miles").as_deref(), Some("6,2137 miles"));
+        assert_eq!(val("72 f en c").as_deref(), Some("22,22 °C"));
+        assert_eq!(val("5 kg en km"), None);
+    }
+    #[test]
+    fn minuteurs() {
+        let t = |s, f| Some(Intent::Timer { secs: s, focus: f });
+        assert_eq!(parse("timer 10 min", now()), t(600, false));
+        assert_eq!(parse("minuteur 1h30", now()), t(5400, false));
+        assert_eq!(parse("focus 25", now()), t(1500, true));
+        assert_eq!(parse("focus", now()), t(1500, true));
+        assert_eq!(parse("timer 90s", now()), t(90, false));
+        assert_eq!(parse("timer zzz", now()), None);
+    }
+    #[test]
+    fn agenda() {
+        let e = |q: &str| match parse(q, now()) { Some(Intent::Event { title, at }) => format!("{title}|{}", at.format("%m-%d %H:%M")), x => format!("{x:?}") };
+        assert_eq!(e("Gym Fri 7am"), "Gym|12-25 07:00");
+        assert_eq!(e("Gym ven 7h"), "Gym|12-25 07:00");
+        assert_eq!(e("Dentiste 12/01 à 14h30"), "Dentiste|01-12 14:30");
+        assert_eq!(e("Appeler Léa 9h"), "Appeler Léa|12-25 09:00"); // déjà passé -> demain
+        assert_eq!(e("Réunion jeudi 18:15"), "Réunion|12-24 18:15");
+        assert_eq!(e("Réunion jeudi 9h"), "Réunion|12-31 09:00");
+        assert_eq!(parse("rapport", now()), None);
+    }
+    #[test]
+    fn taches() { assert_eq!(parse("todo Acheter du pain", now()), Some(Intent::Todo("Acheter du pain".into()))); }
+}

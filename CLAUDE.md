@@ -1,0 +1,23 @@
+# Lucarne
+
+Barre, recherche et outils de bureau en un seul binaire Rust, pour Linux (KDE Wayland) et Windows. Le `README.md` décrit toutes les fonctions et tient les limites à jour. Répondre en français.
+
+## Intention
+« Faire ce que Windows 11 aurait dû être » : fluide, dynamique, utile, léger, beau. À terme, remplacer la barre KDE du bas.
+
+## Règles
+- Lisibilité d'abord : des mots plutôt que des icônes muettes, taille réglable, guide des raccourcis.
+- Pas de chiffres système affichés en permanence : ils vivent dans l'onglet Système de l'encoche.
+- La barre ne réserve pas le haut de l'écran et ne gêne pas les onglets des navigateurs.
+- Clavier AZERTY : Meta+1 est en fait Meta+&.
+- Bureaux virtuels : garder simple.
+- Dans les tests, ne jamais simuler de clic sur Terminer, Pause ou Veille : ils agissent sur la vraie machine.
+- Mettre à jour les limites du README à chaque changement, et dire si une version n'est pas encore installée.
+
+## Commandes
+- `cargo test`, `cargo build --release`
+- Windows : `cargo build --release --target x86_64-pc-windows-gnu`
+- `./install.sh` après chaque compilation, sur le PC de l'utilisateur.
+
+## État
+Linux essayé pour de vrai ; Windows sous Wine seulement. Le cloud n'a ni KDE ni carte graphique : y vérifier compilation et tests, puis laisser les essais visuels et la mesure de consommation au PC.

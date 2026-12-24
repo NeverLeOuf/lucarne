@@ -1,0 +1,95 @@
+//! Rendu hors écran (EGL sans surface) : aperçus et mesures, sans toucher au bureau.
+use crate::{shell::Shell, state::*, state::Event, sys::layer::Gfx};
+use egui::*;
+use std::time::Instant;
+
+pub fn demo(s: &S, dark: bool) {
+    let apps = crate::sys::apps();
+    let now = chrono::Local::now();
+    let mut d = s.get();
+    d.prefers_dark = Some(dark);
+    let pick: Vec<App> = ["firefox", "dolphin", "konsole", "kate", "steam", "spectacle"].iter().filter_map(|n| apps.iter().find(|a| a.id.contains(n)).cloned()).collect();
+    d.windows = pick.iter().enumerate().map(|(i, a)| Win { id: i.to_string(), title: format!("{} — exemple", a.name), app: a.id.clone(), active: i == 0, ..Default::default() }).collect();
+    d.apps = std::sync::Arc::new(apps);
+    d.status = Status { vol: 0.62, wifi: Some(true), net_name: "Maison".into(), bt: Some(true), bt_dev: Some(("Casque".into(), Some(84))), battery: Some((0.84, false)), brightness: Some(0.7), ..Default::default() };
+    for i in 0..60 {
+        let f = i as f32;
+        d.stats.cpu.push_back(0.25 + 0.18 * (f * 0.35).sin() + 0.1 * (f * 1.7).cos());
+        d.stats.ram.push_back(0.46 + 0.03 * (f * 0.1).sin());
+        d.stats.down.push_back(2.4e6 * (1.0 + (f * 0.5).sin()));
+        d.stats.up.push_back(3e5 * (1.0 + (f * 0.8).cos()));
+    }
+    (d.stats.ram_used, d.stats.ram_total, d.stats.temp, d.stats.cores) = (15 << 30, 32 << 30, Some(52.0), vec![0.2; 16]);
+    d.stats.disks = vec![("/".into(), 180 << 30, 500 << 30)];
+    d.stats.top = vec![("firefox".into(), 6.2, 1_900_000_000), ("rustc".into(), 4.1, 820_000_000), ("kwin_wayland".into(), 1.3, 310_000_000)];
+    d.weather = Some(Weather { place: "Exemple".into(), temp: 9.0, code: 2, day: true, wind: 12.0, days: [("jeu.", 2, 9.), ("ven.", 61, 8.), ("sam.", 3, 7.), ("dim.", 0, 10.), ("lun.", 71, 2.)].map(|(a, b, c)| (a.into(), b, 1.0, c)).to_vec() });
+    d.store.todos = ["Relire le devis", "Acheter du café"].map(|t| Todo { text: t.into(), done: false }).to_vec();
+    d.store.events = vec![Event { title: "Sport".into(), at: now + chrono::Duration::hours(22) }, Event { title: "Dîner".into(), at: now + chrono::Duration::days(3) }];
+    d.store.stash = vec!["/tmp/maquette.png".into(), "/tmp/contrat.pdf".into()];
+    d.streams = vec![Stream { id: "1".into(), name: "Musique".into(), vol: 0.7, live: true, ..Default::default() }, Stream { id: "2".into(), name: d.apps.iter().find(|a| Some(&a.id) == d.windows.first().map(|w| &w.app)).map_or(String::new(), |a| a.name.clone()), vol: 0.4, live: true, ..Default::default() }];
+    d.outputs = vec![("a".into(), "Casque".into(), true), ("b".into(), "Enceintes".into(), false)];
+    d.clips = ["https://example.org/article", "fn main() {\n    println!(\"salut\");\n}", "12 rue des Lilas", "Merci, à demain !"].map(String::from).into();
+}
+
+/// `scene` : nom de panneau (search, hub…), « search:texte », « media », « files », « tasks »…
+pub fn run(args: &[String]) -> Result<(), String> {
+    let scene = args.first().map_or("bar", |s| s.as_str());
+    let out = args.get(1).cloned().unwrap_or("lucarne.png".into());
+    let dark = args.get(2).is_none_or(|a| a != "clair");
+    let (name, arg) = scene.split_once(':').unwrap_or((scene, ""));
+    let (w, h) = (1600u32, 900u32);
+    let g = Gfx::new(None)?;
+    let e = |e: khronos_egl::Error| e.to_string();
+    let sf = g.egl.create_pbuffer_surface(g.dpy, g.cfg, &[khronos_egl::WIDTH, w as i32, khronos_egl::HEIGHT, h as i32, khronos_egl::NONE]).map_err(e)?;
+    g.egl.make_current(g.dpy, Some(sf), Some(sf), Some(g.ctx)).map_err(e)?;
+    let mut painter = g.painter()?;
+    let ctx = Context::default();
+    let s = Shared::demo();
+    demo(&s, dark);
+    let wall = crate::sys::wallpaper();
+    if let Some(seed) = wall.as_ref().and_then(|w| crate::theme::Seed::from_image(w)) { s.get().seed = seed }
+    if name == "media" || arg == "media" {
+        let mut d = s.get();
+        d.media = Some(Media { player: "x".into(), title: "Clair de lune".into(), artist: "Claude Debussy".into(), playing: true, len: 300.0, art: String::new() });
+        d.media_pos = (120.0, Some(Instant::now()));
+    }
+    if name == "timer" { s.get().store.timer = Some(Timer { end: chrono::Local::now() + chrono::Duration::seconds(754), total: 1500, focus: true }) }
+    if name == "code" { let mut d = s.get(); d.notifs.push(Notif { app: "x".into(), title: "Banque".into(), body: "Votre code est 482913".into(), at: chrono::Local::now(), code: Some("482913".into()) }); d.notif_seq = 1 }
+    if matches!(name, "search") { s.get().index_at = None; crate::services::reindex(&s) }
+    let mut tool = crate::tools::make(name, arg, &ctx, &s);
+    let mut shell = Shell::new(&ctx, s.clone());
+    let bg = wall.and_then(|w| crate::services::load_file(&w, 1600)).map(|i| ctx.load_texture("fond", i, Default::default()));
+    let frames = 90;
+    let mut times = vec![];
+    for f in 0..frames {
+        let mut raw = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(w as f32, h as f32))), time: Some(f as f64 / 60.0), focused: true, ..Default::default() };
+        if f == 2 && tool.is_none() && let Some(c) = Cmd::parse(name) { s.get().cmds.push(c) }
+        if f == 30 && tool.is_none() && !arg.is_empty() && arg != "media" { raw.events.push(egui::Event::Text(arg.into())) }
+        if name == "hub" { raw.events.push(egui::Event::PointerMoved(pos2(w as f32 / 2.0, 20.0))) }
+        let t0 = Instant::now();
+        let mut o = ctx.run_ui(raw, |ui| {
+            if let Some(t) = &mut tool { t.ui(ui) } else {
+                if let Some(b) = &bg { crate::ui::cover(ui.painter(), ui.ctx().viewport_rect(), 0.0, b, 1.0) }
+                shell.ui(ui)
+            }
+        });
+        let prims = ctx.tessellate(o.shapes, o.pixels_per_point);
+        times.push(t0.elapsed().as_secs_f32() * 1000.0);
+        painter.clear([w, h], [0.1, 0.1, 0.12, 1.0]);
+        painter.paint_and_update_textures([w, h], 1.0, &prims, &mut o.textures_delta);
+        // Laisse aux threads d'images le temps de livrer.
+        std::thread::sleep(std::time::Duration::from_millis(if f < 20 { 12 } else { 2 }));
+        if args.iter().any(|a| a == "--film") && f % 4 == 2 && f < 50 { save(&painter, w, h, &out.replace(".png", &format!("-{f:02}.png")))? }
+    }
+    save(&painter, w, h, &out)?;
+    times.sort_by(f32::total_cmp);
+    println!("{scene} -> {out} | image CPU : médiane {:.2} ms, max {:.2} ms", times[times.len() / 2], times[times.len() - 1]);
+    painter.destroy();
+    Ok(())
+}
+fn save(p: &egui_glow::Painter, w: u32, h: u32, out: &str) -> Result<(), String> {
+    let i = p.read_screen_rgba([w, h]);
+    let mut b = i.as_raw().to_vec();
+    b.chunks_exact_mut(4).for_each(|p| p[3] = 255);
+    image::save_buffer(out, &b, w, h, image::ColorType::Rgba8).map_err(|e| e.to_string())
+}

@@ -1,0 +1,533 @@
+//! État partagé entre les services (threads) et l'interface.
+use crate::{index::Index, theme::Seed};
+use chrono::{DateTime, Local};
+use serde::{Deserialize, Serialize};
+use std::{
+    collections::{HashMap, VecDeque},
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex, MutexGuard, OnceLock},
+    time::Instant,
+};
+
+#[derive(Serialize, Deserialize, Clone, PartialEq)]
+#[serde(default)]
+pub struct Config {
+    pub theme: String, // auto | sombre | clair
+    pub accent: String, // auto | teinte en degrés
+    pub opacity: f32,
+    pub bottom: bool,
+    pub mode: String, // esquive | cachee | fixe
+    pub delay: f32,   // secondes au bord avant l'apparition
+    pub peek: bool,   // la pilule surgit pour une alerte quand la barre est cachée
+    pub show_apps: bool,
+    pub show_date: bool,
+    pub hub_hover: bool,
+    pub hide_taskbar: bool,
+    pub city: String,
+    pub weather: bool,
+    pub lyrics: bool,
+    pub clipboard: bool,
+    pub notifications: bool,
+    pub labels: bool,       // un bouton titré par fenêtre
+    pub split: bool,        // encoche en haut, barre des tâches en bas
+    pub pill_mode: String,  // esquive | cachee | fixe : l'encoche, quand elle est séparée
+    pub info: String,       // auto | encoche | barre : où lire processeur, mémoire, disque…
+    pub desks_auto: bool,   // un bureau vide toujours prêt, les vides de trop retirés
+    pub glass: bool,        // verre liquide au lieu d'un fond uni
+    pub tint: f32,          // densité du verre, 0 à 1
+    pub solid: bool,        // barre pleine au lieu d'îlots
+    pub center: bool,       // icônes au centre (dispositions séparées)
+    pub thick: bool,        // grandes icônes en bas
+    pub layout_seen: bool,
+    pub auto_hide: bool,    // la barre du système a été rangée par le choix d'une disposition
+    pub edge: String,       // malin | large | jamais : où le bord appelle la barre
+    pub zoom: f32,          // taille de toute l'interface
+    pub guide_seen: bool,
+    pub notch: bool,        // pilule en forme d'encoche
+    pub tray: bool,         // icônes de notification
+    pub previews: bool,     // miniatures au survol
+    pub middle_close: bool, // clic du milieu : ferme au lieu de rouvrir
+    pub files_preview: bool,
+    pub files_sizes: bool,
+    pub files_grid: bool,
+    pub widgets: Vec<String>,
+    pub pinned: Vec<String>,
+    pub roots: Vec<PathBuf>,
+}
+impl Config {
+    /// La barre des tâches est-elle en bas ? Et la pilule ?
+    pub fn low_main(&self) -> bool { self.bottom || self.split }
+    pub fn low_pill(&self) -> bool { self.bottom && !self.split }
+    /// Les mesures du PC vivent dans l'encoche : la barre ne garde que les applications et l'état.
+    pub fn info_in_pill(&self) -> bool { match self.info.as_str() { "encoche" => true, "barre" => false, _ => self.split } }
+    /// Hauteur des îlots de la barre, et de la bande qu'elle occupe.
+    pub fn bar_h(&self) -> f32 { if self.split && self.thick { 48.0 } else { 36.0 } }
+    pub fn band(&self, low: bool) -> f32 { if low == self.low_main() { self.bar_h() + 12.0 } else { crate::shell::BAR } }
+    pub fn layout(&self) -> usize { if self.split { 1 } else if self.bottom { 2 } else { 0 } }
+    /// 0 : tout en haut ; 1 : encoche et barre séparées ; 2 : tout en bas. En bas, celle du système laisse la place.
+    pub fn set_layout(&mut self, i: usize) {
+        (self.split, self.bottom) = (i == 1, i == 2);
+        if i > 0 && !self.hide_taskbar { (self.hide_taskbar, self.auto_hide) = (true, true) }
+        if i == 0 && self.auto_hide { (self.hide_taskbar, self.auto_hide) = (false, false) }
+    }
+    pub fn zoom(&self) -> f32 { if self.zoom.is_finite() { self.zoom.clamp(0.8, 2.0) } else { 1.0 } }
+}
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            theme: "auto".into(),
+            accent: "auto".into(),
+            opacity: 1.0,
+            bottom: false,
+            mode: "esquive".into(),
+            delay: 0.12,
+            peek: true,
+            show_apps: true,
+            show_date: true,
+            hub_hover: true,
+            hide_taskbar: false,
+            city: String::new(),
+            weather: false,
+            lyrics: false,
+            clipboard: true,
+            notifications: true,
+            labels: false,
+            split: false,
+            pill_mode: "esquive".into(),
+            info: "auto".into(),
+            desks_auto: false,
+            glass: false,
+            tint: 0.55,
+            solid: false,
+            center: true,
+            thick: true,
+            layout_seen: false,
+            auto_hide: false,
+            edge: "malin".into(),
+            zoom: 1.2,
+            guide_seen: false,
+            notch: false,
+            tray: true,
+            previews: true,
+            middle_close: true,
+            files_preview: false,
+            files_sizes: true,
+            files_grid: false,
+            widgets: ["cpu", "ram", "net"].map(String::from).to_vec(),
+            pinned: vec![],
+            roots: vec![],
+        }
+    }
+}
+impl Config {
+    pub fn roots(&self) -> Vec<PathBuf> {
+        if self.roots.is_empty() { dirs::home_dir().into_iter().collect() } else { self.roots.clone() }
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct Todo {
+    pub text: String,
+    pub done: bool,
+}
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct Event {
+    pub title: String,
+    pub at: DateTime<Local>,
+}
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct Timer {
+    pub end: DateTime<Local>,
+    pub total: u64,
+    pub focus: bool,
+}
+
+/// Données personnelles persistées (locales, jamais envoyées).
+#[derive(Serialize, Deserialize, Default, Clone)]
+#[serde(default)]
+pub struct Store {
+    pub todos: Vec<Todo>,
+    pub events: Vec<Event>,
+    pub stash: Vec<PathBuf>,
+    pub timer: Option<Timer>,
+    pub usage: HashMap<String, u32>,
+}
+impl Store {
+    pub fn used(&mut self, key: &str) {
+        *self.usage.entry(key.into()).or_default() += 1;
+        if self.usage.len() > 2000 {
+            self.usage.retain(|_, n| { *n /= 2; *n > 0 });
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Win {
+    pub id: String,
+    pub title: String,
+    pub app: String, // identifiant d'application (Linux) ou chemin de l'exécutable (Windows)
+    pub active: bool,
+    pub pid: u32,
+    pub top: bool, // recouvre la bande de la barre, en haut
+    pub low: bool, // idem en bas
+    pub urgent: bool, // demande l'attention
+    pub desks: Vec<String>, // bureaux virtuels où elle se trouve ; vide : partout
+    pub bare: bool, // sans barre de titre : ses onglets ou boutons touchent le bord
+}
+/// Icône de la zone de notification.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Tray { pub id: String, pub name: String, pub icon: String, pub alert: bool, pub menu: String, pub only_menu: bool }
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct MenuItem { pub id: i32, pub label: String, pub on: Option<bool>, pub enabled: bool, pub sep: bool, pub sub: Vec<MenuItem> }
+/// Ce qu'une application affiche sur son icône.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Badge { pub count: i64, pub progress: f32, pub show_count: bool, pub show_progress: bool, pub urgent: bool }
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Media {
+    pub player: String,
+    pub title: String,
+    pub artist: String,
+    pub playing: bool,
+    pub len: f64,
+    pub art: String, // URL ou chemin
+}
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Status {
+    pub vol: f32,
+    pub muted: bool,
+    pub mic_muted: bool,
+    pub wifi: Option<bool>,
+    pub net_name: String,
+    pub bt: Option<bool>,
+    pub bt_dev: Option<(String, Option<u8>)>,
+    pub battery: Option<(f32, bool)>,
+    pub brightness: Option<f32>,
+}
+/// Une application qui joue du son.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Stream {
+    pub id: String,
+    pub name: String,
+    pub exe: String,
+    pub pids: Vec<u32>, // le processus et ses parents : le son vient souvent d'un processus auxiliaire
+    pub vol: f32,
+    pub muted: bool,
+    pub live: bool,
+}
+impl Stream {
+    pub fn from(&self, w: &Win) -> bool {
+        (w.pid != 0 && self.pids.contains(&w.pid)) || (!self.exe.is_empty() && self.exe.eq_ignore_ascii_case(&w.app))
+    }
+}
+#[derive(Clone, Debug)]
+pub struct Notif {
+    pub app: String,
+    pub title: String,
+    pub body: String,
+    pub at: DateTime<Local>,
+    pub code: Option<String>,
+}
+#[derive(Clone, Debug)]
+pub struct App {
+    pub id: String,
+    pub name: String,
+    pub hint: String,
+    pub exec: String,
+    pub icon: String,
+    pub class: String,
+    pub terminal: bool,
+    pub acts: Vec<(String, String)>, // actions propres à l'application : nom, commande
+}
+impl App {
+    /// La même application, avec des fichiers à ouvrir.
+    pub fn with_files(&self, f: &[PathBuf]) -> App {
+        let mut a = self.clone();
+        for f in f { a.exec += &format!(" \"{}\"", f.to_string_lossy().replace('\\', "\\\\").replace('"', "\\\"").replace('%', "%%")) }
+        a
+    }
+}
+#[derive(Clone, Debug, Default)]
+pub struct Weather {
+    pub place: String,
+    pub temp: f32,
+    pub code: u32,
+    pub day: bool,
+    pub wind: f32,
+    pub days: Vec<(String, u32, f32, f32)>,
+}
+
+#[derive(Default)]
+pub struct Stats {
+    pub cpu: VecDeque<f32>,
+    pub ram: VecDeque<f32>,
+    pub down: VecDeque<f32>,
+    pub up: VecDeque<f32>,
+    pub cores: Vec<f32>,
+    pub ram_used: u64,
+    pub ram_total: u64,
+    pub disks: Vec<(String, u64, u64)>,
+    pub temp: Option<f32>,
+    pub top: Vec<(String, f32, u64)>,
+    pub alert: Option<(&'static str, f32)>, // seulement quand il y a un vrai problème
+    pub uptime: u64,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Cmd {
+    Search,
+    Switch,
+    Clip,
+    Hub,
+    Quick,
+    Calendar,
+    Monitor,
+    Close,
+    Quit,
+    Prefs,
+    Sound,
+    Music,
+    Guide,
+    Do(char), // lettre du guide
+    App(usize), // n-ième icône de la barre
+}
+impl Cmd {
+    pub const ALL: [(&'static str, Cmd); 13] = [
+        ("search", Cmd::Search), ("switch", Cmd::Switch), ("clip", Cmd::Clip), ("hub", Cmd::Hub), ("quick", Cmd::Quick),
+        ("calendar", Cmd::Calendar), ("monitor", Cmd::Monitor), ("close", Cmd::Close), ("quit", Cmd::Quit), ("prefs", Cmd::Prefs),
+        ("sound", Cmd::Sound), ("music", Cmd::Music), ("guide", Cmd::Guide),
+    ];
+    pub fn parse(s: &str) -> Option<Cmd> {
+        if let Some(c) = s.strip_prefix("do-").and_then(|c| c.chars().next()) { return Some(Cmd::Do(c.to_ascii_uppercase())) }
+        if let Some(n) = s.strip_prefix("app").and_then(|n| n.parse().ok()).filter(|n| (1..=9).contains(n)) { return Some(Cmd::App(n)) }
+        Self::ALL.iter().find(|(n, _)| *n == s).map(|(_, c)| c.clone())
+    }
+}
+
+/// Actions exécutées hors du thread d'interface.
+#[derive(Clone, Debug)]
+pub enum Action {
+    Volume(f32),
+    Mute,
+    MicMute,
+    Media(&'static str), // PlayPause | Next | Previous
+    Seek(f64),           // secondes
+    Awake(bool),         // ni veille ni verrouillage automatiques
+    Quiet(bool),         // ne pas déranger
+    Pick,                // pipette
+    Wifi(bool),
+    Bluetooth(bool),
+    Brightness(f32),
+    Focus(String),
+    CloseWin(String),
+    Minimize(String),
+    StreamVolume(Vec<String>, f32),
+    StreamMute(Vec<String>, bool),
+    Output(String),
+    Launch(Box<App>),
+    Open(PathBuf),
+    Reveal(PathBuf),
+    Tool(Vec<String>),
+    Copy(String),
+    Lock,
+    Suspend,
+    Screenshot,
+    Tray(String, &'static str), // Activate | SecondaryActivate | ContextMenu
+    TrayScroll(String, i32),
+    TrayMenu(String, String),
+    TrayPick(String, String, i32),
+    Desktop(String),
+    Fresh, // va sur un bureau vide
+    Shots(Vec<String>),
+    Kwin(&'static str),  // action de KWin
+    Power(&'static str), // promptShutDown | promptReboot | promptLogout
+    NightLight,
+    SystemSettings(&'static str),
+}
+
+#[derive(Default)]
+pub struct Data {
+    pub cfg: Config,
+    pub store: Store,
+    pub seed: Seed,
+    pub prefers_dark: Option<bool>,
+    pub zen: bool, // tout est caché jusqu'à nouvel ordre
+    pub edge_hit: [bool; 2], // haut, bas — KWin : on pousse contre le bord
+    pub edge_kwin: bool,           // KWin surveille le bord à notre place, sans prendre de clic
+    pub edge: [bool; 2], // haut, bas : curseur collé au bord (Windows)
+    pub windows: Vec<Win>,
+    pub desktop: bool, // « Afficher le bureau » est actif : les fenêtres existent mais ne se voient plus
+    pub tray: Vec<Tray>,
+    pub menu: Option<(String, Vec<MenuItem>)>, // menu demandé, une fois reçu
+    pub badges: HashMap<String, Badge>,
+    pub desks: Vec<(String, String, bool)>, // identifiant, nom, en cours
+    pub shots: HashMap<String, (u64, egui::ColorImage)>,
+    pub shooting: bool,
+    pub app_keys: HashMap<usize, String>, // raccourci réellement obtenu pour chaque icône
+    pub ask_menu: Option<String>, // icône sans action directe : ouvrir son menu
+    pub media: Option<Media>,
+    pub media_pos: (f64, Option<Instant>),
+    pub lyrics: Arc<Vec<(f64, String)>>,
+    pub lyric_state: u8, // 1 recherche, 2 introuvables, 3 pas de réponse
+    pub guide_key: String,
+    pub status: Status,
+    pub streams: Vec<Stream>,
+    pub outputs: Vec<(String, String, bool)>, // identifiant, nom, en cours
+    pub stats: Stats,
+    pub want: u8, // qui regarde les mesures : 0 personne, 1 la barre, 2 un panneau détaillé
+    pub blur: bool, // le compositeur sait flouter ce qu'il y a derrière
+    pub want_net: bool, // panneau rapide ouvert
+    pub weather: Option<Weather>,
+    pub weather_err: Option<String>,
+    pub notifs: Vec<Notif>,
+    pub notif_seq: u64,
+    pub clips: VecDeque<String>,
+    pub own_copy: Option<String>,
+    pub apps: Arc<Vec<App>>,
+    pub index: Arc<Index>,
+    pub index_at: Option<Instant>,
+    pub cmds: Vec<Cmd>,
+    pub drops: Vec<PathBuf>,
+    pub drag_over: bool,
+    pub drag_pos: Option<egui::Pos2>, // fichier survolant la barre
+    pub drop_pos: Option<egui::Pos2>,
+    pub awake: bool,
+    pub quiet: bool,
+    pub toast: Option<(String, Instant)>,
+}
+
+pub struct Shared {
+    data: Mutex<Data>,
+    pub wake: OnceLock<Box<dyn Fn() + Send + Sync>>,
+    pub tx: Mutex<Option<std::sync::mpsc::Sender<Action>>>,
+    cv: std::sync::Condvar,
+}
+pub type S = Arc<Shared>;
+
+impl Shared {
+    pub fn new() -> S {
+        let d = Data { cfg: load(&cfg_path()), store: load(&store_path()), prefers_dark: None, ..Default::default() };
+        Arc::new(Shared { data: Mutex::new(d), wake: OnceLock::new(), tx: Mutex::new(None), cv: Default::default() })
+    }
+    pub fn demo() -> S {
+        Arc::new(Shared { data: Mutex::new(Data::default()), wake: OnceLock::new(), tx: Mutex::new(None), cv: Default::default() })
+    }
+    pub fn get(&self) -> MutexGuard<'_, Data> {
+        self.data.lock().unwrap_or_else(|e| e.into_inner())
+    }
+    /// Tire du sommeil les services qui attendent un changement.
+    pub fn poke(&self) { self.cv.notify_all() }
+    /// Dort au plus `d`, ou jusqu'à ce que `until` soit vrai après un `poke`.
+    pub fn pause(&self, d: std::time::Duration, until: impl Fn(&Data) -> bool) {
+        let _ = self.cv.wait_timeout_while(self.get(), d, |x| !until(x));
+    }
+    pub fn wake(&self) {
+        if let Some(w) = self.wake.get() {
+            w();
+        }
+    }
+    /// Modifie l'état, et ne réveille l'interface que si `f` signale un changement.
+    pub fn update(&self, f: impl FnOnce(&mut Data) -> bool) {
+        let changed = f(&mut self.get());
+        if changed {
+            self.wake();
+        }
+    }
+    pub fn act(&self, a: Action) {
+        if let Some(tx) = self.tx.lock().unwrap().as_ref() {
+            let _ = tx.send(a);
+        }
+    }
+    pub fn toast(&self, s: impl Into<String>) {
+        let s = s.into();
+        self.update(|d| { d.toast = Some((s, Instant::now())); true });
+    }
+    pub fn save_store(&self) {
+        let s = self.get().store.clone();
+        save(&store_path(), &s);
+    }
+}
+
+fn cfg_path() -> PathBuf {
+    dirs::config_dir().unwrap_or_default().join("lucarne/config.json")
+}
+fn store_path() -> PathBuf {
+    dirs::data_dir().unwrap_or_default().join("lucarne/store.json")
+}
+pub fn data_dir() -> PathBuf {
+    dirs::data_dir().unwrap_or_default().join("lucarne")
+}
+fn load<T: Default + serde::de::DeserializeOwned>(p: &Path) -> T {
+    let Ok(b) = std::fs::read(p) else { return T::default() };
+    serde_json::from_slice(&b).unwrap_or_else(|e| {
+        // Ne jamais écraser en silence un fichier illisible.
+        eprintln!("lucarne : {} illisible ({e}), copie gardée en .bak", p.display());
+        let _ = std::fs::rename(p, p.with_extension("json.bak"));
+        T::default()
+    })
+}
+/// Écriture atomique : fichier temporaire puis renommage.
+pub fn save<T: Serialize>(p: &Path, v: &T) {
+    let Some(dir) = p.parent() else { return };
+    let _ = std::fs::create_dir_all(dir);
+    let tmp = p.with_extension(format!("tmp{}", std::process::id()));
+    let ok = serde_json::to_vec_pretty(v).ok().and_then(|b| std::fs::write(&tmp, b).ok()).and_then(|_| std::fs::rename(&tmp, p).ok());
+    if ok.is_none() {
+        eprintln!("lucarne : écriture impossible de {}", p.display());
+    }
+}
+pub fn load_config() -> Config {
+    load(&cfg_path())
+}
+pub fn save_config(c: &Config) {
+    save(&cfg_path(), c);
+}
+pub fn config_mtime() -> Option<std::time::SystemTime> {
+    std::fs::metadata(cfg_path()).ok()?.modified().ok()
+}
+
+/// Repère un code de connexion (4 à 8 chiffres) si le texte en parle.
+pub fn find_code(text: &str) -> Option<String> {
+    let low = text.to_lowercase();
+    if !["code", "otp", "vérification", "verification", "passcode", "2fa"].iter().any(|k| low.contains(k)) {
+        return None;
+    }
+    let ch: Vec<char> = text.chars().collect();
+    let mut i = 0;
+    while i < ch.len() {
+        if !ch[i].is_ascii_digit() {
+            i += 1;
+            continue;
+        }
+        let st = i;
+        let mut digits = String::new();
+        while i < ch.len() && (ch[i].is_ascii_digit() || ((ch[i] == ' ' || ch[i] == '-') && digits.len() == 3 && ch.get(i + 1).is_some_and(|c| c.is_ascii_digit()))) {
+            if ch[i].is_ascii_digit() { digits.push(ch[i]) }
+            i += 1;
+        }
+        let before = st.checked_sub(1).map(|j| ch[j]);
+        let glued = before.is_some_and(|c| c.is_alphanumeric() || "+.,/€$".contains(c)) || ch.get(i).is_some_and(|c| c.is_alphabetic() || "€$%/".contains(*c));
+        if (4..=8).contains(&digits.len()) && !glued {
+            return Some(digits);
+        }
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn codes() {
+        assert_eq!(find_code("Votre code est 482913.").as_deref(), Some("482913"));
+        assert_eq!(find_code("G-123456 is your verification code").as_deref(), Some("123456"));
+        assert_eq!(find_code("Code : 123 456").as_deref(), Some("123456"));
+        assert_eq!(find_code("Rendez-vous en 2026"), None);
+        assert_eq!(find_code("code promo : 1500€ offerts"), None);
+        assert_eq!(find_code("aucun code ici"), None);
+    }
+    #[test]
+    fn vieille_config_acceptee() {
+        let c: Config = serde_json::from_str(r#"{"city":"Lille"}"#).unwrap();
+        assert!(c.city == "Lille" && !c.weather && c.theme == "auto");
+    }
+}

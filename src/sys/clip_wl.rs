@@ -1,0 +1,78 @@
+//! Historique du presse-papiers Wayland, piloté par événements (ext-data-control, ou wlr-data-control à défaut).
+//! Conservé en mémoire uniquement ; ce que marquent les gestionnaires de mots de passe est ignoré.
+use crate::{services::spawn, state::*};
+use smithay_client_toolkit::reexports::client::{Connection, Dispatch, Proxy, QueueHandle, event_created_child, globals::{GlobalListContents, registry_queue_init}, protocol::{wl_registry::WlRegistry, wl_seat::WlSeat}};
+use std::{collections::HashMap, io::Read, os::fd::AsFd};
+use smithay_client_toolkit::reexports::client::backend::ObjectId;
+
+pub fn start(s: &S) {
+    let s = s.clone();
+    spawn("clipboard", move || { if ext::run(s.clone()).is_none() && wlr::run(s).is_none() { eprintln!("lucarne : historique du presse-papiers indisponible sur ce bureau") } });
+}
+fn push(s: &S, t: String) {
+    if t.trim().is_empty() { return }
+    s.update(|d| { d.clips.retain(|c| *c != t); d.clips.push_front(t); d.clips.truncate(60); true });
+}
+macro_rules! quiet { ($st:ty; $($t:ty, $u:ty);*) => { $(impl Dispatch<$t, $u> for $st { fn event(_: &mut Self, _: &$t, _: <$t as Proxy>::Event, _: &$u, _: &Connection, _: &QueueHandle<Self>) {} })* } }
+use quiet;
+/// Les deux protocoles sont identiques au nom près.
+macro_rules! protocol { ($m:ident, $v:literal, { $($u:tt)* }) => { mod $m {
+    use super::*;
+    $($u)*
+    struct St { s: S, mimes: HashMap<ObjectId, Vec<String>> }
+
+    pub fn run(s: S) -> Option<()> {
+        let c = Connection::connect_to_env().ok()?;
+        let (g, mut q) = registry_queue_init::<St>(&c).ok()?;
+        let qh = q.handle();
+        let seat: WlSeat = g.bind(&qh, 1..=7, ()).ok()?;
+        let man: Man = g.bind(&qh, 1..=$v, ()).ok()?;
+        let _d = man.get_data_device(&seat, &qh, ());
+        let mut st = St { s, mimes: HashMap::new() };
+        while q.blocking_dispatch(&mut st).is_ok() {}
+        Some(())
+    }
+    impl Dispatch<Dev, ()> for St {
+        fn event(st: &mut Self, _: &Dev, e: dev::Event, _: &(), c: &Connection, _: &QueueHandle<Self>) {
+            match e {
+                dev::Event::Selection { id: Some(o) } => {
+                    let m = st.mimes.remove(&o.id()).unwrap_or_default();
+                    let on = st.s.get().cfg.clipboard;
+                    let secret = m.iter().any(|m| m == "x-kde-passwordManagerHint");
+                    if let Some(t) = m.iter().find(|m| ["text/plain;charset=utf-8", "UTF8_STRING", "text/plain"].contains(&m.as_str())).filter(|_| on && !secret)
+                        && let Ok((mut r, w)) = std::io::pipe() {
+                        o.receive(t.clone(), w.as_fd());
+                        drop(w);
+                        let _ = c.flush();
+                        let s = st.s.clone();
+                        spawn("clip-read", move || {
+                            let mut b = vec![];
+                            let _ = (&mut r).take(1 << 20).read_to_end(&mut b);
+                            push(&s, String::from_utf8_lossy(&b).into_owned());
+                        });
+                    }
+                    o.destroy();
+                }
+                dev::Event::PrimarySelection { id: Some(o) } => { st.mimes.remove(&o.id()); o.destroy(); }
+                _ => {}
+            }
+        }
+        event_created_child!(St, Dev, [dev::EVT_DATA_OFFER_OPCODE => (Offer, ())]);
+    }
+    impl Dispatch<Offer, ()> for St {
+        fn event(st: &mut Self, o: &Offer, e: off::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {
+            if let off::Event::Offer { mime_type } = e { st.mimes.entry(o.id()).or_default().push(mime_type) }
+        }
+    }
+    super::quiet!(St; WlRegistry, GlobalListContents; WlSeat, (); Man, ());
+} } }
+protocol!(ext, 1, { use wayland_protocols::ext::data_control::v1::client::{
+    ext_data_control_device_v1::{self as dev, ExtDataControlDeviceV1 as Dev},
+    ext_data_control_manager_v1::ExtDataControlManagerV1 as Man,
+    ext_data_control_offer_v1::{self as off, ExtDataControlOfferV1 as Offer},
+}; });
+protocol!(wlr, 2, { use wayland_protocols_wlr::data_control::v1::client::{
+    zwlr_data_control_device_v1::{self as dev, ZwlrDataControlDeviceV1 as Dev},
+    zwlr_data_control_manager_v1::ZwlrDataControlManagerV1 as Man,
+    zwlr_data_control_offer_v1::{self as off, ZwlrDataControlOfferV1 as Offer},
+}; });
