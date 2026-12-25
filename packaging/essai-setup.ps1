@@ -14,21 +14,38 @@ Check 'programme posé' (Test-Path "$dir\lucarne.exe")
 Check 'raccourci du menu Démarrer' (Test-Path "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Lucarne.lnk")
 Check 'version annoncée à Windows' ((Get-ItemProperty $key).DisplayVersion -eq $version)
 
-# Sans carte graphique, la barre peut refuser de s'ouvrir ici : on le dit, sans en faire un échec de l'installateur.
-Start-Process "$dir\lucarne.exe"
-Start-Sleep 8
+# Pas de carte graphique ici : Mesa dessine à sa place. Rien de cela n'entre dans l'installateur.
+$mesa = Join-Path ([IO.Path]::GetTempPath()) 'mesa.7z'
+Invoke-WebRequest 'https://github.com/pal1000/mesa-dist-win/releases/download/26.3.3/mesa3d-26.3.3-release-msvc.7z' -OutFile $mesa
+Check 'Mesa intact' ((Get-FileHash $mesa).Hash -eq '13e1eac06eae95235d9fc539479e76249aae620073db2a9f3724c25a4d92f48c')
+$dlls = 'opengl32.dll', 'libgallium_wgl.dll'
+7z e $mesa "-o$dir" -y ($dlls | ForEach-Object { "x64\$_" }) | Out-Null
+$env:GALLIUM_DRIVER = 'llvmpipe'
+
+$err = Join-Path ([IO.Path]::GetTempPath()) 'lucarne.txt'
+Start-Process "$dir\lucarne.exe" -RedirectStandardError $err
+Start-Sleep 10
 $before = Bar
-if ($before.Count) {
-    Write-Host "OK : la barre tourne"
-    Install @('/S', '/RELANCE')
-    Start-Sleep 5
-    $after = Bar
-    Check 'ancienne barre fermée' (-not ($after.Id | Where-Object { $before.Id -contains $_ }))
-    Check 'nouvelle barre lancée' ($after.Count -ge 1)
-} else {
-    Write-Host '::warning::La barre ne démarre pas sur cette machine : mise à jour en marche non essayée.'
-    Install @('/S')
-}
+if (-not $before.Count) { Get-Content $err }
+Check 'la barre tourne' ($before.Count -ge 1)
+Start-Process "$dir\lucarne.exe" 'hub' -Wait
+Start-Sleep 2
+Add-Type -AssemblyName System.Drawing, System.Windows.Forms
+$r = [Windows.Forms.Screen]::PrimaryScreen.Bounds
+$image = New-Object Drawing.Bitmap $r.Width, $r.Height
+[Drawing.Graphics]::FromImage($image).CopyFromScreen(0, 0, 0, 0, $image.Size)
+$image.Save("$PWD\windows.png")
+
+# Comme le fait le bouton « Installer » des réglages.
+Install @('/S', '/RELANCE')
+Start-Sleep 5
+$after = Bar
+Check 'ancienne barre fermée' (-not ($after.Id | Where-Object { $before.Id -contains $_ }))
+Check 'nouvelle barre lancée' ($after.Count -ge 1)
+Check "rien ne reste de l'ancienne version" (-not (Test-Path "$dir\lucarne.old.exe"))
+Start-Process "$dir\lucarne.exe" 'quit' -Wait
+Start-Sleep 3
+$dlls | ForEach-Object { Remove-Item "$dir\$_" }
 
 # L'installateur attend une copie de lui-même : on patiente jusqu'à la disparition du dossier.
 Start-Process "$dir\uninstall.exe" '/S' -Wait
