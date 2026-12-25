@@ -243,10 +243,11 @@ dans `~/.local/share/lucarne/store.json` (en clair : n'y garde pas de mot de pas
 
 - AppImage : essayée dans un bureau Wayland sans écran (Sway), pas encore sur un vrai KDE ni avec Gear Lever ou AM. PC 64 bits
   Intel ou AMD, glibc 2.35 au moins (Ubuntu 22.04, Debian 12, Fedora 36 et après).
-- Setup Windows : pose, remplacement et retrait essayés chez GitHub sur un Windows sans écran. Le bouton « Installer » des réglages n'a pas encore
+- Setup Windows : pose, remplacement pendant que la barre tourne et retrait essayés chez GitHub, sur Windows Server 2025. Le bouton « Installer » des réglages n'a pas encore
   servi avec une vraie version suivante.
-- Windows : essayé sous Wine seulement, jamais sur un vrai Windows. La transparence autour des îlots, les médias,
-  le Wi-Fi, le Bluetooth et le masquage de la barre des tâches y restent à vérifier.
+- Windows : la barre s'ouvre sur Windows Server 2025, transparence comprise, mais n'a jamais servi sur un vrai PC. Les médias,
+  le Wi-Fi, le Bluetooth et le masquage de la barre des tâches y restent à vérifier. Il faut une carte graphique avec OpenGL :
+  dans une machine virtuelle sans elle, la barre ne démarre pas.
 - Windows : pas de notifications ni de codes dans la pilule, pas de réglage de luminosité, pas d'icônes de la zone de notification.
 - Linux : la liste des fenêtres demande KDE. Sans layer-shell (GNOME), la barre devient une simple fenêtre.
 - Devant une application en plein écran, le curseur au bord ne fait pas venir la barre ; le raccourci de recherche, si.
