@@ -380,7 +380,7 @@ impl Shell {
         let tgt = Self::target(&self.s);
         if tgt != self.to { self.from = self.t; self.to = tgt; self.fade = 0.0 }
         if self.fade < 1.0 {
-            self.fade = (self.fade + dt * pace().speed / if self.from.dark == self.to.dark { 0.6 } else { 1.0 }).min(1.0);
+            self.fade = if pace().kind == Motion::Off { 1.0 } else { (self.fade + dt * pace().speed / if self.from.dark == self.to.dark { 0.6 } else { 1.0 }).min(1.0) };
             self.t = self.from.lerp(&self.to, self.fade * self.fade * (3.0 - 2.0 * self.fade));
             self.t.apply(&ctx);
             ctx.request_repaint();

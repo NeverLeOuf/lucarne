@@ -37,7 +37,9 @@ impl Before {
     /// Écrit avant tout changement : même après un arrêt brutal, l'origine reste connue.
     fn save(&self) -> Result<(), String> {
         let _ = std::fs::create_dir_all(data_dir());
-        std::fs::write(path(), serde_json::to_vec(self).map_err(|e| e.to_string())?).map_err(|e| e.to_string())
+        // À côté puis renommé : une écriture coupée ferait passer les réglages de Lucarne pour ceux d'origine.
+        let tmp = path().with_extension("tmp");
+        std::fs::write(&tmp, serde_json::to_vec(self).map_err(|e| e.to_string())?).and_then(|_| std::fs::rename(&tmp, path())).map_err(|e| e.to_string())
     }
 }
 
