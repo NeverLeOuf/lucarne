@@ -1212,7 +1212,8 @@ mod essais {
             self.n += 1;
             let raw = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1600.0, 900.0))), time: Some(self.n as f64 / 60.0), focused: true, events, ..Default::default() };
             let shell = &mut self.shell;
-            let out = self.ctx.run_ui(raw, |ui| shell.ui(ui));
+            let mut out = self.ctx.run_ui(raw, |ui| shell.ui(ui));
+            out.textures_delta.clear();
             out.shapes.iter().map(|s| s.shape.visual_bounding_rect().intersect(s.clip_rect)).filter(|r| r.is_positive()).collect()
         }
         fn images(&mut self, n: usize, first: Vec<egui::Event>) { let mut e = Some(first); for _ in 0..n { self.image(e.take().unwrap_or_default()); } }
