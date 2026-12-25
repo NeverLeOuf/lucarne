@@ -1,5 +1,5 @@
 //! État partagé entre les services (threads) et l'interface.
-use crate::{index::Index, theme::Seed};
+use crate::{index::Index, theme::Seed, ui::{Motion, Pace}};
 use chrono::{DateTime, Local};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -36,8 +36,8 @@ pub struct Config {
     pub buttons: Vec<String>, // lesquels
     pub pill_status: bool,  // réseau et son aussi dans l'encoche fermée
     pub desks_auto: bool,   // un bureau vide toujours prêt, les vides de trop retirés
-    pub frost: bool,        // fond dépoli au lieu d'uni
-    pub tint: f32,          // densité du dépoli, 0 à 1
+    pub frost: bool,        // verre au lieu d'un fond uni
+    pub tint: f32,          // densité du verre, 0 à 1
     pub solid: bool,        // barre pleine au lieu d'îlots
     pub center: bool,       // icônes au centre (dispositions séparées)
     pub thick: bool,        // grandes icônes en bas
@@ -45,6 +45,10 @@ pub struct Config {
     pub auto_hide: bool,    // la barre du système a été rangée par le choix d'une disposition
     pub edge: String,       // malin | large | jamais : où le bord appelle la barre
     pub zoom: f32,          // taille de toute l'interface
+    pub motion: String,     // auto | vives | calmes | aucune ; auto suit le système
+    pub pace: f32,          // vitesse des animations
+    pub live: bool,         // micro et caméra en service signalés dans la pilule
+    pub gauges: bool,       // courbe et anneaux à côté des mesures
     pub guide_seen: bool,
     pub notch: bool,        // pilule en forme d'encoche
     pub tray: bool,         // icônes de notification
@@ -85,6 +89,11 @@ impl Config {
         if i > 0 && !self.hide_taskbar { (self.hide_taskbar, self.auto_hide) = (true, true) }
         if i == 0 && self.auto_hide { (self.hide_taskbar, self.auto_hide) = (false, false) }
     }
+    /// Allure des animations. `still` : le système demande de les couper.
+    pub fn pace(&self, still: bool) -> Pace {
+        let kind = match self.motion.as_str() { "vives" => Motion::Lively, "calmes" => Motion::Calm, "aucune" => Motion::Off, _ if still => Motion::Off, _ => Motion::Lively };
+        Pace { kind, speed: if self.pace.is_finite() { self.pace.clamp(0.5, 2.0) } else { 1.0 } }
+    }
     pub fn zoom(&self) -> f32 { if self.zoom.is_finite() { self.zoom.clamp(0.8, 2.0) } else { 1.0 } }
 }
 /// Boutons gardés par défaut, et tous ceux qu'on peut ajouter.
@@ -117,8 +126,8 @@ impl Default for Config {
             buttons: MINIMAL.map(String::from).to_vec(),
             pill_status: true,
             desks_auto: false,
-            frost: false,
-            tint: 0.55,
+            frost: true,
+            tint: 0.45,
             solid: false,
             center: true,
             thick: true,
@@ -126,6 +135,10 @@ impl Default for Config {
             auto_hide: false,
             edge: "malin".into(),
             zoom: 1.2,
+            motion: "auto".into(),
+            pace: 1.0,
+            live: true,
+            gauges: true,
             guide_seen: false,
             notch: false,
             tray: true,
@@ -223,6 +236,8 @@ pub struct Status {
     pub bt_dev: Option<(String, Option<u8>)>,
     pub battery: Option<(f32, bool)>,
     pub brightness: Option<f32>,
+    pub mic_by: Vec<String>, // applications qui écoutent le micro
+    pub cam_by: Vec<String>, // et qui regardent par la caméra
 }
 /// Une application qui joue du son.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -371,6 +386,7 @@ pub struct Data {
     pub store: Store,
     pub seed: Seed,
     pub prefers_dark: Option<bool>,
+    pub still: bool, // le système demande de couper les animations
     pub zen: bool, // tout est caché jusqu'à nouvel ordre
     pub edge_hit: [bool; 2], // haut, bas — KWin : on pousse contre le bord
     pub edge_kwin: bool,           // KWin surveille le bord à notre place, sans prendre de clic
@@ -552,7 +568,7 @@ mod tests {
         assert!(c.city == "Lille" && !c.weather && c.theme == "auto");
         // Le verre liquide n'existe plus : une configuration qui l'avait choisi revient au fond uni.
         let c: Config = serde_json::from_str(r#"{"glass":true,"split":true}"#).unwrap();
-        assert!(!c.frost && c.layout() == 1 && c.info_in_pill());
+        assert!(c.frost && c.layout() == 1 && c.info_in_pill());
     }
     #[test]
     fn dispositions() {

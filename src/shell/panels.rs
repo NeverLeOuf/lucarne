@@ -5,11 +5,13 @@ use crate::query::{self, Intent};
 #[derive(Default)]
 pub(crate) struct CalState { shift: i32, day: Option<NaiveDate>, input: String }
 
+/// Bande de musique de la Journée, écart compris.
+const STRIP: f32 = 66.0;
 fn title(p: &Painter, pos: Pos2, s: &str, t: &Theme) { text(p, pos, Align2::LEFT_CENTER, s, semi(12.0), t.dim); }
 
 impl Shell {
-    pub(super) fn hub_size(&self) -> Vec2 { vec2(680.0, 14.0 + 36.0 + 10.0 + 230.0 + 14.0) }
-    /// Panneau central : un sujet par onglet, toujours la même taille.
+    pub(super) fn hub_size(&self) -> Vec2 { vec2(680.0, 14.0 + 36.0 + 10.0 + 230.0 + 14.0 + if self.hub_tab == 0 && self.v.media.is_some() { STRIP } else { 0.0 }) }
+    /// Panneau central : un sujet par onglet, toujours la même taille ; la Journée s'allonge quand il y a de la musique.
     pub(super) fn hub_ui(&mut self, ui: &mut Ui, r: Rect, now: DateTime<Local>) {
         let t = self.t;
         let p = ui.painter().clone();
@@ -36,9 +38,45 @@ impl Shell {
         ui.set_opacity(base);
     }
 
-    fn hub_day(&mut self, ui: &mut Ui, b: Rect, now: DateTime<Local>) {
+    /// Ce qui joue, sur une ligne : la pochette et le titre mènent aux paroles.
+    fn music_strip(&mut self, ui: &mut Ui, r: Rect) {
+        let (t, Some(m)) = (self.t, self.v.media.clone()) else { return };
+        let base = ui.opacity();
+        let (r, p) = self.rise(ui, base, r, 8);
+        let hue = self.img.tint(&m.art).map_or(t.accent, |c| pill::vivid(c, t.dark));
+        let y = r.center().y;
+        let (tx, bx) = (r.left() + 60.0, r.right() - 122.0);
+        let mid = r.left() + r.width() * 0.44;
+        let (resp, h) = hot(ui, r.with_max_x(mid), "morceau");
+        rr(&p, r, 14.0, t.surface.lerp_to_gamma(hue, 0.10 + 0.06 * h));
+        let art = Rect::from_center_size(pos2(r.left() + 30.0, y), Vec2::splat(40.0));
+        if let Some(x) = self.img.get(&m.art, 256) { cover(&p, art, 10.0, &x, 1.0) } else { rr(&p, art, 10.0, t.raised); text(&p, art.center(), Align2::CENTER_CENTER, ic::MUSIC_NOTES, icon_fill(22.0), hue); }
+        let up = if m.artist.is_empty() { 0.0 } else { 9.0 };
+        text_clip(&p, pos2(tx, y - up), Align2::LEFT_CENTER, &m.title, semi(13.0), t.text, mid - tx - 14.0);
+        text_clip(&p, pos2(tx, y + 9.0), Align2::LEFT_CENTER, &m.artist, regular(12.0), t.dim, mid - tx - 14.0);
+        if resp.clicked() { self.set_open(Open::Music) }
+        if m.len > 0.0 {
+            let pos = (self.v.media_pos.0 + self.v.media_pos.1.map_or(0.0, |t| t.elapsed().as_secs_f64())).min(m.len);
+            let bar = Rect::from_min_max(pos2(mid + 42.0, y - 2.0), pos2(bx - 50.0, y + 2.0));
+            if let Some(x) = seek(ui, bar, pos, m.len, hue, &t, "position journee") { self.s.act(Action::Seek(x)) }
+            text(&p, pos2(bar.left() - 10.0, y), Align2::RIGHT_CENTER, hms(pos as i64), regular(12.0), t.dim);
+            text(&p, pos2(bar.right() + 10.0, y), Align2::LEFT_CENTER, hms(m.len as i64), regular(12.0), t.dim);
+            if m.playing { ui.ctx().request_repaint_after_secs(1.0) }
+        }
+        for (i, (g, id, act)) in [(ic::SKIP_BACK, "prec", "Previous"), (if m.playing { ic::PAUSE } else { ic::PLAY }, "lecture", "PlayPause"), (ic::SKIP_FORWARD, "suiv", "Next")].into_iter().enumerate() {
+            if icon_btn(ui, pos2(bx + 26.0 + i as f32 * 38.0, y), 18.0, g, &t, ("journee", id)).clicked() { self.s.act(Action::Media(act)) }
+        }
+        ui.set_opacity(base);
+    }
+
+    fn hub_day(&mut self, ui: &mut Ui, mut b: Rect, now: DateTime<Local>) {
         let t = self.t;
         let base = ui.opacity();
+        if self.v.media.is_some() {
+            let r = b.with_min_y(b.bottom() - STRIP + 10.0);
+            b.max.y -= STRIP;
+            self.music_strip(ui, r);
+        }
         let today = now.date_naive();
         let sel = self.day_sel.unwrap_or(today);
         let dw = (b.width() - 6.0 * 10.0) / 7.0;

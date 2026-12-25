@@ -223,7 +223,8 @@ pub fn look(s: &S) {
         }
         (wall, stamp) = (w, m);
         let dark = sys::prefers_dark();
-        s.update(|d| { let c = d.prefers_dark != dark; d.prefers_dark = dark; c });
+        let still = sys::still();
+        s.update(|d| { let c = (d.prefers_dark, d.still) != (dark, still); (d.prefers_dark, d.still) = (dark, still); c });
         let t = config_mtime();
         if t != cfg_t {
             cfg_t = t;

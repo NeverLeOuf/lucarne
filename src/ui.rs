@@ -13,8 +13,11 @@ impl Spring {
     pub fn new(x: f32) -> Self {
         Self { x, v: 0.0, to: x }
     }
-    /// `k` : raideur (rad/s) ; `z` : amortissement (1 = critique, <1 = léger rebond).
+    /// `k` : raideur (rad/s) ; `z` : amortissement (1 = critique, <1 = léger rebond). L'allure choisie s'y applique.
     pub fn step(&mut self, dt: f32, k: f32, z: f32) -> f32 {
+        let pace = pace();
+        if pace.kind == Motion::Off { (self.x, self.v) = (self.to, 0.0); return self.x }
+        let (dt, z) = (dt * pace.speed, if pace.kind == Motion::Calm { z.max(1.0) } else { z });
         let d = self.x - self.to;
         if d.abs() < 0.02 && self.v.abs() < 0.5 {
             self.x = self.to;
@@ -41,6 +44,16 @@ impl Spring {
     }
 }
 
+/// Allure des animations : vives, calmes (sans rebond ni détour) ou coupées.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Motion { Lively, Calm, Off }
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Pace { pub kind: Motion, pub speed: f32 }
+thread_local! { static PACE: std::cell::Cell<Pace> = const { std::cell::Cell::new(Pace { kind: Motion::Lively, speed: 1.0 }) }; }
+/// Tout le dessin se fait sur un seul fil : l'allure y est posée au début de chaque image.
+pub fn set_pace(p: Pace) { PACE.set(p) }
+pub fn pace() -> Pace { PACE.get() }
+
 /// Rectangle animé : centre x, haut, largeur, hauteur.
 #[derive(Clone, Copy, Debug)]
 pub struct SpringRect([Spring; 4]);
@@ -55,7 +68,9 @@ impl SpringRect {
     }
     pub fn step(&mut self, dt: f32) {
         let grow = self.0[3].to > self.0[3].x;
-        let (k, z) = if grow { (19.0, 0.78) } else { (24.0, 0.95) };
+        self.step_with(dt, if grow { (19.0, 0.78) } else { (24.0, 0.95) });
+    }
+    pub fn step_with(&mut self, dt: f32, (k, z): (f32, f32)) {
         for s in &mut self.0 {
             s.step(dt, k, z);
         }
@@ -93,18 +108,19 @@ pub fn rr(p: &Painter, r: Rect, radius: f32, c: Color32) {
     p.rect_filled(r, CornerRadius::same(radius.min(r.height() / 2.0).min(127.0) as u8), c);
 }
 
-/// Fond d'un îlot : ombre douce, aplat, liseré. L'ombre s'allège sous un fond translucide, qu'elle salirait.
+/// Fond d'un îlot : ombre douce, aplat, liseré. L'ombre s'allège sous un fond translucide, qu'elle salirait ;
+/// le verre porte un liseré clair, égal tout autour.
 pub fn island(p: &Painter, r: Rect, radius: f32, t: &Theme, lift: f32) {
     let cr = CornerRadius::same(radius.min(r.height() / 2.0) as u8);
     let shadow = epaint::Shadow {
         offset: [0, (2.0 + 8.0 * lift) as i8],
         blur: (8.0 + 26.0 * lift) as u8,
         spread: 0,
-        color: Color32::from_black_alpha(((if t.dark { 90.0 } else { 45.0 }) * (t.bg.a() as f32 / 255.0).powi(3)) as u8),
+        color: Color32::from_black_alpha(((if t.dark { 90.0 } else { 45.0 }) * (t.bg.a() as f32 / 255.0).powi(if t.dark { 1 } else { 3 })) as u8),
     };
     p.add(shadow.as_shape(r, cr));
     p.rect_filled(r, cr, t.bg);
-    p.rect_stroke(r, cr, Stroke::new(1.0, t.line.gamma_multiply(0.7)), StrokeKind::Inside);
+    p.rect_stroke(r, cr, Stroke::new(1.0, if t.bg.a() > 242 { t.line.gamma_multiply(0.7) } else { Color32::from_white_alpha(if t.dark { 34 } else { 130 }) }), StrokeKind::Inside);
 }
 
 /// Rayons emboîtés : panneau 28, carte 14 (posée à 14 du bord), commande 10.
@@ -134,9 +150,57 @@ pub fn tap(ui: &Ui, r: &mut Rect, id: impl std::hash::Hash + std::fmt::Debug) ->
         ui.ctx().request_repaint();
         ui.data_mut(|d| d.insert_temp(key, s));
     }
+    if resp.clicked() { glow(ui, &resp, *r, 14.0) }
     // Deux points et demi au plus, quelle que soit la taille : net sur une tuile, discret sur une ligne.
     *r = r.expand(-s.x * 0.025).translate(vec2(0.0, (s.x * 0.03).min(0.0)));
     (resp, h)
+}
+/// Lumière qui part du point touché et se perd dans la zone.
+#[derive(Clone, Copy)]
+struct Glow { rect: Rect, radius: f32, at: Pos2, clip: Rect, t0: f64 }
+fn glow_id() -> Id { Id::unique("lueur") }
+pub fn glow(ui: &Ui, resp: &Response, rect: Rect, radius: f32) {
+    if pace().kind != Motion::Lively { return }
+    let g = Glow { rect, radius, at: rect.clamp(resp.interact_pointer_pos().unwrap_or(rect.center())), clip: ui.clip_rect(), t0: ui.input(|i| i.time) };
+    ui.data_mut(|d| d.insert_temp(glow_id(), g));
+    ui.ctx().request_repaint();
+}
+/// Ce qui était sous le doigt a disparu : sa lumière aussi.
+pub fn drop_glow(ctx: &Context) { ctx.data_mut(|d| d.remove::<Glow>(glow_id())) }
+/// À appeler en dernier : la lueur se pose sur ce qui vient d'être dessiné.
+pub fn draw_glow(ui: &Ui, t: &Theme) {
+    let Some(g) = ui.data(|d| d.get_temp::<Glow>(glow_id())) else { return };
+    let k = (ui.input(|i| i.time) - g.t0) as f32 * pace().speed / 0.45;
+    if k >= 1.0 { return drop_glow(ui.ctx()) }
+    ui.ctx().request_repaint();
+    let reach = g.rect.size().length() * (1.0 - (1.0 - k).powi(3)).max(0.05);
+    ui.painter().with_clip_rect(g.clip).add(glow_mesh(g.rect, g.radius, g.at, reach, t.text.gamma_multiply(0.26 * (1.0 - k).powf(1.4))));
+}
+/// Halo découpé au contour arrondi. Le contour est convexe : un éventail depuis le point touché suffit.
+fn glow_mesh(r: Rect, radius: f32, at: Pos2, reach: f32, c: Color32) -> Mesh {
+    const RINGS: u32 = 6;
+    let q = radius.min(r.height() / 2.0).min(r.width() / 2.0);
+    let i = r.shrink(q);
+    let mut edge = vec![];
+    for (o, a0) in [(i.right_bottom(), 0.0f32), (i.left_bottom(), 90.0), (i.left_top(), 180.0), (i.right_top(), 270.0)] {
+        for n in 0..=8 { edge.push(o + q * Vec2::angled((a0 + n as f32 * 11.25).to_radians())) }
+    }
+    let mut m = Mesh::default();
+    m.colored_vertex(at, c);
+    for e in &edge {
+        for n in 1..=RINGS {
+            let f = n as f32 / RINGS as f32;
+            let d = (*e - at).length().min(reach * f);
+            m.colored_vertex(at + (*e - at).normalized() * d, c.gamma_multiply((1.0 - d / reach).clamp(0.0, 1.0).powi(2)));
+        }
+    }
+    let len = edge.len() as u32;
+    for e in 0..len {
+        let (a, b) = (1 + e * RINGS, 1 + (e + 1) % len * RINGS);
+        m.add_triangle(0, a, b);
+        for n in 1..RINGS { m.add_triangle(a + n - 1, a + n, b + n); m.add_triangle(a + n - 1, b + n, b + n - 1) }
+    }
+    m
 }
 /// Barre de lecture : grossit au survol ; un clic ou un glissement renvoie la nouvelle position.
 pub fn seek(ui: &Ui, r: Rect, pos: f64, len: f64, c: Color32, t: &Theme, id: &str) -> Option<f64> {
@@ -316,6 +380,31 @@ mod tests {
                 }
                 assert!(s.done(), "z={z} dt={dt} {s:?}");
             }
+        }
+    }
+    #[test]
+    fn allure_des_animations() {
+        let run = |kind, speed| {
+            set_pace(Pace { kind, speed });
+            let mut s = Spring::new(0.0);
+            s.to = 100.0;
+            let (mut top, mut n) = (0.0f32, 0);
+            while !s.done() { top = top.max(s.step(1.0 / 60.0, 20.0, 0.5)); n += 1 }
+            (top, n)
+        };
+        let (vive, lente, vite) = (run(Motion::Lively, 1.0), run(Motion::Lively, 0.7), run(Motion::Lively, 1.5));
+        assert!(vive.0 > 105.0 && lente.1 > vive.1 && vite.1 < vive.1);
+        assert!(run(Motion::Calm, 1.0).0 <= 100.0, "calme : aucun rebond");
+        assert_eq!(run(Motion::Off, 1.0).1, 1, "coupées : arrivé tout de suite");
+        set_pace(Pace { kind: Motion::Lively, speed: 1.0 });
+    }
+    /// La lumière du clic ne déborde jamais de son bouton.
+    #[test]
+    fn lueur_dans_son_bouton() {
+        let r = Rect::from_min_size(pos2(10.0, 20.0), vec2(120.0, 40.0));
+        for at in [r.center(), r.left_top(), r.right_bottom()] {
+            let m = glow_mesh(r, 14.0, at, 300.0, Color32::WHITE);
+            assert!(m.is_valid() && m.vertices.iter().all(|v| r.expand(0.01).contains(v.pos)));
         }
     }
     /// Une seule échelle pour toute l'interface : aucune taille inventée au passage.

@@ -61,12 +61,13 @@ pub fn run(args: &[String]) -> Result<(), String> {
         d.media_pos = (120.0, Some(Instant::now()));
     }
     if name == "timer" { s.get().store.timer = Some(Timer { end: chrono::Local::now() + chrono::Duration::seconds(754), total: 1500, focus: true }) }
+    if name == "micro" { s.get().status.mic_by = vec!["Discord".into()] }
     if name == "code" { let mut d = s.get(); d.notifs.push(Notif { app: "x".into(), title: "Banque".into(), body: "Votre code est 482913".into(), at: chrono::Local::now(), code: Some("482913".into()) }); d.notif_seq = 1 }
     if matches!(name, "search") { s.get().index_at = None; crate::services::reindex(&s) }
     let mut tool = crate::tools::make(name, arg, &ctx, &s);
     let mut shell = Shell::new(&ctx, s.clone());
     let bg = wall.and_then(|w| crate::services::load_file(&w, 1600)).map(|i| ctx.load_texture("fond", i, Default::default()));
-    // Le flou du compositeur, imité pour juger le fond dépoli.
+    // Le flou du compositeur, imité pour juger le verre.
     let soft = crate::sys::wallpaper().and_then(|w| crate::services::load_file(&w, 48)).filter(|_| args.iter().any(|a| a == "--flou")).map(|i| ctx.load_texture("flou", i, TextureOptions::LINEAR));
     s.get().blur = soft.is_some();
     let frames = 90;
