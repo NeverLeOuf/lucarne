@@ -14,14 +14,22 @@ pub(crate) struct Peek {
     last: Option<(String, String, f32)>,
     rect: Option<SpringRect>,
     a: f32,
+    /// L'aperçu montré est celui d'une application, pas une simple étiquette.
+    app: bool,
     pub block: bool,
     asked: f64,
+    /// Bord d'où sort l'aperçu.
+    pub low: bool,
     tex: std::collections::HashMap<String, (u64, TextureHandle)>,
 }
 impl Peek {
     pub fn on(&self) -> bool { self.cur.is_some() }
     pub fn visible(&self) -> bool { self.a > 0.0 }
+    /// Où l'aperçu reçoit la souris : plus nulle part dès qu'il se referme.
     pub fn area(&self) -> Option<Rect> { self.rect.filter(|_| self.cur.is_some()).map(|r| r.rect()) }
+    /// Où l'aperçu est peint, fondu de sortie compris.
+    #[cfg(any(windows, test))]
+    pub fn painted(&self) -> Option<Rect> { self.rect.map(|r| r.rect()) }
     /// Un clic a répondu : l'aperçu attend que la souris reparte pour revenir.
     pub fn dismiss(&mut self) { self.cur = None; self.wait = None; self.block = true }
 }
@@ -76,10 +84,16 @@ impl Shell {
         let ctx = root.ctx().clone();
         let (t, dt) = ctx.input(|i| (i.time, i.stable_dt.min(0.05)));
         let hover = self.peek.hover.take();
+        // L'aperçu sort du bord où se trouve ce qu'on survole ; changer de bord le fait repartir de zéro.
+        if let Some((k, ..)) = &hover {
+            let low = self.low(if k.starts_with("etat ") || k.starts_with("zone ") { 2 } else if k.starts_with("widget ") { 1 } else { 0 });
+            if low != self.peek.low { self.peek.low = low; self.peek.cur = None; self.peek.rect = None; self.peek.a = 0.0 }
+        }
+        let low = self.peek.low;
         let mouse = ctx.input(|i| i.pointer.hover_pos());
         // Le passage entre l'icône et l'aperçu compte comme dessus.
-        let over = self.peek.area().is_some_and(|r| mouse.is_some_and(|m| self.fl(&ctx, r.with_min_y(self.band() - 8.0), self.low(0)).expand2(vec2(6.0, 4.0)).contains(m)));
-        if self.open != Open::None || self.vis[0].hidden { self.peek.cur = None; self.peek.wait = None }
+        let over = self.peek.area().is_some_and(|r| mouse.is_some_and(|m| self.fl(&ctx, r.with_min_y(self.band(low) - 8.0), low).expand2(vec2(6.0, 4.0)).contains(m)));
+        if self.open != Open::None || self.vis[self.side(low)].hidden { self.peek.cur = None; self.peek.wait = None }
         else if let Some(h) = hover {
             self.peek.leave = None;
             if self.peek.block {}
@@ -96,6 +110,8 @@ impl Shell {
                 if t - s > 0.18 { self.peek.cur = None } else { ctx.request_repaint_after_secs(0.04) }
             }
         }
+        // L'application vient de se fermer : son aperçu n'a plus rien à montrer.
+        if self.peek.app && self.peek.cur.as_ref().is_some_and(|c| self.peek.last.as_ref().is_some_and(|l| l.0 == c.0) && !dock.iter().any(|d| d.id() == c.0)) { self.peek.cur = None }
         let on = self.peek.cur.is_some();
         self.peek.a = (self.peek.a + if on { dt / 0.12 } else { -dt / 0.10 }).clamp(0.0, 1.0);
         if on { self.peek.last = self.peek.cur.clone() }
@@ -103,6 +119,7 @@ impl Shell {
         if self.peek.a < 1.0 { ctx.request_repaint() }
         let Some((key, label, x)) = self.peek.last.clone() else { return };
         let it = dock.iter().find(|d| d.id() == key);
+        if on { self.peek.app = it.is_some() }
         let wins: Vec<Win> = it.filter(|_| self.v.cfg.previews).map_or(vec![], |i| i.wins.iter().take(5).cloned().collect());
         // Première ligne : ce que c'est. Deuxième : ce qu'on peut en faire.
         let (label, hint) = label.split_once('\n').map_or((label.clone(), String::new()), |(a, b)| (a.to_owned(), b.to_owned()));
@@ -112,7 +129,7 @@ impl Shell {
         let hh = if hint.is_empty() { 0.0 } else { 18.0 };
         let size = if wins.is_empty() { vec2((tw + 32.0).max(if sh > 0.0 { 240.0 } else { 0.0 }), 34.0 + hh + sh) } else { vec2((wins.len() as f32 * (CARD.x + 8.0) + 12.0).max(tw + 36.0).max(if sh > 0.0 { 260.0 } else { 0.0 }), CARD.y + 38.0 + sh + if hint.is_empty() { 0.0 } else { 24.0 }) };
         let sw = ctx.viewport_rect().width();
-        let want = Rect::from_min_size(pos2((x - size.x / 2.0).clamp(M, (sw - M - size.x).max(M)), self.band() + 4.0), size);
+        let want = Rect::from_min_size(pos2((x - size.x / 2.0).clamp(M, (sw - M - size.x).max(M)), self.band(low) + 4.0), size);
         let r = {
             let s = self.peek.rect.get_or_insert_with(|| SpringRect::new(want.translate(vec2(0.0, -10.0))));
             s.to(want);
@@ -120,10 +137,12 @@ impl Shell {
             if !s.done() { ctx.request_repaint() }
             s.rect()
         };
-        let r = self.fl(&ctx, r, self.low(0));
+        let r = self.fl(&ctx, r, low);
         let th = self.t;
         let mut u = root.new_child(UiBuilder::new().max_rect(r).id_salt("apercu"));
         u.set_opacity(self.peek.a);
+        // Il s'efface : un clic à cet endroit ne vise plus ses boutons.
+        if !on { u.disable() }
         let pn = u.painter().clone();
         self.plate(&pn, r, if wins.is_empty() { 15.0 } else { 20.0 }, &th, 0.4);
         u.set_clip_rect(r.shrink(1.0));
@@ -203,7 +222,7 @@ impl Shell {
             let k = ui.ctx().animate_bool_with_time(Id::unique(("bureau", id)), *on, 0.2);
             let cw = 14.0 + 10.0 * k;
             let q = Rect::from_center_size(pos2(x + cw / 2.0, y), vec2(cw, self.bar_h()));
-            let (resp, h) = hot(ui, q, ("bureau", i));
+            let (resp, h) = hot(ui, self.reach(q, 0), ("bureau", i));
             rr(ui.painter(), Rect::from_center_size(q.center(), vec2(7.0 + 10.0 * k + 1.5 * h, 7.0 + 1.5 * h)), 5.0, self.t.dim.gamma_multiply(0.5 + 0.5 * h).lerp_to_gamma(self.t.accent, k));
             if resp.clicked() { go = Some(i) }
             if resp.hovered() { self.peek.hover = Some((format!("bureau {i}"), format!("{}\n{}", self.desk_label(i), if *on { "Tu es ici" } else { "Clic : y aller" }), q.center().x)); if let d @ (1 | -1) = notch(ui) { go = Some((self.v.desks.iter().position(|d| d.2).unwrap_or(0) as i32 - d).clamp(0, n as i32 - 1) as usize) } }
@@ -213,14 +232,14 @@ impl Shell {
     }
 
     // ---------- icônes de notification ----------
-    pub(super) fn tray_items(&self) -> &[Tray] { if self.v.cfg.tray { &self.v.tray[..self.v.tray.len().min(10)] } else { &[] } }
+    pub(super) fn tray_items(&self) -> &[Tray] { if self.v.cfg.tray { &self.v.tray[..self.v.tray.len().min(self.tray_max)] } else { &[] } }
     pub(super) fn tray_width(&self) -> f32 { let n = self.tray_items().len() as f32; if n > 0.0 { n * 27.0 + 14.0 } else { 0.0 } }
     pub(super) fn draw_tray(&mut self, ui: &mut Ui, r: Rect) {
         let t = self.t;
         let mut x = r.left() + 22.0;
         for i in self.tray_items().to_vec() {
             let q = Rect::from_center_size(pos2(x, r.center().y), vec2(27.0, r.height()));
-            let (resp, h) = hot(ui, q, ("zone", &i.id));
+            let (resp, h) = hot(ui, self.reach(q, 2), ("zone", &i.id));
             let s = 17.0 + 2.0 * h;
             let ic_r = Rect::from_center_size(q.center(), Vec2::splat(s));
             match self.img.get(&i.icon, 64) {
@@ -238,18 +257,46 @@ impl Shell {
             if resp.secondary_clicked() { self.peek.dismiss(); self.open_menu(&i.id) }
             x += 27.0;
         }
-        ui.painter().vline(x - 7.0, (r.center().y - 7.0)..=(r.center().y + 7.0), Stroke::new(1.0, t.line));
+        if !self.v.cfg.status_in_pill() { ui.painter().vline(x - 7.0, (r.center().y - 7.0)..=(r.center().y + 7.0), Stroke::new(1.0, t.line)); }
     }
     pub(super) fn open_menu(&mut self, id: &str) {
         let Some(i) = self.v.tray.iter().find(|i| i.id == id).cloned() else { return };
         if i.menu.is_empty() { self.s.act(Action::Tray(i.id, "ContextMenu")); return }
+        self.menu_app = None;
+        self.show_menu(i);
+        self.set_open(Open::Tray);
+    }
+    fn show_menu(&mut self, i: Tray) {
         self.s.get().menu = None;
         self.v.menu = None;
         self.menu_path.clear();
         self.menu_id = i.id.clone();
         self.s.act(Action::TrayMenu(i.id, i.menu));
+    }
+    /// Application au premier plan. Nos propres panneaux prennent le clavier : la dernière fenêtre active reste la bonne.
+    pub(super) fn track_front(&mut self) {
+        if let Some(w) = self.v.windows.iter().find(|w| w.active) { self.front = w.id.clone() }
+        else if !self.v.windows.iter().any(|w| w.id == self.front) { self.front.clear() }
+    }
+    pub(super) fn front_name(&self) -> Option<String> {
+        let w = self.v.windows.iter().find(|w| self.v.cfg.app_menu && w.id == self.front)?;
+        Some(find_app(&self.v.apps, &w.app).map_or_else(|| w.app.rsplit('.').next().unwrap_or_default().to_owned(), |a| a.name.clone())).filter(|n| !n.is_empty())
+    }
+    /// Menu de l'application au premier plan ; à défaut, son panneau habituel, pour que le nom ne soit jamais muet.
+    pub(super) fn open_front(&mut self) {
+        let was = self.open;
+        self.set_open(Open::None);
+        if matches!(was, Open::App) || (was == Open::Tray && self.menu_app.is_some()) { return }
+        let Some(w) = self.v.windows.iter().find(|w| w.id == self.front).cloned() else { return };
+        let app = find_app(&self.v.apps, &w.app).cloned();
+        let at = self.s.get().app_menus.get(w.id.trim_matches(['{', '}'])).cloned();
+        let Some((dest, path)) = at else { self.app_key = app.map_or(w.app, |a| a.id); self.set_open(Open::App); return };
+        let i = Tray { id: format!("{dest}{path}"), name: self.front_name().unwrap_or_default(), icon: format!("icon:{}", app.map_or(w.app, |a| a.icon)), menu: path, ..Default::default() };
+        self.show_menu(i.clone());
+        self.menu_app = Some(i);
         self.set_open(Open::Tray);
     }
+    fn menu_owner(&self) -> Option<Tray> { self.menu_app.clone().or_else(|| self.v.tray.iter().find(|i| i.id == self.menu_id).cloned()) }
     fn menu_rows(&self) -> Option<Vec<MenuItem>> {
         let (id, v) = self.v.menu.as_ref()?;
         if *id != self.menu_id { return None }
@@ -263,7 +310,7 @@ impl Shell {
     }
     pub(super) fn tray_ui(&mut self, ui: &mut Ui, r: Rect) {
         let t = self.t;
-        let Some(i) = self.v.tray.iter().find(|i| i.id == self.menu_id).cloned() else { if self.open == Open::Tray { self.set_open(Open::None) } return };
+        let Some(i) = self.menu_owner() else { if self.open == Open::Tray { self.set_open(Open::None) } return };
         let head = Rect::from_min_size(r.min, vec2(r.width(), 46.0));
         if self.menu_path.is_empty() {
             let q = Rect::from_center_size(head.left_center() + vec2(28.0, 2.0), Vec2::splat(20.0));
@@ -286,12 +333,12 @@ impl Shell {
                 let c = if m.enabled { t.text } else { t.dim.gamma_multiply(0.6) };
                 if m.on == Some(true) { text(p, q.left_center() + vec2(18.0, 0.0), Align2::CENTER_CENTER, ic::CHECK, icon(14.0), t.accent); }
                 text_clip(p, q.left_center() + vec2(34.0, 0.0), Align2::LEFT_CENTER, &m.label, regular(13.0), c, q.width() - 64.0);
-                if !m.sub.is_empty() { text(p, q.right_center() - vec2(16.0, 0.0), Align2::CENTER_CENTER, ic::CARET_RIGHT, icon(12.0), t.dim); }
+                if m.more || !m.sub.is_empty() { text(p, q.right_center() - vec2(16.0, 0.0), Align2::CENTER_CENTER, ic::CARET_RIGHT, icon(12.0), t.dim); }
                 if resp.clicked() { hit = Some(m.clone()) }
             }
         });
         if let Some(m) = hit {
-            if m.sub.is_empty() { self.s.act(Action::TrayPick(i.id, i.menu, m.id)); self.set_open(Open::None) } else { self.menu_path.push(m.id) }
+            if m.sub.is_empty() && !m.more { self.s.act(Action::TrayPick(i.id, i.menu, m.id)); self.set_open(Open::None) } else { self.menu_path.push(m.id) }
         }
     }
 }

@@ -229,7 +229,7 @@ fn win_loop(s: &S) {
             if app.eq_ignore_ascii_case(&me) && let Some(t) = crate::tools::TITLES.iter().find(|t| t.1 == title) { app = format!("lucarne-{}", t.0) }
             let mut r = RECT::default();
             let up = unsafe { GetWindowRect(h, &mut r).is_ok() && !IsIconic(h).as_bool() } && r.left < sw && r.right > 0;
-            Win { id: id.to_string(), title, app, active: h == fg, pid, top: up && r.top < bt && r.bottom > 0, low: up && r.bottom > sh - bb && r.top < sh, urgent: false, desks: vec![], bare: false }
+            Win { id: id.to_string(), title, app, active: h == fg, pid, top: up && r.top < bt && r.bottom > 0, low: up && r.bottom > sh - bb && r.top < sh, urgent: false, desks: vec![], bare: false, ..Default::default() }
         }).collect();
         s.update(|d| { let c = d.windows != list; d.windows = list; c });
         if n % 4 == 0 { let hide = s.get().cfg.hide_taskbar; if hide || HIDDEN.load(Relaxed) { taskbar(hide) } }
@@ -379,6 +379,12 @@ fn clip_loop(s: &S) {
         }
     }
 }
+/// Rien à surveiller sans détour ici : on repasse toutes les trois secondes.
+pub struct Watch;
+impl Watch {
+    pub fn new() -> Watch { Watch }
+    pub fn wait(&mut self) { std::thread::sleep(std::time::Duration::from_secs(3)) }
+}
 pub fn copy(t: &str) -> Result<(), String> { arboard::Clipboard::new().and_then(|mut c| c.set_text(t)).map_err(|e| e.to_string()) }
 
 // ---------- actions ----------
@@ -465,6 +471,10 @@ fn start_menu(v: &mut Vec<App>, d: &Path) {
         }
     }
 }
+/// Change quand une application est installée ou retirée.
+pub fn apps_stamp() -> Vec<Option<std::time::SystemTime>> {
+    ["ProgramData", "APPDATA"].iter().map(|k| std::fs::metadata(PathBuf::from(std::env::var_os(k)?).join("Microsoft\\Windows\\Start Menu\\Programs")).ok()?.modified().ok()).collect()
+}
 pub fn apps() -> Vec<App> {
     unsafe { let _ = CoInitializeEx(None, COINIT_MULTITHREADED); }
     let mut v = apps_folder().unwrap_or_default();
@@ -507,6 +517,11 @@ pub fn wallpaper() -> Option<PathBuf> {
     if p.is_file() { Some(p) } else { t.is_file().then_some(t) }
 }
 pub fn cached_seed() -> Option<Seed> { Seed::from_image(&wallpaper()?) }
+/// « Effets d'animation » coupés dans les réglages de Windows.
+pub fn still() -> bool {
+    let mut on = windows::core::BOOL(1);
+    unsafe { SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, Some(&mut on as *mut _ as *mut _), SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0)) }.is_ok() && !on.as_bool()
+}
 pub fn prefers_dark() -> Option<bool> {
     let (mut v, mut n) = (1u32, 4u32);
     let r = unsafe { RegGetValueW(HKEY_CURRENT_USER, w!("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize"), w!("AppsUseLightTheme"), RRF_RT_REG_DWORD, None, Some(&mut v as *mut _ as *mut _), Some(&mut n)) };

@@ -1866,6 +1866,7 @@ dependencies = [
  "ureq",
  "wayland-egl",
  "wayland-protocols",
+ "wayland-protocols-plasma",
  "wayland-protocols-wlr",
  "windows 0.101.0",
  "wl-clipboard-rs",

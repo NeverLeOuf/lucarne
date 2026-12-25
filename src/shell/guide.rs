@@ -148,7 +148,7 @@ impl Shell {
         let mut u = ui.new_child(UiBuilder::new().max_rect(Rect::from_min_size(r.min + vec2(14.0, 78.0), vec2(r.width() - 28.0, 160.0))));
         crate::tools::layout_tiles(&mut u, &t, &mut c);
         let d = pressed(ui, Key::ArrowRight) as i32 - pressed(ui, Key::ArrowLeft) as i32;
-        if d != 0 { c.set_layout((c.layout() as i32 + d).rem_euclid(3) as usize) }
+        if d != 0 { let l = crate::tools::LAYOUTS; let i = l.iter().position(|x| x.0 == c.layout()).unwrap_or(0) as i32; c.set_layout(l[(i + d).rem_euclid(4) as usize].0) }
         if c.layout() != old { self.s.get().cfg = c.clone(); save_config(&c); ui.ctx().request_repaint() }
         let note = if c.low_main() { "La barre de ton système est rangée. Elle revient si tu repasses en haut, ou quand Lucarne se ferme." } else { "La barre de ton système reste à sa place, en bas." };
         text_clip(&p, pos2(r.left() + 20.0, r.bottom() - 66.0), Align2::LEFT_CENTER, note, regular(12.0), t.dim, r.width() - 40.0);

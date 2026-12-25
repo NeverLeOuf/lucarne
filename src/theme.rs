@@ -127,12 +127,12 @@ impl Theme {
         } else {
             Theme {
                 dark,
-                bg: oklch(0.972, c * 0.22, h),
-                surface: oklch(0.935, c * 0.35, h),
-                raised: oklch(0.885, c * 0.55, h),
+                bg: oklch(0.955, c * 0.20, h),
+                surface: oklch(0.992, c * 0.06, h), // cartes blanches sur fond doux
+                raised: oklch(0.905, c * 0.42, h),
                 text: oklch(0.25, 0.025, h),
                 dim: oklch(0.42, 0.03, h),
-                accent: oklch(0.52, s.accent_c, s.accent_h),
+                accent: oklch(0.53, (s.accent_c * 1.35).min(0.19), s.accent_h),
                 on_accent: oklch(0.985, 0.01, s.accent_h),
                 second: oklch(0.55, 0.11, h),
                 warn: oklch(0.56, 0.19, 25.0),
@@ -141,11 +141,11 @@ impl Theme {
         }
     }
 
-    /// La même palette pour une vitre : les tuiles deviennent des voiles, le fond passe à travers.
-    pub fn glass(mut self, density: f32) -> Theme {
-        let veil = |a: f32| if self.dark { Color32::from_white_alpha((a * 255.0) as u8) } else { Color32::from_black_alpha((a * 0.62 * 255.0) as u8) };
-        (self.surface, self.raised, self.line) = (veil(0.075), veil(0.16), veil(0.17));
-        self.dim = self.dim.lerp_to_gamma(self.text, 0.45);
+    /// La même palette sur du verre : une teinte égale sur un fond flouté, des tuiles en voile de lumière.
+    pub fn frost(mut self, density: f32) -> Theme {
+        let veil = |a: f32| if self.dark { Color32::from_white_alpha((a * 255.0) as u8) } else { Color32::from_black_alpha((a * 0.6 * 255.0) as u8) };
+        (self.surface, self.raised, self.line) = (if self.dark { veil(0.065) } else { Color32::from_white_alpha(97) }, veil(0.13), veil(0.13));
+        self.dim = self.dim.lerp_to_gamma(self.text, 0.35);
         self.bg = self.bg.gamma_multiply(density);
         self
     }

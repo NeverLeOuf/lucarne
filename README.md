@@ -19,11 +19,30 @@ Une barre vivante, une recherche instantanée et six outils, dans un seul binair
 
 Sur un autre bureau, associe un raccourci à `lucarne search`.
 
-La recherche comprend aussi `18% de 240`, `10 km en miles`, `minuteur 10 min`, `focus 25`, `Gym ven 7h`.
+## La recherche
+
+Un seul champ. Tape un nom, ou demande ; `?` montre tout ce qu'elle comprend, et chaque exemple se place dans le champ.
+
+| Tape | Effet |
+|---|---|
+| `18% de 240`, `10 km en miles` | calcul, conversion |
+| `dans 45 jours`, `jours avant 14/07` | dates |
+| `minuteur 10 min`, `focus 25`, `Gym ven 7h`, `todo Pain` | minuteur, rendez-vous, tâche |
+| `g recette crêpes` | recherche web. Aussi `yt`, `w`, `maps`, `tr`, `gh`, `d`, `lbc`, `amz` |
+| `lien mdn developer.mozilla.org` | crée un raccourci web ; avec `{q}` dans l'adresse, il cherche |
+| `texte adr 12 rue des Lilas` | garde un texte, que `adr` recopie. Sans texte, garde la dernière copie. `{date}`, `{jour}`, `{heure}`, `{copie}` se remplissent seuls |
+| `:coeur`, `:fleche`, `:e aigu maj` | émojis, symboles et majuscules accentuées ; les plus utilisés passent devant |
+| `volume 40`, `luminosité 60` | réglages directs |
+| `> htop` | commande dans un terminal (Linux) |
+
+**Ctrl+K**, ou clic droit sur un résultat : ses actions. Copier le chemin, terminal ici, réserve, corbeille, fermer les
+fenêtres d'une application, favori, alias. Un **favori** s'affiche dès l'ouverture ; un **alias** (« ff » pour Firefox)
+passe toujours en premier. **Tab** sur Fichiers, Images ou Documents montre un aperçu à côté de la liste. Ce que tu as copié se
+retrouve aussi ici ; Ctrl+K, ou Ctrl+Entrée dans le presse-papiers, le garde sous un nom. La recherche retient aussi ce que tu choisis pour chaque début de frappe, et le remonte.
 
 ## Le guide
 
-Le « ? » de la barre, ou Meta+Espace (Meta+Alt+Espace s'il est pris) : une lettre par fonction. Les mêmes lettres
+L'onglet Contrôles de l'encoche (ou le « ? », si tu l'ajoutes à la barre), ou Meta+Espace (Meta+Alt+Espace s'il est pris) : une lettre par fonction. Les mêmes lettres
 marchent directement avec Meta+Ctrl : S le son, M la musique, F les fichiers, X coupe l'application active…
 Il s'ouvre seul au tout premier lancement.
 
@@ -33,12 +52,21 @@ Il s'ouvre seul au tout premier lancement.
 ## Le centre
 
 Des compartiments séparés par un filet : date et heure, musique, minuteur, prochain rendez-vous. Un clic ouvre le
-compartiment, le survol déplie le panneau à l'onglet correspondant : Journée, Musique, Outils, Système, Notifications.
+compartiment, le survol déplie le panneau à l'onglet correspondant : Journée, Musique, Outils, Système, Notifications,
+Contrôles.
 Une seule échelle de tailles pour toute l'interface, vérifiée par un test (`echelle_unique`).
+
+**Journée** : quand de la musique est chargée, elle s'y pilote aussi, sur une ligne en bas du panneau.
+
+**Micro et caméra** (Linux) : l'encoche dit quelle application écoute ou filme, tant que ça dure. Réglable.
 
 **Système** : processeur, mémoire, disque, réseau, et ce qui travaille le plus. En « Encoche + barre », ces chiffres
 quittent la barre du bas et ne vivent plus que là ; l'encoche ne les signale que si un problème dure. Réglage
-« Infos système » : Encoche ou Barre, pour toutes les dispositions.
+« Infos système » : Encoche ou Barre, pour toutes les dispositions ; En haut ou En bas quand il y a deux bords.
+Sur une barre, une petite courbe (processeur) et des anneaux (mémoire, disque) les accompagnent s'il reste de la place.
+
+**Contrôles** : Wi-Fi, Bluetooth, micro, nuit, éveil, silence, volume, luminosité, capture, verrouillage, réglages. Toujours
+là, où que soient les boutons des barres. L'encoche fermée peut aussi montrer réseau et son (réglable).
 
 ## Bureaux virtuels
 
@@ -59,14 +87,31 @@ Sous Windows, Meta+Ctrl+Q envoie seulement Win+Ctrl+D.
 - Meta+Ctrl+Y rester éveillé, Z silence, G pipette, H garder devant, U vue globale, K focus de 25 minutes. Pipette, « garder devant » et vue globale : KDE seulement.
   Éveillé et Silence prennent fin si Lucarne s'arrête.
 
-## Trois dispositions
+## Quatre dispositions
 
 Lucarne propose le choix une fois, puis Meta+Ctrl+J ou les réglages en changent à chaud :
 
 - **Tout en haut** : applications, pilule et état sur une ligne. La barre du système reste en bas.
 - **Encoche + barre** : la pilule seule en haut ; en bas, une vraie barre des tâches (icônes au centre ou à gauche,
   fine ou confort). Chaque bord a sa propre présence : Auto, Cachée ou Fixe.
+- **Deux barres** : en haut, les infos système à gauche, l'encoche au centre, réseau, son et notifications à droite ; en
+  bas, seulement la recherche et les applications. Le haut et le bas ont chacun leur présence.
 - **Tout en bas**.
+
+Réglages, « Tout prêt », pour ne rien régler soi-même :
+
+- **Minimaliste** : rien à l'écran, chaque bord fait venir sa barre.
+- **Essentiel** : recherche et applications en bas, le reste dans l'encoche.
+- **macOS** : nom et menus de l'application en haut à gauche, encoche au centre, boutons à droite, dock en bas.
+- **Complet** : deux barres garnies, infos système comprises.
+
+Ce sont des points de départ : chaque réglage se retouche ensuite. Thème, taille, mesures suivies et applications épinglées ne bougent
+pas. La barre qu'on s'était faite est gardée, « Ma barre » la reprend. **Économe** coupe flou, animations et miniatures, avec
+n'importe lequel.
+
+Réglages, « Réseau, son et autres boutons » : les mettre dans l'encoche, en haut ou en bas, et choisir lesquels.
+« L'essentiel » garde réseau, son, batterie et notifications ; le guide et les réglages restent dans l'onglet Contrôles et
+au clic droit sur la pilule. Rangés dans l'encoche, ils laissent une barre réduite à la recherche et aux applications.
 
 Fond en îlots séparés, ou en barre pleine d'un bord à l'autre. Choisir une disposition qui utilise le bas range la
 barre du système ; revenir en haut la remet. **Meta+Ctrl+B** cache tout, jusqu'au prochain Meta+Ctrl+B ; le bord
@@ -74,7 +119,7 @@ rappelle alors les barres un instant.
 
 ## Barre et réglages
 
-L'engrenage à droite de la barre ouvre les réglages (aussi : clic droit sur la pilule, ou `lucarne settings`).
+Clic droit sur la pilule, onglet Contrôles ou `lucarne settings` : les réglages. L'engrenage peut revenir dans la barre.
 Trois comportements devant une application :
 
 - **Auto** (par défaut) : visible sur le bureau (Meta+D ou clic sur le fond d'écran compris), elle s'efface dès qu'une fenêtre la touche et revient par-dessus quand le curseur va au bord.
@@ -85,9 +130,46 @@ Trois comportements devant une application :
 
 ### Matière
 
-Réglages, Apparence : **Unie**, ou **Verre liquide** (fond flouté par KWin, bord épais, reflet qui suit la souris),
-avec sa densité. Sans flou disponible, le verre devient presque opaque pour rester lisible.
-Le verre ne déforme pas l'image derrière lui : Wayland n'y donne pas accès.
+Réglages, Apparence : **Verre** (par défaut : une teinte égale sur un fond flouté par KWin, un fin liseré clair, ni
+reflet ni relief), avec sa densité, ou **Unie**. Sans flou disponible, le verre devient presque plein pour rester lisible.
+L'ancien verre liquide a été retiré ; ce nouveau verre le remplace.
+
+### Jour et nuit (KDE)
+
+Réglages, « Jour et nuit, sur tout le bureau » : chacun se met en automatique, ou reste sur ce que tu préfères.
+
+- **Thème** : clair le jour, sombre la nuit (Plasma 6.5 et après), ou toujours l'un des deux. Un thème global que tu avais
+  choisi garde sa moitié de la journée.
+- **Couleurs chaudes** : le soir, toujours ou jamais, avec trois chaleurs. Le bouton « Nuit » des contrôles dit jusqu'à quand
+  elles durent et les met en pause.
+- **Fond d'écran** : Lucarne tire de ton image une version claire et une version sombre, et Plasma passe de l'une à l'autre
+  en fondu. L'original n'est pas touché.
+
+« Tout suivre le soleil » règle les trois d'un coup. C'est Plasma qui fait le travail, avec ses propres horaires : rien ne tourne
+dans Lucarne, et tout se retrouve dans les réglages de KDE. « Remettre comme avant » rend le thème, les couleurs et le fond
+d'origine, notés dans `~/.local/share/lucarne/jour-nuit.json` avant le premier changement.
+
+### Animations
+
+Rappelée par le bord, la barre sort depuis la souris : l'îlot le plus proche part d'abord et avec le plus d'élan. Un clic
+éclaire le bouton depuis le point touché, une application lancée fait bondir son icône. Réglages, Animations : **Vives**,
+**Calmes** (sans rebond ni lumière) ou **Aucune**, et trois vitesses. Tant qu'on n'a rien choisi, Lucarne suit le système :
+animations coupées dans KDE ou Windows, coupées ici aussi.
+
+En bas, icônes et boutons répondent jusqu'au bord de l'écran : il suffit d'y lancer la souris. Pas en haut, où le bord
+appartient aux onglets des navigateurs.
+
+### Plusieurs écrans
+
+Sous Linux, chaque écran a sa barre, qui s'efface selon ses propres fenêtres et suit les branchements à chaud. Un
+raccourci s'ouvre sur l'écran où se trouve la souris si elle est sur une barre, sinon sur celui de la fenêtre active ; un seul
+panneau est ouvert à la fois. Réglages, Présence à l'écran, « Une barre sur chaque écran » pour n'en garder qu'une.
+
+### Menus des applications (KDE)
+
+Réglages, « Menus des applications », coupé par défaut. Façon Mac : la barre porte le nom de l'application active, et un clic
+ouvre ses menus, Fichier, Édition et la suite. Ils quittent alors les fenêtres. Une application qui n'en publie pas ouvre son
+panneau habituel. Si KWin refuse de donner les menus, Lucarne le dit et ne retire rien aux fenêtres.
 
 ### Remplacer la barre de KDE
 
@@ -130,10 +212,16 @@ N'écrase jamais rien et supprime toujours vers la corbeille.
 ou un chemin complet pour savoir qui tient un fichier. Vue par programme, en arbre ou un par un ; mise en pause
 d'un programme ; liste de ce qui se lance au démarrage.
 
+**Notes** : brouillons gardés tout seuls. Deux fenêtres ouvertes en même temps réunissent leurs onglets au lieu de
+s'écraser ; si le même onglet est modifié des deux côtés, la dernière version enregistrée l'emporte. Une session
+illisible est gardée à côté, en `notes.json.bak`.
+
 ## Vie privée
 
 Aucune connexion par défaut. La météo (Open-Meteo) et les paroles (LRCLIB) s'activent dans les réglages.
 L'historique du presse-papiers reste en mémoire vive.
+Une recherche web ouvre ton navigateur, rien ne part avant Entrée. Favoris, alias, textes gardés et choix appris restent
+dans `~/.local/share/lucarne/store.json` (en clair : n'y garde pas de mot de passe) ; « Oublier les choix appris » efface l'apprentissage.
 
 ## Limites connues
 
@@ -142,17 +230,45 @@ L'historique du presse-papiers reste en mémoire vive.
 - Windows : pas de notifications ni de codes dans la pilule, pas de réglage de luminosité, pas d'icônes de la zone de notification.
 - Linux : la liste des fenêtres demande KDE. Sans layer-shell (GNOME), la barre devient une simple fenêtre.
 - Devant une application en plein écran, le curseur au bord ne fait pas venir la barre ; le raccourci de recherche, si.
+- Recherche : les textes gardés se copient, à toi de coller ; pas de remplacement automatique dans les autres applications.
+  Pas d'extensions. Les émojis se dessinent avec la police du système (Noto Color Emoji ou Segoe UI Emoji) ; sans elle, seul
+  leur nom s'affiche. Pas d'aperçu des PDF ni des documents de bureautique. Le nouvel Alt+Espace n'a été vérifié que par des tests et des captures, pas encore installé sur le PC.
 - Fichiers : on peut déposer depuis une autre application, mais pas encore glisser vers elle.
 - Moniteur : l'historique ne court que fenêtre ouverte. Graphique par programme : AMD et Intel sous Linux, toutes cartes sous Windows ; pas de température sous Windows. Les processus d'autres comptes restent invisibles à la recherche de port ou de fichier.
-- Barre en haut ou en bas, pas sur les côtés. En « Encoche + barre », seule la barre du bas réserve sa place ; l'encoche fixe se pose par-dessus les fenêtres.
-- Windows, « Encoche + barre » : la fenêtre de Lucarne couvre tout l'écran, découpée au contour des îlots.
+- Barre en haut ou en bas, pas sur les côtés. En « Encoche + barre » et « Deux barres », seule la barre du bas réserve sa place ; ce qui est en haut se pose par-dessus les fenêtres.
+- Windows, « Encoche + barre » et « Deux barres » : la fenêtre de Lucarne couvre tout l'écran, découpée au contour des îlots.
 - Les barres de musique de la pilule sont une animation, pas une mesure du son.
+- « Deux barres », les boutons au choix, l'onglet Contrôles, le verre, les nouvelles animations, le clic au bord et la musique
+  dans la Journée : vérifiés par tests et rendus hors écran, pas encore installés ni essayés sur le PC. Le flou réel de KWin et
+  ce que le verre consomme restent à juger là-bas.
+- Micro et caméra utilisés : Linux seulement, et jamais essayés avec un vrai micro ni une vraie webcam. Quand une application
+  passe par PipeWire pour filmer, l'encoche dit « Caméra en service » sans la nommer.
+- Jour et nuit : vérifié avec un faux Plasma (réglages écrits puis rendus à l'identique, images fabriquées), jamais sur un
+  vrai KDE, et pas encore installé. Avant Plasma 6.5, pas de passage automatique du thème ; le fond suit alors le thème. Un fond en diaporama
+  ou animé n'a pas de versions jour et nuit. Quand KDE change de thème, il remplace icônes et couleurs réglées à part.
+  Windows : la barre suit le thème clair ou sombre, mais ne le change pas.
+- Barres toutes prêtes, « macOS » comprise, et « Ma barre » : vérifiées par tests et rendus hors écran, pas encore installées. Sous Windows, « macOS »
+  montre le nom de l'application, sans ses menus.
+- Menus des applications : vérifié avec un faux KWin et un faux menu, jamais sur un vrai KDE, et pas encore installé. Il faut
+  relancer `./install.sh`, puis les applications déjà ouvertes, à l'allumage comme à la coupure du réglage. Surtout les applications KDE et Qt : beaucoup d'autres
+  ne publient pas leurs menus. Les raccourcis clavier ne sont pas écrits à côté des commandes.
+- Windows : pas de flou derrière le verre, donc un fond presque plein ; le clic au bord de l'écran n'y atteint pas les icônes.
 - Miniatures, icônes de notification, pastilles et bureaux virtuels : KDE seulement.
-- Une seule barre, sur un seul écran. Pas de synchronisation Google ou Outlook.
+- Pas encore essayé sur un vrai KDE : l'aperçu d'application qui s'efface en entier, Meta+Tab validé en relâchant Meta,
+  la hauteur juste avec deux écrans de tailles différentes. Vérifié en revanche dans un compositeur Wayland sans écran (Sway).
+- Champ « Ajouter… » du centre : vide, il rend le clavier trois secondes après le départ de la souris ; avec un texte commencé, il le garde jusqu'à Entrée ou Échap.
+- Une barre par écran : Linux seulement, et pas encore essayé sur un vrai KDE à deux écrans, seulement sous Sway. Chaque barre montre
+  toutes les fenêtres, y compris celles des autres écrans. Alertes et notifications s'affichent sur chacune. Sous Windows, une seule barre.
+- Pas de synchronisation Google ou Outlook.
 
 ## Compiler
 
     cargo build --release
     cargo build --release --target x86_64-pc-windows-gnu
 
-Polices : Inter (OFL) et Phosphor (MIT), licences dans `assets/`.
+Plusieurs idées (barre qui sort depuis la souris, lumière au clic, matière) viennent de
+[Smooth](https://github.com/fursonek/smooth) ; aucun code n'en est repris.
+
+L'idée du menu des applications dans la barre vient de [Lickintosh](https://github.com/kelian-4/lickintosh), sans code repris.
+
+Polices : Inter (OFL) et Phosphor (MIT). Noms des émojis : Emojibase (MIT), licences dans `assets/`.

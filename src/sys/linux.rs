@@ -11,7 +11,7 @@ use std::{
 use zbus::{blocking::{Connection, MessageIterator, Proxy, connection}, zvariant::{OwnedObjectPath, OwnedValue, Value}};
 
 const NAME: &str = "org.lucarne.Shell";
-type Props = HashMap<String, OwnedValue>;
+pub(super) type Props = HashMap<String, OwnedValue>;
 type Objects = HashMap<OwnedObjectPath, HashMap<String, Props>>;
 
 pub(super) fn session() -> Option<&'static Connection> {
@@ -70,14 +70,14 @@ impl Bus {
     /// Appelé par notre script KWin à chaque changement de fenêtre.
     fn windows(&self, json: &str) {
         #[derive(serde::Deserialize)]
-        struct W { id: String, title: String, app: String, active: bool, #[serde(default)] pid: i64, #[serde(default)] top: bool, #[serde(default)] low: bool, #[serde(default)] urgent: bool, #[serde(default)] desks: Vec<String>, #[serde(default)] bare: bool }
+        struct W { id: String, title: String, app: String, active: bool, #[serde(default)] pid: i64, #[serde(default)] top: bool, #[serde(default)] low: bool, #[serde(default)] urgent: bool, #[serde(default)] desks: Vec<String>, #[serde(default)] bare: bool, #[serde(default)] out: String }
         if let Ok(v) = serde_json::from_str::<Vec<W>>(json) {
-            let v: Vec<Win> = v.into_iter().map(|w| Win { id: w.id, title: w.title, app: w.app, active: w.active, pid: w.pid.max(0) as u32, top: w.top, low: w.low, urgent: w.urgent, desks: w.desks, bare: w.bare }).collect();
+            let v: Vec<Win> = v.into_iter().map(|w| Win { id: w.id, title: w.title, app: w.app, active: w.active, pid: w.pid.max(0) as u32, top: w.top, low: w.low, urgent: w.urgent, desks: w.desks, bare: w.bare, out: w.out }).collect();
             self.0.update(|d| { let c = d.windows != v; d.windows = v; c });
         }
     }
     /// Le script KWin annonce qu'on pousse contre le bord.
-    fn edge(&self, low: bool) { self.0.update(|d| { d.edge_hit[low as usize] = true; true }) }
+    fn edge(&self, low: bool, screen: &str) { self.0.update(|d| { d.edge_hit[low as usize] = Some(screen.into()); true }) }
     fn edge_ready(&self) { self.0.update(|d| { d.edge_kwin = true; true }) }
 }
 
@@ -98,7 +98,9 @@ pub fn start(s: &S) {
     let c = s.clone();
     spawn("status", move || status_loop(&c));
     let c = s.clone();
-    spawn("audio", move || audio_loop(&c));
+    spawn("audio", move || loop { audio_loop(&c) });
+    let c = s.clone();
+    spawn("camera", move || camera_loop(&c));
     let c = s.clone();
     spawn("mpris", move || media_loop(&c));
     let c = s.clone();
@@ -107,8 +109,9 @@ pub fn start(s: &S) {
     spawn("keys", move || { let _ = hotkeys(&c); });
     super::clip_wl::start(s);
     super::tray::start(s);
+    super::appmenu::start(s);
     let c = s.get().cfg.clone();
-    watch(&c, false);
+    watch(&c, false, &[]);
     let c = s.clone();
     spawn("bureau", move || { let _ = desktop_loop(&c); });
 }
@@ -171,7 +174,7 @@ pub(super) fn auto_desks(on: bool) {
 
 // ---------- fenêtres (KWin) ----------
 /// Suit les fenêtres ; la bande surveillée a la hauteur réelle de la barre.
-pub(super) fn watch(c: &Config, zen: bool) {
+pub(super) fn watch(c: &Config, zen: bool, screens: &[String]) {
     let z = c.zoom();
     let side = |low: bool| {
         let (main, pill) = (c.low_main() == low, c.low_pill() == low);
@@ -179,22 +182,23 @@ pub(super) fn watch(c: &Config, zen: bool) {
         let always = zen || (main && c.mode == "cachee") || (pill && c.split && c.pill_mode == "cachee");
         format!("{{ top: {}, on: {}, always: {always}, band: {:.0}, since: 0, from: 0, done: false }}", !low, main || pill, c.band(low) * z)
     };
-    let js = WATCH.replace("COTES", &format!("[{}, {}]", side(false), side(true))).replace("CENTRE", &format!("{:.0}", 150.0 * z)).replace("ATTENTE", &format!("{:.0}", c.delay.clamp(0.0, 1.0) * 1000.0))
+    let js = WATCH.replace("BARRES", &serde_json::to_string(screens).unwrap_or("[]".into())).replace("COTES", &format!("[{}, {}]", side(false), side(true))).replace("CENTRE", &format!("{:.0}", 150.0 * z)).replace("ATTENTE", &format!("{:.0}", c.delay.clamp(0.0, 1.0) * 1000.0))
         .replace("REGLE", match c.edge.as_str() { "large" => "large", "jamais" => "jamais", _ => "malin" });
     kwin_script(&js, "lucarne-watch", true);
 }
 const WATCH: &str = r#"
-// Écran où la barre s'est placée : celui actif au lancement.
-const screen = workspace.activeScreen;
+// Écrans qui portent une barre ; pas encore connus, celui actif au lancement.
+const bars = BARRES, first = workspace.activeScreen;
+function ours(o) { return !!o && (bars.length ? bars.indexOf(o.name) >= 0 : o === first); }
 const seen = {};
 // Vrai quand la dernière chose activée est le fond d'écran. Un panneau ou notre recherche n'y changent rien.
 let desk = false;
 // Une fenêtre recouvre-t-elle la bande de la barre en haut (ou en bas) de l'écran ?
 const sides = COTES;
 function covers(w, top) {
-  if (desk || w.minimized || w.output !== screen) return false;
+  if (desk || w.minimized || !ours(w.output)) return false;
   if (!w.onAllDesktops && w.desktops.length && w.desktops.indexOf(workspace.currentDesktop) < 0) return false;
-  const g = w.frameGeometry, s = screen.geometry;
+  const g = w.frameGeometry, s = w.output.geometry;
   return top ? g.y < s.y + sides[0].band : g.y + g.height > s.y + s.height - sides[1].band;
 }
 // Navigateurs et applications à onglets : leur contenu touche le bord, sans barre de titre au-dessus.
@@ -203,17 +207,20 @@ function bare(w) { return !!w.noBorder || Math.abs(w.frameGeometry.height - w.cl
 // ne prend de clic au bord, et KWin n'y dessine pas son halo.
 function push() { for (const e of sides) if (e.on) pushSide(e); }
 function pushSide(e) {
-  const c = workspace.cursorPos, s = screen.geometry;
-  if (c.x < s.x || c.x >= s.x + s.width || (e.top ? c.y > s.y + 1 : c.y < s.y + s.height - 2)) { e.since = 0; e.done = false; return; }
+  const c = workspace.cursorPos;
+  const o = workspace.screens.find(o => { const g = o.geometry; return ours(o) && c.x >= g.x && c.x < g.x + g.width && c.y >= g.y - 1 && c.y <= g.y + g.height; });
+  if (o !== e.out) { e.out = o; e.since = 0; e.done = false; }
+  const s = o && o.geometry;
+  if (!o || (e.top ? c.y > s.y + 1 : c.y < s.y + s.height - 2)) { e.since = 0; e.done = false; return; }
   let over = null;
-  for (const w of workspace.stackingOrder) if (w.normalWindow && !w.skipSwitcher && covers(w, e.top)) over = w;
+  for (const w of workspace.stackingOrder) if (w.normalWindow && !w.skipSwitcher && w.output === o && covers(w, e.top)) over = w;
   if (over ? over.fullScreen : !e.always) return;
   // En bas, pas d'onglets à protéger : un simple temps d'arrêt suffit.
   const careful = e.top && "REGLE" === "malin" && over && bare(over), now = Date.now();
   // Viser un onglet fait glisser la souris le long du bord : on repart alors de zéro.
   if (!e.since || (careful && Math.abs(c.x - e.from) > 24)) { e.since = now; e.from = c.x; }
   if (e.done || (careful && Math.abs(c.x - s.x - s.width / 2) > CENTRE)) return;
-  if (now - e.since >= ATTENTE + (careful ? 330 : e.top ? 0 : 90)) { e.done = true; callDBus("org.lucarne.Shell", "/", "org.lucarne.Shell", "Edge", !e.top); }
+  if (now - e.since >= ATTENTE + (careful ? 330 : e.top ? 0 : 90)) { e.done = true; callDBus("org.lucarne.Shell", "/", "org.lucarne.Shell", "Edge", !e.top, String(o.name)); }
 }
 const beat = new QTimer(); beat.interval = 60;
 beat.timeout.connect(push);
@@ -224,7 +231,7 @@ function dump() {
   const a = [];
   for (const w of workspace.stackingOrder)
     if (w.normalWindow && !w.skipSwitcher)
-      a.unshift({ id: String(w.internalId), title: String(w.caption), app: String(w.desktopFileName || w.resourceClass), active: w === workspace.activeWindow, pid: Number(w.pid) || 0, top: covers(w, true), low: covers(w, false), urgent: !!w.demandsAttention, desks: w.onAllDesktops ? [] : w.desktops.map(d => String(d.id)), bare: bare(w) });
+      a.unshift({ id: String(w.internalId), title: String(w.caption), app: String(w.desktopFileName || w.resourceClass), active: w === workspace.activeWindow, pid: Number(w.pid) || 0, top: covers(w, true), low: covers(w, false), urgent: !!w.demandsAttention, desks: w.onAllDesktops ? [] : w.desktops.map(d => String(d.id)), bare: bare(w), out: w.output ? String(w.output.name) : "" });
   const need = "REGLE" !== "jamais" && sides.some(e => e.on && (e.always || a.some(w => e.top ? w.top : w.low)));
   if (need !== beat.active) { if (need) beat.start(); else beat.stop(); }
   callDBus("org.lucarne.Shell", "/", "org.lucarne.Shell", "Windows", JSON.stringify(a));
@@ -395,10 +402,11 @@ fn status_loop(s: &S) {
         }
         let bat = sysfs("power_supply").into_iter().find(|p| read(p.join("type")).as_deref() == Some("Battery") && read(p.join("scope")).as_deref() != Some("Device"))
             .and_then(|p| Some((read(p.join("capacity"))?.parse::<f32>().ok()? / 100.0, read(p.join("status")).is_some_and(|s| s != "Discharging"))));
+        let night = super::cycle::night();
         let br = backlight().and_then(|(p, m)| Some(read(p.join("brightness"))?.parse::<f32>().ok()? / m));
         s.update(|d| {
             let mut n = d.status.clone();
-            (n.wifi, n.net_name, n.bt, n.bt_dev, n.battery, n.brightness) = (wifi, name.clone(), bt, dev.clone(), bat, br);
+            (n.wifi, n.net_name, n.bt, n.bt_dev, n.battery, n.brightness, n.night) = (wifi, name.clone(), bt, dev.clone(), bat, br, night);
             let c = n != d.status;
             d.status = n;
             c
@@ -408,7 +416,7 @@ fn status_loop(s: &S) {
     }
 }
 
-fn out(cmd: &str, args: &[&str]) -> Option<String> {
+pub(super) fn out(cmd: &str, args: &[&str]) -> Option<String> {
     let o = Command::new(cmd).args(args).output().ok()?;
     o.status.success().then(|| String::from_utf8_lossy(&o.stdout).into_owned())
 }
@@ -448,10 +456,68 @@ fn parse_stream(x: &serde_json::Value, clients: &[serde_json::Value]) -> Option<
     let vol = x["volume"].as_object().and_then(|o| o.values().filter_map(|c| c["value"].as_f64()).reduce(f64::max)).unwrap_or(0.0) / 65536.0;
     Some(Stream { id: x["index"].as_u64()?.to_string(), name, exe: String::new(), pids: probe::ancestors(num(&p["application.process.id"]).or_else(owner).unwrap_or(0) as u32), vol: vol as f32, muted: x["mute"] == true, live: x["corked"] == false })
 }
+/// Applications qui enregistrent un vrai micro. Écouter la sortie du PC (visualiseurs) ou mesurer un niveau
+/// (curseur de volume du bureau) ne compte pas.
+fn recorders(outputs: &[serde_json::Value], sources: &[serde_json::Value]) -> Vec<String> {
+    let mut v: Vec<String> = outputs.iter().filter_map(|x| {
+        let p = &x["properties"];
+        let t = |k: &str| p[k].as_str().unwrap_or("");
+        let src = sources.iter().find(|s| s["index"] == x["source"])?;
+        if x["corked"] == true || src["name"].as_str().is_some_and(|n| n.ends_with(".monitor")) || src["properties"]["device.class"] == "monitor" || t("stream.monitor") == "true" { return None }
+        if t("node.virtual") == "true" || p["node.link-group"].is_string() || t("media.name").to_lowercase().contains("peak") || x["resample_method"] == "peaks" || t("application.id") == "org.pulseaudio.pavucontrol" { return None }
+        ["application.name", "application.process.binary", "node.name"].iter().map(|k| t(k)).find(|n| !n.is_empty()).map(String::from)
+    }).collect();
+    v.sort();
+    v.dedup();
+    v
+}
+fn read_recorders(s: &S) {
+    let list = |k: &str| out("pactl", &["-f", "json", "list", k]).and_then(|o| serde_json::from_str::<Vec<serde_json::Value>>(&o).ok()).unwrap_or_default();
+    let o = list("source-outputs");
+    let v = if o.is_empty() { vec![] } else { recorders(&o, &list("sources")) };
+    s.update(|d| { let c = d.status.mic_by != v; d.status.mic_by = v; c });
+}
+/// Processus de l'utilisateur qui tiennent un fichier dont le chemin commence par `prefix`.
+fn holders(prefix: &str) -> Vec<String> {
+    let mut v = vec![];
+    for p in std::fs::read_dir("/proc").into_iter().flatten().flatten().map(|e| e.path()) {
+        if !p.file_name().is_some_and(|n| n.as_encoded_bytes()[0].is_ascii_digit()) { continue }
+        let held = std::fs::read_dir(p.join("fd")).into_iter().flatten().flatten().any(|f| std::fs::read_link(f.path()).is_ok_and(|l| l.to_string_lossy().starts_with(prefix)));
+        // WirePlumber garde un œil sur la caméra sans la filmer.
+        if held && let Some(n) = read(p.join("comm")) && n != "wireplumber" { v.push(n) }
+    }
+    v.sort();
+    v.dedup();
+    v
+}
+/// Caméra : le noyau signale chaque ouverture et fermeture. Rien ne tourne entre deux.
+fn camera_loop(s: &S) {
+    let fd = unsafe { libc::inotify_init1(libc::IN_CLOEXEC) };
+    if fd < 0 { return }
+    let watch = |p: &str, mask: u32| if let Ok(c) = std::ffi::CString::new(p) { unsafe { libc::inotify_add_watch(fd, c.as_ptr(), mask); } };
+    watch("/dev", libc::IN_CREATE); // une webcam qu'on branche
+    let cams = || for f in std::fs::read_dir("/dev").into_iter().flatten().flatten() { if f.file_name().to_string_lossy().starts_with("video") { watch(&f.path().to_string_lossy(), libc::IN_OPEN | libc::IN_CLOSE_WRITE | libc::IN_CLOSE_NOWRITE) } };
+    let mut buf = [0u8; 4096];
+    loop {
+        cams();
+        let v = holders("/dev/video");
+        s.update(|d| { let c = d.status.cam_by != v; d.status.cam_by = v; c });
+        // Un coup d'œil d'une application aux caméras présentes dure moins que ce délai : il ne clignote pas.
+        if unsafe { libc::read(fd, buf.as_mut_ptr().cast(), buf.len()) } <= 0 { return }
+        std::thread::sleep(Duration::from_millis(500));
+        let mut more = libc::pollfd { fd, events: libc::POLLIN, revents: 0 };
+        while unsafe { libc::poll(&mut more, 1, 0) } > 0 && unsafe { libc::read(fd, buf.as_mut_ptr().cast(), buf.len()) } > 0 {}
+    }
+}
+/// KDE : vitesse des animations réglée sur « instantanée ».
+pub fn still() -> bool {
+    dirs::config_dir().and_then(|d| ini(&d.join("kdeglobals"), "KDE", "AnimationDurationFactor")).and_then(|v| v.parse::<f32>().ok()).is_some_and(|v| v <= 0.0)
+}
 fn audio_loop(s: &S) {
     use std::{io::BufRead, os::unix::process::CommandExt};
     read_audio(s);
     read_streams(s);
+    read_recorders(s);
     // Piloté par événements : aucun sondage tant que rien ne change.
     let mut c = Command::new("pactl");
     c.arg("subscribe").env("LC_ALL", "C").stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null());
@@ -462,20 +528,26 @@ fn audio_loop(s: &S) {
         let o = ch.stdout.take().unwrap();
         spawn("pactl", move || for l in std::io::BufReader::new(o).lines().map_while(Result::ok) { if tx.send(l).is_err() { break } });
         while let Ok(l) = rx.recv() {
-            let (mut dev, mut app) = (false, false);
-            let mut note = |l: &str| { dev |= l.contains("sink #") || l.contains("source #") || l.contains("server"); app |= l.contains("sink-input") || l.contains("server") || (l.contains("sink #") && !l.contains("'change'")) };
+            let (mut dev, mut app, mut rec) = (false, false, false);
+            let mut note = |l: &str| { rec |= l.contains("source-output") || l.contains("server"); dev |= l.contains("sink #") || l.contains("source #") || l.contains("server"); app |= l.contains("sink-input") || l.contains("server") || (l.contains("sink #") && !l.contains("'change'")) };
             note(&l);
             std::thread::sleep(Duration::from_millis(60));
             while let Ok(l) = rx.try_recv() { note(&l) }
             if dev { read_audio(s) }
             if app { read_streams(s) }
+            if rec { read_recorders(s) }
         }
         let _ = ch.wait();
+        // Le serveur de son redémarre sans doute : on revient s'abonner.
+        return std::thread::sleep(Duration::from_secs(3));
     }
+    // Sans `pactl`, il ne reste que le volume à relire de temps en temps ; sans `wpctl` non plus, rien.
+    if !have("wpctl") { loop { std::thread::park() } }
     loop {
         std::thread::sleep(Duration::from_secs(5));
         read_audio(s);
         read_streams(s);
+        read_recorders(s);
     }
 }
 
@@ -571,7 +643,7 @@ pub(super) fn strip_tags(s: &str) -> String {
 }
 
 // ---------- actions ----------
-fn sh(cmd: &str, args: &[&str]) -> Result<(), String> {
+pub(super) fn sh(cmd: &str, args: &[&str]) -> Result<(), String> {
     let o = Command::new(cmd).args(args).output().map_err(|e| format!("{cmd} : {e}"))?;
     if o.status.success() { Ok(()) } else { Err(format!("{cmd} : {}", String::from_utf8_lossy(&o.stderr).trim())) }
 }
@@ -665,7 +737,14 @@ pub fn act(s: &S, a: Action) -> Result<(), String> {
             let s = s.clone();
             // À part : une capture ne doit retarder ni un clic ni le volume.
             spawn("miniatures", move || {
-                for id in ids { if let Ok(i) = super::tray::shot(&id) { s.update(|d| { let n = d.shots.get(&id).map_or(0, |x| x.0) + 1; d.shots.insert(id, (n, i)); true }) } }
+                for id in ids { if let Ok(i) = super::tray::shot(&id) { s.update(|d| {
+                    let old = d.shots.get(&id);
+                    // Fenêtre immobile : rien à renvoyer à la carte graphique.
+                    if old.is_some_and(|x| *x.1 == i) { return false }
+                    let n = old.map_or(0, |x| x.0) + 1;
+                    d.shots.insert(id, (n, std::sync::Arc::new(i)));
+                    true
+                }) } }
                 s.get().shooting = false;
             });
             Ok(())
@@ -684,9 +763,11 @@ pub fn act(s: &S, a: Action) -> Result<(), String> {
             c.env_remove("LUCARNE");
             detach(c)
         }
+        // Coupées dans KDE : un raccourci n'y ferait rien, on les allume.
+        Action::NightLight if super::cycle::night().is_some_and(|n| !n.on) => super::cycle::set_warm(Pick::Auto),
         Action::NightLight => session().ok_or("D-Bus")?.call_method(Some("org.kde.kglobalaccel"), "/component/kwin", Some("org.kde.kglobalaccel.Component"), "invokeShortcut", &("Toggle Night Color",)).map(|_| ()).map_err(z),
         Action::SystemSettings(p) => {
-            let (cmd, arg) = if have("systemsettings") { ("systemsettings", match p { "wifi" => "kcm_networkmanagement", "bluetooth" => "kcm_bluetooth", "sound" => "kcm_pulseaudio", _ => "" }) } else { ("gnome-control-center", p) };
+            let (cmd, arg) = if have("systemsettings") { ("systemsettings", match p { "wifi" => "kcm_networkmanagement", "bluetooth" => "kcm_bluetooth", "sound" => "kcm_pulseaudio", "night" => "kcm_nightlight", _ => "" }) } else { ("gnome-control-center", p) };
             let mut c = Command::new(cmd);
             if !arg.is_empty() { c.arg(arg); }
             detach(c)
@@ -694,6 +775,61 @@ pub fn act(s: &S, a: Action) -> Result<(), String> {
         _ => Ok(()),
     }
 }
+/// Fichiers dont dépend l'allure de la barre : thème et fond de KDE ou de GNOME, réglages de Lucarne.
+/// Prévient dès qu'ils changent, au lieu de les relire toutes les trois secondes.
+pub struct Watch { fd: i32, recent: bool }
+impl Watch {
+    pub fn new() -> Watch { Watch::on(&dirs::config_dir().unwrap_or_default()) }
+    fn on(d: &Path) -> Watch {
+        use std::os::unix::ffi::OsStrExt;
+        let _ = std::fs::create_dir_all(d.join("lucarne"));
+        let fd = unsafe { libc::inotify_init1(libc::IN_CLOEXEC | libc::IN_NONBLOCK) };
+        for p in [d.to_owned(), d.join("lucarne"), d.join("kdedefaults"), d.join("dconf")] {
+            if let Ok(c) = std::ffi::CString::new(p.as_os_str().as_bytes()) { unsafe { libc::inotify_add_watch(fd, c.as_ptr(), libc::IN_CLOSE_WRITE | libc::IN_MOVED_TO); } }
+        }
+        Watch { fd, recent: true }
+    }
+    /// Vrai si l'un de ces fichiers a changé avant `max`.
+    fn changed(&self, max: Duration) -> bool {
+        let end = Instant::now() + max;
+        loop {
+            let mut p = libc::pollfd { fd: self.fd, events: libc::POLLIN, revents: 0 };
+            let left = end.saturating_duration_since(Instant::now());
+            if unsafe { libc::poll(&mut p, 1, left.as_millis() as i32) } > 0 && self.read() { return true }
+            if left.is_zero() { return false }
+        }
+    }
+    /// Vide la file ; vrai si un fichier qui compte y figure.
+    fn read(&self) -> bool {
+        const HEAD: usize = std::mem::size_of::<libc::inotify_event>();
+        let (mut buf, mut hit) = ([0u8; 4096], false);
+        loop {
+            let n = unsafe { libc::read(self.fd, buf.as_mut_ptr().cast(), buf.len()) };
+            if n <= 0 { return hit }
+            let (mut i, n) = (0, n as usize);
+            while i + HEAD <= n {
+                let len = u32::from_ne_bytes(buf[i + 12..i + 16].try_into().unwrap()) as usize;
+                let name = buf[i + HEAD..(i + HEAD + len).min(n)].split(|b| *b == 0).next().unwrap_or_default();
+                hit |= [&b"kdeglobals"[..], b"plasma-org.kde.plasma.desktop-appletsrc", b"config.json", b"user"].contains(&name);
+                i += HEAD + len;
+            }
+        }
+    }
+    /// Dort jusqu'au prochain changement. Le bureau annonce parfois son thème un peu après l'avoir écrit : on
+    /// repasse une fois. Le reste du temps, un coup d'œil toutes les trente secondes suffit.
+    pub fn wait(&mut self) {
+        if self.fd < 0 { return std::thread::sleep(Duration::from_secs(3)) }
+        let was = std::mem::replace(&mut self.recent, false);
+        if self.changed(Duration::from_secs(if was { 3 } else { 30 })) {
+            // Une rafale d'écritures ne compte que pour une.
+            std::thread::sleep(Duration::from_millis(300));
+            self.read();
+            self.recent = true;
+        }
+    }
+}
+impl Drop for Watch { fn drop(&mut self) { if self.fd >= 0 { unsafe { libc::close(self.fd); } } } }
+
 pub fn have(cmd: &str) -> bool {
     std::env::var_os("PATH").is_some_and(|p| std::env::split_paths(&p).any(|d| d.join(cmd).is_file()))
 }
@@ -762,6 +898,10 @@ fn data_dirs() -> Vec<PathBuf> {
     v.extend(sys.split(':').map(PathBuf::from));
     v
 }
+/// Change quand une application est installée ou retirée.
+pub fn apps_stamp() -> Vec<Option<std::time::SystemTime>> {
+    data_dirs().iter().map(|d| std::fs::metadata(d.join("applications")).ok()?.modified().ok()).collect()
+}
 pub fn apps() -> Vec<App> {
     fn walk(d: &Path, base: &Path, f: &mut dyn FnMut(String, PathBuf)) {
         for e in std::fs::read_dir(d).into_iter().flatten().flatten() {
@@ -829,7 +969,7 @@ pub(super) fn icon_theme() -> &'static Vec<PathBuf> {
         names.iter().flat_map(|n| bases.iter().map(move |b| b.join(n))).filter(|p| p.is_dir()).collect()
     })
 }
-fn ini(p: &Path, sec: &str, key: &str) -> Option<String> {
+pub(super) fn ini(p: &Path, sec: &str, key: &str) -> Option<String> {
     let t = std::fs::read_to_string(p).ok()?;
     let mut on = false;
     for l in t.lines() {
@@ -870,7 +1010,14 @@ pub fn wallpaper() -> Option<PathBuf> {
         });
         let mut p = PathBuf::from(&img);
         if !p.is_absolute() { p = Path::new("/usr/share/wallpapers").join(img) }
-        return pick_wall(p);
+        // Plasma note après un « # » quelle version d'un fond à deux images il montre.
+        let s = p.to_string_lossy().into_owned();
+        let (path, frag) = s.rsplit_once('#').filter(|x| ["day-night", "light", "dark"].contains(&x.1)).unwrap_or((&s, ""));
+        let p = PathBuf::from(path);
+        let dark = p.join("contents/images_dark");
+        // De jour comme de nuit les teintes se valent : le thème en cours suffit à choisir.
+        if dark.is_dir() && frag != "light" && (frag == "dark" || prefers_dark() == Some(true)) { return biggest(&dark, false) }
+        return pick_wall(p, true);
     }
     let dark = prefers_dark() == Some(true);
     let u = out("gsettings", &["get", "org.gnome.desktop.background", if dark { "picture-uri-dark" } else { "picture-uri" }])?;
@@ -878,12 +1025,12 @@ pub fn wallpaper() -> Option<PathBuf> {
     p.is_file().then_some(p)
 }
 /// Un paquet Plasma contient une image par résolution ; une petite suffit pour les couleurs.
-fn pick_wall(p: PathBuf) -> Option<PathBuf> {
-    if p.is_file() { return Some(p) }
-    let mut v: Vec<_> = std::fs::read_dir(p.join("contents/images")).ok()?.flatten().map(|e| e.path())
+pub(super) fn pick_wall(p: PathBuf, small: bool) -> Option<PathBuf> { if p.is_file() { Some(p) } else { biggest(&p.join("contents/images"), !small) } }
+fn biggest(dir: &Path, big: bool) -> Option<PathBuf> {
+    let mut v: Vec<_> = std::fs::read_dir(dir).ok()?.flatten().map(|e| e.path())
         .filter(|p| p.extension().and_then(|e| e.to_str()).is_some_and(|e| ["png", "jpg", "jpeg", "webp"].contains(&e))).collect();
     v.sort_by_key(|p| std::fs::metadata(p).map(|m| m.len()).unwrap_or(u64::MAX));
-    v.into_iter().next()
+    if big { v.pop() } else { v.into_iter().next() }
 }
 pub fn prefers_dark() -> Option<bool> {
     let p = proxy(session()?, "org.freedesktop.portal.Desktop", "/org/freedesktop/portal/desktop", "org.freedesktop.portal.Settings")?;
@@ -895,8 +1042,42 @@ pub fn prefers_dark() -> Option<bool> {
 mod tests {
     use super::*;
     #[test]
+    fn micro_ecoute_par_qui() {
+        let j = |s: &str| serde_json::from_str::<Vec<serde_json::Value>>(s).unwrap();
+        let src = j(r#"[{"index":1,"name":"alsa_input.usb"},{"index":2,"name":"alsa_output.pci.monitor"}]"#);
+        let o = j(r#"[{"source":1,"corked":false,"properties":{"application.name":"Discord"}},{"source":1,"corked":false,"properties":{"application.name":"Discord"}},
+            {"source":2,"corked":false,"properties":{"application.name":"cava"}},{"source":1,"corked":true,"properties":{"application.name":"OBS"}},
+            {"source":1,"corked":false,"properties":{"application.name":"plasmashell","media.name":"Peak detect"}},{"source":9,"corked":false,"properties":{"application.name":"perdu"}}]"#);
+        assert_eq!(recorders(&o, &src), ["Discord"]);
+    }
+    #[test]
+    fn qui_tient_un_fichier() {
+        let p = std::env::temp_dir().join(format!("lucarne-camera-{}", std::process::id()));
+        let f = std::fs::File::create(&p).unwrap();
+        assert_eq!(holders(&p.to_string_lossy()).len(), 1);
+        drop(f);
+        assert!(holders(&p.to_string_lossy()).is_empty());
+        let _ = std::fs::remove_file(p);
+    }
+    #[test]
     fn exec() {
         assert_eq!(split_exec(r#"sh -c "echo \"a b\" 100%%" %U"#), ["sh", "-c", "echo \"a b\" 100%"]);
+    }
+    #[test]
+    fn reglages_surveilles() {
+        let d = std::env::temp_dir().join(format!("lucarne-veille-{}", std::process::id()));
+        let w = Watch::on(&d);
+        assert!(!w.changed(Duration::from_millis(50)));
+        // Un fichier quelconque ne réveille personne.
+        std::fs::write(d.join("autrerc"), "x").unwrap();
+        assert!(!w.changed(Duration::from_millis(50)));
+        for f in ["kdeglobals", "lucarne/config.json"] {
+            std::fs::write(d.join("tmp"), "x").unwrap();
+            std::fs::rename(d.join("tmp"), d.join(f)).unwrap();
+            assert!(w.changed(Duration::from_secs(2)), "{f}");
+            assert!(!w.changed(Duration::from_millis(50)));
+        }
+        std::fs::remove_dir_all(d).unwrap();
     }
     #[test]
     fn listes_de_raccourcis() {

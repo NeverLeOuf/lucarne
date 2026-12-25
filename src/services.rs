@@ -31,9 +31,11 @@ pub fn start(s: &S) {
     });
     let s2 = s.clone();
     spawn("apps", move || loop {
+        let seen = sys::apps_stamp();
         let apps = sys::apps();
-        s2.update(|d| { let ch = d.apps.len() != apps.len(); d.apps = Arc::new(apps); ch });
-        std::thread::sleep(Duration::from_secs(120));
+        s2.update(|d| { let ch = *d.apps != apps; if ch { d.apps = Arc::new(apps) } ch });
+        // Une application installée ou retirée se voit en quelques secondes ; relecture complète de temps en temps.
+        for _ in 0..24 { std::thread::sleep(Duration::from_secs(5)); if sys::apps_stamp() != seen { break } }
     });
     let s2 = s.clone();
     spawn("index", move || reindex(&s2));
@@ -52,8 +54,15 @@ fn run(s: &S, a: Action) {
             s.get().own_copy = Some(t.clone());
             sys::copy(&t)
         }
+        // Sans identifiant : une commande tapée, qu'on ne retient pas.
+        Action::Launch(app) if app.id.is_empty() => sys::launch(&app),
         Action::Launch(app) => { s.get().store.used(&app.id); s.save_store(); sys::launch(&app) }
         Action::Open(p) => { s.get().store.used(&p.to_string_lossy()); s.save_store(); open(&p) }
+        Action::Url(u) if u.starts_with("https://") || u.starts_with("http://") => sys::open(Path::new(&u)),
+        Action::Url(u) => Err(format!("Adresse refusée : {u}")),
+        Action::Trash(p) => trash::delete(&p).map(|_| s.toast("Mis à la corbeille")).map_err(|e| e.to_string()),
+        Action::Terminal(p) => sys::terminal(&p),
+        Action::Save => { s.save_store(); Ok(()) }
         Action::Reveal(p) => tool(&["files".into(), p.to_string_lossy().into_owned()]),
         // Dans la barre, les réglages sont un panneau et non une fenêtre.
         Action::Tool(v) if v.first().is_some_and(|x| x == "settings") => { s.update(|d| { d.cmds.push(Cmd::Prefs); true }); Ok(()) }
@@ -194,8 +203,13 @@ fn stats(s: &S) {
             let new_alert = st.alert != alert;
             st.alert = alert;
             // Dans la barre, on ne redessine que si un chiffre affiché change.
-            let net = |k: &str, v: f32| if d.cfg.widgets.iter().any(|w| w == k) { crate::ui::human(v as u64) } else { String::new() };
-            let now = format!("{:.0} {:.0} {:.0} {} {} {} {}", sy.global_cpu_usage(), ram * 100.0, temp.unwrap_or(0.0), net("net", rx as f32 / dt), net("up", tx as f32 / dt), st.uptime / 60, st.disks.first().map_or(String::new(), |x| crate::ui::human(x.2 - x.1)));
+            let on = |k: &str, f: &dyn Fn() -> String| if d.cfg.widgets.iter().any(|w| w == k) { f() } else { String::new() };
+            let pct = |v: f32| format!("{:.0}", v * 100.0);
+            let now = [
+                on("cpu", &|| pct(sy.global_cpu_usage() / 100.0)), on("ram", &|| pct(ram)), on("temp", &|| format!("{:.0}", temp.unwrap_or(0.0))),
+                on("net", &|| crate::ui::human((rx as f32 / dt) as u64)), on("up", &|| crate::ui::human((tx as f32 / dt) as u64)), on("uptime", &|| (st.uptime / 60).to_string()),
+                on("disk", &|| st.disks.first().map_or(String::new(), |x| crate::ui::human(x.2 - x.1))),
+            ].join(" ");
             let c = now != said;
             said = now;
             c || new_alert || level == 2
@@ -208,6 +222,7 @@ fn stats(s: &S) {
 pub fn look(s: &S) {
     let (mut wall, mut stamp) = (None, None);
     let mut cfg_t = config_mtime();
+    let mut watch = sys::Watch::new();
     loop {
         let w = sys::wallpaper();
         let m = w.as_ref().and_then(|w| std::fs::metadata(w).ok()).and_then(|m| m.modified().ok());
@@ -216,14 +231,15 @@ pub fn look(s: &S) {
         }
         (wall, stamp) = (w, m);
         let dark = sys::prefers_dark();
-        s.update(|d| { let c = d.prefers_dark != dark; d.prefers_dark = dark; c });
+        let still = sys::still();
+        s.update(|d| { let c = (d.prefers_dark, d.still) != (dark, still); (d.prefers_dark, d.still) = (dark, still); c });
         let t = config_mtime();
         if t != cfg_t {
             cfg_t = t;
             let c = load_config();
             s.update(|d| { let ch = d.cfg != c; if d.cfg.roots != c.roots { d.index_at = None } d.cfg = c; ch });
         }
-        std::thread::sleep(Duration::from_secs(3));
+        watch.wait();
     }
 }
 
@@ -236,6 +252,13 @@ fn web(s: &S) {
     let ag = agent();
     let (mut song, mut wkey, mut wat) = (String::new(), String::new(), None::<Instant>);
     loop {
+        let town = |d: &Data| if d.cfg.weather { d.cfg.city.clone() } else { String::new() };
+        // Une ville qu'on est en train de taper : on attend la fin du mot avant de la demander.
+        let typed = town(&s.get());
+        if typed != wkey && !typed.is_empty() {
+            s.pause(Duration::from_millis(1200), |d| town(d) != typed);
+            if town(&s.get()) != typed { continue }
+        }
         let (city, lyr, media) = { let d = s.get(); (if d.cfg.weather { d.cfg.city.clone() } else { String::new() }, d.cfg.lyrics, d.media.clone()) };
         if city != wkey || (!city.is_empty() && wat.is_none_or(|t| t.elapsed() > Duration::from_secs(1800))) {
             let r = if city.is_empty() { Ok(None) } else { weather(&ag, &city).map(Some) };
@@ -420,6 +443,8 @@ fn tint_of(i: &egui::ColorImage) -> Option<egui::Color32> {
 fn load_image(key: &str, px: u32) -> Option<egui::ColorImage> {
     #[cfg(target_os = "linux")]
     if let Some(n) = key.strip_prefix("tray:") { return sys::tray_icon(n, px) }
+    if let Some(c) = key.strip_prefix("emoji:") { return emoji(c, px) }
+    if let Some(p) = key.strip_prefix("grand:") { return load_file(Path::new(p), px) } // même fichier, autre taille
     if let Some(n) = key.strip_prefix("icon:") {
         return sys::icon(n, px);
     }
@@ -453,6 +478,25 @@ pub fn svg(b: &[u8], px: u32) -> Option<egui::ColorImage> {
     let mut pm = tiny_skia::Pixmap::new(w, h)?;
     resvg::render(&t, tiny_skia::Transform::from_scale(k, k), &mut pm.as_mut());
     Some(egui::ColorImage::from_rgba_premultiplied([w as usize, h as usize], pm.data()))
+}
+/// Dessine un émoji avec la police en couleur du système. Rien si elle manque ou ne le connaît pas.
+fn emoji(c: &str, px: u32) -> Option<egui::ColorImage> {
+    use resvg::{tiny_skia, usvg::{self, fontdb::Database}};
+    static FONT: std::sync::LazyLock<Option<(Arc<Database>, String)>> = std::sync::LazyLock::new(|| {
+        let f = ["/usr/share/fonts/noto/NotoColorEmoji.ttf", "/usr/share/fonts/truetype/noto/NotoColorEmoji.ttf", "/usr/share/fonts/google-noto-color-emoji-fonts/NotoColorEmoji.ttf", "/usr/share/fonts/noto-emoji/NotoColorEmoji.ttf", "C:\\Windows\\Fonts\\seguiemj.ttf"].into_iter().find(|f| Path::new(f).is_file())?;
+        let mut db = Database::new();
+        db.load_font_file(f).ok()?;
+        let name = db.faces().next()?.families.first()?.0.clone();
+        Some((Arc::new(db), name))
+    });
+    let (db, name) = FONT.as_ref()?;
+    let s = format!("<svg xmlns='http://www.w3.org/2000/svg' width='120' height='120'><text x='60' y='93' font-size='90' text-anchor='middle' font-family='{name}'>{c}</text></svg>");
+    let db = db.clone();
+    let font = usvg::FontdbResolver::new(move || db);
+    let t = usvg::Tree::from_str(&s, &usvg::Options::default(), &usvg::Resolvers { font: &font, ..Default::default() }).ok()?;
+    let mut pm = tiny_skia::Pixmap::new(px, px)?;
+    resvg::render(&t, tiny_skia::Transform::from_scale(px as f32 / 120.0, px as f32 / 120.0), &mut pm.as_mut());
+    pm.data().iter().any(|b| *b != 0).then(|| egui::ColorImage::from_rgba_premultiplied([px as usize, px as usize], pm.data()))
 }
 pub fn unescape(s: &str) -> String {
     let (b, mut o, mut i) = (s.as_bytes(), vec![], 0);

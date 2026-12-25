@@ -9,7 +9,7 @@ mod tasks;
 use crate::{state::*, theme::*};
 use std::sync::Arc;
 
-pub use settings::{Settings as Prefs, layout_tiles};
+pub use settings::{Settings as Prefs, LAYOUTS, layout_tiles};
 pub trait Tool {
     fn ui(&mut self, ui: &mut egui::Ui);
     /// Appelé à la fermeture de la fenêtre.
@@ -50,7 +50,9 @@ impl eframe::App for Win {
         // Seulement quand le réglage change : Ctrl + et Ctrl - restent libres dans chaque fenêtre.
         let z = self.s.get().cfg.zoom();
         if z != self.z { self.z = z; ui.ctx().set_zoom_factor(z) }
+        { let d = self.s.get(); crate::ui::set_pace(d.cfg.pace(d.still)) }
         self.tool.ui(ui);
+        crate::ui::draw_glow(ui, &self.t);
     }
     fn clear_color(&self, _: &egui::Visuals) -> [f32; 4] { self.t.bg.to_normalized_gamma_f32() }
     fn on_exit(&mut self, _: Option<&eframe::glow::Context>) { self.tool.close() }
@@ -66,6 +68,7 @@ pub fn run(name: &str, arg: &str) -> Result<(), String> {
     let look = s.clone();
     if let Some(seed) = crate::sys::cached_seed() { s.get().seed = seed }
     s.get().prefers_dark = crate::sys::prefers_dark();
+    s.get().still = crate::sys::still();
     let opt = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default().with_title(title).with_inner_size(size).with_min_inner_size([360.0, 420.0]).with_app_id(format!("lucarne-{name}")).with_icon(icon()).with_drag_and_drop(true),
         ..Default::default()
