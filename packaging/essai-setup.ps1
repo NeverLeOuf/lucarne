@@ -6,7 +6,14 @@ $dir = "$env:LOCALAPPDATA\Programs\Lucarne"
 $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Lucarne'
 function Check($what, $ok) { if (-not $ok) { throw "Raté : $what" }; Write-Host "OK : $what" }
 function Bar { @(Get-Process lucarne -ErrorAction SilentlyContinue) }
-function Install($options) { $p = Start-Process $Setup $options -Wait -PassThru; Check "installateur $options" ($p.ExitCode -eq 0) }
+# « -Wait » attendrait aussi la barre que le programme a lancée, donc sans fin.
+function Run($file, $options) {
+    $p = Start-Process $file $options -PassThru
+    $null = $p.Handle # sans quoi le code de sortie se perd
+    if (-not $p.WaitForExit(60000)) { throw "Raté : $file $options ne rend pas la main" }
+    $p.ExitCode
+}
+function Install($options) { Check "installateur $options" ((Run $Setup $options) -eq 0) }
 
 Install @('/S')
 $version = (Select-String -Path Cargo.toml -Pattern '^version = "(.*)"').Matches[0].Groups[1].Value
@@ -23,8 +30,8 @@ $dlls = 'opengl32.dll', 'libgallium_wgl.dll'
 $env:GALLIUM_DRIVER = 'llvmpipe'
 
 $err = Join-Path ([IO.Path]::GetTempPath()) 'lucarne.txt'
-$p = Start-Process "$dir\lucarne.exe" '--version' -Wait -PassThru
-Check ('le programme se charge ({0:X8})' -f $p.ExitCode) ($p.ExitCode -eq 0)
+$code = Run "$dir\lucarne.exe" '--version'
+Check ('le programme se charge ({0:X8})' -f $code) ($code -eq 0)
 $p = Start-Process "$dir\lucarne.exe" -RedirectStandardError $err -PassThru
 $null = $p.Handle # sans quoi le code de sortie se perd
 Start-Sleep 10
@@ -35,7 +42,7 @@ if (-not $before.Count) {
     Get-WinEvent -FilterHashtable @{ LogName = 'Application'; Level = 2 } -MaxEvents 5 -ErrorAction SilentlyContinue | Format-List TimeCreated, Message
 }
 Check 'la barre tourne' ($before.Count -ge 1)
-Start-Process "$dir\lucarne.exe" 'hub' -Wait
+$null = Run "$dir\lucarne.exe" 'hub'
 Start-Sleep 2
 Add-Type -AssemblyName System.Drawing, System.Windows.Forms
 $r = [Windows.Forms.Screen]::PrimaryScreen.Bounds
@@ -50,12 +57,12 @@ $after = Bar
 Check 'ancienne barre fermée' (-not ($after.Id | Where-Object { $before.Id -contains $_ }))
 Check 'nouvelle barre lancée' ($after.Count -ge 1)
 Check "rien ne reste de l'ancienne version" (-not (Test-Path "$dir\lucarne.old.exe"))
-Start-Process "$dir\lucarne.exe" 'quit' -Wait
+$null = Run "$dir\lucarne.exe" 'quit'
 Start-Sleep 3
 $dlls | ForEach-Object { Remove-Item "$dir\$_" }
 
 # L'installateur attend une copie de lui-même : on patiente jusqu'à la disparition du dossier.
-Start-Process "$dir\uninstall.exe" '/S' -Wait
+$null = Run "$dir\uninstall.exe" '/S'
 for ($i = 0; $i -lt 40 -and (Test-Path $dir); $i++) { Start-Sleep -Milliseconds 500 }
 Check 'dossier retiré' (-not (Test-Path $dir))
 Check 'entrée retirée' (-not (Test-Path $key))
