@@ -15,10 +15,10 @@ enum Mode {
 }
 /// Compartiments permanents : l'heure ne quitte jamais le centre, le reste se range à côté.
 #[derive(Clone, Copy, Debug, PartialEq, Hash)]
-pub(crate) enum Cell { Clock, Media, Timer, Soon, Alert }
+pub(crate) enum Cell { Clock, Media, Timer, Soon, Alert, Controls }
 impl Cell {
     /// Onglet du panneau central qui détaille ce compartiment.
-    pub fn tab(self) -> usize { match self { Cell::Clock | Cell::Soon => 0, Cell::Media => 1, Cell::Timer => 2, Cell::Alert => 3 } }
+    pub fn tab(self) -> usize { match self { Cell::Clock | Cell::Soon => 0, Cell::Media => 1, Cell::Timer => 2, Cell::Alert => 3, Cell::Controls => 5 } }
 }
 /// Largeur maximale de la pilule.
 pub(super) const WIDE: f32 = 440.0;
@@ -129,6 +129,9 @@ impl Shell {
         if let Some(t) = &self.v.timer { v.push((Cell::Timer, 12.0 + 18.0 + 8.0 + width(p, &hms((t.end - now).num_seconds().max(0)).replace(|c: char| c.is_ascii_digit(), "0"), semi(13.0)) + 16.0)) }
         if let Some((e, s)) = self.soon(now) { v.push((Cell::Soon, 12.0 + 18.0 + 8.0 + width(p, &e.title, semi(13.0)).min(110.0) + 8.0 + width(p, &Self::soon_text(s), regular(13.0)) + 16.0)) }
         if self.v.cfg.info_in_pill() && let Some(a) = self.v.alert { v.push((Cell::Alert, 12.0 + 18.0 + 8.0 + width(p, &Self::alert_text(a), semi(13.0)) + 16.0)) }
+        // Réseau et son, sauf quand leurs boutons sont déjà juste à côté.
+        let c = &self.v.cfg;
+        if c.pill_status && (c.status_in_pill() || (c.split && !c.status_top())) { v.push((Cell::Controls, 72.0)) }
         if self.v.media.as_ref().is_some_and(|m| m.playing) {
             let (a, b) = self.media_line();
             let want = 12.0 + 22.0 + 8.0 + width(p, &a, semi(13.0)) + if b.is_empty() { 0.0 } else { width(p, &b, regular(13.0)) + 8.0 } + 12.0 + 18.0 + 16.0;
@@ -188,6 +191,7 @@ impl Shell {
                     Some(Cell::Media) => self.set_open(Open::Music),
                     Some(Cell::Alert) => { self.hub_tab = 3; self.set_open(Open::Hub) }
                     Some(Cell::Timer) => { self.hub_tab = 2; self.set_open(Open::Hub) }
+                    Some(Cell::Controls) => { self.hub_tab = 5; self.set_open(Open::Hub) }
                     _ => self.set_open(Open::Calendar),
                 },
             }
@@ -284,6 +288,10 @@ impl Shell {
                     let left = (tm.end - now).num_milliseconds() as f32 / 1000.0;
                     ring(&p, lead, 8.0, left / tm.total.max(1) as f32, 2.5, t.accent, t.raised);
                     text(&p, pos2(tx, y), Align2::LEFT_CENTER, hms(left.ceil() as i64), semi(13.0), t.text);
+                }
+                Cell::Controls => {
+                    let muted = self.v.st.muted;
+                    for (x, g, warn) in [(-13.0, self.net().0, false), (13.0, vol_icon(self.v.st.vol, muted), muted)] { text(&p, pos2(q.center().x + x, y), Align2::CENTER_CENTER, g, icon(18.0), if warn { t.warn } else { t.dim.lerp_to_gamma(t.text, 0.6 + 0.4 * h) }); }
                 }
                 Cell::Alert => {
                     let Some(a) = self.v.alert else { continue };

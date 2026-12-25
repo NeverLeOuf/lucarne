@@ -121,8 +121,9 @@ pub struct Shell {
     spin: f32,
     width: f32,
     want: u8,
-    pub panes: Vec<(Rect, f32)>, // vitres de cette image : le compositeur floute derrière
-    light: Vec2,
+    pub panes: Vec<(Rect, f32)>, // fonds dépolis de cette image : le compositeur floute derrière
+    tray_max: usize,   // icônes de notification qui tiennent à côté de l'encoche
+    sides: [bool; 5],  // bord de chaque îlot à l'image précédente
     by_key: bool, // panneau central ouvert au clavier : il attend la souris ou Échap
     dial: f32,
     lyric_at: Option<Spring>,
@@ -138,28 +139,27 @@ impl Shell {
             img: Images::new(ctx), s, t, from: t, to: t, fade: 1.0, v: View::default(), open: Open::None, shown: [Open::None; 5], rects: [z; 5], prog: [0.0; 5],
             first: true, hover_since: None, leave_since: None, pill: Default::default(), search: Default::default(), cal: Default::default(), todo_input: String::new(),
             super_held: false, held_open: false, active: None, focus_seen: false, quit: false, prefs: None, vis: Default::default(), app_key: String::new(), vol_ring: None, outs: false,
-            anim: Default::default(), gen_: 0, glide: None, peek: Default::default(), now: 0.0, menu_id: String::new(), menu_path: vec![], shown_w: vec![], sound_sel: 0, hub_tab: 0, wave: -9.0, wave_from: Vec2::ZERO, day_sel: None, ticked: None, recents: vec![], drag_app: None, spin: 0.0, width: 1280.0, want: 0, panes: vec![], light: vec2(-0.5, -0.85), by_key: false, dial: 0.0, lyric_at: None,
+            anim: Default::default(), gen_: 0, glide: None, peek: Default::default(), now: 0.0, menu_id: String::new(), menu_path: vec![], shown_w: vec![], sound_sel: 0, hub_tab: 0, wave: -9.0, wave_from: Vec2::ZERO, day_sel: None, ticked: None, recents: vec![], drag_app: None, spin: 0.0, width: 1280.0, want: 0, panes: vec![], tray_max: 10, sides: [false; 5], by_key: false, dial: 0.0, lyric_at: None,
         }
     }
     fn target(s: &S) -> Theme {
         let t = crate::tools::theme(s);
         let d = s.get();
-        if d.cfg.glass { t.glass(Self::density(&d.cfg, d.blur)) } else { t }
+        if d.cfg.frost { t.frost(Self::density(&d.cfg, d.blur)) } else { t }
     }
-    /// Sans flou derrière, une vitre claire serait illisible : elle devient presque pleine.
-    fn density(c: &Config, blur: bool) -> f32 { let k = 0.34 + 0.52 * c.tint.clamp(0.0, 1.0); if blur { k } else { k.max(0.9) } }
+    /// Toujours assez dense pour lire dessus ; sans flou derrière, le fond devient presque plein.
+    fn density(c: &Config, blur: bool) -> f32 { let k = 0.55 + 0.37 * c.tint.clamp(0.0, 1.0); if blur { k } else { k.max(0.95) } }
     /// Fond d'un îlot ou d'un panneau, dans la matière choisie.
     fn plate(&mut self, p: &Painter, r: Rect, radius: f32, skin: &Theme, lift: f32) {
-        if !self.v.cfg.glass { return island(p, r, radius, skin, lift) }
-        if p.opacity() > 0.3 { self.panes.push((r, radius.min(r.height() / 2.0))) }
-        pane(p, r, radius, skin, lift, self.light);
+        if self.v.cfg.frost && p.opacity() > 0.3 { self.panes.push((r, radius.min(r.height() / 2.0))) }
+        island(p, r, radius, skin, lift);
     }
     /// Contours visibles : sous Windows, le reste de la fenêtre laisse passer les clics.
     #[cfg(windows)]
     pub fn islands(&self) -> Vec<(Rect, f32)> {
         let mut v: Vec<(Rect, f32)> = (0..5).map(|i| (self.fl_h(self.rects[i].rect(), self.low(i)), lerp(24.0..=R_PANEL, self.prog[i]))).collect();
-        v.extend(self.peek.area().map(|r| (self.fl_h(r, self.low(0)), 18.0)));
-        v.extend(self.strip().map(|r| (self.fl_h(r, self.low(0)), 0.0)));
+        v.extend(self.peek.area().map(|r| (self.fl_h(r, self.peek.low), 18.0)));
+        v.extend(self.strips().into_iter().map(|(r, low)| (self.fl_h(r, low), 0.0)));
         v.retain(|r| r.0.width() > 2.0 && r.0.height() > 9.0 && r.0.bottom() > 0.0 && r.0.top() < self.pill.screen_h);
         v
     }
@@ -167,8 +167,8 @@ impl Shell {
     #[cfg(target_os = "linux")]
     pub fn drawn(&self) -> Vec<Rect> {
         let mut v: Vec<Rect> = (0..5).filter(|i| *i != 3 || self.prog[3] > 0.0).map(|i| self.fl_h(self.rects[i].rect(), self.low(i))).collect();
-        v.extend(self.peek.area().map(|r| self.fl_h(r, self.low(0))));
-        v.extend(self.strip().map(|r| self.fl_h(r, self.low(0))));
+        v.extend(self.peek.area().map(|r| self.fl_h(r, self.peek.low)));
+        v.extend(self.strips().into_iter().map(|(r, low)| self.fl_h(r, low)));
         v
     }
     #[cfg(target_os = "linux")]
@@ -176,33 +176,44 @@ impl Shell {
     pub fn regions(&self) -> Vec<Rect> {
         if self.modal() { return vec![Rect::from_min_size(Pos2::ZERO, vec2(16000.0, 16000.0))] }
         let mut v: Vec<Rect> = (0..5).filter(|i| *i != 3 || self.prog[3] > 0.0).map(|i| self.fl_h(self.rects[i].rect(), self.low(i))).filter(|r| r.bottom() > 0.0 && r.top() < self.pill.screen_h).collect();
-        if let Some(r) = self.peek.area() { v.push(self.fl_h(r.with_min_y(self.band() - 6.0), self.low(0))) }
+        if let Some(r) = self.peek.area() { v.push(self.fl_h(r.with_min_y(self.band(self.peek.low) - 6.0), self.peek.low)) }
         // Barre cachée : deux pixels au bord suffisent à la rappeler.
         // KWin s'en charge s'il le peut : aucun clic volé aux onglets d'un navigateur.
         for (g, i) in [(0, 0), (1, 4)] {
             if (self.vis[g].hidden && !self.v.edge_kwin && self.v.cfg.edge != "jamais") || self.vis[g].summoned { v.push(self.fl_h(Rect::from_min_size(Pos2::ZERO, vec2(16000.0, 2.0)), self.low(i))) }
         }
-        v.extend(self.strip().map(|r| self.fl_h(r, self.low(0))));
+        v.extend(self.strips().into_iter().map(|(r, low)| self.fl_h(r, low)));
         v
     }
-    fn low(&self, i: usize) -> bool { if i == 4 { self.v.cfg.low_pill() } else { self.v.cfg.low_main() } }
-    fn vis_of(&self, i: usize) -> &Vis { &self.vis[(i == 4 && self.v.cfg.split) as usize] }
+    /// Bord d'un îlot. Une bulle sort du même bord que l'îlot qui l'appelle.
+    fn low(&self, i: usize) -> bool { self.v.cfg.low(if i == 3 { self.anchor(if self.open.island() == 3 { self.open } else { self.shown[3] }) } else { i }) }
+    /// Îlot d'où sort la bulle d'un panneau ; la pilule quand les boutons sont rangés dedans.
+    fn anchor(&self, o: Open) -> usize { match o { Open::App => 0, Open::Monitor => 1, _ if self.v.cfg.status_in_pill() => 4, _ => 2 } }
+    /// Groupe de présence d'un bord : 1 pour le haut quand il vit à part de la barre des tâches.
+    fn side(&self, low: bool) -> usize { (self.v.cfg.split && !low) as usize }
+    fn vis_of(&self, i: usize) -> &Vis { &self.vis[self.side(self.low(i))] }
     fn bar_h(&self) -> f32 { self.v.cfg.bar_h() }
-    /// Bande occupée par la barre des tâches, marges comprises.
-    fn band(&self) -> f32 { self.bar_h() + 12.0 }
+    /// Hauteur des îlots d'un bord : seule la barre des tâches peut être épaisse.
+    fn row_h(&self, low: bool) -> f32 { if self.side(low) == 1 { H } else { self.bar_h() } }
+    /// Bande occupée par les îlots d'un bord, marges comprises.
+    fn band(&self, low: bool) -> f32 { self.row_h(low) + 12.0 }
     /// Côté d'une case d'application.
     fn unit(&self) -> f32 { if self.bar_h() > 40.0 { 46.0 } else { 34.0 } }
-    /// Fond continu, si les îlots sont réunis en une barre pleine. Il suit leur glissement.
-    fn strip(&self) -> Option<Rect> {
-        let y = self.rects[0].rect().top() - Y;
-        (self.v.cfg.solid && y > -self.band()).then(|| Rect::from_min_size(pos2(0.0, y), vec2(self.width, self.band())))
+    /// Fonds continus, un par bord garni, si les îlots sont réunis en barre pleine. Ils suivent leur glissement.
+    fn strips(&self) -> Vec<(Rect, bool)> {
+        let c = &self.v.cfg;
+        if !c.solid { return vec![] }
+        let top = if c.status_top() { Some(2) } else if c.info_top() { Some(1) } else { None };
+        std::iter::once(0).chain(top).filter_map(|i| {
+            let (low, y) = (self.low(i), self.rects[i].rect().top() - Y);
+            (y > -self.band(low)).then(|| (Rect::from_min_size(pos2(0.0, y), vec2(self.width, self.band(low))), low))
+        }).collect()
     }
     /// D'où sort la bulle d'un panneau.
     fn pop_x(&self, o: Open) -> f32 {
         match o {
             Open::App => self.anim.iter().find(|a| a.0.split('/').next() == Some(self.app_key.as_str()) || a.0.starts_with(&self.app_key)).map_or(self.rects[0].rect().center().x, |a| self.rects[0].rect().left() + a.1.x.x + self.unit() / 2.0),
-            Open::Monitor => self.rects[1].rect().center().x,
-            _ => self.rects[2].rect().center().x,
+            _ => self.rects[self.anchor(o)].rect().center().x,
         }
     }
     fn modal(&self) -> bool { !matches!(self.open, Open::None | Open::Hub) || self.by_key }
@@ -251,13 +262,20 @@ impl Shell {
         (r.translate(self.wave_from * (1.0 - e)), ui.painter().clone())
     }
     fn set_tab(&mut self, i: usize) {
-        if i == self.hub_tab || i > 4 { return }
+        if i == self.hub_tab || i > 5 { return }
         (self.wave, self.wave_from) = (self.now, vec2(if i > self.hub_tab { 34.0 } else { -34.0 }, 0.0));
         self.hub_tab = i;
     }
     /// Les mesures du PC, là où l'utilisateur les a rangées.
     fn monitor(&mut self) {
-        if !self.v.cfg.info_in_pill() { self.toggle(Open::Monitor) } else if self.open == Open::Hub && self.hub_tab != 3 { self.set_tab(3) } else { self.hub_tab = 3; self.toggle(Open::Hub); self.by_key = self.open == Open::Hub }
+        if !self.v.cfg.info_in_pill() { self.toggle(Open::Monitor) } else { self.hub_at(3) }
+    }
+    /// Ouvre le panneau central sur un onglet, sans attendre la souris ; un second appel le referme.
+    fn hub_at(&mut self, tab: usize) {
+        if self.open == Open::Hub && self.hub_tab != tab { return self.set_tab(tab) }
+        self.hub_tab = tab;
+        self.toggle(Open::Hub);
+        self.by_key = self.open == Open::Hub;
     }
     fn toggle(&mut self, o: Open) { self.set_open(if self.open == o { Open::None } else { o }) }
 
@@ -351,12 +369,6 @@ impl Shell {
         self.img.poll(&ctx);
         self.snapshot();
         self.panes.clear();
-        if self.v.cfg.glass {
-            // Le reflet suit la souris, avec un peu d'inertie.
-            let to = ctx.input(|i| i.pointer.hover_pos()).map_or(vec2(-0.5, -0.85), |m| { let c = self.rects.iter().map(|r| r.rect()).chain(None).enumerate().map(|(i, r)| self.fl(&ctx, r, self.low(i))).min_by(|a, b| a.distance_to_pos(m).total_cmp(&b.distance_to_pos(m))).unwrap_or(Rect::NOTHING); let d = (m - c.center()) / vec2(c.width().max(1.0), c.height().max(1.0)); (vec2(-0.5, -0.85) + d * 1.6).normalized() });
-            self.light += (to - self.light) * (1.0 - (-dt * 9.0).exp());
-            if (to - self.light).length() > 0.02 { ctx.request_repaint() }
-        }
         let tgt = Self::target(&self.s);
         if tgt != self.to { self.from = self.t; self.to = tgt; self.fade = 0.0 }
         if self.fade < 1.0 {
@@ -388,34 +400,45 @@ impl Shell {
         let mut closed = [Rect::NOTHING; 5];
         let (hb, u, split) = (self.bar_h(), self.unit(), self.v.cfg.split);
         self.width = screen.width();
-        let mk = |x: f32, w: f32| Rect::from_min_size(pos2(x, Y), vec2(w, hb));
-        let mkp = |x: f32, w: f32| Rect::from_min_size(pos2(x, Y), vec2(w, H));
+        let mk = |x: f32, w: f32, h: f32| Rect::from_min_size(pos2(x, Y), vec2(w, h));
         self.pill.update(&self.v, now, &ctx, self.open != Open::None, !self.vis_of(4).hidden);
         let pw = self.pill_width(&p, now);
         let mut dock = if self.v.cfg.show_apps { self.dock(self.v.cfg.labels) } else { vec![] };
         // Les titres se partagent la place libre à gauche de la pilule, à largeur égale.
         let lw = |d: &[DockItem], w: f32| hb + d.iter().map(|d| d.w).sum::<f32>() + if d.is_empty() { 0.0 } else { 6.0 } + w;
-        let sw = 16.0 + self.status_zones().iter().map(|z| z.4).sum::<f32>() + self.tray_width();
+        // Place d'un coin du haut, jusqu'à la pilule la plus large.
+        let corner = (screen.width() - pill::WIDE) / 2.0 - M - 16.0;
+        let (info_top, status_top) = (self.v.cfg.info_top(), self.v.cfg.status_top());
+        let zones = self.status_zones().iter().map(|z| z.4).sum::<f32>();
+        // Les icônes de notification prennent ce qui reste : jusqu'à la pilule, ou jusqu'aux applications.
+        let room = if status_top || !split { corner } else { screen.width() - 2.0 * M - 16.0 - lw(&dock, self.desks_width()) };
+        self.tray_max = if self.v.cfg.status_in_pill() { 10 } else { ((room - zones - 30.0) / 27.0).clamp(0.0, 10.0) as usize };
+        let sw = if self.v.cfg.status_in_pill() || zones + self.tray_width() == 0.0 { 0.0 } else { 16.0 + zones + self.tray_width() };
         let mid = split && self.v.cfg.center;
         // Place de la barre : jusqu'à la pilule en haut, toute la largeur quand elle a le bas pour elle.
-        let left = if mid { screen.width() - 2.0 * (M + sw + 16.0) } else if split { screen.width() - 2.0 * M - sw - 16.0 } else { screen.width() / 2.0 - pill::WIDE / 2.0 - M };
-        let base = if self.v.cfg.labels { (left * 0.45).min(lw(&dock, self.desks_width())) } else { lw(&dock, self.desks_width()) };
-        let ww = self.fit_widgets(&p, if mid { (screen.width() - base) / 2.0 - M - 16.0 } else { left - base - 16.0 });
+        let beside = if status_top || sw == 0.0 { 0.0 } else { sw + 16.0 };
+        let left = if mid { screen.width() - 2.0 * (M + beside) } else if split { screen.width() - 2.0 * M - beside } else { screen.width() / 2.0 - pill::WIDE / 2.0 - M };
+        // Au centre, sauf si les boutons de droite n'en laissent pas la place.
+        let place = |w: f32| ((screen.width() - w) / 2.0).min(screen.width() - M - beside - w).max(M);
+        let base = lw(&dock, self.desks_width());
+        let ww = self.fit_widgets(&p, if info_top { corner } else if mid { place(base) - M - 16.0 } else { left - base - 16.0 });
         let titled = dock.iter().filter(|d| d.titled).count() as f32;
         if titled > 0.0 {
-            let side = if mid { 2.0 * (ww - sw).max(0.0) } else { ww };
+            let ww = if info_top { 0.0 } else { ww };
+            let side = if mid { 2.0 * (ww + 16.0 - beside).max(0.0) } else { ww };
             let free = left - 24.0 - side - hb - 6.0 - self.desks_width() - (dock.len() as f32 - titled) * u;
             let w = (free / titled).min(if split { 190.0 } else { 168.0 });
             for d in &mut dock { if d.titled { d.w = if w < u + 30.0 { u } else { w } } }
         }
         let w0 = lw(&dock, self.desks_width());
-        closed[0] = mk(if mid { (screen.width() - w0) / 2.0 } else { M }, w0);
-        closed[1] = mk(if mid { M } else { closed[0].right() + 8.0 }, ww);
-        closed[2] = mk(screen.right() - M - sw, sw);
-        closed[4] = mkp((screen.width() - pw) / 2.0, pw);
+        closed[0] = mk(if mid { place(w0) } else { M }, w0, hb);
+        closed[1] = mk(if mid || info_top { M } else { closed[0].right() + 8.0 }, ww, self.row_h(self.low(1)));
+        closed[2] = mk(screen.right() - M - sw, sw, self.row_h(self.low(2)));
+        closed[4] = mk((screen.width() - pw) / 2.0, pw, H);
         // Une bulle naît au ras de la barre, sous l'élément qui l'appelle.
         let pop = if self.open.island() == 3 { self.open } else { self.shown[3] };
-        closed[3] = Rect::from_center_size(pos2(self.pop_x(pop), Y + hb + 6.0), vec2(70.0, 8.0));
+        let under = Y + self.row_h(self.low(3));
+        closed[3] = Rect::from_center_size(pos2(self.pop_x(pop), under + 6.0), vec2(70.0, 8.0));
         let nh = self.notched();
         if nh { closed[4] = Rect::from_min_max(pos2(closed[4].left(), 0.0), pos2(closed[4].right(), Y + H)) }
 
@@ -423,18 +446,23 @@ impl Shell {
         if split { self.visibility(&ctx, 1) } else { self.vis[1] = self.vis[0] }
         // Les îlots glissent hors de l'écran ; une alerte peut laisser la pilule seule.
         let keep = self.v.cfg.peek && !self.v.zen && self.pill.alert();
-        for (i, r) in closed.iter_mut().enumerate() { if self.vis_of(i).hidden && (i != 4 || !keep) { *r = r.translate(vec2(0.0, -(Y + hb + 14.0))) } }
+        for (i, r) in closed.iter_mut().enumerate() { if self.vis_of(i).hidden && (i != 4 || !keep) { *r = r.translate(vec2(0.0, -(Y + r.height().max(hb) + 14.0))) } }
         // Devant un navigateur, l'alerte flotte sous les onglets et l'adresse au lieu de les couvrir.
-        if self.vis_of(4).hidden && keep && self.over_tabs(self.low(4)) { closed[4] = mkp((screen.width() - pw) / 2.0, pw).translate(vec2(0.0, 96.0 / self.v.cfg.zoom())) }
+        if self.vis_of(4).hidden && keep && self.over_tabs(self.low(4)) { closed[4] = mk((screen.width() - pw) / 2.0, pw, H).translate(vec2(0.0, 96.0 / self.v.cfg.zoom())) }
         let mut targets = closed;
         if self.open != Open::None {
             let i = self.open.island();
             let sz = self.panel_size(self.open);
             let x = if i == 3 { (self.pop_x(self.open) - sz.x / 2.0).clamp(M, (screen.right() - M - sz.x).max(M)) } else { (screen.width() - sz.x) / 2.0 };
-            targets[i] = Rect::from_min_size(pos2(x, if i == 3 { Y + hb + 8.0 } else if nh { 0.0 } else { Y }), sz);
+            targets[i] = Rect::from_min_size(pos2(x, if i == 3 { under + 8.0 } else if nh { 0.0 } else { Y }), sz);
         }
         for i in 0..5 {
             if self.first { self.rects[i] = SpringRect::new(targets[i]) }
+            // Un îlot qui change de bord entre par le nouveau au lieu d'y apparaître d'un coup.
+            else if i != 3 && self.sides[i] != self.low(i) { self.rects[i] = SpringRect::new(closed[i].translate(vec2(0.0, -(closed[i].bottom() + 14.0)))) }
+            // Une bulle naît sous le bouton pressé, pas là où la précédente s'est refermée.
+            else if i == 3 && self.open.island() == 3 && self.prog[3] == 0.0 { self.rects[3] = SpringRect::new(closed[3]) }
+            self.sides[i] = self.low(i);
             self.rects[i].to(targets[i]);
             self.rects[i].step(dt);
             if !self.rects[i].done() { ctx.request_repaint() }
@@ -462,25 +490,19 @@ impl Shell {
         // L'îlot ouvert passe au-dessus des autres.
         let mut order = [0, 1, 2, 3, 4];
         order.sort_by(|a, b| self.prog[*a].total_cmp(&self.prog[*b]));
-        if let Some(r) = self.strip() {
-            let (r, low) = (self.fl(&ctx, r, self.low(0)), self.low(0));
-            if self.v.cfg.glass {
-                // Ses trois autres côtés débordent de l'écran : seule la tranche visible brille.
-                let q = Rect::from_min_max(pos2(r.left() - 24.0, if low { r.top() } else { r.top() - 24.0 }), pos2(r.right() + 24.0, if low { r.bottom() + 24.0 } else { r.bottom() }));
-                let (p, t) = (root.painter().clone(), self.t);
-                self.plate(&p, q, 0.5, &t, 0.0);
-            } else {
-            root.painter().rect_filled(r, 0.0, self.t.bg.gamma_multiply(self.v.cfg.opacity.clamp(0.3, 1.0)));
-            }
-            if !self.v.cfg.glass { root.painter().hline(r.x_range(), if low { r.top() } else { r.bottom() }, Stroke::new(1.0, self.t.line)); }
+        for (r, low) in self.strips() {
+            let r = self.fl(&ctx, r, low);
+            if self.v.cfg.frost { self.panes.push((r, 0.0)) }
+            root.painter().rect_filled(r, 0.0, if self.v.cfg.frost { self.t.bg } else { self.t.bg.gamma_multiply(self.v.cfg.opacity.clamp(0.3, 1.0)) });
+            root.painter().hline(r.x_range(), if low { r.top() } else { r.bottom() }, Stroke::new(1.0, self.t.line));
         }
         for i in order {
-            if (i == 1 && ww < 1.0) || (i == 3 && self.open.island() != 3 && self.prog[3] < 0.02) || self.rects[i].rect().bottom() < -8.0 { continue }
+            if (i == 1 && ww < 1.0) || (i == 2 && sw < 1.0) || (i == 3 && self.open.island() != 3 && self.prog[3] < 0.02) || self.rects[i].rect().bottom() < -8.0 { continue }
             self.draw_island(root, i, targets[i], &dock, now);
         }
         self.peek_ui(root, &dock);
         // Les mesures ne tournent vraiment que si quelqu'un les regarde.
-        let want = if self.open == Open::Monitor || (self.open == Open::Hub && self.hub_tab == 3) { 2 } else if !self.shown_w.is_empty() && !self.vis[0].hidden { 1 } else { 0 };
+        let want = if self.open == Open::Monitor || (self.open == Open::Hub && self.hub_tab == 3) { 2 } else if !self.shown_w.is_empty() && !self.vis_of(1).hidden { 1 } else { 0 };
         if want != self.want { self.want = want; self.s.get().want = want; self.s.poke() }
         // Clic à côté d'un panneau.
         if self.modal() && ctx.input(|i| i.pointer.any_pressed()) && let Some(m) = ctx.input(|i| i.pointer.interact_pos())
@@ -505,7 +527,7 @@ impl Shell {
     }
 
     /// Décide si la barre se montre : jamais devant une application, sauf appel du curseur au bord.
-    /// `g` : 0 la barre, 1 la pilule quand elle a son propre bord.
+    /// `g` : 0 la barre, 1 le haut (pilule et coins) quand il a son propre bord.
     fn visibility(&mut self, ctx: &Context, g: usize) {
         let i = [0, 4][g];
         let low = self.low(i);
@@ -523,9 +545,9 @@ impl Shell {
         if v.summoned {
             let split = self.v.cfg.split;
             // Chaque bord ne retient que ce qui en sort : ses îlots, sa bulle, son aperçu.
-            let mine = |i: usize| !split || (i == 4) == (g == 1);
-            let on = t < v.grace || edge || (mine(0) && self.peek.on()) || (self.open != Open::None && mine(self.open.island())) || ctx.input(|i| i.pointer.any_down())
-                || m.is_some_and(|m| (0..5).any(|i| mine(i) && (i != 3 || self.prog[3] > 0.0) && self.fl(ctx, self.rects[i].rect(), low).expand(6.0).contains(m)) || (mine(0) && self.strip().is_some_and(|r| self.fl(ctx, r, low).contains(m))));
+            let mine = |i: usize| !split || self.side(self.low(i)) == g;
+            let on = t < v.grace || edge || (self.side(self.peek.low) == g && self.peek.on()) || (self.open != Open::None && mine(self.open.island())) || ctx.input(|i| i.pointer.any_down())
+                || m.is_some_and(|m| (0..5).any(|i| mine(i) && (i != 3 || self.prog[3] > 0.0) && self.fl(ctx, self.rects[i].rect(), low).expand(6.0).contains(m)) || self.strips().iter().any(|s| s.1 == low && self.fl(ctx, s.0, low).contains(m)));
             if on { v.away_since = None } else {
                 let st = *v.away_since.get_or_insert(t);
                 if t - st > if self.over_tabs(low) { 0.22 } else { 0.45 } { v.summoned = false; v.away_since = None } else { ctx.request_repaint_after_secs(0.05) }
@@ -566,18 +588,16 @@ impl Shell {
         let (r, k) = (self.fl(&ctx, self.rects[i].rect(), self.low(i)), self.prog[i]);
         let radius = lerp(24.0..=R_PANEL, k);
         let mut skin = self.t;
-        if !self.v.cfg.glass { skin.bg = skin.bg.gamma_multiply(lerp(self.v.cfg.opacity.clamp(0.3, 1.0)..=1.0, k)) }
-        // Un panneau porte du texte : sa vitre est plus dense que celle de la barre.
-        else { skin.bg = skin.bg.lerp_to_gamma(crate::tools::theme(&self.s).bg, 0.30 * k) }
-        if i == 4 && self.v.cfg.glass && self.notched() && self.rects[4].rect().top() < 1.5 {
-            // Languette de verre : le haut sort de l'écran, seuls les bords visibles accrochent la lumière.
-            let low = self.low(4);
-            let q = if low { r.with_max_y(r.bottom() + radius) } else { r.with_min_y(r.top() - radius) };
-            let p = root.painter().clone();
-            self.plate(&p, q, radius, &skin, k);
-        } else if i == 4 && self.notched() && self.rects[4].rect().top() < 1.5 {
+        if !self.v.cfg.frost { skin.bg = skin.bg.gamma_multiply(lerp(self.v.cfg.opacity.clamp(0.3, 1.0)..=1.0, k)) }
+        // Un panneau porte du texte : son fond est plus dense que celui de la barre.
+        else { skin.bg = skin.bg.lerp_to_gamma(crate::tools::theme(&self.s).bg, 0.45 * k) }
+        if i == 4 && self.notched() && self.rects[4].rect().top() < 1.5 {
             // Plus sombre que les îlots : elle prolonge le bord de l'écran.
-            let c = if self.t.dark { self.t.bg.lerp_to_gamma(Color32::BLACK, 0.55 * (1.0 - k)) } else { self.t.bg };
+            let c = if self.v.cfg.frost {
+                // Le flou déborde de l'écran : les deux coins du bord restent droits.
+                self.panes.push((if self.low(4) { r.with_max_y(r.bottom() + radius) } else { r.with_min_y(r.top() - radius) }, radius.min(r.height() / 2.0)));
+                skin.bg
+            } else if self.t.dark { self.t.bg.lerp_to_gamma(Color32::BLACK, 0.55 * (1.0 - k)) } else { self.t.bg };
             extras::notch_shape(root.painter(), r, radius, c, Color32::from_black_alpha(if self.t.dark { 110 } else { 50 }), self.low(4));
         } else if !(self.v.cfg.solid && i < 3) {
             let mut p = root.painter().clone();
@@ -645,10 +665,10 @@ impl Shell {
             Open::Sound => self.sound_size(),
             Open::Music => self.music_size(),
             Open::Guide => vec2(1040.0, 610.0),
-            Open::Layout => vec2(660.0, 314.0),
+            Open::Layout => vec2(800.0, 314.0),
             Open::Quick => vec2(372.0, 362.0 + self.mixer_height() + if self.v.st.brightness.is_some() { 52.0 } else { 0.0 } + if self.v.st.battery.is_some() { 26.0 } else { 0.0 }),
             Open::Calendar => vec2(344.0, 520.0),
-            Open::Prefs => vec2(560.0, 640.0f32.min(self.pill.screen_h - self.band() - 14.0)),
+            Open::Prefs => vec2(560.0, 640.0f32.min(self.pill.screen_h - self.band(self.low(3)) - 14.0 - if self.v.cfg.split { self.band(!self.low(3)) } else { 0.0 })),
             Open::Monitor => vec2(440.0, 520.0),
             Open::None => vec2(10.0, H),
         }
@@ -1076,24 +1096,35 @@ impl Shell {
     }
 
     // ---------- îlot d'état ----------
-    /// Zones de l'îlot : (nom, icône, texte, explication, largeur).
-    fn status_zones(&self) -> Vec<(&'static str, &'static str, String, String, f32)> {
+    /// Icône et mots de l'état du réseau.
+    fn net(&self) -> (&'static str, String) {
         let s = &self.v.st;
-        let (g, net) = match s.wifi {
+        match s.wifi {
             Some(false) if s.net_name.is_empty() => (ic::WIFI_SLASH, "Wi-Fi désactivé".into()),
             Some(true) => (ic::WIFI_HIGH, if s.net_name.is_empty() { "Wi-Fi non connecté".into() } else { format!("Wi-Fi : {}", s.net_name) }),
             _ if s.net_name.is_empty() => (ic::WIFI_SLASH, "Hors ligne".into()),
             _ => (ic::NETWORK, format!("Réseau : {}", s.net_name)),
-        };
-        let mut v = vec![("rapide", g, String::new(), format!("{net}\nClic : réseau, Bluetooth, éteindre"), 30.0)];
-        if let Some((n, _)) = &s.bt_dev { v.push(("rapide", ic::HEADPHONES, String::new(), format!("{n}\nClic : panneau rapide"), 28.0)) } else if s.bt == Some(true) { v.push(("rapide", ic::BLUETOOTH, String::new(), "Bluetooth activé\nClic : panneau rapide".into(), 28.0)) }
+        }
+    }
+    /// Zones de l'îlot : (nom, icône, texte, explication, largeur). Les états passagers (micro coupé, silence,
+    /// éveil) s'ajoutent aux boutons choisis tant qu'ils durent.
+    fn status_zones(&self) -> Vec<(&'static str, &'static str, String, String, f32)> {
+        let s = &self.v.st;
+        let on = |n: &str| self.v.cfg.buttons.iter().any(|b| b == n);
+        let mut v = vec![];
+        if on("reseau") { let (g, net) = self.net(); v.push(("rapide", g, String::new(), format!("{net}\nClic : réseau, Bluetooth, éteindre"), 30.0)) }
+        if on("bluetooth") { if let Some((n, _)) = &s.bt_dev { v.push(("rapide", ic::HEADPHONES, String::new(), format!("{n}\nClic : panneau rapide"), 28.0)) } else if s.bt == Some(true) { v.push(("rapide", ic::BLUETOOTH, String::new(), "Bluetooth activé\nClic : panneau rapide".into(), 28.0)) } }
         if self.v.awake { v.push(("rapide", ic::COFFEE, String::new(), "Le PC reste éveillé\nClic : panneau rapide".into(), 28.0)) }
-        if self.v.quiet { v.push(("rapide", ic::BELL_SLASH, String::new(), "Silence : notifications en attente\nClic : panneau rapide".into(), 28.0)) }
         if s.mic_muted { v.push(("rapide", ic::MICROPHONE_SLASH, String::new(), "Micro coupé\nClic : panneau rapide".into(), 28.0)) }
-        if let Some((b, ch)) = s.battery { v.push(("rapide", if ch { ic::BATTERY_CHARGING } else if b > 0.5 { ic::BATTERY_HIGH } else { ic::BATTERY_LOW }, format!("{:.0} %", b * 100.0), if ch { "Batterie en charge" } else { "Batterie" }.into(), 66.0)) }
-        v.push(("son", vol_icon(s.vol, s.muted), if s.muted { "Coupé".into() } else { format!("{:.0} %", s.vol * 100.0) }, "Son\nClic : volume de chaque application · Molette : régler".into(), if s.muted { 74.0 } else { 68.0 }));
-        v.push(("guide", "?", String::new(), format!("Guide des raccourcis\n{}", self.s.get().guide_key), 30.0));
-        v.push(("reglages", ic::GEAR_SIX, String::new(), "Réglages\nTaille, couleurs, contenu de la barre".into(), 30.0));
+        if on("batterie") && let Some((b, ch)) = s.battery { v.push(("rapide", if ch { ic::BATTERY_CHARGING } else if b > 0.5 { ic::BATTERY_HIGH } else { ic::BATTERY_LOW }, format!("{:.0} %", b * 100.0), if ch { "Batterie en charge" } else { "Batterie" }.into(), 66.0)) }
+        if on("son") { v.push(("son", vol_icon(s.vol, s.muted), if s.muted { "Coupé".into() } else { format!("{:.0} %", s.vol * 100.0) }, "Son\nClic : volume de chaque application · Molette : régler".into(), if s.muted { 74.0 } else { 68.0 })) }
+        if on("notifs") || self.v.quiet {
+            let n = self.v.notifs.len();
+            let say = if self.v.quiet { "Silence : notifications en attente".into() } else if n > 1 { format!("{n} notifications") } else if n == 1 { "1 notification".into() } else { "Aucune notification".to_owned() };
+            v.push(("notifs", if self.v.quiet { ic::BELL_SLASH } else { ic::BELL }, if n > 0 { n.min(99).to_string() } else { String::new() }, format!("{say}\nClic : les voir"), if n > 9 { 50.0 } else if n > 0 { 43.0 } else { 30.0 }));
+        }
+        if on("guide") { v.push(("guide", "?", String::new(), format!("Guide des raccourcis\n{}", self.s.get().guide_key), 30.0)) }
+        if on("reglages") { v.push(("reglages", ic::GEAR_SIX, String::new(), "Réglages\nTaille, couleurs, contenu de la barre".into(), 30.0)) }
         v
     }
     fn draw_status(&mut self, ui: &mut Ui, r: Rect) {
@@ -1111,7 +1142,7 @@ impl Shell {
             else { text(ui.painter(), pos2(cx, q.center().y), Align2::CENTER_CENTER, g, icon(18.0), c); }
             if !s.is_empty() { text(ui.painter(), pos2(x + 28.0, q.center().y), Align2::LEFT_CENTER, s, semi(12.0), c); }
             if resp.hovered() { self.peek.hover = Some((format!("etat {i}"), tip, q.center().x)) }
-            if resp.clicked() { self.peek.dismiss(); self.toggle(match what { "son" => Open::Sound, "guide" => Open::Guide, "reglages" => Open::Prefs, _ => Open::Quick }) }
+            if resp.clicked() { self.peek.dismiss(); match what { "notifs" => self.hub_at(4), "son" => self.toggle(Open::Sound), "guide" => self.toggle(Open::Guide), "reglages" => self.toggle(Open::Prefs), _ => self.toggle(Open::Quick) } }
             // Molette : volume.
             let d = ui.input(|i| i.smooth_scroll_delta().y);
             if what == "son" && resp.hovered() && d != 0.0 {
@@ -1186,6 +1217,55 @@ mod tests {
     fn calendrier() {
         assert_eq!(month_days(2026, 12), (1, 31)); // mardi
         assert_eq!(month_days(2028, 2), (1, 29));
+    }
+    /// Toutes les dispositions, à plusieurs largeurs : rien ne se chevauche, rien ne sort de l'écran.
+    #[test]
+    fn ilots_a_leur_place() {
+        let run = |c: Config, size: Vec2, open: Open| {
+            let (ctx, s) = (Context::default(), crate::state::Shared::demo());
+            {
+                let mut d = s.get();
+                d.cfg = Config { guide_seen: true, layout_seen: true, ..c };
+                d.status = Status { vol: 0.5, wifi: Some(true), battery: Some((0.5, false)), brightness: Some(0.5), bt: Some(true), mic_muted: true, ..Default::default() };
+                d.windows = (0..9).map(|i| Win { id: i.to_string(), title: format!("Fenêtre {i}"), app: format!("app{i}"), ..Default::default() }).collect();
+                d.tray = (0..12).map(|i| Tray { id: i.to_string(), name: "x".into(), ..Default::default() }).collect();
+                (d.stats.cpu, d.stats.ram, d.stats.down) = ([0.5].into(), [0.5].into(), [1e6].into());
+                d.desktop = true;
+            }
+            let mut sh = Shell::new(&ctx, s);
+            for f in 0..60 {
+                if f == 1 { sh.set_open(open) }
+                let raw = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)), time: Some(f as f64 / 30.0), focused: true, ..Default::default() };
+                ctx.run_ui(raw, |ui| sh.ui(ui)).textures_delta.clear();
+            }
+            sh
+        };
+        for w in [1066.0, 1600.0] {
+            let size = vec2(w, 800.0);
+            let screen = Rect::from_min_size(Pos2::ZERO, size).expand(0.5);
+            for layout in 0..4 { for status in ["barre", "encoche"] { for info in ["auto", "encoche", "barre", "haut"] { for solid in [false, true] {
+                let mut c = Config { solid, status: status.into(), notch: true, labels: info == "haut", ..Default::default() };
+                c.set_layout(layout);
+                c.info = info.into();
+                let ctx = format!("largeur {w}, disposition {layout}, boutons {}, mesures {info}, pleine {solid}", c.status);
+                let sh = run(c, size, Open::None);
+                let v: Vec<Rect> = [0, 1, 2, 4].into_iter().map(|i| sh.fl_h(sh.rects[i].rect(), sh.low(i))).filter(|r| r.width() > 2.0).collect();
+                for (i, a) in v.iter().enumerate() {
+                    assert!(screen.contains_rect(*a), "{a:?} sort de l'écran : {ctx}");
+                    for b in &v[i + 1..] { assert!(!a.shrink(0.5).intersects(b.shrink(0.5)), "{a:?} et {b:?} se chevauchent : {ctx}") }
+                }
+                if solid { continue }
+                // Chaque bulle s'ouvre du côté de son bouton, sans sortir de l'écran.
+                for o in [Open::Quick, Open::Sound, Open::Prefs, Open::Monitor] {
+                    let mut c = sh.v.cfg.clone();
+                    c.solid = false;
+                    let sh = run(c, size, o);
+                    let r = sh.fl_h(sh.rects[3].rect(), sh.low(3));
+                    assert!(screen.contains_rect(r) && r.height() > 100.0, "{o:?} {r:?} : {ctx}");
+                    assert_eq!(r.center().y > 400.0, sh.low(sh.anchor(o)), "{o:?} du mauvais côté : {ctx}");
+                }
+            } } } }
+        }
     }
     #[test]
     fn durees() { assert_eq!((hms(59), hms(3661)), ("00:59".into(), "1:01:01".into())) }

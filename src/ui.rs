@@ -91,88 +91,18 @@ pub fn rr(p: &Painter, r: Rect, radius: f32, c: Color32) {
     p.rect_filled(r, CornerRadius::same(radius.min(r.height() / 2.0).min(127.0) as u8), c);
 }
 
-/// Fond d'un îlot : ombre douce, aplat, liseré.
+/// Fond d'un îlot : ombre douce, aplat, liseré. L'ombre s'allège sous un fond translucide, qu'elle salirait.
 pub fn island(p: &Painter, r: Rect, radius: f32, t: &Theme, lift: f32) {
     let cr = CornerRadius::same(radius.min(r.height() / 2.0) as u8);
     let shadow = epaint::Shadow {
         offset: [0, (2.0 + 8.0 * lift) as i8],
         blur: (8.0 + 26.0 * lift) as u8,
         spread: 0,
-        color: Color32::from_black_alpha(if t.dark { 90 } else { 45 }),
+        color: Color32::from_black_alpha(((if t.dark { 90.0 } else { 45.0 }) * (t.bg.a() as f32 / 255.0).powi(3)) as u8),
     };
     p.add(shadow.as_shape(r, cr));
     p.rect_filled(r, cr, t.bg);
     p.rect_stroke(r, cr, Stroke::new(1.0, t.line.gamma_multiply(0.7)), StrokeKind::Inside);
-}
-
-/// Contour d'un rectangle arrondi : points et normales, dans le sens horaire.
-fn outline(r: Rect, rad: f32) -> Vec<(Pos2, Vec2)> {
-    let n = 14;
-    let mut v = Vec::with_capacity(4 * (n + 1));
-    for (c, a0) in [(pos2(r.left() + rad, r.top() + rad), 2.0f32), (pos2(r.right() - rad, r.top() + rad), 3.0), (pos2(r.right() - rad, r.bottom() - rad), 0.0), (pos2(r.left() + rad, r.bottom() - rad), 1.0)] {
-        for i in 0..=n {
-            let a = (a0 + i as f32 / n as f32) * std::f32::consts::FRAC_PI_2;
-            let d = vec2(a.cos(), a.sin());
-            v.push((c + d * rad, d));
-        }
-    }
-    // Les côtés droits sont découpés aussi : un reflet doit pouvoir y glisser.
-    let mut w = Vec::with_capacity(v.len() * 2);
-    for i in 0..v.len() {
-        let ((a, d), (b, _)) = (v[i], v[(i + 1) % v.len()]);
-        w.push((a, d));
-        let k = ((b - a).length() / 22.0).min(60.0) as usize;
-        if k > 1 { let e = vec2(d.x.round(), d.y.round()); for j in 1..k { w.push((a + (b - a) * (j as f32 / k as f32), e)) } }
-    }
-    w
-}
-/// Vitre épaisse. Le flou vient du compositeur ; ici la teinte, la tranche et ses reflets.
-/// `light` : d'où vient la lumière.
-pub fn pane(p: &Painter, r: Rect, radius: f32, t: &Theme, lift: f32, light: Vec2) {
-    let rad = radius.min(r.height() / 2.0).min(r.width() / 2.0).max(0.5);
-    let cr = CornerRadius::same(rad.min(120.0) as u8);
-    p.add(epaint::Shadow { offset: [0, (2.0 + 8.0 * lift) as i8], blur: (10.0 + 22.0 * lift) as u8, spread: 0, color: Color32::from_black_alpha(if t.dark { 46 } else { 26 }) }.as_shape(r, cr));
-    let edge = outline(r, rad);
-    let n = edge.len() as u32;
-    // Corps : un peu plus clair en haut, comme une surface bombée.
-    let shine = if t.dark { 0.055 } else { 0.30 };
-    let body = |y: f32| { let k = ((y - r.top()) / r.height().max(1.0)).clamp(0.0, 1.0); over(t.bg, Color32::from_white_alpha((255.0 * shine * (1.0 - k).powi(2)) as u8)) };
-    let mut m = Mesh::default();
-    m.colored_vertex(r.center(), body(r.center().y));
-    for (q, _) in &edge { m.colored_vertex(*q, body(q.y)) }
-    for i in 0..n { m.add_triangle(0, 1 + i, 1 + (i + 1) % n) }
-    p.add(m);
-    // Tranche : la lumière accroche le bord qui lui fait face, et ressort plus faible en face.
-    let l = light.normalized();
-    let half = r.size() / 2.0;
-    // Le reflet principal, et son écho de l'autre côté : deux taches qui glissent le long du bord.
-    let (hit, reach) = (l * half, (half.x * 0.9).max(half.y).max(30.0));
-    let spot = |q: Pos2, s: f32| (-((q - r.center()) - hit * s).length_sq() / (reach * reach) * 1.6).exp();
-    let ring = |loops: &[(f32, f32)]| {
-        let mut m = Mesh::default();
-        for (q, d) in &edge {
-            let f = d.dot(l);
-            let k = 0.15 + 0.95 * f.max(0.0).sqrt() * spot(*q, 1.0) + 0.55 * (-f).max(0.0) * spot(*q, -1.0);
-            let tone = Color32::WHITE.lerp_to_gamma(t.accent, 0.35 * (-f).max(0.0));
-            for (off, a) in loops { m.colored_vertex(*q + *d * *off, tone.gamma_multiply(a * k)) }
-        }
-        let w = loops.len() as u32;
-        for i in 0..n {
-            let j = (i + 1) % n;
-            for s in 0..w - 1 { let (a, b, c, e) = (i * w + s, j * w + s, i * w + s + 1, j * w + s + 1); m.add_triangle(a, b, c); m.add_triangle(b, e, c) }
-        }
-        p.add(m);
-    };
-    let bright = if t.dark { 0.78 } else { 0.95 };
-    let deep = 9.0f32.min(rad * 0.6).max(1.0);
-    ring(&[(0.6, 0.0), (-0.3, bright), (-1.1, bright), (-1.9, 0.0)]);
-    ring(&[(0.0, bright * 0.34), (-deep * 0.35, bright * 0.11), (-deep, 0.0)]);
-}
-/// Pose une couleur translucide sur une autre (alpha prémultiplié).
-fn over(a: Color32, b: Color32) -> Color32 {
-    let k = 255 - b.a() as u32;
-    let f = |x: u8, y: u8| (x as u32 * k / 255 + y as u32).min(255) as u8;
-    Color32::from_rgba_premultiplied(f(a.r(), b.r()), f(a.g(), b.g()), f(a.b(), b.b()), f(a.a(), b.a()))
 }
 
 /// Rayons emboîtés : panneau 28, carte 14 (posée à 14 du bord), commande 10.

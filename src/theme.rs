@@ -141,11 +141,11 @@ impl Theme {
         }
     }
 
-    /// La même palette pour une vitre : les tuiles deviennent des voiles, le fond passe à travers.
-    pub fn glass(mut self, density: f32) -> Theme {
-        let veil = |a: f32| if self.dark { Color32::from_white_alpha((a * 255.0) as u8) } else { Color32::from_black_alpha((a * 0.62 * 255.0) as u8) };
-        (self.surface, self.raised, self.line) = (veil(0.075), veil(0.16), veil(0.17));
-        self.dim = self.dim.lerp_to_gamma(self.text, 0.45);
+    /// La même palette sur un fond dépoli : une teinte égale partout, des tuiles en voile léger.
+    pub fn frost(mut self, density: f32) -> Theme {
+        let veil = |a: f32| if self.dark { Color32::from_white_alpha((a * 255.0) as u8) } else { Color32::from_black_alpha((a * 0.6 * 255.0) as u8) };
+        (self.surface, self.raised, self.line) = (veil(0.065), veil(0.13), veil(0.13));
+        self.dim = self.dim.lerp_to_gamma(self.text, 0.35);
         self.bg = self.bg.gamma_multiply(density);
         self
     }

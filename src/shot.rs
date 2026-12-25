@@ -32,6 +32,8 @@ pub fn demo(s: &S, dark: bool) {
 }
 
 /// `scene` : nom de panneau (search, hub…), « search:texte », « media », « files », « tasks »…
+/// Options : `--cfg={"split":true}` (réglages), `--mouse=x,y` (curseur posé dès la trentième image), `--film`,
+/// `--scroll=pixels`, `--zone` (icônes de notification), `--flou` (imite le flou du compositeur).
 pub fn run(args: &[String]) -> Result<(), String> {
     let scene = args.first().map_or("bar", |s| s.as_str());
     let out = args.get(1).cloned().unwrap_or("lucarne.png".into());
@@ -46,6 +48,11 @@ pub fn run(args: &[String]) -> Result<(), String> {
     let ctx = Context::default();
     let s = Shared::demo();
     demo(&s, dark);
+    let opt = |k: &str| args.iter().find_map(|a| a.strip_prefix(k));
+    if let Some(j) = opt("--cfg=") { s.get().cfg = serde_json::from_str(j).map_err(|e| e.to_string())? }
+    if args.iter().any(|a| a == "--zone") { s.get().tray = ["Discord", "Nextcloud", "Bitwarden", "Steam"].map(|n| Tray { id: n.into(), name: n.into(), ..Default::default() }).to_vec() }
+    let mouse = opt("--mouse=").and_then(|m| m.split_once(',')).and_then(|(x, y)| Some(pos2(x.parse().ok()?, y.parse().ok()?)));
+    let z = s.get().cfg.zoom();
     let wall = crate::sys::wallpaper();
     if let Some(seed) = wall.as_ref().and_then(|w| crate::theme::Seed::from_image(w)) { s.get().seed = seed }
     if name == "media" || arg == "media" {
@@ -59,24 +66,34 @@ pub fn run(args: &[String]) -> Result<(), String> {
     let mut tool = crate::tools::make(name, arg, &ctx, &s);
     let mut shell = Shell::new(&ctx, s.clone());
     let bg = wall.and_then(|w| crate::services::load_file(&w, 1600)).map(|i| ctx.load_texture("fond", i, Default::default()));
+    // Le flou du compositeur, imité pour juger le fond dépoli.
+    let soft = crate::sys::wallpaper().and_then(|w| crate::services::load_file(&w, 48)).filter(|_| args.iter().any(|a| a == "--flou")).map(|i| ctx.load_texture("flou", i, TextureOptions::LINEAR));
+    s.get().blur = soft.is_some();
     let frames = 90;
     let mut times = vec![];
     for f in 0..frames {
-        let mut raw = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(w as f32, h as f32))), time: Some(f as f64 / 60.0), focused: true, ..Default::default() };
+        let mut raw = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(w as f32, h as f32) / z)), time: Some(f as f64 / 60.0), focused: true, ..Default::default() };
+        raw.viewports.entry(ViewportId::ROOT).or_default().native_pixels_per_point = Some(z);
+        if f >= 30 && let Some(m) = mouse { raw.events.push(egui::Event::PointerMoved(m)) }
+        if (40..60).contains(&f) && let Some(d) = opt("--scroll=").and_then(|d| d.parse::<f32>().ok()) { raw.events.push(egui::Event::MouseWheel { unit: MouseWheelUnit::Point, delta: vec2(0.0, -d / 20.0), phase: TouchPhase::Move, source: MouseWheelSource::Unknown, modifiers: Default::default() }) }
         if f == 2 && tool.is_none() && let Some(c) = Cmd::parse(name) { s.get().cmds.push(c) }
         if f == 30 && tool.is_none() && !arg.is_empty() && arg != "media" { raw.events.push(egui::Event::Text(arg.into())) }
-        if name == "hub" { raw.events.push(egui::Event::PointerMoved(pos2(w as f32 / 2.0, 20.0))) }
+        if name == "hub" { raw.events.push(egui::Event::PointerMoved(pos2(w as f32 / 2.0 / z, 20.0))) }
         let t0 = Instant::now();
         let mut o = ctx.run_ui(raw, |ui| {
             if let Some(t) = &mut tool { t.ui(ui) } else {
                 if let Some(b) = &bg { crate::ui::cover(ui.painter(), ui.ctx().viewport_rect(), 0.0, b, 1.0) }
+                if let Some(b) = &soft {
+                    let v = ui.ctx().viewport_rect();
+                    for (r, rad) in &shell.panes { ui.painter().add(epaint::RectShape::filled(*r, CornerRadius::same(*rad as u8), Color32::WHITE).with_texture(b.id(), Rect::from_min_max(pos2(r.min.x / v.width(), r.min.y / v.height()), pos2(r.max.x / v.width(), r.max.y / v.height())))); }
+                }
                 shell.ui(ui)
             }
         });
         let prims = ctx.tessellate(o.shapes, o.pixels_per_point);
         times.push(t0.elapsed().as_secs_f32() * 1000.0);
         painter.clear([w, h], [0.1, 0.1, 0.12, 1.0]);
-        painter.paint_and_update_textures([w, h], 1.0, &prims, &mut o.textures_delta);
+        painter.paint_and_update_textures([w, h], o.pixels_per_point, &prims, &mut o.textures_delta);
         // Laisse aux threads d'images le temps de livrer.
         std::thread::sleep(std::time::Duration::from_millis(if f < 20 { 12 } else { 2 }));
         if args.iter().any(|a| a == "--film") && f % 4 == 2 && f < 50 { save(&painter, w, h, &out.replace(".png", &format!("-{f:02}.png")))? }

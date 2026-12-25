@@ -23,7 +23,7 @@ La recherche comprend aussi `18% de 240`, `10 km en miles`, `minuteur 10 min`, `
 
 ## Le guide
 
-Le « ? » de la barre, ou Meta+Espace (Meta+Alt+Espace s'il est pris) : une lettre par fonction. Les mêmes lettres
+L'onglet Contrôles de l'encoche (ou le « ? », si tu l'ajoutes à la barre), ou Meta+Espace (Meta+Alt+Espace s'il est pris) : une lettre par fonction. Les mêmes lettres
 marchent directement avec Meta+Ctrl : S le son, M la musique, F les fichiers, X coupe l'application active…
 Il s'ouvre seul au tout premier lancement.
 
@@ -33,12 +33,16 @@ Il s'ouvre seul au tout premier lancement.
 ## Le centre
 
 Des compartiments séparés par un filet : date et heure, musique, minuteur, prochain rendez-vous. Un clic ouvre le
-compartiment, le survol déplie le panneau à l'onglet correspondant : Journée, Musique, Outils, Système, Notifications.
+compartiment, le survol déplie le panneau à l'onglet correspondant : Journée, Musique, Outils, Système, Notifications,
+Contrôles.
 Une seule échelle de tailles pour toute l'interface, vérifiée par un test (`echelle_unique`).
 
 **Système** : processeur, mémoire, disque, réseau, et ce qui travaille le plus. En « Encoche + barre », ces chiffres
 quittent la barre du bas et ne vivent plus que là ; l'encoche ne les signale que si un problème dure. Réglage
-« Infos système » : Encoche ou Barre, pour toutes les dispositions.
+« Infos système » : Encoche ou Barre, pour toutes les dispositions ; En haut ou En bas quand il y a deux bords.
+
+**Contrôles** : Wi-Fi, Bluetooth, micro, nuit, éveil, silence, volume, luminosité, capture, verrouillage, réglages. Toujours
+là, où que soient les boutons des barres. L'encoche fermée peut aussi montrer réseau et son (réglable).
 
 ## Bureaux virtuels
 
@@ -59,14 +63,20 @@ Sous Windows, Meta+Ctrl+Q envoie seulement Win+Ctrl+D.
 - Meta+Ctrl+Y rester éveillé, Z silence, G pipette, H garder devant, U vue globale, K focus de 25 minutes. Pipette, « garder devant » et vue globale : KDE seulement.
   Éveillé et Silence prennent fin si Lucarne s'arrête.
 
-## Trois dispositions
+## Quatre dispositions
 
 Lucarne propose le choix une fois, puis Meta+Ctrl+J ou les réglages en changent à chaud :
 
 - **Tout en haut** : applications, pilule et état sur une ligne. La barre du système reste en bas.
 - **Encoche + barre** : la pilule seule en haut ; en bas, une vraie barre des tâches (icônes au centre ou à gauche,
   fine ou confort). Chaque bord a sa propre présence : Auto, Cachée ou Fixe.
+- **Deux barres** : en haut, les infos système à gauche, l'encoche au centre, réseau, son et notifications à droite ; en
+  bas, seulement la recherche et les applications. Le haut et le bas ont chacun leur présence.
 - **Tout en bas**.
+
+Réglages, « Réseau, son et autres boutons » : les mettre dans l'encoche, en haut ou en bas, et choisir lesquels.
+« L'essentiel » garde réseau, son, batterie et notifications ; le guide et les réglages restent dans l'onglet Contrôles et
+au clic droit sur la pilule. Rangés dans l'encoche, ils laissent une barre réduite à la recherche et aux applications.
 
 Fond en îlots séparés, ou en barre pleine d'un bord à l'autre. Choisir une disposition qui utilise le bas range la
 barre du système ; revenir en haut la remet. **Meta+Ctrl+B** cache tout, jusqu'au prochain Meta+Ctrl+B ; le bord
@@ -74,7 +84,7 @@ rappelle alors les barres un instant.
 
 ## Barre et réglages
 
-L'engrenage à droite de la barre ouvre les réglages (aussi : clic droit sur la pilule, ou `lucarne settings`).
+Clic droit sur la pilule, onglet Contrôles ou `lucarne settings` : les réglages. L'engrenage peut revenir dans la barre.
 Trois comportements devant une application :
 
 - **Auto** (par défaut) : visible sur le bureau (Meta+D ou clic sur le fond d'écran compris), elle s'efface dès qu'une fenêtre la touche et revient par-dessus quand le curseur va au bord.
@@ -85,9 +95,9 @@ Trois comportements devant une application :
 
 ### Matière
 
-Réglages, Apparence : **Unie**, ou **Verre liquide** (fond flouté par KWin, bord épais, reflet qui suit la souris),
-avec sa densité. Sans flou disponible, le verre devient presque opaque pour rester lisible.
-Le verre ne déforme pas l'image derrière lui : Wayland n'y donne pas accès.
+Réglages, Apparence : **Unie**, ou **Dépolie** (une teinte égale sur un fond flouté par KWin, sans reflet ni relief),
+avec sa densité. Sans flou disponible, le fond devient presque plein pour rester lisible. Le verre liquide a été retiré ;
+qui l'avait choisi retrouve le fond uni.
 
 ### Remplacer la barre de KDE
 
@@ -144,9 +154,11 @@ L'historique du presse-papiers reste en mémoire vive.
 - Devant une application en plein écran, le curseur au bord ne fait pas venir la barre ; le raccourci de recherche, si.
 - Fichiers : on peut déposer depuis une autre application, mais pas encore glisser vers elle.
 - Moniteur : l'historique ne court que fenêtre ouverte. Graphique par programme : AMD et Intel sous Linux, toutes cartes sous Windows ; pas de température sous Windows. Les processus d'autres comptes restent invisibles à la recherche de port ou de fichier.
-- Barre en haut ou en bas, pas sur les côtés. En « Encoche + barre », seule la barre du bas réserve sa place ; l'encoche fixe se pose par-dessus les fenêtres.
-- Windows, « Encoche + barre » : la fenêtre de Lucarne couvre tout l'écran, découpée au contour des îlots.
+- Barre en haut ou en bas, pas sur les côtés. En « Encoche + barre » et « Deux barres », seule la barre du bas réserve sa place ; ce qui est en haut se pose par-dessus les fenêtres.
+- Windows, « Encoche + barre » et « Deux barres » : la fenêtre de Lucarne couvre tout l'écran, découpée au contour des îlots.
 - Les barres de musique de la pilule sont une animation, pas une mesure du son.
+- « Deux barres », les boutons au choix, l'onglet Contrôles et le fond dépoli : vérifiés par tests et rendus hors écran, pas
+  encore installés ni essayés sur le PC. Le flou réel de KWin reste à juger là-bas.
 - Miniatures, icônes de notification, pastilles et bureaux virtuels : KDE seulement.
 - Une seule barre, sur un seul écran. Pas de synchronisation Google ou Outlook.
 
