@@ -20,7 +20,7 @@ jobs:
     steps:
       - run: |
           apt-get update
-          apt-get install -y --no-install-recommends ca-certificates curl git gcc pkg-config file zsync libxkbcommon-dev libwayland-dev libegl1-mesa-dev libarchive-tools
+          apt-get install -y --no-install-recommends ca-certificates curl git gcc libc6-dev pkg-config file zsync libxkbcommon-dev libwayland-dev libegl1-mesa-dev libarchive-tools
           curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
       - uses: actions/checkout@v7
