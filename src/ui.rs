@@ -75,7 +75,9 @@ pub fn text(p: &Painter, pos: Pos2, a: Align2, s: impl ToString, f: FontId, c: C
 
 /// Texte sur une ligne, tronqué par « … ».
 pub fn text_clip(p: &Painter, pos: Pos2, a: Align2, s: &str, f: FontId, c: Color32, w: f32) -> Rect {
-    let mut job = text::LayoutJob::simple_singleline(s.replace('\n', " "), f, c);
+    // Aucun signe ne fait moins d'un pixel : inutile de mettre en page un mégaoctet pour en montrer une ligne.
+    let s = s.chars().take(w.max(1.0) as usize + 8).map(|c| if c == '\n' { ' ' } else { c }).collect();
+    let mut job = text::LayoutJob::simple_singleline(s, f, c);
     job.wrap = text::TextWrapping { max_width: w.max(1.0), max_rows: 1, break_anywhere: true, overflow_character: Some('…') };
     let g = p.layout_job(job);
     let r = a.anchor_size(pos, g.size());
