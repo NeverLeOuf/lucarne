@@ -8,7 +8,9 @@ Une barre vivante, une recherche instantanée et six outils, dans un seul binair
 
 Tout est sur la page des [versions](https://github.com/NeverLeOuf/lucarne/releases/latest), rien à compiler.
 
-- **Linux** : `Lucarne-x86_64.AppImage`. Ouvre-la avec [Gear Lever](https://flathub.org/apps/it.mijorus.gearlever), qui la range
+- **CachyOS** : dans CachyOS Package Installer, active AppImage dans les réglages, puis « From GitHub… » et colle
+  `https://github.com/NeverLeOuf/lucarne`. Il cherche ensuite les mises à jour tout seul.
+- **Autres Linux** : `Lucarne-x86_64.AppImage`. Ouvre-la avec [Gear Lever](https://flathub.org/apps/it.mijorus.gearlever), qui la range
   dans le menu et trouve seul les versions suivantes. Avec [AM](https://github.com/ivan-hc/AM), l'adresse du dépôt suffit :
   `am -e https://github.com/NeverLeOuf/lucarne lucarne`, puis `am -u`. Après une mise à jour, relance Lucarne : la nouvelle
   prend la place de l'ancienne.
@@ -243,7 +245,7 @@ dans `~/.local/share/lucarne/store.json` (en clair : n'y garde pas de mot de pas
 
 ## Limites connues
 
-- AppImage : essayée dans un bureau Wayland sans écran (Sway), pas encore sur un vrai KDE ni avec Gear Lever ou AM. PC 64 bits
+- AppImage : essayée dans un bureau Wayland sans écran (Sway), pas encore sur un vrai KDE ni avec CachyOS Package Installer, Gear Lever ou AM. PC 64 bits
   Intel ou AMD, glibc 2.35 au moins (Ubuntu 22.04, Debian 12, Fedora 36 et après).
 - Setup Windows : pose, remplacement pendant que la barre tourne et retrait essayés chez GitHub, sur Windows Server 2025. Le bouton « Installer » des réglages n'a pas encore
   servi avec une vraie version suivante.
