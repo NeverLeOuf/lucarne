@@ -81,13 +81,16 @@ fn bands(r: egui::Rect, rad: f32) -> Vec<[i32; 4]> {
     v
 }
 
+/// Après un changement de taille, le tampon déjà réservé peut partir à l'ancienne : sa suite aussi va en entier.
+const FRESH: u8 = 3;
+
 struct Host {
     fx: Option<(ExtBackgroundEffectManagerV1, ExtBackgroundEffectSurfaceV1)>,
     panes: Vec<(egui::Rect, f32)>,
     swap: Option<SwapDamage>,
     last: Vec<egui::ClippedPrimitive>, // image précédente
     out: Option<WlOutput>, // écran où se trouve la barre
-    full: bool,
+    full: u8, // images à envoyer en entier
     registry: RegistryState,
     seats: SeatState,
     outputs: OutputState,
@@ -162,7 +165,7 @@ pub fn run(s: S) -> Result<(), String> {
     let ext = gfx.egl.query_string(Some(gfx.dpy), egl::EXTENSIONS).map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
     let swap = ["KHR", "EXT"].iter().filter(|k| ext.contains(&format!("EGL_{k}_swap_buffers_with_damage"))).find_map(|k| gfx.egl.get_proc_address(&format!("eglSwapBuffersWithDamage{k}"))).map(|f| unsafe { std::mem::transmute::<extern "system" fn(), SwapDamage>(f) });
     let mut h = Host {
-        fx, panes: vec![], swap, last: vec![], out: None, full: true,
+        fx, panes: vec![], swap, last: vec![], out: None, full: FRESH,
         registry: RegistryState::new(&globals),
         seats: SeatState::new(&globals, &qh),
         outputs: OutputState::new(&globals, &qh),
@@ -211,7 +214,7 @@ impl Host {
         if (bottom, fixed, z, band) != (self.bottom, self.fixed, self.zoom, self.band) {
             (self.bottom, self.fixed, self.zoom, self.band) = (bottom, fixed, z, band);
             self.region.clear();
-            self.full = true;
+            self.full = FRESH;
             place(&self.layer, bottom, fixed, band);
             self.kb = false;
         }
@@ -272,7 +275,7 @@ impl Host {
         let prims = ctx.tessellate(out.shapes, out.pixels_per_point);
         let now = super::damage::damage(&self.last, &prims, &out.textures_delta);
         if self.shell.quit { self.exit = true }
-        if !self.full && now.is_empty() && out.textures_delta.is_empty() {
+        if self.full == 0 && now.is_empty() && out.textures_delta.is_empty() {
             // Même image : la carte graphique et le compositeur restent au repos.
             if told { self.layer.commit() }
             // Une animation qui n'a encore rien montré : sans image rendue, c'est à nous de la cadencer.
@@ -289,7 +292,7 @@ impl Host {
         // Seul ce qui a changé : le compositeur n'a pas à recomposer tout l'écran.
         let (_, es) = self.window.as_ref().unwrap();
         let es = *es;
-        let fast = !self.full && self.swap.is_some_and(|f| {
+        let fast = self.full == 0 && self.swap.is_some_and(|f| {
             let (w, h) = (px[0] as f32, px[1] as f32);
             // EGL compte depuis le bas.
             let mut v: Vec<i32> = vec![];
@@ -303,7 +306,8 @@ impl Host {
             unsafe { f(self.gfx.dpy.as_ptr(), es.as_ptr(), v.as_ptr(), v.len() as i32 / 4) != 0 }
         });
         if !fast { self.gfx.egl.swap_buffers(self.gfx.dpy, es).map_err(|e| format!("EGL : {e}"))?; }
-        self.full = false;
+        self.full = self.full.saturating_sub(1);
+        if self.full > 0 { self.dirty = true }
         self.last = prims;
         Ok(())
     }
@@ -320,7 +324,7 @@ impl Host {
         if h >= 480 && h as u32 != self.size.1 { self.layer.set_size(0, h as u32); self.layer.commit() }
     }
     fn resize(&mut self) {
-        self.full = true;
+        self.full = FRESH;
         let (w, h) = ((self.size.0 as i32 * self.scale).max(1), (self.size.1 as i32 * self.scale).max(1));
         if let Some((win, _)) = &self.window {
             win.resize(w, h, 0, 0);

@@ -61,6 +61,7 @@ pub(crate) struct SearchState {
     asked: Option<usize>, // clic droit sur une ligne
     pub sel: i32,
     scroll: usize,
+    found: Option<((String, usize, usize), Arc<Vec<String>>)>, // copies trouvées, et pour quoi
     hl: Option<Spring>,
     took: f32,
     facts: Option<(PathBuf, Arc<std::sync::Mutex<Option<Facts>>>)>,
@@ -665,11 +666,21 @@ impl Shell {
     }
 
     // ---------- presse-papiers ----------
+    /// Copies qui contiennent `q`, déjà replié. Une copie peut peser un mégaoctet : on ne les relit que si la
+    /// recherche ou l'historique change. Toute nouvelle copie arrive en tête, dans un texte tout neuf.
+    pub(super) fn copies(&mut self, q: &str) -> Arc<Vec<String>> {
+        let d = self.s.get();
+        let key = (q.to_owned(), d.clips.len(), d.clips.front().map_or(0, |c| c.as_ptr() as usize));
+        if let Some((k, v)) = &self.search.found && *k == key { return v.clone() }
+        let v = Arc::new(d.clips.iter().filter(|c| q.is_empty() || index::fold(c).contains(q)).cloned().collect::<Vec<_>>());
+        self.search.found = Some((key, v.clone()));
+        v
+    }
     pub(super) fn clip_ui(&mut self, ui: &mut Ui, r: Rect) {
         let t = self.t;
         let enter = self.field(ui, Rect::from_min_size(r.min, vec2(r.width(), HEAD)), "Chercher dans le presse-papiers…", ic::CLIPBOARD_TEXT);
         let q = index::fold(&self.search.q);
-        let (all, on) = { let d = self.s.get(); (d.clips.iter().filter(|c| q.is_empty() || index::fold(c).contains(&q)).cloned().collect::<Vec<_>>(), d.cfg.clipboard) };
+        let (all, on) = (self.copies(&q), self.v.cfg.clipboard);
         self.search.clamp(all.len());
         self.search.scroll = self.search.scroll.max((self.search.sel as usize + 1).saturating_sub(7));
         let list = Rect::from_min_size(pos2(r.left() + 8.0, r.top() + HEAD), vec2(r.width() - 16.0, 7.0 * ROW));
@@ -685,9 +696,9 @@ impl Shell {
             let q = Rect::from_min_size(list.min + vec2(0.0, row as f32 * ROW), vec2(list.width(), ROW));
             let p = ui.painter();
             let one = c.trim();
-            let g = if one.starts_with("http") { ic::LINK } else if c.lines().count() > 1 { ic::TEXT_AA } else { ic::QUOTES };
-            text(p, pos2(q.left() + 24.0, q.center().y), Align2::CENTER_CENTER, g, icon(18.0), t.accent);
             let n = c.lines().count();
+            let g = if one.starts_with("http") { ic::LINK } else if n > 1 { ic::TEXT_AA } else { ic::QUOTES };
+            text(p, pos2(q.left() + 24.0, q.center().y), Align2::CENTER_CENTER, g, icon(18.0), t.accent);
             text_clip(p, pos2(q.left() + 46.0, q.center().y), Align2::LEFT_CENTER, one, regular(13.0), t.text, q.width() - 130.0);
             if n > 1 { text(p, pos2(q.right() - 14.0, q.center().y), Align2::RIGHT_CENTER, format!("{n} lignes"), regular(12.0), t.dim); }
         }
