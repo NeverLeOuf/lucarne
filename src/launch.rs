@@ -144,6 +144,27 @@ pub fn symbols(q: &str) -> Vec<(&'static str, &'static str)> {
     SYMBOLS.iter().filter(|s| s.0 == q || q.split_whitespace().all(|w| fold(s.1).split_whitespace().any(|x| x.starts_with(w)))).copied().collect()
 }
 
+/// Émojis et mots français (CLDR), dans l'ordre habituel : émoji, nom, autres mots, le tout replié.
+static EMOJIS: std::sync::LazyLock<Vec<(&str, &str, String, String)>> = std::sync::LazyLock::new(|| {
+    include_str!("../assets/emojis-fr.tsv").lines().filter_map(|l| { let mut p = l.split('\t'); let (c, n, m) = (p.next()?, p.next()?, p.next().unwrap_or("")); Some((c, n, fold(n), fold(m))) }).collect()
+});
+/// Les plus parlants d'abord : le nom exact, puis un mot du nom, puis un mot voisin.
+pub fn emojis(q: &str) -> Vec<(&'static str, &'static str)> {
+    let q = fold(q);
+    let has = |s: &str, w: &str| s.split(|c: char| !c.is_alphanumeric()).any(|x| x.starts_with(w));
+    let mut v: Vec<(u8, &(&str, &str, String, String))> = EMOJIS.iter().filter_map(|e| {
+        // « cœur » tout court désigne l'organe : ce n'est pas celui qu'on cherche.
+        if q == "coeur" && ["❤️", "🫀"].contains(&e.0) { return Some((if e.0 == "❤️" { 0 } else { 3 }, e)) }
+        if e.0 == q || e.2 == q { return Some((0, e)) }
+        if q.split_whitespace().all(|w| has(&e.2, w)) { return Some((if e.2.starts_with(&q) { 1 } else { 2 }, e)) }
+        q.split_whitespace().all(|w| has(&e.2, w) || has(&e.3, w)).then_some((3, e))
+    }).collect();
+    v.sort_by_key(|x| x.0);
+    v.into_iter().map(|x| (x.1.0, x.1.1)).collect()
+}
+/// Le nom d'un signe déjà choisi.
+pub fn sign_name(c: &str) -> Option<&'static str> { SYMBOLS.iter().find(|s| s.0 == c).map(|s| s.1).or_else(|| EMOJIS.iter().find(|e| e.0 == c).map(|e| e.1)) }
+
 /// L'aide : chaque exemple se place dans le champ quand on le choisit.
 pub const HELP: [(&str, &str, &str); 14] = [
     ("18% de 240", "Calculs et conversions, comme 10 km en miles", crate::icons::CALCULATOR),
@@ -152,7 +173,7 @@ pub const HELP: [(&str, &str, &str); 14] = [
     ("minuteur 10 min", "Minuteur, ou « focus 25 »", crate::icons::TIMER),
     ("Gym ven 7h", "Un titre et une heure : rendez-vous dans le calendrier", crate::icons::CALENDAR_PLUS),
     ("todo ", "Ajouter une tâche", crate::icons::CHECK_CIRCLE),
-    (":", "Symboles et majuscules accentuées, comme :fleche", crate::icons::TEXT_AA),
+    (":", "Émojis, symboles et majuscules accentuées, comme :coeur", crate::icons::TEXT_AA),
     ("volume 40", "Régler le son, ou « luminosité 60 »", crate::icons::SPEAKER_HIGH),
     ("texte ", "Garder un texte à recoller : texte adr 12 rue des Lilas", crate::icons::QUOTES),
     ("lien ", "Créer un raccourci web : lien mdn developer.mozilla.org", crate::icons::LINK),
@@ -223,6 +244,13 @@ mod tests {
         assert!(s.picks.len() <= 401);
         s.drop_key("app:firefox");
         assert!(s.aliases.is_empty());
+    }
+    #[test]
+    fn emojis_en_francais() {
+        assert_eq!((emojis("coeur rouge")[0].0, emojis("cœur")[0].0), ("❤️", "❤️"));
+        assert!(emojis("mdr").iter().any(|e| e.0 == "😂") && emojis("chat").iter().take(3).any(|e| e.0 == "🐈"));
+        assert!(emojis("").len() > 1800 && emojis("zzzz").is_empty());
+        assert_eq!((sign_name("😂").is_some(), sign_name("→"), sign_name("zz")), (true, Some("flèche droite"), None));
     }
     #[test]
     fn symboles() {

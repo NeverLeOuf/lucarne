@@ -427,6 +427,8 @@ fn tint_of(i: &egui::ColorImage) -> Option<egui::Color32> {
 fn load_image(key: &str, px: u32) -> Option<egui::ColorImage> {
     #[cfg(target_os = "linux")]
     if let Some(n) = key.strip_prefix("tray:") { return sys::tray_icon(n, px) }
+    if let Some(c) = key.strip_prefix("emoji:") { return emoji(c, px) }
+    if let Some(p) = key.strip_prefix("grand:") { return load_file(Path::new(p), px) } // même fichier, autre taille
     if let Some(n) = key.strip_prefix("icon:") {
         return sys::icon(n, px);
     }
@@ -460,6 +462,25 @@ pub fn svg(b: &[u8], px: u32) -> Option<egui::ColorImage> {
     let mut pm = tiny_skia::Pixmap::new(w, h)?;
     resvg::render(&t, tiny_skia::Transform::from_scale(k, k), &mut pm.as_mut());
     Some(egui::ColorImage::from_rgba_premultiplied([w as usize, h as usize], pm.data()))
+}
+/// Dessine un émoji avec la police en couleur du système. Rien si elle manque ou ne le connaît pas.
+fn emoji(c: &str, px: u32) -> Option<egui::ColorImage> {
+    use resvg::{tiny_skia, usvg::{self, fontdb::Database}};
+    static FONT: std::sync::LazyLock<Option<(Arc<Database>, String)>> = std::sync::LazyLock::new(|| {
+        let f = ["/usr/share/fonts/noto/NotoColorEmoji.ttf", "/usr/share/fonts/truetype/noto/NotoColorEmoji.ttf", "/usr/share/fonts/google-noto-color-emoji-fonts/NotoColorEmoji.ttf", "/usr/share/fonts/noto-emoji/NotoColorEmoji.ttf", "C:\\Windows\\Fonts\\seguiemj.ttf"].into_iter().find(|f| Path::new(f).is_file())?;
+        let mut db = Database::new();
+        db.load_font_file(f).ok()?;
+        let name = db.faces().next()?.families.first()?.0.clone();
+        Some((Arc::new(db), name))
+    });
+    let (db, name) = FONT.as_ref()?;
+    let s = format!("<svg xmlns='http://www.w3.org/2000/svg' width='120' height='120'><text x='60' y='93' font-size='90' text-anchor='middle' font-family='{name}'>{c}</text></svg>");
+    let db = db.clone();
+    let font = usvg::FontdbResolver::new(move || db);
+    let t = usvg::Tree::from_str(&s, &usvg::Options::default(), &usvg::Resolvers { font: &font, ..Default::default() }).ok()?;
+    let mut pm = tiny_skia::Pixmap::new(px, px)?;
+    resvg::render(&t, tiny_skia::Transform::from_scale(px as f32 / 120.0, px as f32 / 120.0), &mut pm.as_mut());
+    pm.data().iter().any(|b| *b != 0).then(|| egui::ColorImage::from_rgba_premultiplied([px as usize, px as usize], pm.data()))
 }
 pub fn unescape(s: &str) -> String {
     let (b, mut o, mut i) = (s.as_bytes(), vec![], 0);

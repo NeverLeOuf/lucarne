@@ -30,6 +30,26 @@ impl Item {
 /// Second niveau : les actions d'un résultat, ou le choix de son alias. La frappe d'avant attend.
 struct Sub { title: String, list: Vec<Item>, alias: Option<String>, q: String, sel: i32, scroll: usize }
 
+/// Ce que l'aperçu dit d'un fichier, lu à part pour ne jamais retenir la frappe.
+struct Facts { about: String, head: String }
+impl Facts {
+    fn read(p: &std::path::Path) -> Facts {
+        use std::io::Read;
+        let Ok(m) = std::fs::metadata(p) else { return Facts { about: "Introuvable".into(), head: String::new() } };
+        let when = m.modified().map(|t| format!("Modifié le {}", DateTime::<Local>::from(t).format("%d/%m/%Y à %H:%M"))).unwrap_or_default();
+        if m.is_dir() {
+            let mut v: Vec<String> = std::fs::read_dir(p).into_iter().flatten().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).filter(|n| !n.starts_with('.')).collect();
+            v.sort_by_key(|n| n.to_lowercase());
+            return Facts { about: format!("{} élément{}\n{when}", v.len(), if v.len() > 1 { "s" } else { "" }), head: v.iter().take(14).cloned().collect::<Vec<_>>().join("\n") };
+        }
+        let mut b = vec![];
+        if m.is_file() && matches!(kind_icon(p, false), x if x == ic::FILE_TEXT || x == ic::FILE_CODE) && let Ok(f) = std::fs::File::open(p) { let _ = f.take(3000).read_to_end(&mut b); }
+        // Un octet nul : un format de bureautique, pas du texte.
+        let head = if b.contains(&0) || b.starts_with(b"PK") { String::new() } else { String::from_utf8_lossy(&b).trim_end_matches('\u{fffd}').lines().take(40).map(|l| l.chars().take(90).collect::<String>().replace('\t', "  ")).collect::<Vec<_>>().join("\n") };
+        Facts { about: format!("{}\n{when}", human(m.len())), head }
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct SearchState {
     q: String,
@@ -43,12 +63,15 @@ pub(crate) struct SearchState {
     scroll: usize,
     hl: Option<Spring>,
     took: f32,
+    facts: Option<(PathBuf, Arc<std::sync::Mutex<Option<Facts>>>)>,
     mouse: Pos2,
 }
 impl SearchState {
     pub fn reset(&mut self) { *self = Default::default() }
     pub fn step(&mut self, n: i32) { self.sel += n }
-    pub fn height(&self) -> f32 { HEAD + 34.0 + self.items.len().clamp(1, MAX) as f32 * ROW + 34.0 }
+    pub fn height(&self) -> f32 { HEAD + 34.0 + self.items.len().clamp(if self.side() { 7 } else { 1 }, MAX) as f32 * ROW + 34.0 }
+    /// Un filtre de fichiers est choisi : la liste partage la place avec un aperçu.
+    fn side(&self) -> bool { self.kind != Kind::All && self.sub.is_none() && !self.items.is_empty() }
     fn clamp(&mut self, n: usize) {
         if n == 0 { self.sel = 0; return }
         self.sel = self.sel.rem_euclid(n as i32);
@@ -128,6 +151,12 @@ impl Shell {
     fn text_row(x: &launch::Snip, score: i32) -> Item {
         Item::new(ic::QUOTES, &x.key, x.body.trim(), "Texte", Do::Text(x.body.clone()), score).key(format!("text:{}", x.key))
     }
+    /// Un symbole ou un émoji, que Entrée copie.
+    fn sign_row(c: &str) -> Item {
+        let mut i = Item::new(ic::TEXT_AA, launch::sign_name(c).unwrap_or(c), "", "Copier", Do::Act(Action::Copy(c.into())), 0).key(format!("sign:{c}"));
+        i.tex = format!("{}:{c}", if launch::SYMBOLS.iter().any(|s| s.0 == c) { "signe" } else { "emoji" });
+        i
+    }
     /// L'élément derrière une clé, s'il existe encore.
     fn resolve(&self, key: &str, store: &Store) -> Option<Item> {
         let (kind, id) = key.split_once(':')?;
@@ -136,6 +165,7 @@ impl Shell {
             "file" => { let p = PathBuf::from(id); let m = std::fs::metadata(&p).ok()?; Some(Self::file_row(p, m.is_dir(), 0)) }
             "link" => launch::links(&store.links).iter().find(|l| l.key == id).map(|l| Self::link_row(l, 0)),
             "text" => store.texts.iter().find(|x| x.key == id).map(|x| Self::text_row(x, 0)),
+            "sign" => launch::sign_name(id).map(|_| Self::sign_row(id)),
             "tool" => TOOLS.iter().find(|t| t.0 == id).map(|t| Self::tool_row(t, 0)),
             "cmd" => self.commands().into_iter().find(|c| c.0 == id).map(|c| Item::new(c.2, c.0, "", "Action", c.3, 0).key(key)),
             _ => None,
@@ -162,8 +192,11 @@ impl Shell {
         let web = |l: &launch::Link, q: &str, score| Item::new(ic::GLOBE, format!("Chercher « {q} »"), format!("{}, dans le navigateur", l.name), "Web", Do::Act(Action::Url(l.to(q))), score);
         if all && q == "?" {
             v = launch::HELP.iter().map(|h| Item::new(h.2, h.0, h.1, "Essayer", Do::Fill(h.0.into()), 0)).collect();
-        } else if all && let Some(s) = q.strip_prefix(':') {
-            v = launch::symbols(s).into_iter().map(|(c, d)| { let mut i = Item::new(ic::TEXT_AA, d, "", "Copier", Do::Act(Action::Copy(c.into())), 0); i.tex = format!("signe:{c}"); i }).collect();
+        } else if all && let Some(s) = q.strip_prefix(':').or_else(|| q.strip_prefix("emoji ")) {
+            v = launch::symbols(s).into_iter().chain(launch::emojis(s)).map(|(c, _)| Self::sign_row(c)).collect();
+            // Ceux dont on se sert passent devant.
+            v.sort_by_cached_key(|i| { let k = i.key.as_deref().unwrap_or(""); std::cmp::Reverse(store.usage.get(k).copied().unwrap_or(0) as i32 + store.learned(&q, k)) });
+            v.truncate(400);
         } else if all && q.is_empty() {
             v = self.home(&store, clip.as_deref());
         } else {
@@ -236,6 +269,12 @@ impl Shell {
         }
         for l in links { if let Some(s) = if index::fold(q) == l.key { Some(300) } else { index::fuzzy(&l.name, q) } { v.push(Self::link_row(l, s + 30)) } }
         for x in &store.texts { if let Some(s) = launch::command(&x.key, &x.body, q) { v.push(Self::text_row(x, s + 100)) } }
+        // Sans clé : une copie ne doit jamais finir dans le fichier des favoris par mégarde.
+        if q.chars().count() > 2 {
+            let f = index::fold(q);
+            let d = self.s.get();
+            for c in d.clips.iter().filter(|c| index::fold(c).contains(&f)).take(3) { v.push(Item::new(ic::CLIPBOARD_TEXT, c.trim().chars().take(200).collect::<String>(), "Dans ce que tu as copié", "Copie", Do::Act(Action::Copy(c.clone())), 60)) }
+        }
         for w in &self.v.windows {
             if let Some(s) = index::fuzzy(&w.title, q).filter(|s| *s > 100) {
                 let icon = find_app(&self.v.apps, &w.app).map_or(w.app.clone(), |a| a.icon.clone());
@@ -251,7 +290,7 @@ impl Shell {
         let row = |g, title: &str, sub: &str, run| Item::new(g, title, sub, "", run, 0);
         let act = Do::Act;
         let mut first = it.clone();
-        (first.title, first.sub, first.tag) = (match it.tag { "Copier" | "Texte" => "Copier", "Basculer" => "Basculer dessus", "Action" | "Lancer" => "Lancer", "Garder" => "Garder", "Ajouter" => "Ajouter", "Régler" => "Régler", _ if matches!(it.run, Do::Fill(_)) => "Taper une recherche", _ => "Ouvrir" }.into(), it.title.clone(), "Entrée");
+        (first.title, first.sub, first.tag) = (match it.tag { "Copier" | "Texte" | "Copie" => "Copier", "Basculer" => "Basculer dessus", "Action" | "Lancer" => "Lancer", "Garder" => "Garder", "Ajouter" => "Ajouter", "Régler" => "Régler", _ if matches!(it.run, Do::Fill(_)) => "Taper une recherche", _ => "Ouvrir" }.into(), it.title.clone(), "Entrée");
         let mut v = vec![first];
         let d = self.s.get();
         if let Some(id) = &it.pin && let Some(a) = self.v.apps.iter().find(|a| a.id == *id) {
@@ -273,6 +312,7 @@ impl Shell {
             v.push(row(ic::ARROW_DOWN, "Réduire la fenêtre", "", act(Action::Minimize(w.clone()))));
             v.push(row(ic::X, "Fermer la fenêtre", "", act(Action::CloseWin(w.clone()))));
         }
+        if it.tag == "Copie" && let Do::Act(Action::Copy(c)) = &it.run { v.push(row(ic::QUOTES, "Garder sous un nom", "Pour le recopier plus tard en le tapant", Do::AskAlias(format!("clip:{c}"), it.title.clone()))) }
         if let Do::Act(Action::Url(u)) = &it.run { v.push(row(ic::COPY, "Copier l'adresse", u, act(Action::Copy(u.clone())))) }
         if let Some(k) = &it.key {
             let fav = d.store.favs.contains(k);
@@ -300,6 +340,10 @@ impl Shell {
         let Some(key) = &s.alias else {
             return s.list.iter().filter(|i| q.is_empty() || index::fuzzy(&i.title, q).is_some()).cloned().collect();
         };
+        if let Some(body) = key.strip_prefix("clip:") {
+            let a = index::fold(q).replace(char::is_whitespace, "-");
+            return (!a.is_empty()).then(|| Item::new(ic::QUOTES, format!("Garder sous « {a} »"), body.trim().to_owned(), "Garder", Do::NewText(launch::Snip { key: a.clone(), body: body.into() }), 0)).into_iter().collect();
+        }
         let d = self.s.get();
         let old = d.store.alias_of(key);
         if q.is_empty() { return old.map(|a| Item::new(ic::TRASH, format!("Retirer l'alias « {a} »"), &s.title, "", Do::Alias(String::new(), key.clone()), 0)).into_iter().collect() }
@@ -321,6 +365,7 @@ impl Shell {
         let s = self.s.clone();
         if self.search.sub.is_none() && let Some(k) = &key && !matches!(run, Do::Fill(_) | Do::Forget | Do::Act(Action::Suspend | Action::Power(_))) { s.get().store.learn(&self.search.q, k); s.act(Action::Save) }
         // Éteindre ou mettre en veille ne doit jamais remonter tout seul sous la touche Entrée.
+        if let (Do::Act(Action::Copy(_)), Some(k)) = (&run, &key) && k.starts_with("sign:") { s.get().store.used(k); s.act(Action::Save) }
         // Ce qui range la recherche elle-même la laisse ouverte.
         let msg = match &run {
             Do::Fill(q) => { self.search.fill(q.clone()); return }
@@ -431,7 +476,7 @@ impl Shell {
         // Filtres
         let mut x = r.left() + 16.0;
         if let Some((title, alias)) = &sub {
-            text_clip(ui.painter(), pos2(x + 6.0, r.top() + HEAD + 13.0), Align2::LEFT_CENTER, &format!("{} {title}", if *alias { "Alias pour" } else { "Actions :" }), semi(13.0), t.dim, r.width() - 44.0);
+            text_clip(ui.painter(), pos2(x + 6.0, r.top() + HEAD + 13.0), Align2::LEFT_CENTER, &format!("{} {title}", if *alias { "Un mot pour" } else { "Actions :" }), semi(13.0), t.dim, r.width() - 44.0);
         }
         for (k, name) in KINDS.into_iter().filter(|_| sub.is_none()) {
             let w = width(ui.painter(), name, semi(12.0)) + 22.0;
@@ -444,7 +489,11 @@ impl Shell {
             x += w + 6.0;
         }
         self.search.clamp(self.search.items.len());
-        let list = Rect::from_min_max(pos2(r.left() + 8.0, r.top() + HEAD + 34.0), pos2(r.right() - 8.0, r.bottom() - 34.0));
+        let mut list = Rect::from_min_max(pos2(r.left() + 8.0, r.top() + HEAD + 34.0), pos2(r.right() - 8.0, r.bottom() - 34.0));
+        if self.search.side() {
+            self.details(ui, list.with_min_x(list.right() - 262.0));
+            list.max.x -= 270.0;
+        }
         if self.search.items.is_empty() {
             let m = if sub.as_ref().is_some_and(|s| s.1) { "Tape le mot, puis Entrée" } else if self.search.q.is_empty() { "Tape pour chercher partout" } else { "Rien trouvé" };
             text(ui.painter(), list.center(), Align2::CENTER_CENTER, m, regular(13.0), t.dim);
@@ -513,6 +562,32 @@ impl Shell {
             };
             self.perform(run, it.key, now);
         }
+    }
+
+    /// Aperçu du fichier choisi : image ou début du texte, taille et date.
+    fn details(&mut self, ui: &mut Ui, r: Rect) {
+        let t = self.t;
+        let Some(it) = self.search.items.get(self.search.sel as usize).cloned() else { return };
+        let Some(path) = it.reveal else { return };
+        if self.search.facts.as_ref().is_none_or(|f| f.0 != path) {
+            let slot: Arc<std::sync::Mutex<Option<Facts>>> = Default::default();
+            self.search.facts = Some((path.clone(), slot.clone()));
+            let (ctx, p) = (ui.ctx().clone(), path.clone());
+            spawn("apercu", move || { let f = Facts::read(&p); *slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(f); ctx.request_repaint() });
+        }
+        rr(ui.painter(), r, 14.0, t.surface.gamma_multiply(0.6));
+        let p = ui.painter().with_clip_rect(r.shrink(12.0).intersect(ui.clip_rect()));
+        let q = Rect::from_min_max(r.min + vec2(12.0, 12.0), pos2(r.right() - 12.0, r.bottom() - 84.0));
+        let guard = self.search.facts.as_ref().map(|f| f.1.lock().unwrap_or_else(|e| e.into_inner()));
+        let facts = guard.as_ref().and_then(|g| g.as_ref());
+        if it.glyph == ic::FILE_IMAGE && let Some(x) = self.img.get(&format!("grand:{}", path.display()), 512) {
+            let s = x.resolution_vec2();
+            cover(&p, Rect::from_center_size(q.center(), s * (q.width() / s.x).min(q.height() / s.y)), 10.0, &x, 1.0);
+        } else if let Some(f) = facts.filter(|f| !f.head.is_empty()) {
+            p.with_clip_rect(q.intersect(p.clip_rect())).text(q.min, Align2::LEFT_TOP, &f.head, regular(12.0), t.dim);
+        } else { text(&p, q.center(), Align2::CENTER_CENTER, it.glyph, icon_fill(56.0), t.accent.gamma_multiply(0.7)); }
+        text_clip(&p, pos2(q.left(), r.bottom() - 62.0), Align2::LEFT_CENTER, &it.title, semi(13.0), t.text, q.width());
+        for (i, l) in facts.map_or("", |f| &f.about).lines().enumerate() { text(&p, pos2(q.left(), r.bottom() - 40.0 + i as f32 * 18.0), Align2::LEFT_CENTER, l, regular(12.0), t.dim); }
     }
 
     /// Surbrillance glissante, survol, clic et molette d'une liste. Renvoie l'élément cliqué.
@@ -601,6 +676,11 @@ impl Shell {
         if all.is_empty() { text(ui.painter(), list.center(), Align2::CENTER_CENTER, if on { "Rien de copié pour l'instant" } else { "Historique désactivé dans les réglages" }, regular(13.0), t.dim); }
         let mut go = self.list(ui, list, all.len());
         if enter && ui.is_enabled() { go = Some(self.search.sel as usize) }
+        if go.is_some() && ui.input(|i| i.modifiers.ctrl) && let Some(c) = go.and_then(|i| all.get(i)) {
+            self.set_open(Open::Search);
+            self.search.enter(c.trim().chars().take(80).collect(), vec![], Some(format!("clip:{c}")));
+            return;
+        }
         for (row, c) in all.iter().skip(self.search.scroll).take(7).enumerate() {
             let q = Rect::from_min_size(list.min + vec2(0.0, row as f32 * ROW), vec2(list.width(), ROW));
             let p = ui.painter();
@@ -612,7 +692,7 @@ impl Shell {
             if n > 1 { text(p, pos2(q.right() - 14.0, q.center().y), Align2::RIGHT_CENTER, format!("{n} lignes"), regular(12.0), t.dim); }
         }
         let fy = r.bottom() - 22.0;
-        text(ui.painter(), pos2(r.left() + 22.0, fy), Align2::LEFT_CENTER, "Gardé en mémoire vive, jamais écrit sur le disque", regular(12.0), t.dim);
+        text(ui.painter(), pos2(r.left() + 22.0, fy), Align2::LEFT_CENTER, "Effacé à la fermeture     Ctrl+Entrée  garder sous un nom", regular(12.0), t.dim);
         let c = Rect::from_center_size(pos2(r.right() - 50.0, fy), vec2(70.0, 26.0));
         let (resp, h) = hot(ui, c, "vider");
         rr(ui.painter(), c, 14.0, t.surface.lerp_to_gamma(t.raised, h));
@@ -733,6 +813,30 @@ mod tests {
         let Do::Act(Action::Launch(a)) = b.sh.search.items[0].run.clone() else { panic!() };
         let v = crate::sys::split_exec(&a.exec);
         assert_eq!((v.len(), v[2].as_str()), (3, format!("{c}\nexec \"${{SHELL:-sh}}\"").as_str()));
+    }
+    #[test]
+    fn copies_et_emojis() {
+        let mut b = Bench::new();
+        b.write(":coeur rouge");
+        b.enter();
+        assert_eq!(b.asked(), [r#"Copy("❤\u{fe0f}")"#]);
+        b.open();
+        b.write(":");
+        assert_eq!(b.sh.search.items[0].key.as_deref(), Some("sign:❤️"));
+        // Une copie se retrouve par son contenu et se garde sous un nom.
+        b.sh.set_open(Open::None);
+        b.open();
+        b.write("example");
+        let i = b.sh.search.items.iter().position(|i| i.tag == "Copie").unwrap();
+        for _ in 0..i { b.key(Key::ArrowDown, Modifiers::NONE) }
+        b.key(Key::K, Modifiers::CTRL);
+        b.write("garder");
+        b.enter();
+        b.write("Mon site");
+        b.enter();
+        let d = b.sh.s.get();
+        assert_eq!((d.store.texts[0].key.as_str(), d.store.texts[0].body.as_str()), ("mon-site", "https://example.org/a"));
+        assert!(d.store.picks.values().all(|k| !k.contains("example")));
     }
     #[test]
     fn apprend_les_choix() {
