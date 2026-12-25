@@ -100,6 +100,8 @@ pub fn start(s: &S) {
     let c = s.clone();
     spawn("audio", move || audio_loop(&c));
     let c = s.clone();
+    spawn("camera", move || camera_loop(&c));
+    let c = s.clone();
     spawn("mpris", move || media_loop(&c));
     let c = s.clone();
     spawn("notifs", move || { let _ = notif_loop(&c); });
@@ -452,10 +454,68 @@ fn parse_stream(x: &serde_json::Value, clients: &[serde_json::Value]) -> Option<
     let vol = x["volume"].as_object().and_then(|o| o.values().filter_map(|c| c["value"].as_f64()).reduce(f64::max)).unwrap_or(0.0) / 65536.0;
     Some(Stream { id: x["index"].as_u64()?.to_string(), name, exe: String::new(), pids: probe::ancestors(num(&p["application.process.id"]).or_else(owner).unwrap_or(0) as u32), vol: vol as f32, muted: x["mute"] == true, live: x["corked"] == false })
 }
+/// Applications qui enregistrent un vrai micro. Écouter la sortie du PC (visualiseurs) ou mesurer un niveau
+/// (curseur de volume du bureau) ne compte pas.
+fn recorders(outputs: &[serde_json::Value], sources: &[serde_json::Value]) -> Vec<String> {
+    let mut v: Vec<String> = outputs.iter().filter_map(|x| {
+        let p = &x["properties"];
+        let t = |k: &str| p[k].as_str().unwrap_or("");
+        let src = sources.iter().find(|s| s["index"] == x["source"])?;
+        if x["corked"] == true || src["name"].as_str().is_some_and(|n| n.ends_with(".monitor")) || src["properties"]["device.class"] == "monitor" || t("stream.monitor") == "true" { return None }
+        if t("node.virtual") == "true" || p["node.link-group"].is_string() || t("media.name").to_lowercase().contains("peak") || x["resample_method"] == "peaks" || t("application.id") == "org.pulseaudio.pavucontrol" { return None }
+        ["application.name", "application.process.binary", "node.name"].iter().map(|k| t(k)).find(|n| !n.is_empty()).map(String::from)
+    }).collect();
+    v.sort();
+    v.dedup();
+    v
+}
+fn read_recorders(s: &S) {
+    let list = |k: &str| out("pactl", &["-f", "json", "list", k]).and_then(|o| serde_json::from_str::<Vec<serde_json::Value>>(&o).ok()).unwrap_or_default();
+    let o = list("source-outputs");
+    let v = if o.is_empty() { vec![] } else { recorders(&o, &list("sources")) };
+    s.update(|d| { let c = d.status.mic_by != v; d.status.mic_by = v; c });
+}
+/// Processus de l'utilisateur qui tiennent un fichier dont le chemin commence par `prefix`.
+fn holders(prefix: &str) -> Vec<String> {
+    let mut v = vec![];
+    for p in std::fs::read_dir("/proc").into_iter().flatten().flatten().map(|e| e.path()) {
+        if !p.file_name().is_some_and(|n| n.as_encoded_bytes()[0].is_ascii_digit()) { continue }
+        let held = std::fs::read_dir(p.join("fd")).into_iter().flatten().flatten().any(|f| std::fs::read_link(f.path()).is_ok_and(|l| l.to_string_lossy().starts_with(prefix)));
+        // WirePlumber garde un œil sur la caméra sans la filmer.
+        if held && let Some(n) = read(p.join("comm")) && n != "wireplumber" { v.push(n) }
+    }
+    v.sort();
+    v.dedup();
+    v
+}
+/// Caméra : le noyau signale chaque ouverture et fermeture. Rien ne tourne entre deux.
+fn camera_loop(s: &S) {
+    let fd = unsafe { libc::inotify_init1(libc::IN_CLOEXEC) };
+    if fd < 0 { return }
+    let watch = |p: &str, mask: u32| if let Ok(c) = std::ffi::CString::new(p) { unsafe { libc::inotify_add_watch(fd, c.as_ptr(), mask); } };
+    watch("/dev", libc::IN_CREATE); // une webcam qu'on branche
+    let cams = || for f in std::fs::read_dir("/dev").into_iter().flatten().flatten() { if f.file_name().to_string_lossy().starts_with("video") { watch(&f.path().to_string_lossy(), libc::IN_OPEN | libc::IN_CLOSE_WRITE | libc::IN_CLOSE_NOWRITE) } };
+    let mut buf = [0u8; 4096];
+    loop {
+        cams();
+        let v = holders("/dev/video");
+        s.update(|d| { let c = d.status.cam_by != v; d.status.cam_by = v; c });
+        // Un coup d'œil d'une application aux caméras présentes dure moins que ce délai : il ne clignote pas.
+        if unsafe { libc::read(fd, buf.as_mut_ptr().cast(), buf.len()) } <= 0 { return }
+        std::thread::sleep(Duration::from_millis(500));
+        let mut more = libc::pollfd { fd, events: libc::POLLIN, revents: 0 };
+        while unsafe { libc::poll(&mut more, 1, 0) } > 0 && unsafe { libc::read(fd, buf.as_mut_ptr().cast(), buf.len()) } > 0 {}
+    }
+}
+/// KDE : vitesse des animations réglée sur « instantanée ».
+pub fn still() -> bool {
+    dirs::config_dir().and_then(|d| ini(&d.join("kdeglobals"), "KDE", "AnimationDurationFactor")).and_then(|v| v.parse::<f32>().ok()).is_some_and(|v| v <= 0.0)
+}
 fn audio_loop(s: &S) {
     use std::{io::BufRead, os::unix::process::CommandExt};
     read_audio(s);
     read_streams(s);
+    read_recorders(s);
     // Piloté par événements : aucun sondage tant que rien ne change.
     let mut c = Command::new("pactl");
     c.arg("subscribe").env("LC_ALL", "C").stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null());
@@ -466,13 +526,14 @@ fn audio_loop(s: &S) {
         let o = ch.stdout.take().unwrap();
         spawn("pactl", move || for l in std::io::BufReader::new(o).lines().map_while(Result::ok) { if tx.send(l).is_err() { break } });
         while let Ok(l) = rx.recv() {
-            let (mut dev, mut app) = (false, false);
-            let mut note = |l: &str| { dev |= l.contains("sink #") || l.contains("source #") || l.contains("server"); app |= l.contains("sink-input") || l.contains("server") || (l.contains("sink #") && !l.contains("'change'")) };
+            let (mut dev, mut app, mut rec) = (false, false, false);
+            let mut note = |l: &str| { rec |= l.contains("source-output") || l.contains("server"); dev |= l.contains("sink #") || l.contains("source #") || l.contains("server"); app |= l.contains("sink-input") || l.contains("server") || (l.contains("sink #") && !l.contains("'change'")) };
             note(&l);
             std::thread::sleep(Duration::from_millis(60));
             while let Ok(l) = rx.try_recv() { note(&l) }
             if dev { read_audio(s) }
             if app { read_streams(s) }
+            if rec { read_recorders(s) }
         }
         let _ = ch.wait();
     }
@@ -480,6 +541,7 @@ fn audio_loop(s: &S) {
         std::thread::sleep(Duration::from_secs(5));
         read_audio(s);
         read_streams(s);
+        read_recorders(s);
     }
 }
 
@@ -909,6 +971,24 @@ pub fn prefers_dark() -> Option<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn micro_ecoute_par_qui() {
+        let j = |s: &str| serde_json::from_str::<Vec<serde_json::Value>>(s).unwrap();
+        let src = j(r#"[{"index":1,"name":"alsa_input.usb"},{"index":2,"name":"alsa_output.pci.monitor"}]"#);
+        let o = j(r#"[{"source":1,"corked":false,"properties":{"application.name":"Discord"}},{"source":1,"corked":false,"properties":{"application.name":"Discord"}},
+            {"source":2,"corked":false,"properties":{"application.name":"cava"}},{"source":1,"corked":true,"properties":{"application.name":"OBS"}},
+            {"source":1,"corked":false,"properties":{"application.name":"plasmashell","media.name":"Peak detect"}},{"source":9,"corked":false,"properties":{"application.name":"perdu"}}]"#);
+        assert_eq!(recorders(&o, &src), ["Discord"]);
+    }
+    #[test]
+    fn qui_tient_un_fichier() {
+        let p = std::env::temp_dir().join(format!("lucarne-camera-{}", std::process::id()));
+        let f = std::fs::File::create(&p).unwrap();
+        assert_eq!(holders(&p.to_string_lossy()).len(), 1);
+        drop(f);
+        assert!(holders(&p.to_string_lossy()).is_empty());
+        let _ = std::fs::remove_file(p);
+    }
     #[test]
     fn exec() {
         assert_eq!(split_exec(r#"sh -c "echo \"a b\" 100%%" %U"#), ["sh", "-c", "echo \"a b\" 100%"]);

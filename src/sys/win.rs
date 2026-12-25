@@ -511,6 +511,11 @@ pub fn wallpaper() -> Option<PathBuf> {
     if p.is_file() { Some(p) } else { t.is_file().then_some(t) }
 }
 pub fn cached_seed() -> Option<Seed> { Seed::from_image(&wallpaper()?) }
+/// « Effets d'animation » coupés dans les réglages de Windows.
+pub fn still() -> bool {
+    let mut on = windows::core::BOOL(1);
+    unsafe { SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, Some(&mut on as *mut _ as *mut _), SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0)) }.is_ok() && !on.as_bool()
+}
 pub fn prefers_dark() -> Option<bool> {
     let (mut v, mut n) = (1u32, 4u32);
     let r = unsafe { RegGetValueW(HKEY_CURRENT_USER, w!("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize"), w!("AppsUseLightTheme"), RRF_RT_REG_DWORD, None, Some(&mut v as *mut _ as *mut _), Some(&mut n)) };

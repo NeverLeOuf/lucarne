@@ -141,10 +141,10 @@ impl Theme {
         }
     }
 
-    /// La même palette sur un fond dépoli : une teinte égale partout, des tuiles en voile léger.
+    /// La même palette sur du verre : une teinte égale sur un fond flouté, des tuiles en voile de lumière.
     pub fn frost(mut self, density: f32) -> Theme {
         let veil = |a: f32| if self.dark { Color32::from_white_alpha((a * 255.0) as u8) } else { Color32::from_black_alpha((a * 0.6 * 255.0) as u8) };
-        (self.surface, self.raised, self.line) = (veil(0.065), veil(0.13), veil(0.13));
+        (self.surface, self.raised, self.line) = (if self.dark { veil(0.065) } else { Color32::from_white_alpha(97) }, veil(0.13), veil(0.13));
         self.dim = self.dim.lerp_to_gamma(self.text, 0.35);
         self.bg = self.bg.gamma_multiply(density);
         self

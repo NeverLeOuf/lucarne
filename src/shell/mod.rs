@@ -126,12 +126,17 @@ pub struct Shell {
     spin: f32,
     width: f32,
     want: u8,
-    pub panes: Vec<(Rect, f32)>, // fonds dépolis de cette image : le compositeur floute derrière
+    pub panes: Vec<(Rect, f32)>, // verres de cette image : le compositeur floute derrière
     tray_max: usize,   // icônes de notification qui tiennent à côté de l'encoche
     sides: [bool; 5],  // bord de chaque îlot à l'image précédente
     by_key: bool, // panneau central ouvert au clavier : il attend la souris ou Échap
     dial: f32,
     lyric_at: Option<Spring>,
+    gone: [bool; 5],   // îlots hors de l'écran à l'image précédente
+    due: [f64; 5],     // instant où chacun part à son tour
+    near: [Option<f32>; 5], // arrivée en cours : 1 sous la souris, 0 au loin
+    was: (Open, usize), // panneau et onglet de l'image précédente
+    gauged: Vec<String>, // mesures qui ont la place pour leur courbe ou leur anneau
 }
 
 impl Drop for Shell {
@@ -149,6 +154,7 @@ impl Shell {
             first: true, hover_since: None, leave_since: None, pill: Default::default(), search: Default::default(), cal: Default::default(), todo_input: String::new(),
             id: 0, screen: String::new(), lead: true, super_held: false, held_open: false, held_until: 0.0, active: None, focus_seen: false, quit: false, prefs: None, vis: Default::default(), app_key: String::new(), vol_ring: None, outs: false,
             anim: Default::default(), gen_: 0, glide: None, peek: Default::default(), now: 0.0, menu_id: String::new(), menu_path: vec![], shown_w: vec![], sound_sel: 0, hub_tab: 0, wave: -9.0, wave_from: Vec2::ZERO, day_sel: None, ticked: None, recents: vec![], drag_app: None, spin: 0.0, width: 1280.0, want: 0, panes: vec![], tray_max: 10, sides: [false; 5], by_key: false, dial: 0.0, lyric_at: None,
+            gone: [false; 5], due: [0.0; 5], near: [None; 5], was: (Open::None, 0), gauged: vec![],
         }
     }
     fn target(s: &S) -> Theme {
@@ -157,7 +163,7 @@ impl Shell {
         if d.cfg.frost { t.frost(Self::density(&d.cfg, d.blur)) } else { t }
     }
     /// Toujours assez dense pour lire dessus ; sans flou derrière, le fond devient presque plein.
-    fn density(c: &Config, blur: bool) -> f32 { let k = 0.55 + 0.37 * c.tint.clamp(0.0, 1.0); if blur { k } else { k.max(0.95) } }
+    fn density(c: &Config, blur: bool) -> f32 { let k = 0.45 + 0.47 * c.tint.clamp(0.0, 1.0); if blur { k } else { k.max(0.95) } }
     /// Fond d'un îlot ou d'un panneau, dans la matière choisie.
     fn plate(&mut self, p: &Painter, r: Rect, radius: f32, skin: &Theme, lift: f32) {
         if self.v.cfg.frost && p.opacity() > 0.3 { self.panes.push((r, radius.min(r.height() / 2.0))) }
@@ -176,7 +182,7 @@ impl Shell {
     /// Zones qui reçoivent la souris ; plein écran quand un panneau attend un clic extérieur.
     pub fn regions(&self) -> Vec<Rect> {
         if self.modal() { return vec![Rect::from_min_size(Pos2::ZERO, vec2(16000.0, 16000.0))] }
-        let mut v: Vec<Rect> = (0..5).filter(|i| *i != 3 || self.prog[3] > 0.0).map(|i| self.fl_h(self.rects[i].rect(), self.low(i))).filter(|r| r.bottom() > 0.0 && r.top() < self.pill.screen_h).collect();
+        let mut v: Vec<Rect> = (0..5).filter(|i| *i != 3 || self.prog[3] > 0.0).map(|i| (i, self.fl_h(self.rects[i].rect(), self.low(i)))).filter(|(_, r)| r.bottom() > 0.0 && r.top() < self.pill.screen_h).map(|(i, r)| self.reach(r, i)).collect();
         if let Some(r) = self.peek.area() { v.push(self.fl_h(r.with_min_y(self.band(self.peek.low) - 6.0), self.peek.low)) }
         // Barre cachée : deux pixels au bord suffisent à la rappeler.
         // KWin s'en charge s'il le peut : aucun clic volé aux onglets d'un navigateur.
@@ -188,6 +194,9 @@ impl Shell {
     }
     /// Bord d'un îlot. Une bulle sort du même bord que l'îlot qui l'appelle.
     fn low(&self, i: usize) -> bool { self.v.cfg.low(if i == 3 { self.anchor(if self.open.island() == 3 { self.open } else { self.shown[3] }) } else { i }) }
+    /// En bas, une zone cliquable descend jusqu'au bord de l'écran : la souris lancée contre lui tombe juste.
+    /// En haut, non : ce bord appartient aux onglets des navigateurs.
+    fn reach(&self, r: Rect, i: usize) -> Rect { if i != 3 && self.low(i) && self.prog[i] == 0.0 { r.with_max_y(r.bottom().max(self.pill.screen_h)) } else { r } }
     /// Îlot d'où sort la bulle d'un panneau ; la pilule quand les boutons sont rangés dedans.
     fn anchor(&self, o: Open) -> usize { match o { Open::App => 0, Open::Monitor => 1, _ if self.v.cfg.status_in_pill() => 4, _ => 2 } }
     /// Groupe de présence d'un bord : 1 pour le haut quand il vit à part de la barre des tâches.
@@ -256,11 +265,12 @@ impl Shell {
     }
     /// Arrivée en cascade : la n-ième carte part un peu après la précédente.
     fn rise(&self, ui: &mut Ui, base: f32, r: Rect, n: usize) -> (Rect, Painter) {
-        let k = (((self.now - self.wave) as f32 - n as f32 * 0.022) / 0.30).clamp(0.0, 1.0);
+        let pace = pace();
+        let k = if pace.kind == Motion::Off { 1.0 } else { (((self.now - self.wave) as f32 * pace.speed - n as f32 * 0.022) / 0.30).clamp(0.0, 1.0) };
         let e = 1.0 - (1.0 - k).powi(4);
         if k < 1.0 { ui.ctx().request_repaint() }
         ui.set_opacity(base * e);
-        (r.translate(self.wave_from * (1.0 - e)), ui.painter().clone())
+        (if pace.kind == Motion::Calm { r } else { r.translate(self.wave_from * (1.0 - e)) }, ui.painter().clone())
     }
     fn set_tab(&mut self, i: usize) {
         if i == self.hub_tab || i > 5 { return }
@@ -290,6 +300,7 @@ impl Shell {
         }
         let v = &mut self.v;
         v.alert = d.stats.alert;
+        set_pace(d.cfg.pace(d.still));
         let turned = v.cfg != d.cfg || v.zen != d.zen;
         if v.cfg != d.cfg { v.cfg = d.cfg.clone() }
         if v.st != d.status { v.st = d.status.clone() }
@@ -460,7 +471,17 @@ impl Shell {
             let x = if i == 3 { (self.pop_x(self.open) - sz.x / 2.0).clamp(M, (screen.right() - M - sz.x).max(M)) } else { (screen.width() - sz.x) / 2.0 };
             targets[i] = Rect::from_min_size(pos2(x, if i == 3 { under + 8.0 } else if nh { 0.0 } else { Y }), sz);
         }
+        let mouse = ctx.input(|i| i.pointer.latest_pos()).map_or(screen.center().x, |m| m.x);
         for i in 0..5 {
+            let gone = i != 3 && self.vis_of(i).hidden && (i != 4 || !keep);
+            // La barre sort depuis la souris : l'îlot le plus proche part d'abord, et avec le plus d'élan.
+            if self.gone[i] && !gone && !self.v.cfg.solid && pace().kind == Motion::Lively && self.open.island() != i {
+                let far = (targets[i].left() - mouse).max(mouse - targets[i].right()).max(0.0);
+                (self.due[i], self.near[i]) = (self.now + (far as f64 / 8000.0).min(0.12), Some((1.0 - far / 500.0).max(0.0)));
+            }
+            if gone || self.open.island() == i && self.open != Open::None { self.near[i] = None }
+            self.gone[i] = gone;
+            if self.near[i].is_some() && self.now < self.due[i] { ctx.request_repaint_after_secs((self.due[i] - self.now) as f32); continue }
             if self.first { self.rects[i] = SpringRect::new(targets[i]) }
             // Un îlot qui change de bord entre par le nouveau au lieu d'y apparaître d'un coup.
             else if i != 3 && self.sides[i] != self.low(i) { self.rects[i] = SpringRect::new(closed[i].translate(vec2(0.0, -(closed[i].bottom() + 14.0)))) }
@@ -468,7 +489,11 @@ impl Shell {
             else if i == 3 && self.open.island() == 3 && self.prog[3] == 0.0 { self.rects[3] = SpringRect::new(closed[3]) }
             self.sides[i] = self.low(i);
             self.rects[i].to(targets[i]);
-            self.rects[i].step(dt);
+            match self.near[i] {
+                // Soudée au bord, l'encoche ne rebondit pas : on verrait le jour derrière.
+                Some(n) => { self.rects[i].step_with(dt, (19.0 + 6.0 * n, if i == 4 && nh { 0.95 } else { 0.90 - 0.36 * n })); if self.rects[i].done() { self.near[i] = None } }
+                None => self.rects[i].step(dt),
+            }
             if !self.rects[i].done() { ctx.request_repaint() }
             let h = self.rects[i].rect().height();
             let full = if self.open != Open::None && self.open.island() == i { targets[i].height() } else { self.panel_size(self.shown[i]).y };
@@ -510,10 +535,14 @@ impl Shell {
         if want != self.want { self.want = want; self.s.get().look(self.id, |l| l.0 = want); self.s.poke() }
         // Clic à côté d'un panneau.
         if self.modal() && ctx.input(|i| i.pointer.any_pressed()) && let Some(m) = ctx.input(|i| i.pointer.interact_pos())
-            && !self.fl(&ctx, targets[self.open.island()], self.low(self.open.island())).contains(m) && ![0, 1, 2, 4].iter().any(|i| self.fl(&ctx, closed[*i], self.low(*i)).contains(m)) {
+            && !self.fl(&ctx, targets[self.open.island()], self.low(self.open.island())).contains(m) && ![0, 1, 2, 4].iter().any(|i| self.reach(self.fl(&ctx, closed[*i], self.low(*i)), *i).contains(m)) {
             self.set_open(Open::None);
             ctx.request_repaint();
         }
+        // Un panneau qui se ferme ou change de page emporte la lumière du bouton pressé.
+        if (self.was.0 != Open::None && self.was.0 != self.open) || self.was.1 != self.hub_tab { drop_glow(&ctx) }
+        self.was = (self.open, self.hub_tab);
+        draw_glow(root, &self.t);
         let ms = 60_000 - (now.second() * 1000 + now.timestamp_subsec_millis()) as u64 % 60_000;
         ctx.request_repaint_after(std::time::Duration::from_millis(ms + 20));
     }
@@ -571,7 +600,7 @@ impl Shell {
     fn hover_logic(&mut self, ctx: &Context, _now: DateTime<Local>) {
         self.pill.screen_h = ctx.viewport_rect().height();
         let t = ctx.input(|i| i.time);
-        let over = ctx.input(|i| i.pointer.hover_pos()).is_some_and(|m| self.fl(ctx, self.rects[4].rect(), self.low(4)).expand(4.0).contains(m));
+        let over = ctx.input(|i| i.pointer.hover_pos()).is_some_and(|m| self.reach(self.fl(ctx, self.rects[4].rect(), self.low(4)).expand(4.0), 4).contains(m));
         if over { self.by_key = false }
         match self.open {
             Open::None if self.v.cfg.hub_hover && over && !self.v.drag && self.pill.hoverable() => {
@@ -594,10 +623,16 @@ impl Shell {
         let ctx = root.ctx().clone();
         let (r, k) = (self.fl(&ctx, self.rects[i].rect(), self.low(i)), self.prog[i]);
         let radius = lerp(24.0..=R_PANEL, k);
+        // Le panneau central recouvre un îlot voisin : celui-ci s'arrête à son bord, rien ne transparaît sous le verre.
+        let mut shown = Rect::EVERYTHING;
+        if i < 3 && self.prog[4] > 0.0 && self.low(4) == self.low(i) {
+            let c = self.fl(&ctx, self.rects[4].rect(), self.low(4));
+            if r.center().x < c.center().x { shown.max.x = c.left() } else { shown.min.x = c.right() }
+        }
         let mut skin = self.t;
         if !self.v.cfg.frost { skin.bg = skin.bg.gamma_multiply(lerp(self.v.cfg.opacity.clamp(0.3, 1.0)..=1.0, k)) }
         // Un panneau porte du texte : son fond est plus dense que celui de la barre.
-        else { skin.bg = skin.bg.lerp_to_gamma(crate::tools::theme(&self.s).bg, 0.45 * k) }
+        else { skin.bg = skin.bg.lerp_to_gamma(crate::tools::theme(&self.s).bg, 0.35 * k) }
         if i == 4 && self.notched() && self.rects[4].rect().top() < 1.5 {
             // Plus sombre que les îlots : elle prolonge le bord de l'écran.
             let c = if self.v.cfg.frost {
@@ -607,16 +642,16 @@ impl Shell {
             } else if self.t.dark { self.t.bg.lerp_to_gamma(Color32::BLACK, 0.55 * (1.0 - k)) } else { self.t.bg };
             extras::notch_shape(root.painter(), r, radius, c, Color32::from_black_alpha(if self.t.dark { 110 } else { 50 }), self.low(4));
         } else if !(self.v.cfg.solid && i < 3) {
-            let mut p = root.painter().clone();
+            let mut p = root.painter().with_clip_rect(shown);
             if i == 3 { p.set_opacity((k * 5.0).min(1.0)) }
             self.plate(&p, r, radius, &skin, k)
         }
-        let clip = r.shrink(1.0);
+        let clip = r.shrink(1.0).intersect(shown);
         // Contenu fermé : s'efface dès que l'îlot grandit.
         let a = (1.0 - k * 3.0).clamp(0.0, 1.0);
         if a > 0.0 {
             let mut u = root.new_child(UiBuilder::new().max_rect(r).id_salt(("ilot", i)));
-            u.set_clip_rect(clip);
+            u.set_clip_rect(self.reach(clip, i));
             u.set_opacity(a);
             match i {
                 0 => self.draw_dock(&mut u, r, dock),
@@ -687,7 +722,7 @@ impl Shell {
 
     /// Case de la barre sous un point.
     fn item_at(&self, m: Pos2) -> Option<DockItem> {
-        let r = self.fl_h(self.rects[0].rect(), self.low(0));
+        let r = self.reach(self.fl_h(self.rects[0].rect(), self.low(0)), 0);
         if !r.contains(m) { return None }
         self.dock(self.v.cfg.labels).into_iter().find(|i| self.anim.get(&i.id()).is_some_and(|a| (a.x.x..a.x.x + a.w.x).contains(&(m.x - r.left()))))
     }
@@ -733,7 +768,7 @@ impl Shell {
         let (u, hb) = (self.unit(), self.bar_h());
         let z = u / 34.0;
         let c = pos2(r.left() + hb / 2.0, r.center().y);
-        let (resp, h) = hot(ui, Rect::from_center_size(c, vec2(hb - 4.0, hb)), "loupe");
+        let (resp, h) = hot(ui, self.reach(Rect::from_center_size(c, vec2(hb - 4.0, hb)), 0), "loupe");
         ui.painter().circle_filled(c, hb / 2.0 - 4.0 + h, self.t.accent.gamma_multiply(0.16 + 0.2 * h));
         text(ui.painter(), c, Align2::CENTER_CENTER, ic::MAGNIFYING_GLASS, icon(16.0 + h), self.t.accent);
         if resp.hovered() { self.peek.hover = Some(("loupe".into(), "Rechercher\nApplications, fichiers, calculs · Alt+Espace".into(), c.x)) }
@@ -744,7 +779,7 @@ impl Shell {
         // Ressorts : une icône qui arrive grandit, celles qui la suivent s'écartent.
         self.gen_ += 1;
         let cold = self.anim.is_empty();
-        let mouse = ui.input(|i| i.pointer.hover_pos()).filter(|m| r.contains(*m) && self.open == Open::None);
+        let mouse = ui.input(|i| i.pointer.hover_pos()).filter(|m| self.reach(r, 0).contains(*m) && self.open == Open::None);
         let mut moving = false;
         let mut place = vec![];
         for it in dock {
@@ -760,12 +795,19 @@ impl Shell {
             if a.near < 0.004 { a.near = near }
             if !a.x.done() || !a.w.done() || !a.s.done() || (a.near - near).abs() > 0.01 { moving = true }
             // Lancement : l'icône rebondit jusqu'à ce que la fenêtre arrive.
-            let mut dy = 0.0;
+            let (mut dy, mut squash) = (0.0, 0.0);
+            if pace().kind == Motion::Off { a.jump = None }
             if let Some(t0) = a.jump {
                 let k = (now - t0) as f32;
-                if (!it.wins.is_empty() && (k * 1.8).fract() < 0.1) || k > 5.0 { a.jump = None } else { dy = -((k * 1.8).fract() * std::f32::consts::PI).sin() * 7.0; moving = true }
+                if (!it.wins.is_empty() && (k * 1.8).fract() < 0.1) || k > 5.0 { a.jump = None; a.s.x = 94.0; moving = true } else {
+                    // Elle s'aplatit un peu en touchant la barre, puis repart.
+                    let f = (k * 1.8).fract();
+                    dy = -(f * std::f32::consts::PI).sin() * 8.0;
+                    if pace().kind == Motion::Lively { squash = (1.0 - f.min(1.0 - f) / 0.16).max(0.0) }
+                    moving = true
+                }
             }
-            place.push((a.x.x, a.w.x, (a.s.x / 100.0).max(0.0), a.near, dy));
+            place.push((a.x.x, a.w.x, (a.s.x / 100.0).max(0.0), a.near, dy, squash));
         }
         // Un fichier tenu sur une icône fait venir sa fenêtre, pour l'y déposer.
         let over = self.v.drag_pos.filter(|_| self.v.drag).and_then(|m| self.item_at(m));
@@ -798,11 +840,11 @@ impl Shell {
             rr(ui.painter(), Rect::from_center_size(pos2(cell.left() + u / 2.0, r.bottom() - 4.0), vec2(13.0, 3.0)), 2.0, self.t.accent.gamma_multiply(k));
         }
         for (n, it) in dock.iter().enumerate() {
-            let (x, w, grow, near, dy) = place[n];
+            let (x, w, grow, near, dy, squash) = place[n];
             let cell = Rect::from_min_size(pos2(r.left() + x, r.top()), vec2(w, hb));
             let c = pos2(cell.left() + u / 2.0, r.center().y);
             let id = ui.scope_id().with(("app", it.id()));
-            let resp = ui.interact(cell, id, Sense::click_and_drag());
+            let resp = ui.interact(self.reach(cell, 0), id, Sense::click_and_drag());
             let h = ui.ctx().animate_bool_with_time(id.with("h"), resp.hovered(), 0.12);
             let press = ui.ctx().animate_bool_with_time(id.with("p"), resp.is_pointer_button_down_on(), 0.07);
             let active = act == Some(n);
@@ -812,7 +854,8 @@ impl Shell {
             if self.drag_app.as_ref().is_some_and(|d| d.0 == it.id()) { p.rect_stroke(cell.shrink2(vec2(1.0, 2.0)), CornerRadius::same(10), Stroke::new(2.0, self.t.accent), StrokeKind::Inside); }
             let s = (21.0 * z + 5.0 * near) * grow * (1.0 - 0.14 * press);
             let at = c + vec2(0.0, dy - 1.0);
-            app_icon(p, Rect::from_center_size(at, Vec2::splat(s)), &mut self.img, &it.icon_key(), &it.name, &self.t);
+            let flat = vec2(s * (1.0 + 0.08 * squash), s * (1.0 - 0.12 * squash));
+            app_icon(p, Rect::from_center_size(at + vec2(0.0, (s - flat.y) / 2.0), flat), &mut self.img, &it.icon_key(), &it.name, &self.t);
             if w > u + 26.0 && let Some(x) = it.wins.first() { text_clip(p, pos2(c.x + u / 2.0, c.y), Align2::LEFT_CENTER, &x.title, semi(12.0), self.t.dim.lerp_to_gamma(self.t.text, h.max(ak)), w - u - 8.0); }
             // Un point par fenêtre, trois au plus.
             if !it.wins.is_empty() && !active {
@@ -865,7 +908,7 @@ impl Shell {
                 ui.ctx().request_repaint_after_secs(0.2);
             }
             if resp.hovered() && !resp.dragged() { self.peek.hover = Some((it.id(), format!("{}{}\n{}", it.name, self.app_key_label(n + 1), if it.wins.is_empty() { "Clic : ouvrir · Clic droit : options" } else if ids.is_empty() { if it.wins.len() > 1 { "Molette : changer de fenêtre · Clic droit : options" } else { "Clic droit : options" } } else { "Molette : volume · Clic droit : options" }), c.x)) }
-            if resp.clicked() { self.peek.dismiss(); if self.open == Open::App { self.set_open(Open::None) } self.activate(it) }
+            if resp.clicked() { glow(ui, &resp, cell.shrink2(vec2(2.0, 3.0)), 10.0); self.peek.dismiss(); if self.open == Open::App { self.set_open(Open::None) } self.activate(it) }
             if resp.middle_clicked() {
                 self.peek.dismiss();
                 if ui.input(|i| i.modifiers.command) && !ids.is_empty() { self.set_streams(ids, None, Some(!muted)) }
@@ -1072,6 +1115,17 @@ impl Shell {
         let s = if name != "todo" && s.starts_with("0 ") { format!("0{s}") } else { s };
         Some(width(p, &s, semi(12.0)) + if k.is_empty() { 22.0 } else { width(p, k, regular(12.0)) + 5.0 } + 16.0)
     }
+    /// Place d'une petite jauge entre le mot et le chiffre.
+    fn gauge_w(name: &str) -> f32 { match name { "cpu" => 34.0, "ram" | "disk" => 20.0, _ => 0.0 } }
+    fn draw_gauge(&self, p: &Painter, name: &str, at: Pos2, c: Color32) {
+        let full = match name {
+            "cpu" => return sparkline(p, Rect::from_min_size(at - vec2(0.0, 7.0), vec2(28.0, 14.0)), &self.v.cpu[self.v.cpu.len().saturating_sub(20)..], c),
+            "ram" => self.v.ram.last().copied(),
+            "disk" => self.s.get().stats.disks.first().map(|d| d.1 as f32 / d.2.max(1) as f32),
+            _ => None,
+        };
+        if let Some(f) = full { ring(p, at + vec2(7.0, 0.0), 6.0, f, 2.5, c, self.t.raised) }
+    }
     /// Garde les premiers widgets qui tiennent : rien ne passe jamais sous la pilule.
     fn fit_widgets(&mut self, p: &Painter, room: f32) -> f32 {
         let mut x = 16.0;
@@ -1083,10 +1137,20 @@ impl Shell {
             x += w;
             self.shown_w.push((n.clone(), w));
         }
+        // Courbe et anneaux dans la place qui reste : aucune mesure n'y perd la sienne.
+        self.gauged.clear();
+        for i in 0..self.shown_w.len() {
+            let n = self.shown_w[i].0.clone();
+            let g = Self::gauge_w(&n);
+            if !self.v.cfg.gauges || g == 0.0 || x + g > room { continue }
+            x += g;
+            self.shown_w[i].1 += g;
+            self.gauged.push(n);
+        }
         if self.shown_w.is_empty() { 0.0 } else { x }
     }
     fn draw_widgets(&mut self, ui: &mut Ui, r: Rect) {
-        let (resp, h) = hot(ui, r, "widgets");
+        let (resp, h) = hot(ui, self.reach(r, 1), "widgets");
         let mut x = r.left() + 16.0;
         let m = ui.input(|i| i.pointer.hover_pos());
         for (name, w) in self.shown_w.clone() {
@@ -1095,6 +1159,7 @@ impl Shell {
             let high = matches!(name.as_str(), "cpu" | "ram") && s.trim_end_matches(" %").parse::<f32>().is_ok_and(|v| v > 88.0);
             let y = r.center().y;
             let at = if k.is_empty() { text(ui.painter(), pos2(x + 8.0, y), Align2::CENTER_CENTER, g, icon(18.0), if high { self.t.warn } else { self.t.accent }); x + 20.0 } else { text(ui.painter(), pos2(x, y), Align2::LEFT_CENTER, k, regular(12.0), self.t.dim).right() + 5.0 };
+            let at = if self.gauged.contains(&name) { self.draw_gauge(ui.painter(), &name, pos2(at + 1.0, y), if high { self.t.warn } else { self.t.accent }); at + Self::gauge_w(&name) } else { at };
             text(ui.painter(), pos2(at, y), Align2::LEFT_CENTER, s, semi(12.0), if high { self.t.warn } else { self.t.dim.lerp_to_gamma(self.t.text, 0.7 + 0.3 * h) });
             if resp.hovered() && m.is_some_and(|m| m.x >= x - 8.0 && m.x < x + w - 8.0) { self.peek.hover = Some((format!("widget {name}"), format!("{tip}\nClic : tout voir"), x + w / 2.0 - 8.0)) }
             x += w;
@@ -1140,7 +1205,8 @@ impl Shell {
         let mut x = r.left() + tw + 8.0;
         for (i, (what, g, s, tip, w)) in self.status_zones().into_iter().enumerate() {
             let q = Rect::from_min_size(pos2(x, r.top()), vec2(w, r.height()));
-            let (resp, h) = hot(ui, q, ("etat", i));
+            let (resp, h) = hot(ui, self.reach(q, 2), ("etat", i));
+            if resp.clicked() { glow(ui, &resp, q.shrink2(vec2(1.0, 4.0)), 10.0) }
             rr(ui.painter(), q.shrink2(vec2(1.0, 4.0)), 10.0, self.t.raised.gamma_multiply(h));
             let warn = (what == "son" && self.v.st.muted) || g == ic::MICROPHONE_SLASH || g == ic::BATTERY_LOW;
             let c = if warn { self.t.warn } else { self.t.dim.lerp_to_gamma(self.t.text, 0.75 + 0.25 * h) };
@@ -1457,6 +1523,76 @@ mod essais {
         b.images(60, vec![egui::Event::PointerMoved(top)]);
         b.laisse(120, vec![egui::Event::PointerGone]);
         assert!(!b.shell.peek.visible());
+    }
+    /// Barre rappelée par le bord : l'îlot sous la souris arrive avant les autres, et tout finit en place, au repos.
+    #[test]
+    fn la_barre_sort_depuis_la_souris() {
+        let mut b = Banc::new();
+        { let mut d = b.s.get(); d.cfg.set_layout(1); d.cfg.edge = "large".into(); for w in &mut d.windows { w.low = true } }
+        b.laisse(90, vec![]);
+        assert!(b.shell.vis[0].hidden);
+        b.image(vec![egui::Event::PointerMoved(pos2(1590.0, 899.0))]);
+        let (mut near, mut apps) = (0, 0);
+        for n in 1..90 {
+            b.image(vec![]);
+            let top = |i: usize| b.shell.rects[i].rect().bottom();
+            if near == 0 && top(2) > 20.0 { near = n }
+            if apps == 0 && top(0) > 20.0 { apps = n }
+        }
+        assert!(near > 0 && near + 2 < apps, "boutons {near}, applications {apps}");
+        assert!(b.shell.rects.iter().all(SpringRect::done) && b.shell.near.iter().all(Option::is_none));
+        // Endormie entre deux images, elle arrive quand même jusqu'au bout.
+        b.laisse(120, vec![egui::Event::PointerMoved(pos2(800.0, 300.0))]);
+        assert!(b.shell.vis[0].hidden);
+        b.laisse(90, vec![egui::Event::PointerMoved(pos2(1590.0, 899.0))]);
+        assert!([0, 2].iter().all(|i| b.shell.rects[*i].done() && b.shell.rects[*i].rect().top() == Y));
+    }
+    /// Souris lancée contre le bas de l'écran : le clic atteint l'icône au-dessus. En haut, le bord reste libre.
+    #[test]
+    fn clic_au_bord_de_l_ecran() {
+        for (layout, low) in [(1, true), (2, true), (0, false)] {
+            let mut b = Banc::new();
+            b.s.get().cfg.set_layout(layout);
+            b.images(60, vec![]);
+            let m = pos2(b.icone("a").x, if low { 899.0 } else { 1.0 });
+            assert_eq!(b.shell.regions().iter().any(|r| r.contains(m)), low);
+            assert_eq!(b.shell.item_at(m).is_some_and(|i| i.key == "a"), low);
+            let click = |pressed| egui::Event::PointerButton { pos: m, button: PointerButton::Secondary, pressed, modifiers: Modifiers::NONE };
+            b.images(3, vec![egui::Event::PointerMoved(m)]);
+            b.images(2, vec![click(true)]);
+            b.images(2, vec![click(false)]);
+            assert_eq!(b.shell.open == Open::App, low, "disposition {layout}");
+        }
+    }
+    /// La lumière du clic s'éteint d'elle-même, puis plus rien ne bouge.
+    #[test]
+    fn lumiere_puis_repos() {
+        let mut b = Banc::new();
+        let m = b.icone("a");
+        let click = |pressed| egui::Event::PointerButton { pos: m, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+        b.images(3, vec![egui::Event::PointerMoved(m), click(true)]);
+        assert!(!b.image(vec![click(false)]).is_empty());
+        b.images(200, vec![egui::Event::PointerGone]);
+        for _ in 0..20 { assert!(b.image(vec![]).is_empty()) }
+    }
+    #[test]
+    fn micro_et_camera_dans_la_pilule() {
+        let mut b = Banc::new();
+        let w = |b: &Banc| b.shell.rects[4].rect().width();
+        let rest = w(&b);
+        b.s.get().status.mic_by = vec!["Discord".into()];
+        b.images(60, vec![]);
+        let heard = w(&b);
+        assert!(heard > rest + 60.0);
+        b.s.get().status.mic_muted = true;
+        b.images(240, vec![]);
+        // Le message « Micro coupé » passe, puis plus rien : personne n'écoute.
+        std::thread::sleep(std::time::Duration::from_millis(2300));
+        b.images(90, vec![]);
+        assert!((w(&b) - rest).abs() < 1.0);
+        b.s.get().status.cam_by = vec!["pipewire".into()];
+        b.images(60, vec![]);
+        assert!(w(&b) > rest + 60.0);
     }
     #[test]
     fn apercu_ferme_avec_son_application() {

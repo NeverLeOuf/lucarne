@@ -15,10 +15,10 @@ enum Mode {
 }
 /// Compartiments permanents : l'heure ne quitte jamais le centre, le reste se range à côté.
 #[derive(Clone, Copy, Debug, PartialEq, Hash)]
-pub(crate) enum Cell { Clock, Media, Timer, Soon, Alert, Controls }
+pub(crate) enum Cell { Clock, Media, Timer, Soon, Alert, Controls, Live }
 impl Cell {
     /// Onglet du panneau central qui détaille ce compartiment.
-    pub fn tab(self) -> usize { match self { Cell::Clock | Cell::Soon => 0, Cell::Media => 1, Cell::Timer => 2, Cell::Alert => 3, Cell::Controls => 5 } }
+    pub fn tab(self) -> usize { match self { Cell::Clock | Cell::Soon => 0, Cell::Media => 1, Cell::Timer => 2, Cell::Alert => 3, Cell::Controls | Cell::Live => 5 } }
 }
 /// Largeur maximale de la pilule.
 pub(super) const WIDE: f32 = 440.0;
@@ -120,6 +120,15 @@ impl Shell {
             _ => Default::default(),
         }
     }
+    /// Qui écoute ou filme en ce moment. Micro coupé : personne n'entend rien.
+    fn live(&self) -> Option<(&'static str, String)> {
+        let s = &self.v.st;
+        if !self.v.cfg.live { return None }
+        // La caméra passe avant : elle suppose presque toujours le micro, et l'inverse surprend plus.
+        let (g, what, by) = if !s.cam_by.is_empty() { (ic::VIDEO_CAMERA, "Caméra", &s.cam_by) } else if !s.mic_by.is_empty() && !s.mic_muted { (ic::MICROPHONE, "Micro", &s.mic_by) } else { return None };
+        // PipeWire ouvre la caméra pour le compte d'une autre application : son nom n'apprend rien.
+        Some((g, match by.iter().find(|n| *n != "pipewire") { Some(n) => format!("{what} : {n}"), None => format!("{what} en service") }))
+    }
     fn soon_text(s: i64) -> String { if s > 60 { format!("dans {} min", s / 60) } else if s > -60 { "maintenant".into() } else { format!("depuis {} min", -s / 60) } }
     fn alert_text(a: (&str, f32)) -> String { format!("{} {:.0} {}", a.0, a.1, if a.0 == "Mémoire" { "%" } else { "°C" }) }
     /// Compartiments présents et leur largeur ; le plus long se serre pour que tout tienne.
@@ -129,6 +138,7 @@ impl Shell {
         if let Some(t) = &self.v.timer { v.push((Cell::Timer, 12.0 + 18.0 + 8.0 + width(p, &hms((t.end - now).num_seconds().max(0)).replace(|c: char| c.is_ascii_digit(), "0"), semi(13.0)) + 16.0)) }
         if let Some((e, s)) = self.soon(now) { v.push((Cell::Soon, 12.0 + 18.0 + 8.0 + width(p, &e.title, semi(13.0)).min(110.0) + 8.0 + width(p, &Self::soon_text(s), regular(13.0)) + 16.0)) }
         if self.v.cfg.info_in_pill() && let Some(a) = self.v.alert { v.push((Cell::Alert, 12.0 + 18.0 + 8.0 + width(p, &Self::alert_text(a), semi(13.0)) + 16.0)) }
+        if let Some((_, s)) = self.live() { v.push((Cell::Live, 12.0 + 18.0 + 8.0 + width(p, &s, semi(13.0)).min(130.0) + 16.0)) }
         // Réseau et son, sauf quand leurs boutons sont déjà juste à côté.
         let c = &self.v.cfg;
         if c.pill_status && (c.status_in_pill() || (c.split && !c.status_top())) { v.push((Cell::Controls, 72.0)) }
@@ -165,7 +175,7 @@ impl Shell {
 
     pub(super) fn draw_pill(&mut self, ui: &mut Ui, r: Rect, now: DateTime<Local>) {
         let id = ui.scope_id().with("pilule");
-        let resp = ui.interact(r, id, Sense::click());
+        let resp = ui.interact(self.reach(r, 4), id, Sense::click());
         let k = self.pill.mix;
         let e = 1.0 - (1.0 - k).powi(3);
         let base = ui.opacity();
@@ -191,7 +201,7 @@ impl Shell {
                     Some(Cell::Media) => self.set_open(Open::Music),
                     Some(Cell::Alert) => { self.hub_tab = 3; self.set_open(Open::Hub) }
                     Some(Cell::Timer) => { self.hub_tab = 2; self.set_open(Open::Hub) }
-                    Some(Cell::Controls) => { self.hub_tab = 5; self.set_open(Open::Hub) }
+                    Some(Cell::Controls | Cell::Live) => { self.hub_tab = 5; self.set_open(Open::Hub) }
                     _ => self.set_open(Open::Calendar),
                 },
             }
@@ -266,12 +276,12 @@ impl Shell {
         let p = ui.painter().clone();
         let y = r.center().y;
         let cells = self.cells(&p, now);
-        let mouse = ui.input(|i| i.pointer.hover_pos()).filter(|m| r.contains(*m));
+        let mouse = ui.input(|i| i.pointer.hover_pos()).filter(|m| self.reach(r, 4).contains(*m));
         let mut x = r.center().x - cells.iter().map(|c| c.1).sum::<f32>() / 2.0;
         for (n, (c, w)) in cells.into_iter().enumerate() {
             let q = Rect::from_min_size(pos2(x, r.top()), vec2(w, r.height()));
             x += w;
-            let over = mouse.is_some_and(|m| q.contains(m));
+            let over = mouse.is_some_and(|m| q.x_range().contains(m.x));
             if over { self.pill.cell = Some(c) }
             let h = ui.ctx().animate_bool_with_time(ui.scope_id().with(("case", c)), over, 0.12);
             rr(&p, q.shrink(4.0), 14.0, t.raised.gamma_multiply(h * 0.7));
@@ -292,6 +302,11 @@ impl Shell {
                 Cell::Controls => {
                     let muted = self.v.st.muted;
                     for (x, g, warn) in [(-13.0, self.net().0, false), (13.0, vol_icon(self.v.st.vol, muted), muted)] { text(&p, pos2(q.center().x + x, y), Align2::CENTER_CENTER, g, icon(18.0), if warn { t.warn } else { t.dim.lerp_to_gamma(t.text, 0.6 + 0.4 * h) }); }
+                }
+                Cell::Live => {
+                    let Some((g, s)) = self.live() else { continue };
+                    text(&p, lead, Align2::CENTER_CENTER, g, icon_fill(18.0), t.warn);
+                    text_clip(&p, pos2(tx, y), Align2::LEFT_CENTER, &s, semi(13.0), t.text, right - tx + 1.0);
                 }
                 Cell::Alert => {
                     let Some(a) = self.v.alert else { continue };

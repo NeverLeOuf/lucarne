@@ -37,9 +37,14 @@ compartiment, le survol déplie le panneau à l'onglet correspondant : Journée,
 Contrôles.
 Une seule échelle de tailles pour toute l'interface, vérifiée par un test (`echelle_unique`).
 
+**Journée** : quand de la musique est chargée, elle s'y pilote aussi, sur une ligne en bas du panneau.
+
+**Micro et caméra** (Linux) : l'encoche dit quelle application écoute ou filme, tant que ça dure. Réglable.
+
 **Système** : processeur, mémoire, disque, réseau, et ce qui travaille le plus. En « Encoche + barre », ces chiffres
 quittent la barre du bas et ne vivent plus que là ; l'encoche ne les signale que si un problème dure. Réglage
 « Infos système » : Encoche ou Barre, pour toutes les dispositions ; En haut ou En bas quand il y a deux bords.
+Sur une barre, une petite courbe (processeur) et des anneaux (mémoire, disque) les accompagnent s'il reste de la place.
 
 **Contrôles** : Wi-Fi, Bluetooth, micro, nuit, éveil, silence, volume, luminosité, capture, verrouillage, réglages. Toujours
 là, où que soient les boutons des barres. L'encoche fermée peut aussi montrer réseau et son (réglable).
@@ -95,9 +100,19 @@ Trois comportements devant une application :
 
 ### Matière
 
-Réglages, Apparence : **Unie**, ou **Dépolie** (une teinte égale sur un fond flouté par KWin, sans reflet ni relief),
-avec sa densité. Sans flou disponible, le fond devient presque plein pour rester lisible. Le verre liquide a été retiré ;
-qui l'avait choisi retrouve le fond uni.
+Réglages, Apparence : **Verre** (par défaut : une teinte égale sur un fond flouté par KWin, un fin liseré clair, ni
+reflet ni relief), avec sa densité, ou **Unie**. Sans flou disponible, le verre devient presque plein pour rester lisible.
+L'ancien verre liquide a été retiré ; ce nouveau verre le remplace.
+
+### Animations
+
+Rappelée par le bord, la barre sort depuis la souris : l'îlot le plus proche part d'abord et avec le plus d'élan. Un clic
+éclaire le bouton depuis le point touché, une application lancée fait bondir son icône. Réglages, Animations : **Vives**,
+**Calmes** (sans rebond ni lumière) ou **Aucune**, et trois vitesses. Tant qu'on n'a rien choisi, Lucarne suit le système :
+animations coupées dans KDE ou Windows, coupées ici aussi.
+
+En bas, icônes et boutons répondent jusqu'au bord de l'écran : il suffit d'y lancer la souris. Pas en haut, où le bord
+appartient aux onglets des navigateurs.
 
 ### Plusieurs écrans
 
@@ -167,8 +182,12 @@ L'historique du presse-papiers reste en mémoire vive.
 - Barre en haut ou en bas, pas sur les côtés. En « Encoche + barre » et « Deux barres », seule la barre du bas réserve sa place ; ce qui est en haut se pose par-dessus les fenêtres.
 - Windows, « Encoche + barre » et « Deux barres » : la fenêtre de Lucarne couvre tout l'écran, découpée au contour des îlots.
 - Les barres de musique de la pilule sont une animation, pas une mesure du son.
-- « Deux barres », les boutons au choix, l'onglet Contrôles et le fond dépoli : vérifiés par tests et rendus hors écran, pas
-  encore installés ni essayés sur le PC. Le flou réel de KWin reste à juger là-bas.
+- « Deux barres », les boutons au choix, l'onglet Contrôles, le verre, les nouvelles animations, le clic au bord et la musique
+  dans la Journée : vérifiés par tests et rendus hors écran, pas encore installés ni essayés sur le PC. Le flou réel de KWin et
+  ce que le verre consomme restent à juger là-bas.
+- Micro et caméra utilisés : Linux seulement, et jamais essayés avec un vrai micro ni une vraie webcam. Quand une application
+  passe par PipeWire pour filmer, l'encoche dit « Caméra en service » sans la nommer.
+- Windows : pas de flou derrière le verre, donc un fond presque plein ; le clic au bord de l'écran n'y atteint pas les icônes.
 - Miniatures, icônes de notification, pastilles et bureaux virtuels : KDE seulement.
 - Pas encore essayé sur un vrai KDE : l'aperçu d'application qui s'efface en entier, Meta+Tab validé en relâchant Meta,
   la hauteur juste avec deux écrans de tailles différentes. Vérifié en revanche dans un compositeur Wayland sans écran (Sway).
@@ -181,5 +200,8 @@ L'historique du presse-papiers reste en mémoire vive.
 
     cargo build --release
     cargo build --release --target x86_64-pc-windows-gnu
+
+Plusieurs idées (barre qui sort depuis la souris, lumière au clic, matière) viennent de
+[Smooth](https://github.com/fursonek/smooth) ; aucun code n'en est repris.
 
 Polices : Inter (OFL) et Phosphor (MIT), licences dans `assets/`.

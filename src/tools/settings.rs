@@ -104,9 +104,15 @@ impl Settings {
                     }
                 });
                 line(ui, &t, "Taille", "", |ui| { let z = [1.0, 1.2, 1.4, 1.6]; let on = |i: usize| (self.c.zoom - z[i]).abs() < 0.05; if let Some(i) = choice(ui, &t, &[("Petite", on(0)), ("Normale", on(1)), ("Grande", on(2)), ("Très grande", on(3))]) { self.c.zoom = z[i] } });
-                line(ui, &t, "Matière", if self.c.frost { "Le fond d'écran se devine, flouté. Ni reflet ni relief." } else { "" }, |ui| if let Some(i) = choice(ui, &t, &[("Unie", !self.c.frost), ("Dépolie", self.c.frost)]) { self.c.frost = i == 1 });
-                if self.c.frost { line(ui, &t, "Densité", "À gauche plus transparent, à droite plus lisible.", |ui| { let (r, _) = ui.allocate_exact_size(vec2(170.0, 30.0), Sense::hover()); if let Some(v) = slider(ui, r, self.c.tint, ic::EYE, &t, "depoli") { self.c.tint = v } }); }
+                line(ui, &t, "Matière", if self.c.frost { "Ce qui est derrière se devine, flouté et teinté." } else { "" }, |ui| if let Some(i) = choice(ui, &t, &[("Unie", !self.c.frost), ("Verre", self.c.frost)]) { self.c.frost = i == 1 });
+                if self.c.frost { line(ui, &t, "Densité", "À gauche plus transparent, à droite plus lisible.", |ui| { let (r, _) = ui.allocate_exact_size(vec2(170.0, 30.0), Sense::hover()); if let Some(v) = slider(ui, r, self.c.tint, ic::EYE, &t, "verre") { self.c.tint = v } }); }
                 else { line(ui, &t, "Opacité de la barre", "", |ui| { let (r, _) = ui.allocate_exact_size(vec2(170.0, 30.0), Sense::hover()); if let Some(v) = slider(ui, r, (self.c.opacity - 0.3) / 0.7, ic::EYE, &t, "opacite") { self.c.opacity = 0.3 + 0.7 * v } }); }
+            });
+            card(ui, &t, "Animations", |ui| {
+                let k = self.c.pace(self.s.get().still).kind;
+                let say = match k { Motion::Off if self.c.motion == "auto" => "Coupées, comme dans les réglages du système.", Motion::Off => "Tout apparaît d'un coup.", Motion::Calm => "Mêmes mouvements, sans rebond ni lumière au clic.", _ => "La barre sort depuis la souris, un clic s'éclaire, les icônes rebondissent." };
+                line(ui, &t, "Style", say, |ui| if let Some(i) = choice(ui, &t, &[("Vives", k == Motion::Lively), ("Calmes", k == Motion::Calm), ("Aucune", k == Motion::Off)]) { self.c.motion = ["vives", "calmes", "aucune"][i].into() });
+                if k != Motion::Off { let v = [0.7, 1.0, 1.5]; let cur = self.c.pace; let on = |i: usize| (cur - v[i]).abs() < 0.05; line(ui, &t, "Vitesse", "", |ui| if let Some(i) = choice(ui, &t, &[("Lente", on(0)), ("Normale", on(1)), ("Rapide", on(2))]) { self.c.pace = v[i] }); }
             });
             card(ui, &t, "Présence à l'écran", |ui| {
                 line(ui, &t, if self.c.split { "Barre des tâches" } else { "Devant une application" }, match self.c.mode.as_str() { "fixe" => "Toujours visible. Les fenêtres s'arrêtent sous la barre.", "cachee" => "Toujours cachée. Le curseur au bord de l'écran la fait venir.", _ => "Visible sur le bureau, elle s'efface dès qu'une fenêtre la touche. Le curseur au bord la fait venir par-dessus." }, |ui| { let o = ["esquive", "cachee", "fixe"]; let m = &mut self.c.mode; if let Some(i) = choice(ui, &t, &[("Auto", m == o[0]), ("Cachée", m == o[1]), ("Fixe", m == o[2])]) { *m = o[i].into() } });
@@ -137,6 +143,8 @@ impl Settings {
                     if self.c.split { if let Some(i) = choice(ui, &t, &[("Encoche", p), ("En haut", h), ("En bas", !p && !h)]) { self.c.info = ["encoche", "haut", "barre"][i].into() } }
                     else if let Some(i) = choice(ui, &t, &[("Encoche", p), ("Barre", !p)]) { self.c.info = ["encoche", "barre"][i].into() }
                 });
+                if !self.c.info_in_pill() { line(ui, &t, "Courbe et anneaux", "À côté de chaque mesure, s'il y a la place.", |ui| { toggle(ui, &mut self.c.gauges, &t); }) }
+                if cfg!(target_os = "linux") { line(ui, &t, "Micro et caméra utilisés", "L'encoche dit quelle application écoute ou filme.", |ui| { toggle(ui, &mut self.c.live, &t); }) }
                 line(ui, &t, "Date", "", |ui| { toggle(ui, &mut self.c.show_date, &t); });
             });
             card(ui, &t, "Réseau, son et autres boutons", |ui| {
