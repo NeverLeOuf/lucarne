@@ -134,6 +134,15 @@ Réglages, Apparence : **Verre** (par défaut : une teinte égale sur un fond fl
 reflet ni relief), avec sa densité, ou **Unie**. Sans flou disponible, le verre devient presque plein pour rester lisible.
 L'ancien verre liquide a été retiré ; ce nouveau verre le remplace.
 
+### Thèmes
+
+Réglages, Apparence : douze thèmes, chacun en clair et en sombre, montrés tels quels. **Fond d'écran** (par défaut) tire ses couleurs
+de ton image. **Graphite** et **Encre** sont sobres. **Catppuccin**, **Rosé Pine**, **Tokyo Night**, **Nord**, **Gruvbox**, **Everforest**,
+**Kanagawa**, **Dracula** et **Ayu** viennent de palettes libres, ajustées pour que chaque mot reste lisible (crédits dans
+`assets/PALETTES.md`). Le passage clair ou sombre garde le thème choisi, et un accent se choisit par-dessus.
+
+Les réglages tiennent en quatre pages : Barre, Apparence, Comportement, Données. `lucarne settings apparence` ouvre la bonne.
+
 ### Jour et nuit (KDE)
 
 Réglages, « Jour et nuit, sur tout le bureau » : chacun se met en automatique, ou reste sur ce que tu préfères.
@@ -247,6 +256,8 @@ dans `~/.local/share/lucarne/store.json` (en clair : n'y garde pas de mot de pas
   vrai KDE, et pas encore installé. Avant Plasma 6.5, pas de passage automatique du thème ; le fond suit alors le thème. Un fond en diaporama
   ou animé n'a pas de versions jour et nuit. Quand KDE change de thème, il remplace icônes et couleurs réglées à part.
   Windows : la barre suit le thème clair ou sombre, mais ne le change pas.
+- Thèmes et nouvelles pages de réglages : vérifiés par tests et rendus hors écran, pas encore installés. Un thème change Lucarne et
+  ses outils, pas les autres applications ni les icônes.
 - Barres toutes prêtes, « macOS » comprise, et « Ma barre » : vérifiées par tests et rendus hors écran, pas encore installées. Sous Windows, « macOS »
   montre le nom de l'application, sans ses menus.
 - Menus des applications : vérifié avec un faux KWin et un faux menu, jamais sur un vrai KDE, et pas encore installé. Il faut

@@ -23,7 +23,7 @@ pub fn make(name: &str, arg: &str, ctx: &egui::Context, s: &S) -> Option<Box<dyn
         "notes" => Box::new(notes::Notes::new(ctx, s, arg)),
         "calc" => Box::new(calc::Calc::new(s)),
         "photos" => Box::new(photos::Photos::new(ctx, s, arg)),
-        "settings" => Box::new(settings::Settings::new(s)),
+        "settings" => Box::new(settings::Settings::at(s, arg)),
         _ => return None,
     })
 }
@@ -31,8 +31,10 @@ pub fn make(name: &str, arg: &str, ctx: &egui::Context, s: &S) -> Option<Box<dyn
 pub fn theme(s: &S) -> Theme {
     let d = s.get();
     let dark = match d.cfg.theme.as_str() { "sombre" => true, "clair" => false, _ => d.prefers_dark.unwrap_or(true) };
+    let hue = d.cfg.accent.parse::<f32>().ok();
+    if let Some(p) = palette(&d.cfg.palette) { let t = Theme::from_palette(p, dark); return hue.map_or(t, |h| t.accented(h)) }
     let mut seed = d.seed;
-    if let Ok(h) = d.cfg.accent.parse::<f32>() { seed.accent_h = h; seed.accent_c = seed.accent_c.max(0.12) }
+    if let Some(h) = hue { seed.accent_h = h; seed.accent_c = seed.accent_c.max(0.12) }
     Theme::from_seed(seed, dark)
 }
 
