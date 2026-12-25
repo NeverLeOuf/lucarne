@@ -107,6 +107,7 @@ struct Bar {
     dirty: bool,
     waiting: bool,
     drawn: Instant,
+    hurry: Instant, // jusque-là, une image en retard n'attend presque pas
     next: Option<Instant>,
     kb: bool,
     focused: bool,
@@ -182,18 +183,19 @@ pub fn run(s: S) -> Result<(), String> {
         let now = Instant::now();
         let t = h.bars.iter().filter_map(|b| b.next).chain(h.sync).min().map(|n| n.saturating_duration_since(now));
         el.dispatch(t, &mut h).map_err(|x| e(&x))?;
-        let orders = { let d = h.s.get(); (!d.cmds.is_empty(), d.cmds.iter().any(|c| matches!(c, Cmd::Quit))) };
+        let orders = { let d = h.s.get(); (!d.cmds.is_empty() || d.edge_hit.iter().any(Option::is_some), d.cmds.iter().any(|c| matches!(c, Cmd::Quit))) };
         for i in 0..h.bars.len() {
             let b = &mut h.bars[i];
             if b.next.is_some_and(|n| n <= Instant::now()) {
                 b.next = None;
                 b.dirty = true;
             }
-            if b.waiting && b.dirty && orders.0 {
-                // Écran éteint ou verrouillé, application en plein écran : le compositeur n'accorde plus
-                // d'image. Un ordre ne doit pas attendre pour autant.
+            if b.waiting && b.dirty {
+                // Écran éteint, barre cachée derrière une application : le compositeur peut ne plus accorder
+                // d'image. Un ordre, la souris au bord ou une annonce ne doivent pas attendre pour autant.
                 if orders.1 { return Ok(()) }
-                let late = b.drawn + Duration::from_millis(250);
+                if orders.0 || !b.events.is_empty() { b.hurry = Instant::now() + Duration::from_secs(1) }
+                let late = b.drawn + Duration::from_millis(if Instant::now() < b.hurry { 50 } else { 500 });
                 if late <= Instant::now() { b.waiting = false } else { b.next = Some(b.next.map_or(late, |n| n.min(late))) }
             }
             if b.dirty && !b.waiting && (b.fresh || b.window.is_some()) {
@@ -256,7 +258,7 @@ impl Host {
         shell.id = self.count;
         self.bars.push(Bar {
             id: self.count, out: on.clone(), on, fx, panes: vec![], last: vec![], full: FRESH, window: None, painter: None, layer, ctx, shell,
-            events: vec![], mouse: pos2(-1.0, -1.0), over: false, size: (0, 0), fresh: false, scale: 1, dirty: true, waiting: false, drawn: Instant::now(), next: None,
+            events: vec![], mouse: pos2(-1.0, -1.0), over: false, size: (0, 0), fresh: false, scale: 1, dirty: true, waiting: false, drawn: Instant::now(), hurry: Instant::now(), next: None,
             kb: false, focused: false, region: vec![], cursor: Default::default(), bottom, fixed, zoom, band,
         });
     }

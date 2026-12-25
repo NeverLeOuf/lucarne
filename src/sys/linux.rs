@@ -77,13 +77,34 @@ impl Bus {
         }
     }
     /// Le script KWin annonce qu'on pousse contre le bord.
-    fn edge(&self, low: bool, screen: &str) { self.0.update(|d| { d.edge_hit[low as usize] = Some(screen.into()); true }) }
-    fn edge_ready(&self) { self.0.update(|d| { d.edge_kwin = true; true }) }
+    fn edge(&self, low: bool, screen: &str, held: bool) {
+        self.0.update(|d| { d.edge_hit[low as usize] = Some(screen.into()); d.edge_held[low as usize] = held.then(|| screen.into()); true })
+    }
+    /// La souris a quitté le bord, ou est montée sur la barre.
+    fn edge_left(&self, low: bool) { self.0.update(|d| d.edge_held[low as usize].take().is_some()) }
+    fn edge_ready(&self) { self.0.update(|d| { (d.edge_kwin, d.edge_held) = (true, Default::default()); true }) }
 }
 
 /// Envoie une commande à l'instance en cours. Faux si aucune ne tourne.
 pub fn send(cmd: &str) -> bool {
-    session().is_some_and(|c| c.call_method(Some(NAME), "/", Some(NAME), "Command", &(cmd,)).is_ok())
+    let Some(c) = session().filter(|c| c.call_method(Some(NAME), "/", Some(NAME), "Command", &(cmd,)).is_ok()) else { return false };
+    if cmd == "quit" { gone(c) }
+    true
+}
+
+/// Attend l'arrêt réel : relancée aussitôt, Lucarne se croirait sinon déjà ouverte. Figée, elle est arrêtée de force.
+fn gone(c: &zbus::blocking::Connection) {
+    let ask = |m: &str| c.call_method(Some("org.freedesktop.DBus"), "/org/freedesktop/DBus", Some("org.freedesktop.DBus"), m, &(NAME,)).ok();
+    let pid = ask("GetConnectionUnixProcessID").and_then(|r| r.body().deserialize::<u32>().ok());
+    for _ in 0..200 {
+        if ask("NameHasOwner").and_then(|r| r.body().deserialize::<bool>().ok()) != Some(true) { return }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let Some(pid) = pid.filter(|p| *p > 1 && *p != std::process::id()) else { return };
+    eprintln!("lucarne : ne répond plus, arrêt forcé");
+    unsafe { libc::kill(pid as i32, libc::SIGKILL); }
+    std::thread::sleep(Duration::from_millis(100));
+    stop();
 }
 
 /// Prend le nom D-Bus. Faux si Lucarne tourne déjà.
@@ -206,12 +227,17 @@ function bare(w) { return !!w.noBorder || Math.abs(w.frameGeometry.height - w.cl
 // Le curseur est lu par à-coups, et seulement quand une fenêtre cache la barre : aucune surface
 // ne prend de clic au bord, et KWin n'y dessine pas son halo.
 function push() { for (const e of sides) if (e.on) pushSide(e); }
+// Tant que la souris reste au bord, la barre reste là : Lucarne ne la voit pas, elle n'y a aucune surface.
+function leave(e) {
+  if (e.held) { e.held = false; callDBus("org.lucarne.Shell", "/", "org.lucarne.Shell", "EdgeLeft", !e.top); }
+  e.since = 0; e.done = false;
+}
 function pushSide(e) {
   const c = workspace.cursorPos;
   const o = workspace.screens.find(o => { const g = o.geometry; return ours(o) && c.x >= g.x && c.x < g.x + g.width && c.y >= g.y - 1 && c.y <= g.y + g.height; });
-  if (o !== e.out) { e.out = o; e.since = 0; e.done = false; }
+  if (o !== e.out) { e.out = o; leave(e); }
   const s = o && o.geometry;
-  if (!o || (e.top ? c.y > s.y + 1 : c.y < s.y + s.height - 2)) { e.since = 0; e.done = false; return; }
+  if (!o || (e.top ? c.y > s.y + 1 : c.y < s.y + s.height - 2)) { leave(e); return; }
   let over = null;
   for (const w of workspace.stackingOrder) if (w.normalWindow && !w.skipSwitcher && w.output === o && covers(w, e.top)) over = w;
   if (over ? over.fullScreen : !e.always) return;
@@ -220,7 +246,7 @@ function pushSide(e) {
   // Viser un onglet fait glisser la souris le long du bord : on repart alors de zéro.
   if (!e.since || (careful && Math.abs(c.x - e.from) > 24)) { e.since = now; e.from = c.x; }
   if (e.done || (careful && Math.abs(c.x - s.x - s.width / 2) > CENTRE)) return;
-  if (now - e.since >= ATTENTE + (careful ? 330 : e.top ? 0 : 90)) { e.done = true; callDBus("org.lucarne.Shell", "/", "org.lucarne.Shell", "Edge", !e.top, String(o.name)); }
+  if (now - e.since >= ATTENTE + (careful ? 330 : 0)) { e.done = true; e.held = !careful; callDBus("org.lucarne.Shell", "/", "org.lucarne.Shell", "Edge", !e.top, String(o.name), !careful); }
 }
 const beat = new QTimer(); beat.interval = 60;
 beat.timeout.connect(push);
@@ -233,13 +259,13 @@ function dump() {
     if (w.normalWindow && !w.skipSwitcher)
       a.unshift({ id: String(w.internalId), title: String(w.caption), app: String(w.desktopFileName || w.resourceClass), active: w === workspace.activeWindow, pid: Number(w.pid) || 0, top: covers(w, true), low: covers(w, false), urgent: !!w.demandsAttention, desks: w.onAllDesktops ? [] : w.desktops.map(d => String(d.id)), bare: bare(w), out: w.output ? String(w.output.name) : "" });
   const need = "REGLE" !== "jamais" && sides.some(e => e.on && (e.always || a.some(w => e.top ? w.top : w.low)));
-  if (need !== beat.active) { if (need) beat.start(); else beat.stop(); }
+  if (need !== beat.active) { if (need) beat.start(); else { beat.stop(); sides.forEach(leave); } }
   callDBus("org.lucarne.Shell", "/", "org.lucarne.Shell", "Windows", JSON.stringify(a));
 }
 function check(w) { const k = covers(w, true) + "/" + covers(w, false); if (seen[w.internalId] !== k) { seen[w.internalId] = k; dump(); } }
 function hook(w) {
   // Le titre change pendant qu'on est au bord : c'est un onglet qu'on visait, pas la barre.
-  w.captionChanged.connect(() => { if (w === workspace.activeWindow) for (const e of sides) if (e.since) e.done = true; dump(); }); w.frameGeometryChanged.connect(() => check(w)); w.minimizedChanged.connect(dump); w.desktopsChanged.connect(dump); w.outputChanged.connect(dump); if (w.demandsAttentionChanged) w.demandsAttentionChanged.connect(dump); }
+  w.captionChanged.connect(() => { if (w === workspace.activeWindow) for (const e of sides) if (e.top && e.since) e.done = true; dump(); }); w.frameGeometryChanged.connect(() => check(w)); w.minimizedChanged.connect(dump); w.desktopsChanged.connect(dump); w.outputChanged.connect(dump); if (w.demandsAttentionChanged) w.demandsAttentionChanged.connect(dump); }
 workspace.stackingOrder.forEach(hook);
 workspace.windowAdded.connect(w => { hook(w); dump(); });
 workspace.windowRemoved.connect(dump);
