@@ -271,10 +271,11 @@ impl Shell {
         for l in links { if let Some(s) = if index::fold(q) == l.key { Some(300) } else { index::fuzzy(&l.name, q) } { v.push(Self::link_row(l, s + 30)) } }
         for x in &store.texts { if let Some(s) = launch::command(&x.key, &x.body, q) { v.push(Self::text_row(x, s + 100)) } }
         // Sans clé : une copie ne doit jamais finir dans le fichier des favoris par mégarde.
+        // Seul le début compte : le presse-papiers, lui, cherche dans la copie entière.
         if q.chars().count() > 2 {
             let f = index::fold(q);
             let d = self.s.get();
-            for c in d.clips.iter().filter(|c| index::fold(c).contains(&f)).take(3) { v.push(Item::new(ic::CLIPBOARD_TEXT, c.trim().chars().take(200).collect::<String>(), "Dans ce que tu as copié", "Copie", Do::Act(Action::Copy(c.clone())), 60)) }
+            for c in d.clips.iter().filter(|c| index::fold(&c.chars().take(2000).collect::<String>()).contains(&f)).take(3) { v.push(Item::new(ic::CLIPBOARD_TEXT, c.trim().chars().take(200).collect::<String>(), "Dans ce que tu as copié", "Copie", Do::Act(Action::Copy(c.clone())), 60)) }
         }
         for w in &self.v.windows {
             if let Some(s) = index::fuzzy(&w.title, q).filter(|s| *s > 100) {
@@ -703,7 +704,7 @@ impl Shell {
             if n > 1 { text(p, pos2(q.right() - 14.0, q.center().y), Align2::RIGHT_CENTER, format!("{n} lignes"), regular(12.0), t.dim); }
         }
         let fy = r.bottom() - 22.0;
-        text(ui.painter(), pos2(r.left() + 22.0, fy), Align2::LEFT_CENTER, "Effacé à la fermeture     Ctrl+Entrée  garder sous un nom", regular(12.0), t.dim);
+        text(ui.painter(), pos2(r.left() + 22.0, fy), Align2::LEFT_CENTER, "Oublié à l'arrêt de Lucarne     Ctrl+Entrée  garder sous un nom", regular(12.0), t.dim);
         let c = Rect::from_center_size(pos2(r.right() - 50.0, fy), vec2(70.0, 26.0));
         let (resp, h) = hot(ui, c, "vider");
         rr(ui.painter(), c, 14.0, t.surface.lerp_to_gamma(t.raised, h));
