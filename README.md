@@ -38,14 +38,17 @@ Sur un autre bureau, associe un raccourci à `lucarne search`.
 
 ## La recherche
 
-Un seul champ. Tape un nom, ou demande ; `?` montre tout ce qu'elle comprend, et chaque exemple se place dans le champ.
+À l'ouverture, avant toute frappe : ce qui te sert le plus, ce qui se passe en ce moment (minuteur, rendez-vous proche, lien
+copié, musique) et quelques possibilités à essayer. En choisir une place son exemple dans le champ, sans rien lancer ; elle
+laisse ensuite sa place à une autre. Ctrl+K sur l'une d'elles permet de tout masquer. `?` ou « Tout ce que je sais faire » ouvre le
+catalogue complet, et `?son` le filtre. Un mot courant suffit souvent : « pomodoro » ou « traduire » mènent au bon outil.
 
 | Tape | Effet |
 |---|---|
 | `18% de 240`, `10 km en miles` | calcul, conversion |
 | `dans 45 jours`, `jours avant 14/07` | dates |
 | `minuteur 10 min`, `focus 25`, `Gym ven 7h`, `todo Pain` | minuteur, rendez-vous, tâche |
-| `g recette crêpes` | recherche web. Aussi `yt`, `w`, `maps`, `tr`, `gh`, `d`, `lbc`, `amz` |
+| `g recette crêpes` | recherche web, ou `google recette crêpes`. Aussi `yt`, `w`, `maps`, `tr`, `gh`, `d`, `lbc`, `amz` |
 | `lien mdn developer.mozilla.org` | crée un raccourci web ; avec `{q}` dans l'adresse, il cherche |
 | `texte adr 12 rue des Lilas` | garde un texte, que `adr` recopie. Sans texte, garde la dernière copie. `{date}`, `{jour}`, `{heure}`, `{copie}` se remplissent seuls |
 | `:coeur`, `:fleche`, `:e aigu maj` | émojis, symboles et majuscules accentuées ; les plus utilisés passent devant |
@@ -294,7 +297,7 @@ dans `~/.local/share/lucarne/store.json` (en clair : n'y garde pas de mot de pas
 - Devant une application en plein écran, le curseur au bord ne fait pas venir la barre ; le raccourci de recherche, si.
 - Recherche : les textes gardés se copient, à toi de coller ; pas de remplacement automatique dans les autres applications.
   Pas d'extensions. Les émojis se dessinent avec la police du système (Noto Color Emoji ou Segoe UI Emoji) ; sans elle, seul
-  leur nom s'affiche. Pas d'aperçu des PDF ni des documents de bureautique. Le nouvel Alt+Espace n'a été vérifié que par des tests et des captures, pas encore installé sur le PC.
+  leur nom s'affiche. Pas d'aperçu des PDF ni des documents de bureautique. Le nouvel accueil et ses propositions : vérifiés par tests et captures, pas encore installés.
 - Fichiers : on peut déposer depuis une autre application, mais pas encore glisser vers elle.
 - Moniteur : l'historique ne court que fenêtre ouverte. Graphique par programme : AMD et Intel sous Linux, toutes cartes sous Windows ; pas de température sous Windows. Les processus d'autres comptes restent invisibles à la recherche de port ou de fichier.
 - Barre en haut ou en bas, pas sur les côtés. En « Encoche + barre » et « Deux barres », seule la barre du bas réserve sa place ; ce qui est en haut se pose par-dessus les fenêtres.

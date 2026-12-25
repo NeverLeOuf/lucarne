@@ -50,6 +50,11 @@ pub fn url(q: &str) -> Option<String> {
     (TLD.contains(&tld) && name.split('.').all(|p| !p.is_empty() && p.chars().all(|c| c.is_alphanumeric() || c == '-'))).then(|| format!("https://{q}"))
 }
 
+/// Le mot entier marche aussi bien que son raccourci : on commence par lui, on finit par l'autre.
+pub fn long(word: &str) -> &str {
+    match word { "google" => "g", "duckduckgo" => "d", "youtube" => "yt", "wikipedia" => "w", "traduire" => "tr", "github" => "gh", "leboncoin" => "lbc", "amazon" => "amz", w => w }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Ask {
     Web(Link, String),
@@ -81,7 +86,7 @@ pub fn ask(q: &str, links: &[Link], clip: Option<&str>) -> Option<Ask> {
         }
         "volume" => pct().map(Ask::Volume),
         "luminosite" => pct().map(Ask::Light),
-        h => links.iter().find(|l| l.key == h && l.url.contains("{q}")).map(|l| Ask::Web(l.clone(), rest.into())),
+        h => links.iter().find(|l| l.key == long(h) && l.url.contains("{q}")).map(|l| Ask::Web(l.clone(), rest.into())),
     }
 }
 
@@ -119,6 +124,8 @@ impl Store {
         if had { self.favs.retain(|f| f != key) } else { self.favs.push(key.into()) }
         !had
     }
+    /// Cette possibilité est connue : inutile de la proposer encore. Vrai si c'est nouveau.
+    pub fn know(&mut self, id: &str) -> bool { let new = !self.known.iter().any(|k| k == id); if new { self.known.push(id.into()) } new }
     /// Oublie tout ce qui tenait à un élément supprimé.
     pub fn drop_key(&mut self, key: &str) {
         self.favs.retain(|f| f != key);
@@ -165,23 +172,43 @@ pub fn emojis(q: &str) -> Vec<(&'static str, &'static str)> {
 /// Le nom d'un signe déjà choisi.
 pub fn sign_name(c: &str) -> Option<&'static str> { SYMBOLS.iter().find(|s| s.0 == c).map(|s| s.1).or_else(|| EMOJIS.iter().find(|e| e.0 == c).map(|e| e.1)) }
 
-/// L'aide : chaque exemple se place dans le champ quand on le choisit.
-pub const HELP: [(&str, &str, &str); 14] = [
-    ("18% de 240", "Calculs et conversions, comme 10 km en miles", crate::icons::CALCULATOR),
-    ("dans 45 jours", "Dates, ou « jours avant 14/07 »", crate::icons::CALENDAR_BLANK),
-    ("g ", "Chercher sur Google. Aussi : yt, w, maps, tr, gh, d, lbc, amz", crate::icons::GLOBE),
-    ("minuteur 10 min", "Minuteur, ou « focus 25 »", crate::icons::TIMER),
-    ("Gym ven 7h", "Un titre et une heure : rendez-vous dans le calendrier", crate::icons::CALENDAR_PLUS),
-    ("todo ", "Ajouter une tâche", crate::icons::CHECK_CIRCLE),
-    (":", "Émojis, symboles et majuscules accentuées, comme :coeur", crate::icons::TEXT_AA),
-    ("volume 40", "Régler le son, ou « luminosité 60 »", crate::icons::SPEAKER_HIGH),
-    ("texte ", "Garder un texte à recoller : texte adr 12 rue des Lilas", crate::icons::QUOTES),
-    ("lien ", "Créer un raccourci web : lien mdn developer.mozilla.org", crate::icons::LINK),
-    ("> ", "Lancer une commande dans un terminal (Linux)", crate::icons::TERMINAL_WINDOW),
-    ("Presse-papiers", "Retrouver ce que tu as copié", crate::icons::CLIPBOARD_TEXT),
-    ("Fenêtre à gauche", "Ranger la fenêtre active (KDE)", crate::icons::COLUMNS),
-    ("Oublier", "Effacer ce que la recherche a appris", crate::icons::TRASH),
-];
+/// Une chose que la recherche sait faire. `ask` se place dans le champ quand on la choisit : on voit le résultat aussitôt.
+#[derive(Debug)]
+pub struct Skill { pub id: &'static str, pub group: &'static str, pub what: &'static str, pub more: &'static str, pub ask: &'static str, pub glyph: &'static str, pub linux: bool }
+const fn skill(id: &'static str, group: &'static str, what: &'static str, more: &'static str, ask: &'static str, glyph: &'static str) -> Skill { Skill { id, group, what, more, ask, glyph, linux: false } }
+/// Dans l'ordre où on les propose : les plus utiles au quotidien d'abord.
+pub const SKILLS: [Skill; 19] = {
+    use crate::icons as ic;
+    [
+        skill("web", "Web", "Chercher sur le web d'ici", "google internet navigateur youtube wikipedia maps", "google météo demain", ic::GLOBE),
+        skill("calc", "Calculer", "Calculer et convertir", "conversion pourcentage miles kilo unité", "18% de 240", ic::CALCULATOR),
+        skill("clip", "Copier", "Retrouver ce que tu as copié", "presse-papiers historique coller", "Presse-papiers", ic::CLIPBOARD_TEXT),
+        skill("timer", "Organiser", "Lancer un minuteur", "chrono alarme compte à rebours focus", "minuteur 10 min", ic::TIMER),
+        Skill { linux: true, ..skill("win", "Fenêtres et son", "Ranger la fenêtre sans la souris", "moitié gauche droite écran tuile", "Fenêtre à gauche", ic::COLUMNS) },
+        skill("event", "Organiser", "Noter un rendez-vous en une ligne", "agenda calendrier événement réunion", "Dentiste mardi 14h", ic::CALENDAR_PLUS),
+        skill("emoji", "Copier", "Trouver un émoji ou un symbole", "smiley accent majuscule flèche caractère", ":coeur", ic::TEXT_AA),
+        skill("text", "Copier", "Ne plus retaper ton adresse", "texte modèle snippet signature garder", "texte adr 12 rue des Lilas", ic::QUOTES),
+        skill("actions", "Aller plus loin", "Voir tout ce qu'un résultat permet", "ctrl+k alias favori épingler chemin", "Fichiers", ic::LIST),
+        skill("yt", "Web", "Chercher sur YouTube", "vidéo musique clip", "youtube lofi", ic::PLAY),
+        skill("volume", "Fenêtres et son", "Régler le son au clavier", "volume luminosité pourcent", "volume 40", ic::SPEAKER_HIGH),
+        skill("todo", "Organiser", "Ajouter une tâche", "todo liste à faire rappel", "todo Acheter du pain", ic::CHECK_CIRCLE),
+        skill("map", "Web", "Trouver un lieu sur la carte", "maps adresse itinéraire", "maps gare de Lille", ic::MAP_PIN),
+        skill("tr", "Web", "Traduire en français", "traduction deepl anglais", "traduire how are you", ic::CHAT_CIRCLE),
+        skill("date", "Calculer", "Calculer une date", "jours semaines mois avant depuis", "dans 45 jours", ic::CALENDAR_BLANK),
+        skill("link", "Web", "Créer ton raccourci web", "lien site favori marque-page", "lien mdn developer.mozilla.org", ic::LINK),
+        skill("focus", "Organiser", "Se concentrer 25 minutes", "pomodoro travail minuteur", "focus 25", ic::TARGET),
+        skill("sound", "Fenêtres et son", "Couper le son", "muet silence volume", "Couper le son", ic::SPEAKER_X),
+        Skill { linux: true, ..skill("shell", "Aller plus loin", "Lancer une commande de terminal", "console shell bash", "> htop", ic::TERMINAL_WINDOW) },
+    ]
+};
+pub fn skills() -> impl Iterator<Item = &'static Skill> { SKILLS.iter().filter(|s| cfg!(target_os = "linux") || !s.linux) }
+/// Celles à proposer : jamais essayées, et d'autres toutes les quelques ouvertures si on n'y touche pas.
+pub fn to_try(known: &[String], opens: u32, n: usize) -> Vec<&'static Skill> {
+    let v: Vec<&Skill> = skills().filter(|s| !known.iter().any(|k| k == s.id)).collect();
+    if v.is_empty() { return v }
+    let at = (opens / 5) as usize * 3 % v.len();
+    v.iter().cycle().skip(at).take(n.min(v.len())).copied().collect()
+}
 
 /// Correspondance d'une commande : son nom, sinon un de ses autres mots.
 pub fn command(name: &str, more: &str, q: &str) -> Option<i32> {
@@ -198,6 +225,7 @@ mod tests {
         let web = |q: &str| match ask(q, &l, None) { Some(Ask::Web(l, r)) => Some(l.to(&r)), _ => None };
         assert_eq!(web("g chat & été").as_deref(), Some("https://www.google.com/search?q=chat%20%26%20%C3%A9t%C3%A9"));
         assert_eq!(web("YT lofi").as_deref(), Some("https://www.youtube.com/results?search_query=lofi"));
+        assert_eq!(web("Traduire good morning"), web("tr good morning"));
         for q in ["g", "g ", "gimp 3", "", " "] { assert_eq!(ask(q, &l, None), None, "{q}") }
         assert_eq!(ask("volume 40 %", &l, None), Some(Ask::Volume(0.4)));
         assert_eq!(ask("Luminosité 60", &l, None), Some(Ask::Light(0.6)));
@@ -251,6 +279,21 @@ mod tests {
         assert!(emojis("mdr").iter().any(|e| e.0 == "😂") && emojis("chat").iter().take(3).any(|e| e.0 == "🐈"));
         assert!(emojis("").len() > 1800 && emojis("zzzz").is_empty());
         assert_eq!((sign_name("😂").is_some(), sign_name("→"), sign_name("zz")), (true, Some("flèche droite"), None));
+    }
+    #[test]
+    fn suggestions() {
+        let ids = |k: &[&str], o| to_try(&k.iter().map(|k| k.to_string()).collect::<Vec<_>>(), o, 3).iter().map(|s| s.id).collect::<Vec<_>>();
+        assert_eq!(ids(&[], 0), ["web", "calc", "clip"]);
+        assert_eq!(ids(&["web", "clip"], 4)[..2], ["calc", "timer"]);
+        assert_ne!(ids(&[], 0), ids(&[], 5));
+        assert!(ids(&SKILLS.map(|s| s.id), 7).is_empty());
+        assert_eq!(to_try(&[], 999, 50).len(), skills().count());
+        // Chaque exemple proposé doit vraiment donner quelque chose.
+        let l = links(&[]);
+        for s in &SKILLS {
+            let ok = ask(s.ask, &l, None).is_some() || crate::query::parse(s.ask, Local::now()).is_some() || s.ask.starts_with(':') || ["clip", "win", "actions", "sound"].contains(&s.id);
+            assert!(ok, "{}", s.ask);
+        }
     }
     #[test]
     fn symboles() {
