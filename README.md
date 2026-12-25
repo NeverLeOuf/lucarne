@@ -180,6 +180,12 @@ Lucarne reprend Meta et Meta+1 à 9. L'état d'origine est noté dans `~/.local/
 changement ; il est remis quand on coupe le réglage, avec `lucarne quit`, ou au lancement suivant après un arrêt brutal.
 Si Lucarne ne démarre plus : `lucarne kde`.
 
+### Après une erreur (Linux)
+
+Si le programme tombe sur une erreur, ou si KWin redémarre, Lucarne repart toute seule. Au-delà de trois reprises de suite,
+elle s'arrête et rend la barre de KDE. La dernière erreur est notée dans `~/.local/share/lucarne/plantage.txt` : c'est le
+fichier à envoyer pour la faire corriger.
+
 ### La pilule
 
 Encoche soudée au bord, ou pilule flottante. Elle montre la musique aux couleurs de la pochette, le volume, la
@@ -236,6 +242,8 @@ dans `~/.local/share/lucarne/store.json` (en clair : n'y garde pas de mot de pas
   fixe, et une seule barre. `lucarne` lancé dans un terminal dit « mode fenêtre » dans ce cas. Le `.exe` n'est pas fait pour Wine.
 - Barre appelée au bord, retour à l'encoche, réglages au centre et arrêt attendu par `lucarne quit` : vérifiés avec KWin 6.8.4
   et 6.3 sans écran, pas encore sur un vrai PC.
+- Reprise après une erreur : vérifiée sous Sway sans écran, pas encore installée. Elle ne couvre pas un arrêt forcé par le système
+  (mémoire épuisée, pilote graphique en faute), ni la fenêtre X11 quand le bureau redémarre, ni Windows.
 - Devant une application en plein écran, le curseur au bord ne fait pas venir la barre ; le raccourci de recherche, si.
 - Recherche : les textes gardés se copient, à toi de coller ; pas de remplacement automatique dans les autres applications.
   Pas d'extensions. Les émojis se dessinent avec la police du système (Noto Color Emoji ou Segoe UI Emoji) ; sans elle, seul

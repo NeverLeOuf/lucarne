@@ -51,6 +51,8 @@ fn main() {
 fn bar() -> Result<(), String> {
     let s = state::Shared::new();
     if !sys::single(&s) { return Err("déjà lancée".into()) }
+    #[cfg(target_os = "linux")]
+    sys::revive(&s);
     let _ = rayon::ThreadPoolBuilder::new().num_threads(4).thread_name(|_| "index".into()).build_global();
     services::start(&s);
     #[cfg(target_os = "linux")]

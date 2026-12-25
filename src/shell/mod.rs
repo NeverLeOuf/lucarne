@@ -127,7 +127,7 @@ pub struct Shell {
     wave_from: Vec2,  // d'où elles arrivent
     day_sel: Option<NaiveDate>,
     ticked: Option<(String, f64)>,
-    recents: Vec<std::path::PathBuf>,
+    recents: Arc<std::sync::Mutex<Vec<std::path::PathBuf>>>,
     drag_app: Option<(String, f64)>,
     spin: f32,
     width: f32,
@@ -159,7 +159,7 @@ impl Shell {
             img: Images::new(ctx), s, t, from: t, to: t, fade: 1.0, v: View::default(), open: Open::None, shown: [Open::None; 5], rects: [z; 5], prog: [0.0; 5],
             first: true, hover_since: None, leave_since: None, pill: Default::default(), search: Default::default(), cal: Default::default(), todo_input: String::new(),
             id: 0, screen: String::new(), lead: true, super_held: false, held_open: false, held_until: 0.0, active: None, focus_seen: false, quit: false, prefs: None, vis: Default::default(), app_key: String::new(), vol_ring: None, outs: false,
-            anim: Default::default(), gen_: 0, glide: None, peek: Default::default(), now: 0.0, menu_id: String::new(), menu_app: None, front: String::new(), menu_path: vec![], shown_w: vec![], sound_sel: 0, hub_tab: 0, back: Open::None, wave: -9.0, wave_from: Vec2::ZERO, day_sel: None, ticked: None, recents: vec![], drag_app: None, spin: 0.0, width: 1280.0, want: 0, panes: vec![], tray_max: 10, sides: [false; 5], by_key: false, dial: 0.0, lyric_at: None,
+            anim: Default::default(), gen_: 0, glide: None, peek: Default::default(), now: 0.0, menu_id: String::new(), menu_app: None, front: String::new(), menu_path: vec![], shown_w: vec![], sound_sel: 0, hub_tab: 0, back: Open::None, wave: -9.0, wave_from: Vec2::ZERO, day_sel: None, ticked: None, recents: Default::default(), drag_app: None, spin: 0.0, width: 1280.0, want: 0, panes: vec![], tray_max: 10, sides: [false; 5], by_key: false, dial: 0.0, lyric_at: None,
             gone: [false; 5], due: [0.0; 5], near: [None; 5], was: (Open::None, 0), gauged: vec![],
         }
     }
@@ -261,7 +261,14 @@ impl Shell {
             }
             Open::Calendar => self.cal = Default::default(),
             Open::Hub => self.day_sel = None,
-            Open::App => self.recents = self.app_item().and_then(|i| i.app).map(|a| crate::sys::recents(&a)).unwrap_or_default(),
+            Open::App => {
+                // Lus à part : un gros historique ou un disque réseau muet ne figent rien. Un nouveau panneau, un nouveau casier.
+                self.recents = Default::default();
+                if let Some(a) = self.app_item().and_then(|i| i.app) {
+                    let (s, slot) = (self.s.clone(), self.recents.clone());
+                    spawn("recents", move || { let v = crate::sys::recents(&a); if !v.is_empty() { *slot.lock().unwrap() = v; s.update(|_| true) } });
+                }
+            }
             Open::Sound => self.sound_sel = 0,
             Open::Music => self.lyric_at = None,
             Open::Prefs => self.prefs = Some(crate::tools::Prefs::new(&self.s)),
@@ -963,7 +970,7 @@ impl Shell {
         let snap = if n > 0.0 && cfg!(target_os = "linux") { 78.0 } else { 0.0 };
         let list = |n: usize| if n > 0 { 28.0 + n as f32 * 34.0 } else { 0.0 };
         let acts = i.as_ref().and_then(|i| i.app.as_ref()).map_or(0, |a| a.acts.len().min(5));
-        vec2(360.0, 58.0 + n * 40.0 + snap + if i.as_ref().is_some_and(|i| !self.sound(i).is_empty()) { 50.0 } else { 0.0 } + list(acts) + list(self.recents.len()) + if i.as_ref().is_some_and(|i| i.app.is_some() || i.wins.len() > 1) { 52.0 } else { 6.0 })
+        vec2(360.0, 58.0 + n * 40.0 + snap + if i.as_ref().is_some_and(|i| !self.sound(i).is_empty()) { 50.0 } else { 0.0 } + list(acts) + list(self.recents.lock().unwrap().len()) + if i.as_ref().is_some_and(|i| i.app.is_some() || i.wins.len() > 1) { 52.0 } else { 6.0 })
     }
     fn app_ui(&mut self, ui: &mut Ui, r: Rect) {
         let t = self.t;
@@ -1007,7 +1014,7 @@ impl Shell {
         if !ids.is_empty() { self.stream_row(ui, Rect::from_min_size(pos2(l, y), vec2(w, 40.0)), ids, vol, muted, "app"); y += 50.0 }
         // Actions de l'application, puis ses derniers fichiers.
         let acts: Vec<(String, App)> = it.app.iter().flat_map(|a| a.acts.iter().take(5).map(|(n, e)| (n.clone(), App { exec: e.clone(), ..a.clone() }))).collect();
-        let files: Vec<(String, App)> = it.app.iter().flat_map(|a| self.recents.iter().map(|f| (f.file_name().unwrap_or_default().to_string_lossy().into_owned(), a.with_files(std::slice::from_ref(f))))).collect();
+        let files: Vec<(String, App)> = it.app.iter().flat_map(|a| self.recents.lock().unwrap().iter().map(|f| (f.file_name().unwrap_or_default().to_string_lossy().into_owned(), a.with_files(std::slice::from_ref(f)))).collect::<Vec<_>>()).collect();
         for (title, list, g) in [("Actions", acts, ic::ARROW_SQUARE_OUT), ("Récents", files, ic::FILE_TEXT)] {
             if list.is_empty() { continue }
             let (q, p) = self.rise(ui, base, Rect::from_min_size(pos2(l, y), vec2(w, 28.0)), row);

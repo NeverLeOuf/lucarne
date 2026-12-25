@@ -112,7 +112,53 @@ pub fn single(s: &S) -> bool {
     let Some(c) = session() else { return true };
     let _ = c.object_server().at("/", Bus(s.clone()));
     use zbus::fdo::{RequestNameFlags, RequestNameReply};
-    matches!(c.request_name_with_flags(NAME, RequestNameFlags::DoNotQueue.into()), Ok(RequestNameReply::PrimaryOwner | RequestNameReply::AlreadyOwner))
+    let ask = || matches!(c.request_name_with_flags(NAME, RequestNameFlags::DoNotQueue.into()), Ok(RequestNameReply::PrimaryOwner | RequestNameReply::AlreadyOwner));
+    // Repartie après une erreur : l'ancien nom met un instant à se libérer.
+    ask() || (again() > 0 && (0..100).any(|_| { std::thread::sleep(Duration::from_millis(20)); ask() }))
+}
+
+// ---------- repartir après une erreur ----------
+const AGAIN: &str = "LUCARNE_REPRISE";
+fn again() -> u32 { std::env::var(AGAIN).ok().and_then(|v| v.parse().ok()).unwrap_or(0) }
+/// Combien de reprises de suite, ou None s'il vaut mieux s'arrêter : une erreur dès le départ se répéterait sans fin.
+fn next_try(done: u32, up: Duration) -> Option<u32> {
+    if up > Duration::from_secs(60) { Some(1) } else { (done < 3).then_some(done + 1) }
+}
+/// Relance Lucarne dans le même processus. Ne revient que si les erreurs s'enchaînent : la barre de KDE est alors rendue.
+fn relaunch() {
+    use std::os::unix::process::CommandExt;
+    let (n, born) = BORN.get().copied().unwrap_or((0, Instant::now()));
+    // Mise à jour entre-temps : le noyau ajoute « (deleted) » au nom de l'ancien fichier.
+    let Ok(exe) = std::env::current_exe().map(|e| PathBuf::from(e.to_string_lossy().trim_end_matches(" (deleted)"))) else { return };
+    let mut c = Command::new(exe);
+    match next_try(n, born.elapsed()) {
+        Some(k) => { eprintln!("lucarne : reprise {k}"); let _ = c.env(AGAIN, k.to_string()).exec(); }
+        None => { eprintln!("lucarne : trop d'erreurs de suite, arrêt"); let _ = c.arg("kde").status(); }
+    }
+}
+static BORN: OnceLock<(u32, Instant)> = OnceLock::new();
+/// Une erreur dans le programme ne laisse pas sans barre : elle est notée, puis Lucarne repart à la même place.
+pub fn revive(s: &S) {
+    let once = std::sync::atomic::AtomicBool::new(false);
+    let _ = BORN.set((again(), Instant::now()));
+    if again() > 0 { s.toast("Lucarne est repartie après une erreur") }
+    let old = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |i| {
+        // Une seule reprise, même si deux fils tombent ensemble : l'autre attend d'être remplacé.
+        if once.swap(true, std::sync::atomic::Ordering::SeqCst) { loop { std::thread::park() } }
+        old(i);
+        let t = format!("{} · Lucarne {} · {}\n{i}\n", chrono::Local::now().format("%d/%m/%Y %H:%M:%S"), env!("CARGO_PKG_VERSION"), std::thread::current().name().unwrap_or("?"));
+        let _ = std::fs::create_dir_all(data_dir());
+        let _ = std::fs::write(data_dir().join("plantage.txt"), t);
+        relaunch();
+    }));
+}
+/// Le bureau a coupé la liaison : s'il revient (KWin redémarré), Lucarne aussi. Sinon la session se ferme.
+pub(super) fn rejoin(why: &str) -> ! {
+    eprintln!("lucarne : liaison avec le bureau perdue ({why})");
+    if (0..100).any(|_| { std::thread::sleep(Duration::from_millis(100)); smithay_client_toolkit::reexports::client::Connection::connect_to_env().is_ok() }) { relaunch() }
+    stop();
+    std::process::exit(1)
 }
 
 pub fn start(s: &S) {
@@ -402,8 +448,8 @@ fn sysfs(class: &str) -> Vec<PathBuf> {
 }
 fn backlight() -> Option<(PathBuf, f32)> {
     let p = sysfs("backlight").into_iter().next()?;
-    let max = read(p.join("max_brightness"))?.parse().ok()?;
-    Some((p, max))
+    let max: f32 = read(p.join("max_brightness"))?.parse().ok()?;
+    (max > 0.0).then_some((p, max))
 }
 fn nm() -> Option<Proxy<'static>> {
     proxy(system()?, "org.freedesktop.NetworkManager", "/org/freedesktop/NetworkManager", "org.freedesktop.NetworkManager")
@@ -451,14 +497,32 @@ fn status_loop(s: &S) {
     }
 }
 
+/// Comme `output()`, mais une commande qui ne répond plus est arrêtée : un son en panne ne bloque pas les boutons suivants.
+fn bounded(c: &mut Command, max: Duration) -> std::io::Result<std::process::Output> {
+    let ch = c.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).spawn()?;
+    let pid = ch.id() as i32;
+    let (tx, rx) = std::sync::mpsc::channel::<()>();
+    // Le veilleur s'en va dès que la réponse arrive.
+    let w = std::thread::Builder::new().stack_size(1 << 16).spawn(move || {
+        let late = rx.recv_timeout(max) == Err(std::sync::mpsc::RecvTimeoutError::Timeout);
+        if late { unsafe { libc::kill(pid, libc::SIGKILL); } }
+        late
+    })?;
+    let o = ch.wait_with_output();
+    drop(tx);
+    if w.join().unwrap_or(false) { return Err(std::io::Error::new(std::io::ErrorKind::TimedOut, "pas de réponse")) }
+    o
+}
+/// Changer tout le thème de Plasma peut être long ; le reste répond en un instant.
+fn patience(cmd: &str) -> Duration { Duration::from_secs(if cmd.starts_with("plasma-") { 90 } else { 8 }) }
 pub(super) fn out(cmd: &str, args: &[&str]) -> Option<String> {
-    let o = Command::new(cmd).args(args).output().ok()?;
+    let o = bounded(Command::new(cmd).args(args), patience(cmd)).ok()?;
     o.status.success().then(|| String::from_utf8_lossy(&o.stdout).into_owned())
 }
 fn read_audio(s: &S) {
     let f = |t: &str| -> Option<(f32, bool)> {
         let o = out("wpctl", &["get-volume", t])?;
-        Some((o.split_whitespace().nth(1)?.parse().ok()?, o.contains("MUTED")))
+        Some((o.split_whitespace().nth(1)?.parse().ok().filter(|v: &f32| v.is_finite())?, o.contains("MUTED")))
     };
     let (Some((v, m)), mic) = (f("@DEFAULT_AUDIO_SINK@"), f("@DEFAULT_AUDIO_SOURCE@")) else { return };
     s.update(|d| {
@@ -679,7 +743,7 @@ pub(super) fn strip_tags(s: &str) -> String {
 
 // ---------- actions ----------
 pub(super) fn sh(cmd: &str, args: &[&str]) -> Result<(), String> {
-    let o = Command::new(cmd).args(args).output().map_err(|e| format!("{cmd} : {e}"))?;
+    let o = bounded(Command::new(cmd).args(args), patience(cmd)).map_err(|e| format!("{cmd} : {e}"))?;
     if o.status.success() { Ok(()) } else { Err(format!("{cmd} : {}", String::from_utf8_lossy(&o.stderr).trim())) }
 }
 pub fn act(s: &S, a: Action) -> Result<(), String> {
@@ -1076,6 +1140,23 @@ pub fn prefers_dark() -> Option<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn commande_muette_arretee() {
+        let t = Instant::now();
+        assert!(bounded(Command::new("sleep").arg("20"), Duration::from_millis(200)).is_err());
+        assert!(t.elapsed() < Duration::from_secs(5));
+        assert_eq!(bounded(Command::new("echo").arg("oui"), Duration::from_secs(8)).unwrap().stdout, b"oui\n");
+    }
+    #[test]
+    fn reprises_sans_boucle() {
+        let s = Duration::from_secs;
+        assert_eq!((next_try(0, s(5)), next_try(2, s(5)), next_try(3, s(5))), (Some(1), Some(3), None));
+        assert_eq!(next_try(3, s(600)), Some(1), "une erreur isolée repart toujours");
+    }
+    #[test]
+    fn decoupe_d_un_panneau_minuscule() {
+        for h in [0.0, 1.0, 2.0, 3.0] { let r = egui::Rect::from_min_size(egui::pos2(5.0, 5.0), egui::vec2(9.0, h)).shrink(2.0); crate::sys::layer::bands(r, 12.0); }
+    }
     #[test]
     fn micro_ecoute_par_qui() {
         let j = |s: &str| serde_json::from_str::<Vec<serde_json::Value>>(s).unwrap();

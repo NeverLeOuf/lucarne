@@ -70,7 +70,7 @@ impl Dispatch<ExtBackgroundEffectSurfaceV1, ()> for Host {
 /// Un rectangle arrondi en bandes horizontales : les régions Wayland ne connaissent que des rectangles.
 pub(super) fn bands(r: egui::Rect, rad: f32) -> Vec<[i32; 4]> {
     let (l, rt, t, b) = (r.left().round() as i32, r.right().round() as i32, r.top().round() as i32, r.bottom().round() as i32);
-    let n = (rad.round() as i32).clamp(0, (b - t) / 2);
+    let n = (rad.round() as i32).clamp(0, ((b - t) / 2).max(0));
     let mut v = vec![];
     for y in 0..n {
         let d = n as f32 - y as f32 - 0.5;
@@ -178,11 +178,15 @@ pub fn run(s: S) -> Result<(), String> {
         shm, compositor, layers, data_dev: None, lh, keyboard: None, pointer: None, gfx, conn, ping, s,
         mods: Default::default(), start: Instant::now(), exit: false,
     };
+    // Une panne en route n'est pas un bureau sans layer-shell : pas de repli en fenêtre, on se raccroche.
+    match turn(&mut h, &mut el, &qh) { Err(e) if h.bars.iter().any(|b| b.window.is_some()) => super::rejoin(&e), r => r }
+}
+fn turn(h: &mut Host, el: &mut EventLoop<Host>, qh: &QueueHandle<Host>) -> Result<(), String> {
     while !h.exit {
-        if h.sync.is_some_and(|t| t <= Instant::now()) { h.arrange(&qh) }
+        if h.sync.is_some_and(|t| t <= Instant::now()) { h.arrange(qh) }
         let now = Instant::now();
         let t = h.bars.iter().filter_map(|b| b.next).chain(h.sync).min().map(|n| n.saturating_duration_since(now));
-        el.dispatch(t, &mut h).map_err(|x| e(&x))?;
+        el.dispatch(t, h).map_err(|x| x.to_string())?;
         let orders = { let d = h.s.get(); (!d.cmds.is_empty() || d.edge_hit.iter().any(Option::is_some), d.cmds.iter().any(|c| matches!(c, Cmd::Quit))) };
         for i in 0..h.bars.len() {
             let b = &mut h.bars[i];
@@ -201,7 +205,7 @@ pub fn run(s: S) -> Result<(), String> {
             if b.dirty && !b.waiting && (b.fresh || b.window.is_some()) {
                 b.drawn = Instant::now();
                 let had = b.kb;
-                h.draw(i, &qh)?;
+                h.draw(i, qh)?;
                 // Un seul panneau à la fois, tous écrans confondus.
                 if h.bars[i].kb && !had { for (_, o) in h.bars.iter_mut().enumerate().filter(|o| o.0 != i) { o.shell.set_open(crate::shell::Open::None); o.dirty = true } }
             }

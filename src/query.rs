@@ -122,7 +122,10 @@ impl P<'_> {
         while self.s.get(self.i).is_some_and(|c| c.is_ascii_digit() || *c == b'.') { self.i += 1 }
         if self.i > st { return std::str::from_utf8(&self.s[st..self.i]).ok()?.parse().ok() }
         while self.s.get(self.i).is_some_and(|c| c.is_ascii_alphabetic()) { self.i += 1 }
-        Some(match &self.s[st..self.i] {
+        // « sin sin sin… » collé par mégarde : la pile aussi a une fin.
+        self.depth += 1;
+        if self.depth > 64 { return None }
+        let v = match &self.s[st..self.i] {
             b"pi" => std::f64::consts::PI,
             b"e" => std::f64::consts::E,
             b"sqrt" | b"racine" => self.atom()?.sqrt(),
@@ -134,7 +137,9 @@ impl P<'_> {
             b"abs" => self.atom()?.abs(),
             b"round" | b"arrondi" => self.atom()?.round(),
             _ => return None,
-        })
+        };
+        self.depth -= 1;
+        Some(v)
     }
 }
 
@@ -284,6 +289,8 @@ mod tests {
     use super::*;
     fn now() -> DateTime<Local> { Local.with_ymd_and_hms(2026, 12, 24, 10, 0, 0).unwrap() } // un jeudi
     fn val(s: &str) -> Option<String> { match parse(s, now()) { Some(Intent::Value(v)) => Some(v), _ => None } }
+    #[test]
+    fn texte_enorme_sans_plantage() { for w in ["sin ", "(", "-", "2^", "abs(", "é"] { assert_eq!(calc(&w.repeat(100_000)), None) } }
     #[test]
     fn calculs() {
         for (q, r) in [("18% de 240", "43,2"), ("18% of 240", "43,2"), ("240 + 10%", "264"), ("2+3*4", "14"), ("-2^2", "-4"), ("2^3^2", "512"), ("(1,5+1)*2", "5"), ("1000000/2", "500\u{202f}000"), ("5!", "120"), ("sqrt(16)+1", "5"), ("0,1+0,2", "0,3")] {

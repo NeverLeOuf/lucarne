@@ -451,7 +451,7 @@ impl Shell {
         });
         self.search.sel += dn - up + (pd - pu) * 6;
         let fr = Rect::from_min_max(pos2(r.left() + 54.0, r.top() + 6.0), pos2(r.right() - 20.0, r.bottom() - 6.0));
-        let e = TextEdit::singleline(&mut self.search.q).id(id).frame(Frame::NONE).font(regular(20.0)).align(Align2::LEFT_CENTER).hint_text(RichText::new(hint).font(regular(20.0)).color(t.dim)).text_color(t.text).desired_width(fr.width()).lock_focus(true);
+        let e = TextEdit::singleline(&mut self.search.q).char_limit(2000).id(id).frame(Frame::NONE).font(regular(20.0)).align(Align2::LEFT_CENTER).hint_text(RichText::new(hint).font(regular(20.0)).color(t.dim)).text_color(t.text).desired_width(fr.width()).lock_focus(true);
         ui.put(fr, e);
         if std::mem::take(&mut self.search.to_end) && let Some(mut st) = text_edit::TextEditState::load(ui.ctx(), id) {
             st.cursor.set_char_range(Some(text::CCursorRange::one(text::CCursor::new(self.search.q.chars().count()))));

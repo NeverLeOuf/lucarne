@@ -2,10 +2,25 @@
 use super::{Tool, theme};
 use crate::{icons as ic, state::*, theme::{Theme, *}, ui::*};
 use egui::*;
+use std::sync::{Arc, Mutex};
 
-pub struct Settings { s: S, c: Config, auto: bool, key: String, msg: Option<(String, bool)>, root: String, #[cfg_attr(windows, allow(dead_code))] asked: bool }
+/// Le raccourci en place, et ce que le changement demandé a donné.
+type Told = (String, Option<(String, bool)>);
+pub struct Settings { s: S, c: Config, auto: bool, key: String, wait: Option<Arc<Mutex<Option<Told>>>>, msg: Option<(String, bool)>, root: String, #[cfg_attr(windows, allow(dead_code))] asked: bool }
 impl Settings {
-    pub fn new(s: &S) -> Settings { let c = s.get().cfg.clone(); Settings { s: s.clone(), c, auto: crate::sys::autostart(None).unwrap_or(false), key: crate::sys::search_key(), msg: None, root: String::new(), asked: false } }
+    pub fn new(s: &S) -> Settings { let c = s.get().cfg.clone(); Settings { s: s.clone(), c, auto: crate::sys::autostart(None).unwrap_or(false), key: String::new(), wait: None, msg: None, root: String::new(), asked: false }.ask_key(None) }
+    /// KDE peut mettre plusieurs secondes à répondre : la question part à part, la fenêtre reste vive.
+    fn ask_key(mut self, take: Option<bool>) -> Settings { self.key_job(take); self }
+    fn key_job(&mut self, take: Option<bool>) {
+        let slot: Arc<Mutex<Option<Told>>> = Default::default();
+        self.wait = Some(slot.clone());
+        let s = self.s.clone();
+        crate::services::spawn("raccourci", move || {
+            let msg = take.map(|on| match crate::sys::alt_space(on) { Ok(()) => ("Raccourci mis à jour".into(), false), Err(e) => (e, true) });
+            *slot.lock().unwrap() = Some((crate::sys::search_key(), msg));
+            s.update(|_| true);
+        });
+    }
 }
 fn card(ui: &mut Ui, t: &Theme, title: &str, f: impl FnOnce(&mut Ui)) {
     ui.label(RichText::new(title).font(semi(12.0)).color(t.dim));
@@ -226,11 +241,14 @@ impl Settings {
                 line(ui, &t, "Bureaux automatiques", "Un bureau vide t'attend toujours à droite ; ceux que tu vides disparaissent. Meta+Ctrl+→ y va, avec Maj en plus la fenêtre te suit.", |ui| { toggle(ui, &mut self.c.desks_auto, &t); });
             }); }
             card(ui, &t, "Recherche", |ui| {
-                line(ui, &t, "Raccourci", &if self.key.is_empty() { "Aucun raccourci actif.".to_owned() } else { format!("Actuel : {}", self.key) }, |ui| {
+                let told = self.wait.as_ref().and_then(|w| w.lock().unwrap().take());
+                if let Some((k, m)) = told { (self.key, self.wait) = (k, None); if m.is_some() { self.msg = m } }
+                let busy = self.wait.is_some();
+                if busy { ui.ctx().request_repaint_after(std::time::Duration::from_millis(100)) }
+                line(ui, &t, "Raccourci", &if busy { "Le bureau répond…".to_owned() } else if self.key.is_empty() { "Aucun raccourci actif.".to_owned() } else { format!("Actuel : {}", self.key) }, |ui| {
                     let mine = self.key == "Alt+Espace";
-                    if !(cfg!(windows) && mine) && button(ui, "", if mine { "Rendre Alt+Espace au bureau" } else { "Utiliser Alt+Espace" }, !mine, &t).clicked() {
-                        self.msg = Some(match crate::sys::alt_space(!mine) { Ok(()) => ("Raccourci mis à jour".into(), false), Err(e) => (e, true) });
-                        self.key = crate::sys::search_key();
+                    if !busy && !(cfg!(windows) && mine) && button(ui, "", if mine { "Rendre Alt+Espace au bureau" } else { "Utiliser Alt+Espace" }, !mine, &t).clicked() {
+                        self.key_job(Some(!mine));
                     }
                 });
                 let roots = self.c.roots();
