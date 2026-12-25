@@ -94,6 +94,22 @@ impl Config {
         let kind = match self.motion.as_str() { "vives" => Motion::Lively, "calmes" => Motion::Calm, "aucune" => Motion::Off, _ if still => Motion::Off, _ => Motion::Lively };
         Pace { kind, speed: if self.pace.is_finite() { self.pace.clamp(0.5, 2.0) } else { 1.0 } }
     }
+    /// Barres toutes prêtes : 0 rien à l'écran, 1 l'essentiel, 2 tout sous les yeux. Goûts et données (thème, taille,
+    /// applications épinglées, ville…) n'y changent jamais.
+    pub fn preset(&mut self, i: usize) {
+        let words = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        self.set_layout([1, 1, 3][i]);
+        (self.info, self.status) = ("auto".into(), ["barre", "encoche", "haut"][i].into());
+        (self.mode, self.pill_mode) = if i == 0 { ("cachee".into(), "cachee".into()) } else { ("esquive".into(), "esquive".into()) };
+        self.buttons = match i { 0 => words(&["son", "batterie"]), 1 => words(&MINIMAL), _ => words(&["reseau", "bluetooth", "son", "batterie", "notifs"]) };
+        (self.notch, self.center, self.solid, self.labels, self.show_apps, self.pill_status) = (true, true, false, false, true, true);
+        (self.thick, self.tray) = (i > 0, i != 1);
+        if i == 2 { self.widgets = words(&["cpu", "ram", "disk", "net"]) }
+    }
+    pub fn is_preset(&self, i: usize) -> bool { let mut c = self.clone(); c.preset(i); c == *self }
+    /// Le moins de travail possible pour l'ordinateur : ni flou, ni mouvement, ni miniature.
+    pub fn frugal(&self) -> bool { !self.frost && self.motion == "aucune" && !self.previews && !self.gauges && !self.files_sizes }
+    pub fn set_frugal(&mut self, on: bool) { (self.frost, self.motion, self.previews, self.gauges, self.files_sizes) = (!on, if on { "aucune" } else { "auto" }.into(), !on, !on, !on) }
     pub fn zoom(&self) -> f32 { if self.zoom.is_finite() { self.zoom.clamp(0.8, 2.0) } else { 1.0 } }
 }
 /// Boutons gardés par défaut, et tous ceux qu'on peut ajouter.
@@ -567,6 +583,20 @@ pub fn find_code(text: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn barres_toutes_pretes() {
+        let mut c = Config { pinned: vec!["a".into()], theme: "clair".into(), zoom: 1.4, city: "Lille".into(), ..Default::default() };
+        for i in [0, 2, 1, 0] {
+            c.preset(i);
+            assert_eq!([0, 1, 2].map(|j| c.is_preset(j)), [0, 1, 2].map(|j| i == j));
+            assert!(c.pinned == ["a"] && c.theme == "clair" && c.zoom == 1.4 && c.city == "Lille");
+        }
+        let before = c.clone();
+        c.set_frugal(true);
+        assert!(c.frugal() && c.is_preset(0));
+        c.set_frugal(false);
+        assert!(c == before);
+    }
     #[test]
     fn codes() {
         assert_eq!(find_code("Votre code est 482913.").as_deref(), Some("482913"));

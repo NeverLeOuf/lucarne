@@ -79,6 +79,10 @@ Lucarne propose le choix une fois, puis Meta+Ctrl+J ou les réglages en changent
   bas, seulement la recherche et les applications. Le haut et le bas ont chacun leur présence.
 - **Tout en bas**.
 
+Réglages, « Tout prêt », pour ne rien régler soi-même : **Discret** (rien à l'écran, chaque bord fait venir sa barre),
+**Essentiel** (recherche et applications en bas, le reste dans l'encoche) ou **Complet** (deux barres garnies). Tout se retouche
+ensuite ; thème, taille et applications épinglées ne bougent pas. **Économe** coupe flou, animations et miniatures.
+
 Réglages, « Réseau, son et autres boutons » : les mettre dans l'encoche, en haut ou en bas, et choisir lesquels.
 « L'essentiel » garde réseau, son, batterie et notifications ; le guide et les réglages restent dans l'onglet Contrôles et
 au clic droit sur la pilule. Rangés dans l'encoche, ils laissent une barre réduite à la recherche et aux applications.

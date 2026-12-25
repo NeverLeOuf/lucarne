@@ -114,6 +114,12 @@ impl Settings {
             ui.label(RichText::new("Réglages").font(display(20.0)));
             if let Some((m, bad)) = &self.msg { ui.label(RichText::new(m).color(if *bad { t.warn } else { t.accent })); }
             ui.add_space(8.0);
+            card(ui, &t, "Tout prêt", |ui| {
+                for (i, name, say) in [(0, "Discret", "Rien à l'écran. Le bord du bas fait venir la barre, le milieu du haut l'encoche."), (1, "Essentiel", "En bas la recherche et tes applications. Le reste dans l'encoche."), (2, "Complet", "Infos système en haut à gauche, boutons en haut à droite, applications en bas.")] {
+                    line(ui, &t, name, say, |ui| { let on = self.c.is_preset(i); if button(ui, "", if on { "Choisi" } else { "Choisir" }, on, &t).clicked() { self.c.preset(i) } });
+                }
+                line(ui, &t, "Économe", "Ni flou, ni animation, ni miniature : le moins de travail pour l'ordinateur.", |ui| { let mut on = self.c.frugal(); if toggle(ui, &mut on, &t).changed() { self.c.set_frugal(on) } });
+            });
             card(ui, &t, "Disposition", |ui| {
                 layout_tiles(ui, &t, &mut self.c);
                 ui.add_space(4.0);
