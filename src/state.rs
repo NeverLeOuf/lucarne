@@ -226,6 +226,12 @@ pub struct Store {
     pub stash: Vec<PathBuf>,
     pub timer: Option<Timer>,
     pub usage: HashMap<String, u32>,
+    pub favs: Vec<String>,                // éléments en tête de la recherche vide : « app:… », « file:… »
+    pub aliases: HashMap<String, String>, // mot tapé -> élément
+    pub picks: HashMap<String, String>,   // début de frappe -> dernier élément choisi
+    pub links: Vec<crate::launch::Link>,
+    pub texts: Vec<crate::launch::Snip>,
+    pub engine: String,                   // mot-clé du lien qui cherche sur le web par défaut
 }
 impl Store {
     pub fn used(&mut self, key: &str) {
@@ -415,6 +421,10 @@ pub enum Action {
     Launch(Box<App>),
     Open(PathBuf),
     Reveal(PathBuf),
+    Url(String),       // http(s) seulement, dans le navigateur
+    Trash(PathBuf),
+    Terminal(PathBuf), // dans ce dossier
+    Save,              // écrit les données personnelles
     Tool(Vec<String>),
     Copy(String),
     Lock,

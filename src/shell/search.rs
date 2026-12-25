@@ -1,16 +1,54 @@
 //! Recherche (Alt+Espace), changement de fenêtre et presse-papiers.
 use super::*;
-use crate::{index::{self, Kind}, query::{self, Intent}};
+use crate::{index::{self, Kind}, launch::{self, Ask}, query::{self, Intent}};
+use std::path::PathBuf;
 
 const ROW: f32 = 46.0;
 const HEAD: f32 = 58.0;
 const MAX: usize = 9;
 const DIGITS: [Key; 9] = [Key::Num1, Key::Num2, Key::Num3, Key::Num4, Key::Num5, Key::Num6, Key::Num7, Key::Num8, Key::Num9];
 
+#[derive(Clone, Debug)]
+enum Do {
+    Act(Action), Intent(Intent), Go(Open), Many(Vec<Action>),
+    Key(char),        // une fonction du guide
+    Fill(String),     // complète la frappe
+    Text(String),     // un texte gardé, à copier une fois ses modèles remplis
+    NewLink(launch::Link), NewText(launch::Snip),
+    Fav(String), AskAlias(String, String), Alias(String, String), Pin(String), Stash(std::path::PathBuf), Engine(String),
+    DropLink(String), DropText(String), Forget,
+}
+/// `key` désigne l'élément pour les favoris, les alias et la mémoire des choix.
 #[derive(Clone)]
-enum Do { Act(Action), Intent(Intent), Go(Open) }
-#[derive(Clone)]
-struct Item { glyph: &'static str, tex: String, title: String, sub: String, tag: &'static str, run: Do, reveal: Option<std::path::PathBuf>, score: i32, pin: Option<String> }
+struct Item { glyph: &'static str, tex: String, title: String, sub: String, tag: &'static str, run: Do, reveal: Option<PathBuf>, score: i32, pin: Option<String>, key: Option<String>, win: Option<String> }
+impl Item {
+    fn new(glyph: &'static str, title: impl Into<String>, sub: impl Into<String>, tag: &'static str, run: Do, score: i32) -> Item {
+        Item { glyph, tex: String::new(), title: title.into(), sub: sub.into(), tag, run, reveal: None, score, pin: None, key: None, win: None }
+    }
+    fn key(mut self, k: impl Into<String>) -> Item { self.key = Some(k.into()); self }
+}
+/// Second niveau : les actions d'un résultat, ou le choix de son alias. La frappe d'avant attend.
+struct Sub { title: String, list: Vec<Item>, alias: Option<String>, q: String, sel: i32, scroll: usize }
+
+/// Ce que l'aperçu dit d'un fichier, lu à part pour ne jamais retenir la frappe.
+struct Facts { about: String, head: String }
+impl Facts {
+    fn read(p: &std::path::Path) -> Facts {
+        use std::io::Read;
+        let Ok(m) = std::fs::metadata(p) else { return Facts { about: "Introuvable".into(), head: String::new() } };
+        let when = m.modified().map(|t| format!("Modifié le {}", DateTime::<Local>::from(t).format("%d/%m/%Y à %H:%M"))).unwrap_or_default();
+        if m.is_dir() {
+            let mut v: Vec<String> = std::fs::read_dir(p).into_iter().flatten().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).filter(|n| !n.starts_with('.')).collect();
+            v.sort_by_key(|n| n.to_lowercase());
+            return Facts { about: format!("{} élément{}\n{when}", v.len(), if v.len() > 1 { "s" } else { "" }), head: v.iter().take(14).cloned().collect::<Vec<_>>().join("\n") };
+        }
+        let mut b = vec![];
+        if m.is_file() && matches!(kind_icon(p, false), x if x == ic::FILE_TEXT || x == ic::FILE_CODE) && let Ok(f) = std::fs::File::open(p) { let _ = f.take(3000).read_to_end(&mut b); }
+        // Un octet nul : un format de bureautique, pas du texte.
+        let head = if b.contains(&0) || b.starts_with(b"PK") { String::new() } else { String::from_utf8_lossy(&b).trim_end_matches('\u{fffd}').lines().take(40).map(|l| l.chars().take(90).collect::<String>().replace('\t', "  ")).collect::<Vec<_>>().join("\n") };
+        Facts { about: format!("{}\n{when}", human(m.len())), head }
+    }
+}
 
 #[derive(Default)]
 pub(crate) struct SearchState {
@@ -18,23 +56,43 @@ pub(crate) struct SearchState {
     last: Option<(String, Kind, usize)>,
     kind: Kind,
     items: Vec<Item>,
+    sub: Option<Sub>,
+    to_end: bool, // la frappe a changé d'elle-même : le curseur va au bout
+    asked: Option<usize>, // clic droit sur une ligne
     pub sel: i32,
     scroll: usize,
     found: Option<((String, usize, usize), Arc<Vec<String>>)>, // copies trouvées, et pour quoi
     hl: Option<Spring>,
     took: f32,
+    facts: Option<(PathBuf, Arc<std::sync::Mutex<Option<Facts>>>)>,
     mouse: Pos2,
 }
 impl SearchState {
     pub fn reset(&mut self) { *self = Default::default() }
     pub fn step(&mut self, n: i32) { self.sel += n }
-    pub fn height(&self) -> f32 { HEAD + 34.0 + self.items.len().clamp(1, MAX) as f32 * ROW + 34.0 }
+    pub fn height(&self) -> f32 { HEAD + 34.0 + self.items.len().clamp(if self.side() { 7 } else { 1 }, MAX) as f32 * ROW + 34.0 }
+    /// Un filtre de fichiers est choisi : la liste partage la place avec un aperçu.
+    fn side(&self) -> bool { self.kind != Kind::All && self.sub.is_none() && !self.items.is_empty() }
     fn clamp(&mut self, n: usize) {
         if n == 0 { self.sel = 0; return }
         self.sel = self.sel.rem_euclid(n as i32);
         let s = self.sel as usize;
         self.scroll = self.scroll.min(s).max((s + 1).saturating_sub(MAX));
     }
+    fn enter(&mut self, title: String, list: Vec<Item>, alias: Option<String>) {
+        // D'un second niveau à l'autre, on garde la toute première frappe.
+        let (q, sel, scroll) = match self.sub.take() { Some(s) => (s.q, s.sel, s.scroll), None => (std::mem::take(&mut self.q), self.sel, self.scroll) };
+        self.sub = Some(Sub { title, list, alias, q, sel, scroll });
+        self.q.clear();
+        (self.sel, self.scroll, self.last) = (0, 0, None);
+    }
+    /// Revient à la liste. Faux s'il n'y avait rien à quitter.
+    pub fn back(&mut self) -> bool {
+        let Some(s) = self.sub.take() else { return false };
+        (self.q, self.sel, self.scroll, self.last, self.to_end) = (s.q, s.sel, s.scroll, None, true);
+        true
+    }
+    fn fill(&mut self, q: String) { self.sub = None; (self.q, self.sel, self.scroll, self.last, self.to_end) = (q, 0, 0, None, true) }
 }
 
 pub(super) const TOOLS: [(&str, &str, &str, &str); 6] = [
@@ -47,6 +105,77 @@ pub(super) const TOOLS: [(&str, &str, &str, &str); 6] = [
 ];
 
 impl Shell {
+    /// Les commandes : nom, autres mots pour la trouver, icône, effet.
+    fn commands(&self) -> Vec<(&'static str, &'static str, &'static str, Do)> {
+        let act = Do::Act;
+        let mut v = vec![
+            ("Verrouiller", "bloquer écran lock", ic::LOCK, act(Action::Lock)), ("Mettre en veille", "dormir suspendre", ic::MOON, act(Action::Suspend)), ("Capture d'écran", "screenshot image zone", ic::CAMERA, act(Action::Screenshot)),
+            ("Éclairage nocturne", "lumière bleue nuit", ic::MOON_STARS, act(Action::NightLight)), ("Couper le son", "muet silence mute", ic::SPEAKER_X, act(Action::Mute)), ("Couper le micro", "muet mute microphone", ic::MICROPHONE_SLASH, act(Action::MicMute)),
+            ("Lecture ou pause", "musique play", ic::PLAY, act(Action::Media("PlayPause"))), ("Titre suivant", "musique next chanson", ic::SKIP_FORWARD, act(Action::Media("Next"))), ("Titre précédent", "musique previous chanson", ic::SKIP_BACK, act(Action::Media("Previous"))),
+            ("Presse-papiers", "copies historique collé", ic::CLIPBOARD_TEXT, Do::Go(Open::Clip)), ("Calendrier", "agenda rendez-vous", ic::CALENDAR_BLANK, Do::Go(Open::Calendar)), ("Guide des raccourcis", "aide touches clavier", ic::INFO, Do::Go(Open::Guide)),
+            ("Wi-Fi et réseau", "internet connexion", ic::WIFI_HIGH, act(Action::SystemSettings("wifi"))), ("Réglages Bluetooth", "casque appareil", ic::BLUETOOTH, act(Action::SystemSettings("bluetooth"))), ("Réglages du son", "audio sortie", ic::SPEAKER_HIGH, act(Action::SystemSettings("sound"))), ("Réglages du système", "paramètres configuration", ic::GEAR, act(Action::SystemSettings(""))),
+            ("Changer de fenêtre", "basculer", ic::STACK, Do::Key('W')), ("Son par application", "volume mixeur", ic::SPEAKER_HIGH, Do::Key('S')), ("Musique et paroles", "lyrics chanson", ic::MUSIC_NOTES, Do::Key('M')), ("Rester éveillé", "café veille", ic::COFFEE, Do::Key('Y')), ("Silence", "ne pas déranger notifications", ic::BELL_SLASH, Do::Key('Z')),
+            ("Tout cacher", "plein écran barres", ic::EYE_SLASH, Do::Key('B')), ("Changer la disposition", "barre haut bas encoche", ic::LAYOUT, Do::Key('J')), ("Place nette", "bureau vide", ic::SPARKLE, Do::Key('Q')),
+            ("Oublier les choix appris", "effacer historique recherche", ic::TRASH, Do::Forget),
+        ];
+        if cfg!(target_os = "linux") {
+            v.extend([
+                ("Éteindre l'ordinateur", "arrêter shutdown", ic::POWER, act(Action::Power("promptShutDown"))), ("Redémarrer", "reboot relancer", ic::ARROW_CLOCKWISE, act(Action::Power("promptReboot"))), ("Fermer la session", "déconnexion logout", ic::SIGN_OUT, act(Action::Power("promptLogout"))),
+                ("Fenêtre à gauche", "ranger moitié", ic::ARROW_LEFT, act(Action::Kwin("Window Quick Tile Left"))), ("Fenêtre à droite", "ranger moitié", ic::ARROW_RIGHT, act(Action::Kwin("Window Quick Tile Right"))), ("Agrandir la fenêtre", "maximiser", ic::CORNERS_OUT, act(Action::Kwin("Window Maximize"))),
+                ("Réduire la fenêtre", "minimiser", ic::ARROW_DOWN, act(Action::Kwin("Window Minimize"))), ("Afficher le bureau", "cacher fenêtres", ic::DESKTOP, act(Action::Kwin("Show Desktop"))), ("Vue d'ensemble", "toutes les fenêtres", ic::SQUARES_FOUR, act(Action::Kwin("Overview"))),
+                ("Garder la fenêtre devant", "dessus épingler", ic::ARROW_LINE_UP, Do::Key('H')), ("Pipette", "couleur écran", ic::EYEDROPPER, Do::Key('G')),
+            ]);
+        }
+        v
+    }
+    fn app_row(a: &App, score: i32) -> Item {
+        let mut i = Item::new(ic::APP_WINDOW, &a.name, &a.hint, "Application", Do::Act(Action::Launch(Box::new(a.clone()))), score).key(format!("app:{}", a.id));
+        (i.tex, i.pin) = (format!("icon:{}", a.icon), Some(a.id.clone()));
+        i
+    }
+    fn file_row(path: PathBuf, dir: bool, score: i32) -> Item {
+        let home = dirs::home_dir().unwrap_or_default();
+        let par = path.parent().unwrap_or(&path);
+        let sub = par.strip_prefix(&home).map_or_else(|_| par.display().to_string(), |x| if x.as_os_str().is_empty() { "Dossier personnel".into() } else { x.display().to_string() });
+        let g = kind_icon(&path, dir);
+        let name = path.file_name().map_or_else(|| path.display().to_string(), |n| n.to_string_lossy().into_owned());
+        let mut i = Item::new(g, name, sub, if dir { "Dossier" } else { "Fichier" }, Do::Act(Action::Open(path.clone())), score).key(format!("file:{}", path.display()));
+        if g == ic::FILE_IMAGE { i.tex = format!("file:{}", path.display()) }
+        i.reveal = Some(path);
+        i
+    }
+    fn link_row(l: &launch::Link, score: i32) -> Item {
+        let run = if l.url.contains("{q}") { Do::Fill(format!("{} ", l.key)) } else { Do::Act(Action::Url(l.url.clone())) };
+        let sub = if l.url.contains("{q}") { format!("Tape « {} » puis ta recherche", l.key) } else { l.url.clone() };
+        Item::new(ic::GLOBE, &l.name, sub, "Lien", run, score).key(format!("link:{}", l.key))
+    }
+    fn text_row(x: &launch::Snip, score: i32) -> Item {
+        Item::new(ic::QUOTES, &x.key, x.body.trim(), "Texte", Do::Text(x.body.clone()), score).key(format!("text:{}", x.key))
+    }
+    /// Un symbole ou un émoji, que Entrée copie.
+    fn sign_row(c: &str) -> Item {
+        let mut i = Item::new(ic::TEXT_AA, launch::sign_name(c).unwrap_or(c), "", "Copier", Do::Act(Action::Copy(c.into())), 0).key(format!("sign:{c}"));
+        i.tex = format!("{}:{c}", if launch::SYMBOLS.iter().any(|s| s.0 == c) { "signe" } else { "emoji" });
+        i
+    }
+    /// L'élément derrière une clé, s'il existe encore.
+    fn resolve(&self, key: &str, store: &Store) -> Option<Item> {
+        let (kind, id) = key.split_once(':')?;
+        match kind {
+            "app" => self.v.apps.iter().find(|a| a.id == id).map(|a| Self::app_row(a, 0)),
+            "file" => { let p = PathBuf::from(id); let m = std::fs::metadata(&p).ok()?; Some(Self::file_row(p, m.is_dir(), 0)) }
+            "link" => launch::links(&store.links).iter().find(|l| l.key == id).map(|l| Self::link_row(l, 0)),
+            "text" => store.texts.iter().find(|x| x.key == id).map(|x| Self::text_row(x, 0)),
+            "sign" => launch::sign_name(id).map(|_| Self::sign_row(id)),
+            "tool" => TOOLS.iter().find(|t| t.0 == id).map(|t| Self::tool_row(t, 0)),
+            "cmd" => self.commands().into_iter().find(|c| c.0 == id).map(|c| Item::new(c.2, c.0, "", "Action", c.3, 0).key(key)),
+            _ => None,
+        }
+    }
+    fn tool_row(t: &(&'static str, &'static str, &'static str, &'static str), score: i32) -> Item {
+        Item::new(t.3, t.1, t.2, "Outil", Do::Act(Action::Tool(vec![t.0.into()])), score).key(format!("tool:{}", t.0))
+    }
+
     fn build_items(&mut self, now: DateTime<Local>) {
         let ix = self.s.get().index.clone();
         let key = (self.search.q.clone(), self.search.kind, ix.len() ^ self.v.apps.len());
@@ -54,65 +183,243 @@ impl Shell {
         let typed = self.search.last.as_ref().is_some_and(|l| (&l.0, l.1) != (&key.0, key.1));
         self.search.last = Some(key);
         if typed { self.search.sel = 0; self.search.scroll = 0 }
+        if self.search.sub.is_some() { self.search.items = self.sub_items(); return }
         let t0 = Instant::now();
-        let usage = self.s.get().store.usage.clone();
-        let boost = |k: &str| usage.get(k).map_or(0, |n| ((*n as f32 + 1.0).log2() * 14.0) as i32);
+        let (store, clip) = { let d = self.s.get(); (d.store.clone(), d.clips.front().cloned()) };
         let q = self.search.q.trim().to_owned();
+        let all = self.search.kind == Kind::All;
         let mut v: Vec<Item> = vec![];
-        let blank = Item { glyph: ic::FILE, tex: String::new(), title: String::new(), sub: String::new(), tag: "", run: Do::Go(Open::None), reveal: None, score: 0, pin: None };
-        if self.search.kind == Kind::All {
-            if let Some(i) = query::parse(&q, now) {
-                let (glyph, title, sub, tag) = match &i {
-                    Intent::Value(x) => (ic::EQUALS, x.clone(), q.clone(), "Copier"),
-                    Intent::Timer { secs, focus } => (if *focus { ic::TARGET } else { ic::TIMER }, format!("{} de {}", if *focus { "Session de concentration" } else { "Minuteur" }, hms(*secs as i64)), format!("Se termine à {}", (now + chrono::Duration::seconds(*secs as i64)).format("%H:%M")), "Lancer"),
-                    Intent::Event { title, at } => (ic::CALENDAR_PLUS, title.clone(), format!("{} {} {} à {}", DAYS[at.weekday().num_days_from_monday() as usize], at.day(), MONTHS[at.month0() as usize], at.format("%H:%M")), "Ajouter"),
-                    Intent::Todo(x) => (ic::CHECK_CIRCLE, x.clone(), "Nouvelle tâche".into(), "Ajouter"),
-                };
-                v.push(Item { glyph, title, sub, tag, run: Do::Intent(i), score: 10_000, ..blank.clone() });
-            }
-            for a in self.v.apps.iter() {
-                let b = boost(&a.id);
-                let Some(s) = index::fuzzy(&a.name, &q).or_else(|| (q.len() > 2).then(|| index::fuzzy(&a.hint, &q)).flatten().filter(|s| *s > 150).map(|s| s - 90)) else { continue };
-                if q.is_empty() && b == 0 { continue }
-                v.push(Item { glyph: ic::APP_WINDOW, tex: format!("icon:{}", a.icon), title: a.name.clone(), sub: a.hint.clone(), tag: "Application", run: Do::Act(Action::Launch(Box::new(a.clone()))), score: s + b + 80, pin: Some(a.id.clone()), ..blank.clone() });
-            }
-            for (cmd, name, sub, glyph) in TOOLS {
-                if let Some(s) = index::fuzzy(name, &q) { v.push(Item { glyph, title: name.into(), sub: sub.into(), tag: "Outil", run: Do::Act(Action::Tool(vec![cmd.into()])), score: s + 90, ..blank.clone() }) }
-            }
-            if !q.is_empty() {
-                for (name, glyph, run) in [
-                    ("Verrouiller", ic::LOCK, Do::Act(Action::Lock)), ("Mettre en veille", ic::MOON, Do::Act(Action::Suspend)), ("Capture d'écran", ic::CAMERA, Do::Act(Action::Screenshot)),
-                    ("Éclairage nocturne", ic::MOON_STARS, Do::Act(Action::NightLight)), ("Couper le son", ic::SPEAKER_X, Do::Act(Action::Mute)), ("Presse-papiers", ic::CLIPBOARD_TEXT, Do::Go(Open::Clip)), ("Calendrier", ic::CALENDAR_BLANK, Do::Go(Open::Calendar)),
-                    ("Wi-Fi et réseau", ic::WIFI_HIGH, Do::Act(Action::SystemSettings("wifi"))), ("Réglages Bluetooth", ic::BLUETOOTH, Do::Act(Action::SystemSettings("bluetooth"))), ("Réglages du son", ic::SPEAKER_HIGH, Do::Act(Action::SystemSettings("sound"))), ("Réglages du système", ic::GEAR, Do::Act(Action::SystemSettings(""))),
-                ].into_iter().chain(if cfg!(target_os = "linux") { vec![
-                    ("Éteindre l'ordinateur", ic::POWER, Do::Act(Action::Power("promptShutDown"))), ("Redémarrer", ic::ARROW_CLOCKWISE, Do::Act(Action::Power("promptReboot"))), ("Fermer la session", ic::SIGN_OUT, Do::Act(Action::Power("promptLogout"))),
-                    ("Fenêtre à gauche", ic::ARROW_LEFT, Do::Act(Action::Kwin("Window Quick Tile Left"))), ("Fenêtre à droite", ic::ARROW_RIGHT, Do::Act(Action::Kwin("Window Quick Tile Right"))), ("Agrandir la fenêtre", ic::CORNERS_OUT, Do::Act(Action::Kwin("Window Maximize"))),
-                    ("Réduire la fenêtre", ic::ARROW_DOWN, Do::Act(Action::Kwin("Window Minimize"))), ("Afficher le bureau", ic::DESKTOP, Do::Act(Action::Kwin("Show Desktop"))), ("Vue d'ensemble", ic::SQUARES_FOUR, Do::Act(Action::Kwin("Overview"))),
-                ] } else { vec![] }) {
-                    if let Some(s) = index::fuzzy(name, &q) { v.push(Item { glyph, title: name.into(), tag: "Action", run, score: s + 40, ..blank.clone() }) }
-                }
-                for w in &self.v.windows {
-                    if let Some(s) = index::fuzzy(&w.title, &q).filter(|s| *s > 100) {
-                        let icon = find_app(&self.v.apps, &w.app).map_or(w.app.clone(), |a| a.icon.clone());
-                        v.push(Item { glyph: ic::APP_WINDOW, tex: format!("icon:{icon}"), title: w.title.clone(), sub: "Fenêtre ouverte".into(), tag: "Basculer", run: Do::Act(Action::Focus(w.id.clone())), score: s + 50, ..blank.clone() })
-                    }
-                }
+        let links = launch::links(&store.links);
+        let web = |l: &launch::Link, q: &str, score| Item::new(ic::GLOBE, format!("Chercher « {q} »"), format!("{}, dans le navigateur", l.name), "Web", Do::Act(Action::Url(l.to(q))), score);
+        if all && q == "?" {
+            v = launch::HELP.iter().map(|h| Item::new(h.2, h.0, h.1, "Essayer", Do::Fill(h.0.into()), 0)).collect();
+        } else if all && let Some(s) = q.strip_prefix(':').or_else(|| q.strip_prefix("emoji ")) {
+            v = launch::symbols(s).into_iter().chain(launch::emojis(s)).map(|(c, _)| Self::sign_row(c)).collect();
+            // Ceux dont on se sert passent devant.
+            v.sort_by_cached_key(|i| { let k = i.key.as_deref().unwrap_or(""); std::cmp::Reverse(store.usage.get(k).copied().unwrap_or(0) as i32 + store.learned(&q, k)) });
+            v.truncate(400);
+        } else if all && q.is_empty() {
+            v = self.home(&store, clip.as_deref());
+        } else {
+            if all { self.named(&q, &store, &links, clip.as_deref(), now, &web, &mut v) }
+            let boost = |p: &std::path::Path| { let k = p.to_string_lossy(); store.usage.get(k.as_ref()).map_or(0, |n| ((*n as f32 + 1.0).log2() * 20.0) as i32) };
+            v.extend(ix.search(&q, self.search.kind, None, 60, &boost).into_iter().map(|h| Self::file_row(h.path, h.dir, h.score)));
+            for i in &mut v { if let Some(k) = &i.key { i.score += store.learned(&q, k) } }
+            v.sort_by_key(|i| std::cmp::Reverse(i.score));
+            v.truncate(80);
+            if all {
+                // L'alias exact passe devant tout ; chercher sur le web reste sur la première page.
+                if let Some(k) = store.aliases.get(&index::fold(&q)) && let Some(i) = self.resolve(k, &store) { v.retain(|x| x.key.as_ref() != Some(k)); v.insert(0, i) }
+                if launch::ask(&q, &links, clip.as_deref()).is_none() && !q.starts_with('>') && let Some(l) = launch::engine(&links, &store.engine) { v.insert(v.len().min(MAX - 1), web(&l, &q, 0)) }
             }
         }
-        if !q.is_empty() {
-            let home = dirs::home_dir().unwrap_or_default();
-            let hits = ix.search(&q, self.search.kind, None, 60, &|p| usage.get(p.to_string_lossy().as_ref()).map_or(0, |n| ((*n as f32 + 1.0).log2() * 20.0) as i32));
-            for h in hits {
-                let par = h.path.parent().unwrap_or(&h.path);
-                let sub = par.strip_prefix(&home).map_or_else(|_| par.display().to_string(), |x| if x.as_os_str().is_empty() { "Dossier personnel".into() } else { x.display().to_string() });
-                let image = matches!(kind_icon(&h.path, h.dir), x if x == ic::FILE_IMAGE);
-                v.push(Item { glyph: kind_icon(&h.path, h.dir), tex: if image { format!("file:{}", h.path.display()) } else { String::new() }, title: h.name, sub, tag: if h.dir { "Dossier" } else { "Fichier" }, run: Do::Act(Action::Open(h.path.clone())), reveal: Some(h.path), score: h.score, ..blank.clone() });
-            }
-        }
-        v.sort_by(|a, b| b.score.cmp(&a.score));
-        v.truncate(80);
         self.search.took = t0.elapsed().as_secs_f32() * 1000.0;
         self.search.items = v;
+    }
+    /// Sans frappe : les favoris, le lien qu'on vient de copier, puis ce qui sert le plus.
+    fn home(&self, store: &Store, clip: Option<&str>) -> Vec<Item> {
+        let mut v: Vec<Item> = store.favs.iter().filter_map(|k| self.resolve(k, store)).map(|mut i| { i.tag = "Favori"; i }).collect();
+        let n = |k: &str| store.usage.get(k).copied().unwrap_or(0);
+        let mut used: Vec<(u32, Item)> = self.v.apps.iter().map(|a| (n(&a.id), Self::app_row(a, 0))).filter(|x| x.0 > 0).collect();
+        let mut files: Vec<(&String, u32)> = store.usage.iter().filter(|(k, _)| std::path::Path::new(k).is_absolute() && !self.v.apps.iter().any(|a| a.id == **k)).map(|(k, n)| (k, *n)).collect();
+        files.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(b.0)));
+        used.extend(files.into_iter().take(6).filter_map(|(k, n)| self.resolve(&format!("file:{k}"), store).map(|i| (n, i))));
+        used.sort_by_key(|x| std::cmp::Reverse(x.0));
+        v.extend(used.into_iter().map(|x| x.1).chain(TOOLS.iter().map(|t| Self::tool_row(t, 0))).filter(|i| i.key.as_ref().is_none_or(|k| !store.favs.contains(k))));
+        // Jamais en tête : Entrée, sans rien taper, garde son sens habituel.
+        if let Some(u) = clip.and_then(launch::url) { v.insert(store.favs.len().max(1).min(v.len()), Item::new(ic::LINK, "Ouvrir le lien copié", u.clone(), "Web", Do::Act(Action::Url(u)), 0)) }
+        v.truncate(40);
+        v
+    }
+    /// Tout ce qui se trouve par son nom ou par un mot-clé, hors fichiers.
+    #[allow(clippy::too_many_arguments)]
+    fn named(&self, q: &str, store: &Store, links: &[launch::Link], clip: Option<&str>, now: DateTime<Local>, web: &dyn Fn(&launch::Link, &str, i32) -> Item, v: &mut Vec<Item>) {
+        let boost = |k: &str| store.usage.get(k).map_or(0, |n| ((*n as f32 + 1.0).log2() * 14.0) as i32);
+        let ask = launch::ask(q, links, clip);
+        if ask.is_none() && let Some(i) = query::parse(q, now) {
+            let (glyph, title, sub, tag) = match &i {
+                Intent::Value(x) => (ic::EQUALS, x.clone(), q.to_owned(), "Copier"),
+                Intent::Timer { secs, focus } => (if *focus { ic::TARGET } else { ic::TIMER }, format!("{} de {}", if *focus { "Session de concentration" } else { "Minuteur" }, hms(*secs as i64)), format!("Se termine à {}", (now + chrono::Duration::seconds(*secs as i64)).format("%H:%M")), "Lancer"),
+                Intent::Event { title, at } => (ic::CALENDAR_PLUS, title.clone(), format!("{} {} {} à {}", DAYS[at.weekday().num_days_from_monday() as usize], at.day(), MONTHS[at.month0() as usize], at.format("%H:%M")), "Ajouter"),
+                Intent::Todo(x) => (ic::CHECK_CIRCLE, x.clone(), "Nouvelle tâche".into(), "Ajouter"),
+            };
+            v.push(Item::new(glyph, title, sub, tag, Do::Intent(i), 10_000));
+        }
+        match ask {
+            Some(Ask::Web(l, r)) => v.push(web(&l, &r, 12_000)),
+            Some(Ask::NewLink(l)) => v.push(Item::new(ic::LINK, format!("Créer le raccourci « {} »", l.key), l.url.clone(), "Garder", Do::NewLink(l), 12_000)),
+            Some(Ask::NewText(x)) => v.push(Item::new(ic::QUOTES, format!("Garder le texte « {} »", x.key), x.body.trim().to_owned(), "Garder", Do::NewText(x), 12_000)),
+            Some(Ask::Volume(n)) => v.push(Item::new(ic::SPEAKER_HIGH, format!("Volume à {:.0} %", n * 100.0), "", "Régler", Do::Act(Action::Volume(n)), 12_000)),
+            Some(Ask::Light(n)) => v.push(Item::new(ic::SUN, format!("Luminosité à {:.0} %", n * 100.0), "", "Régler", Do::Act(Action::Brightness(n)), 12_000)),
+            Some(Ask::Shell(c)) if cfg!(target_os = "linux") => {
+                // Le terminal reste ouvert après la commande, pour en lire le résultat.
+                let e = c.replace('\\', "\\\\").replace('"', "\\\"").replace('%', "%%");
+                let a = App { id: String::new(), name: c.clone(), hint: String::new(), exec: format!("sh -c \"{e}\nexec \\\"${{SHELL:-sh}}\\\"\""), icon: String::new(), class: String::new(), terminal: true, acts: vec![] };
+                v.push(Item::new(ic::TERMINAL_WINDOW, c, "Lancer dans un terminal", "Terminal", Do::Act(Action::Launch(Box::new(a))), 12_000))
+            }
+            _ => {}
+        }
+        if let Some(u) = launch::url(q) { v.push(Item::new(ic::GLOBE, format!("Ouvrir {q}"), u.clone(), "Web", Do::Act(Action::Url(u)), 9_000)) }
+        for a in self.v.apps.iter() {
+            let Some(s) = launch::command(&a.name, &a.hint, q) else { continue };
+            v.push(Self::app_row(a, s + boost(&a.id) + 80));
+        }
+        for t in &TOOLS { if let Some(s) = launch::command(t.1, t.2, q) { v.push(Self::tool_row(t, s + 90)) } }
+        for (name, more, glyph, run) in self.commands() {
+            if let Some(s) = launch::command(name, more, q) { v.push(Item::new(glyph, name, "", "Action", run, s + 40).key(format!("cmd:{name}"))) }
+        }
+        for l in links { if let Some(s) = if index::fold(q) == l.key { Some(300) } else { index::fuzzy(&l.name, q) } { v.push(Self::link_row(l, s + 30)) } }
+        for x in &store.texts { if let Some(s) = launch::command(&x.key, &x.body, q) { v.push(Self::text_row(x, s + 100)) } }
+        // Sans clé : une copie ne doit jamais finir dans le fichier des favoris par mégarde.
+        // Seul le début compte : le presse-papiers, lui, cherche dans la copie entière.
+        if q.chars().count() > 2 {
+            let f = index::fold(q);
+            let d = self.s.get();
+            for c in d.clips.iter().filter(|c| index::fold(&c.chars().take(2000).collect::<String>()).contains(&f)).take(3) { v.push(Item::new(ic::CLIPBOARD_TEXT, c.trim().chars().take(200).collect::<String>(), "Dans ce que tu as copié", "Copie", Do::Act(Action::Copy(c.clone())), 60)) }
+        }
+        for w in &self.v.windows {
+            if let Some(s) = index::fuzzy(&w.title, q).filter(|s| *s > 100) {
+                let icon = find_app(&self.v.apps, &w.app).map_or(w.app.clone(), |a| a.icon.clone());
+                let mut i = Item::new(ic::APP_WINDOW, &w.title, "Fenêtre ouverte", "Basculer", Do::Act(Action::Focus(w.id.clone())), s + 50);
+                (i.tex, i.win) = (format!("icon:{icon}"), Some(w.id.clone()));
+                v.push(i);
+            }
+        }
+    }
+
+    // ---------- actions d'un résultat ----------
+    fn actions(&self, it: &Item) -> Vec<Item> {
+        let row = |g, title: &str, sub: &str, run| Item::new(g, title, sub, "", run, 0);
+        let act = Do::Act;
+        let mut first = it.clone();
+        (first.title, first.sub, first.tag) = (match it.tag { "Copier" | "Texte" | "Copie" => "Copier", "Basculer" => "Basculer dessus", "Action" | "Lancer" => "Lancer", "Garder" => "Garder", "Ajouter" => "Ajouter", "Régler" => "Régler", _ if matches!(it.run, Do::Fill(_)) => "Taper une recherche", _ => "Ouvrir" }.into(), it.title.clone(), "Entrée");
+        let mut v = vec![first];
+        let d = self.s.get();
+        if let Some(id) = &it.pin && let Some(a) = self.v.apps.iter().find(|a| a.id == *id) {
+            for (n, cmd) in &a.acts { let mut b = a.clone(); b.exec = cmd.clone(); v.push(row(ic::ARROW_SQUARE_OUT, n, "Proposé par l'application", act(Action::Launch(Box::new(b))))) }
+            let wins: Vec<&Win> = self.v.windows.iter().filter(|w| find_app(&self.v.apps, &w.app).is_some_and(|x| x.id == *id)).collect();
+            if let Some(w) = wins.first() { v.push(row(ic::STACK, "Basculer sur sa fenêtre", &w.title, act(Action::Focus(w.id.clone())))) }
+            if !wins.is_empty() { v.push(row(ic::X, if wins.len() > 1 { "Fermer toutes ses fenêtres" } else { "Fermer sa fenêtre" }, "Elle demandera d'enregistrer s'il le faut", Do::Many(wins.iter().map(|w| Action::CloseWin(w.id.clone())).collect()))) }
+            let on = self.v.cfg.pinned.contains(id);
+            v.push(row(ic::PUSH_PIN, if on { "Retirer de la barre" } else { "Épingler à la barre" }, "Ctrl+Entrée", Do::Pin(id.clone())));
+        }
+        if let Some(p) = &it.reveal {
+            let dir = if it.tag == "Dossier" || p.is_dir() { p.clone() } else { p.parent().unwrap_or(p).to_path_buf() };
+            v.push(row(ic::FOLDER_OPEN, "Montrer dans son dossier", "Ctrl+Entrée", act(Action::Reveal(p.clone()))));
+            v.push(row(ic::COPY, "Copier le chemin", &p.display().to_string(), act(Action::Copy(p.display().to_string()))));
+            v.push(row(ic::TERMINAL_WINDOW, "Ouvrir un terminal ici", &dir.display().to_string(), act(Action::Terminal(dir))));
+            v.push(row(ic::TRAY, "Mettre dans la réserve", "Pour le retrouver au centre de la barre", Do::Stash(p.clone())));
+        }
+        if let Some(w) = &it.win {
+            v.push(row(ic::ARROW_DOWN, "Réduire la fenêtre", "", act(Action::Minimize(w.clone()))));
+            v.push(row(ic::X, "Fermer la fenêtre", "", act(Action::CloseWin(w.clone()))));
+        }
+        if it.tag == "Copie" && let Do::Act(Action::Copy(c)) = &it.run { v.push(row(ic::QUOTES, "Garder sous un nom", "Pour le recopier plus tard en le tapant", Do::AskAlias(format!("clip:{c}"), it.title.clone()))) }
+        if let Do::Act(Action::Url(u)) = &it.run { v.push(row(ic::COPY, "Copier l'adresse", u, act(Action::Copy(u.clone())))) }
+        if let Some(k) = &it.key {
+            let fav = d.store.favs.contains(k);
+            v.push(row(ic::STAR, if fav { "Retirer des favoris" } else { "Ajouter aux favoris" }, "Les favoris s'affichent dès l'ouverture", Do::Fav(k.clone())));
+            let al = d.store.alias_of(k).map(|a| format!("Actuel : {a}"));
+            v.push(row(ic::TAG, if al.is_some() { "Changer l'alias" } else { "Donner un alias" }, al.as_deref().unwrap_or("Un mot court qui le met toujours en premier"), Do::AskAlias(k.clone(), it.title.clone())));
+            if let Some(l) = k.strip_prefix("link:") {
+                if d.store.engine != l && launch::links(&d.store.links).iter().any(|x| x.key == l && x.url.contains("{q}")) { v.push(row(ic::MAGNIFYING_GLASS, "Chercher avec lui par défaut", "Pour « Chercher … » sous les résultats", Do::Engine(l.into()))) }
+                if let Some(x) = d.store.links.iter().find(|x| x.key == l) {
+                    v.push(row(ic::PENCIL_SIMPLE, "Modifier", &x.url, Do::Fill(format!("lien {} {}", x.key, x.url))));
+                    v.push(row(ic::TRASH, "Supprimer ce lien", "", Do::DropLink(l.into())));
+                }
+            }
+            if let Some(x) = k.strip_prefix("text:").and_then(|t| d.store.texts.iter().find(|x| x.key == t)) {
+                // Le champ n'a qu'une ligne : un texte plus long y perdrait ses retours.
+                if !x.body.contains('\n') { v.push(row(ic::PENCIL_SIMPLE, "Modifier", "", Do::Fill(format!("texte {} {}", x.key, x.body)))) }
+                v.push(row(ic::TRASH, "Supprimer ce texte", "", Do::DropText(x.key.clone())));
+            }
+        }
+        if let Some(p) = &it.reveal { v.push(row(ic::TRASH, "Mettre à la corbeille", "", act(Action::Trash(p.clone())))) }
+        v
+    }
+    fn sub_items(&self) -> Vec<Item> {
+        let (Some(s), q) = (&self.search.sub, self.search.q.trim()) else { return vec![] };
+        let Some(key) = &s.alias else {
+            return s.list.iter().filter(|i| q.is_empty() || index::fuzzy(&i.title, q).is_some()).cloned().collect();
+        };
+        if let Some(body) = key.strip_prefix("clip:") {
+            let a = index::fold(q).replace(char::is_whitespace, "-");
+            return (!a.is_empty()).then(|| Item::new(ic::QUOTES, format!("Garder sous « {a} »"), body.trim().to_owned(), "Garder", Do::NewText(launch::Snip { key: a.clone(), body: body.into() }), 0)).into_iter().collect();
+        }
+        let d = self.s.get();
+        let old = d.store.alias_of(key);
+        if q.is_empty() { return old.map(|a| Item::new(ic::TRASH, format!("Retirer l'alias « {a} »"), &s.title, "", Do::Alias(String::new(), key.clone()), 0)).into_iter().collect() }
+        let a = index::fold(q);
+        let taken = d.store.aliases.get(&a).filter(|k| *k != key).map_or_else(|| s.title.clone(), |k| format!("Remplace {}", self.resolve(k, &d.store).map_or_else(|| "un ancien élément".into(), |i| i.title)));
+        vec![Item::new(ic::TAG, format!("Taper « {a} » pour trouver {}", s.title), taken, "Garder", Do::Alias(a, key.clone()), 0)]
+    }
+    fn open_actions(&mut self, i: usize) {
+        if self.search.sub.is_some() { return }
+        let Some(it) = self.search.items.get(i).cloned() else { return };
+        self.search.sel = i as i32;
+        // L'aide et les symboles n'ont rien de plus à offrir.
+        if matches!(it.run, Do::Fill(_)) && it.key.is_none() { return }
+        let v = self.actions(&it);
+        self.search.enter(it.title, v, None);
+    }
+    /// Exécute un choix. `key` : ce qui a été choisi, à retenir pour cette frappe.
+    fn perform(&mut self, run: Do, key: Option<String>, now: DateTime<Local>) {
+        let s = self.s.clone();
+        if self.search.sub.is_none() && let Some(k) = &key && !matches!(run, Do::Fill(_) | Do::Forget | Do::Act(Action::Suspend | Action::Power(_))) { s.get().store.learn(&self.search.q, k); s.act(Action::Save) }
+        // Éteindre ou mettre en veille ne doit jamais remonter tout seul sous la touche Entrée.
+        if let (Do::Act(Action::Copy(_)), Some(k)) = (&run, &key) && k.starts_with("sign:") { s.get().store.used(k); s.act(Action::Save) }
+        // Ce qui range la recherche elle-même la laisse ouverte.
+        let msg = match &run {
+            Do::Fill(q) => { self.search.fill(q.clone()); return }
+            Do::AskAlias(k, title) => { self.search.enter(title.clone(), vec![], Some(k.clone())); return }
+            Do::Alias(a, k) => { s.get().store.set_alias(a, k); if a.is_empty() { "Alias retiré".to_owned() } else { format!("« {a} » est prêt") } }
+            Do::Fav(k) => if s.get().store.toggle_fav(k) { "Ajouté aux favoris" } else { "Retiré des favoris" }.into(),
+            Do::Engine(k) => { s.get().store.engine = k.clone(); "Moteur par défaut changé".into() }
+            Do::DropLink(k) => { let mut d = s.get(); d.store.links.retain(|l| l.key != *k); d.store.drop_key(&format!("link:{k}")); "Lien supprimé".into() }
+            Do::DropText(k) => { let mut d = s.get(); d.store.texts.retain(|x| x.key != *k); d.store.drop_key(&format!("text:{k}")); "Texte supprimé".into() }
+            _ => String::new(),
+        };
+        if !msg.is_empty() {
+            s.act(Action::Save);
+            s.toast(msg);
+            self.search.back();
+            return;
+        }
+        self.set_open(Open::None);
+        match run {
+            Do::Act(a) => {
+                let copied = matches!(a, Action::Copy(_));
+                s.act(a);
+                if copied { s.toast("Copié, prêt à coller") }
+            }
+            Do::Many(v) => v.into_iter().for_each(|a| s.act(a)),
+            Do::Intent(i) => self.apply(i),
+            Do::Go(o) => self.set_open(o),
+            Do::Key(c) => self.guide_do(c),
+            Do::Pin(id) => self.pin(&id),
+            Do::Text(b) => {
+                let clip = s.get().clips.front().cloned().unwrap_or_default();
+                s.act(Action::Copy(launch::expand(&b, now, &clip)));
+                s.toast("Copié, prêt à coller");
+            }
+            Do::NewLink(l) => {
+                s.toast(if l.url.contains("{q}") { format!("Tape « {} » puis ta recherche", l.key) } else { format!("Tape « {} » pour l'ouvrir", l.key) });
+                let mut d = s.get();
+                d.store.links.retain(|x| x.key != l.key);
+                d.store.links.push(l);
+                s.act(Action::Save);
+            }
+            Do::NewText(x) => {
+                s.toast(format!("Tape « {} » pour le recopier", x.key));
+                let mut d = s.get();
+                d.store.texts.retain(|y| y.key != x.key);
+                d.store.texts.push(x);
+                s.act(Action::Save);
+            }
+            Do::Stash(p) => { let mut d = s.get(); if !d.store.stash.contains(&p) { d.store.stash.insert(0, p); d.store.stash.truncate(24) } }
+            Do::Forget => { { let mut d = s.get(); d.store.picks.clear(); d.store.usage.clear() } s.act(Action::Save); s.toast("La recherche repart de zéro") }
+            _ => {}
+        }
     }
 
     pub(super) fn apply(&mut self, i: Intent) {
@@ -146,6 +453,11 @@ impl Shell {
         let fr = Rect::from_min_max(pos2(r.left() + 54.0, r.top() + 6.0), pos2(r.right() - 20.0, r.bottom() - 6.0));
         let e = TextEdit::singleline(&mut self.search.q).id(id).frame(Frame::NONE).font(regular(20.0)).align(Align2::LEFT_CENTER).hint_text(RichText::new(hint).font(regular(20.0)).color(t.dim)).text_color(t.text).desired_width(fr.width()).lock_focus(true);
         ui.put(fr, e);
+        if std::mem::take(&mut self.search.to_end) && let Some(mut st) = text_edit::TextEditState::load(ui.ctx(), id) {
+            st.cursor.set_char_range(Some(text::CCursorRange::one(text::CCursor::new(self.search.q.chars().count()))));
+            st.store(ui.ctx(), id);
+            ui.ctx().request_repaint();
+        }
         if ui.is_enabled() && !ui.memory(|m| m.has_focus(id)) { ui.memory_mut(|m| m.request_focus(id)) }
         ui.input(|i| i.key_pressed(Key::Enter))
     }
@@ -153,15 +465,22 @@ impl Shell {
     pub(super) fn search_ui(&mut self, ui: &mut Ui, r: Rect, now: DateTime<Local>) {
         let t = self.t;
         const KINDS: [(Kind, &str); 6] = [(Kind::All, "Tout"), (Kind::Files, "Fichiers"), (Kind::Dirs, "Dossiers"), (Kind::Images, "Images"), (Kind::Docs, "Documents"), (Kind::Media, "Médias")];
-        if ui.is_enabled() {
+        // Pris avant le champ, qui y verrait « effacer jusqu'au bout ».
+        let more = ui.is_enabled() && ui.input_mut(|i| { let n = i.events.len(); i.events.retain(|e| !matches!(e, egui::Event::Key { key: Key::K, pressed: true, modifiers, .. } if modifiers.ctrl)); i.events.len() < n });
+        if more && !self.search.back() { self.open_actions(self.search.sel.max(0) as usize) }
+        let sub = self.search.sub.as_ref().map(|s| (s.title.clone(), s.alias.is_some()));
+        if ui.is_enabled() && sub.is_none() {
             let d = ui.input_mut(|i| i.count_and_consume_key(Modifiers::NONE, Key::Tab) as i32 - i.count_and_consume_key(Modifiers::SHIFT, Key::Tab) as i32);
             if d != 0 { let i = KINDS.iter().position(|k| k.0 == self.search.kind).unwrap_or(0) as i32; self.search.kind = KINDS[(i + d).rem_euclid(6) as usize].0 }
         }
-        let enter = self.field(ui, Rect::from_min_size(r.min, vec2(r.width(), HEAD)), "Applications, fichiers, calculs, « minuteur 10 min »…", ic::MAGNIFYING_GLASS);
+        let enter = self.field(ui, Rect::from_min_size(r.min, vec2(r.width(), HEAD)), match &sub { Some((_, true)) => "Un mot court, comme « ff »", Some(_) => "Que faire ?", None => "Chercher ou demander… « ? » montre tout" }, match &sub { Some((_, true)) => ic::TAG, Some(_) => ic::LIST, None => ic::MAGNIFYING_GLASS });
         self.build_items(now);
         // Filtres
         let mut x = r.left() + 16.0;
-        for (k, name) in KINDS {
+        if let Some((title, alias)) = &sub {
+            text_clip(ui.painter(), pos2(x + 6.0, r.top() + HEAD + 13.0), Align2::LEFT_CENTER, &format!("{} {title}", if *alias { "Un mot pour" } else { "Actions :" }), semi(13.0), t.dim, r.width() - 44.0);
+        }
+        for (k, name) in KINDS.into_iter().filter(|_| sub.is_none()) {
             let w = width(ui.painter(), name, semi(12.0)) + 22.0;
             let c = Rect::from_min_size(pos2(x, r.top() + HEAD), vec2(w, 26.0));
             let (resp, h) = hot(ui, c, name);
@@ -172,9 +491,13 @@ impl Shell {
             x += w + 6.0;
         }
         self.search.clamp(self.search.items.len());
-        let list = Rect::from_min_max(pos2(r.left() + 8.0, r.top() + HEAD + 34.0), pos2(r.right() - 8.0, r.bottom() - 34.0));
+        let mut list = Rect::from_min_max(pos2(r.left() + 8.0, r.top() + HEAD + 34.0), pos2(r.right() - 8.0, r.bottom() - 34.0));
+        if self.search.side() {
+            self.details(ui, list.with_min_x(list.right() - 262.0));
+            list.max.x -= 270.0;
+        }
         if self.search.items.is_empty() {
-            let m = if self.search.q.is_empty() { "Tape pour chercher partout" } else { "Rien trouvé" };
+            let m = if sub.as_ref().is_some_and(|s| s.1) { "Tape le mot, puis Entrée" } else if self.search.q.is_empty() { "Tape pour chercher partout" } else { "Rien trouvé" };
             text(ui.painter(), list.center(), Align2::CENTER_CENTER, m, regular(13.0), t.dim);
         }
         let n = self.search.items.len();
@@ -186,10 +509,11 @@ impl Shell {
             let q = Rect::from_min_size(list.min + vec2(0.0, row as f32 * ROW), vec2(list.width(), ROW));
             let ic_r = Rect::from_center_size(pos2(q.left() + 26.0, q.center().y), vec2(28.0, 28.0));
             let p = ui.painter().clone();
-            match (!it.tex.is_empty()).then(|| self.img.get(&it.tex, 96)).flatten() {
+            let sign = it.tex.strip_prefix("signe:");
+            match (!it.tex.is_empty() && sign.is_none()).then(|| self.img.get(&it.tex, 96)).flatten() {
                 Some(x) if it.tex.starts_with("file:") => cover(&p, ic_r, 10.0, &x, 1.0),
                 Some(x) => { p.image(x.id(), ic_r, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE); }
-                None => { rr(&p, ic_r, 10.0, t.accent.gamma_multiply(0.16)); text(&p, ic_r.center(), Align2::CENTER_CENTER, it.glyph, icon_fill(18.0), t.accent); }
+                None => { rr(&p, ic_r, 10.0, t.accent.gamma_multiply(0.16)); text(&p, ic_r.center(), Align2::CENTER_CENTER, sign.unwrap_or(it.glyph), if sign.is_some() { semi(15.0) } else { icon_fill(18.0) }, t.accent); }
             }
             let hero = matches!(it.run, Do::Intent(_));
             let tw = width(&p, it.tag, regular(12.0));
@@ -211,23 +535,61 @@ impl Shell {
         // Pied : raccourcis et temps réel de la recherche.
         let fy = r.bottom() - 18.0;
         let foot = match self.search.items.get(self.search.sel as usize) {
+            _ if sub.is_some() => "Entrée  valider     Échap  revenir",
             Some(i) if i.reveal.is_some() => "Entrée  ouvrir     Ctrl+Entrée  dossier     Tab  filtrer",
             Some(i) if i.pin.is_some() => "Entrée  ouvrir     Ctrl+Entrée  épingler     Tab  filtrer",
             _ => "Entrée  valider     Alt+1 à 9  choisir     Tab  filtrer",
         };
         text(ui.painter(), pos2(r.left() + 22.0, fy), Align2::LEFT_CENTER, foot, regular(12.0), t.dim);
-        if !self.search.q.is_empty() {
-            let c = self.s.get().index.len();
-            text(ui.painter(), pos2(r.right() - 22.0, fy), Align2::RIGHT_CENTER, format!("{} fichiers en {} ms", query::fmt(c as f64), format!("{:.1}", self.search.took).replace('.', ",")), regular(12.0), t.dim);
+        if sub.is_none() && n > 0 {
+            let w = width(ui.painter(), "Actions  Ctrl+K", semi(12.0)) + 20.0;
+            let c = Rect::from_min_size(pos2(r.right() - 12.0 - w, fy - 12.0), vec2(w, 24.0));
+            let (resp, h) = hot(ui, c, "actions");
+            rr(ui.painter(), c, 10.0, t.raised.gamma_multiply(h));
+            text(ui.painter(), c.center(), Align2::CENTER_CENTER, "Actions  Ctrl+K", semi(12.0), t.text);
+            if resp.clicked() { self.open_actions(self.search.sel as usize); return }
+            if !self.search.q.is_empty() && !self.search.q.starts_with(['?', ':', '>']) {
+                let k = self.s.get().index.len();
+                text(ui.painter(), pos2(c.left() - 8.0, fy), Align2::RIGHT_CENTER, format!("{} fichiers en {} ms", query::fmt(k as f64), format!("{:.1}", self.search.took).replace('.', ",")), regular(12.0), t.dim);
+            }
         }
+        if let Some(i) = self.search.asked.take() { self.open_actions(i); return }
         let ctrl = ui.input(|i| i.modifiers.ctrl);
         if enter && ui.is_enabled() { run = Some((self.search.sel as usize, ctrl)) }
         if let Some((i, alt)) = run && let Some(it) = self.search.items.get(i).cloned() {
-            if alt && let Some(p) = it.reveal { self.s.act(Action::Reveal(p)); self.set_open(Open::None); return }
-            if alt && let Some(id) = it.pin { self.pin(&id); self.set_open(Open::None); return }
-            self.set_open(Open::None);
-            match it.run { Do::Act(a) => self.s.act(a), Do::Intent(i) => self.apply(i), Do::Go(o) => self.set_open(o) }
+            let run = match (&it.reveal, &it.pin) {
+                (Some(p), _) if alt && sub.is_none() => Do::Act(Action::Reveal(p.clone())),
+                (_, Some(id)) if alt && sub.is_none() => Do::Pin(id.clone()),
+                _ => it.run,
+            };
+            self.perform(run, it.key, now);
         }
+    }
+
+    /// Aperçu du fichier choisi : image ou début du texte, taille et date.
+    fn details(&mut self, ui: &mut Ui, r: Rect) {
+        let t = self.t;
+        let Some(it) = self.search.items.get(self.search.sel as usize).cloned() else { return };
+        let Some(path) = it.reveal else { return };
+        if self.search.facts.as_ref().is_none_or(|f| f.0 != path) {
+            let slot: Arc<std::sync::Mutex<Option<Facts>>> = Default::default();
+            self.search.facts = Some((path.clone(), slot.clone()));
+            let (ctx, p) = (ui.ctx().clone(), path.clone());
+            spawn("apercu", move || { let f = Facts::read(&p); *slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(f); ctx.request_repaint() });
+        }
+        rr(ui.painter(), r, 14.0, t.surface.gamma_multiply(0.6));
+        let p = ui.painter().with_clip_rect(r.shrink(12.0).intersect(ui.clip_rect()));
+        let q = Rect::from_min_max(r.min + vec2(12.0, 12.0), pos2(r.right() - 12.0, r.bottom() - 84.0));
+        let guard = self.search.facts.as_ref().map(|f| f.1.lock().unwrap_or_else(|e| e.into_inner()));
+        let facts = guard.as_ref().and_then(|g| g.as_ref());
+        if it.glyph == ic::FILE_IMAGE && let Some(x) = self.img.get(&format!("grand:{}", path.display()), 512) {
+            let s = x.resolution_vec2();
+            cover(&p, Rect::from_center_size(q.center(), s * (q.width() / s.x).min(q.height() / s.y)), 10.0, &x, 1.0);
+        } else if let Some(f) = facts.filter(|f| !f.head.is_empty()) {
+            p.with_clip_rect(q.intersect(p.clip_rect())).text(q.min, Align2::LEFT_TOP, &f.head, regular(12.0), t.dim);
+        } else { text(&p, q.center(), Align2::CENTER_CENTER, it.glyph, icon_fill(56.0), t.accent.gamma_multiply(0.7)); }
+        text_clip(&p, pos2(q.left(), r.bottom() - 62.0), Align2::LEFT_CENTER, &it.title, semi(13.0), t.text, q.width());
+        for (i, l) in facts.map_or("", |f| &f.about).lines().enumerate() { text(&p, pos2(q.left(), r.bottom() - 40.0 + i as f32 * 18.0), Align2::LEFT_CENTER, l, regular(12.0), t.dim); }
     }
 
     /// Surbrillance glissante, survol, clic et molette d'une liste. Renvoie l'élément cliqué.
@@ -251,6 +613,7 @@ impl Shell {
             // La souris ne prend la main que si elle bouge.
             if resp.hovered() && mouse.distance(self.search.mouse) > 1.0 { self.search.sel = (self.search.scroll + row) as i32 }
             if resp.clicked() { hit = Some(self.search.scroll + row) }
+            if resp.secondary_clicked() { self.search.asked = Some(self.search.scroll + row) }
         }
         self.search.mouse = mouse;
         let y = r.top() + (self.search.sel - self.search.scroll as i32) as f32 * ROW;
@@ -258,7 +621,9 @@ impl Shell {
         s.to = y;
         s.step(ui.input(|i| i.stable_dt).min(0.05), 32.0, 0.9);
         if !s.done() { ui.ctx().request_repaint() }
-        rr(ui.painter(), Rect::from_min_size(pos2(r.left(), s.x), vec2(r.width(), ROW)), 14.0, self.t.surface.lerp_to_gamma(self.t.raised, 0.5));
+        // En clair, sur le verre, les gris se confondent : la ligne choisie prend un peu d'accent.
+        let glow = if self.t.dark { self.t.surface.lerp_to_gamma(self.t.raised, 0.5) } else { self.t.accent.gamma_multiply(0.15) };
+        rr(ui.painter(), Rect::from_min_size(pos2(r.left(), s.x), vec2(r.width(), ROW)), 14.0, glow);
         hit
     }
 
@@ -325,6 +690,11 @@ impl Shell {
         if all.is_empty() { text(ui.painter(), list.center(), Align2::CENTER_CENTER, if on { "Rien de copié pour l'instant" } else { "Historique désactivé dans les réglages" }, regular(13.0), t.dim); }
         let mut go = self.list(ui, list, all.len());
         if enter && ui.is_enabled() { go = Some(self.search.sel as usize) }
+        if go.is_some() && ui.input(|i| i.modifiers.ctrl) && let Some(c) = go.and_then(|i| all.get(i)) {
+            self.set_open(Open::Search);
+            self.search.enter(c.trim().chars().take(80).collect(), vec![], Some(format!("clip:{c}")));
+            return;
+        }
         for (row, c) in all.iter().skip(self.search.scroll).take(7).enumerate() {
             let q = Rect::from_min_size(list.min + vec2(0.0, row as f32 * ROW), vec2(list.width(), ROW));
             let p = ui.painter();
@@ -336,7 +706,7 @@ impl Shell {
             if n > 1 { text(p, pos2(q.right() - 14.0, q.center().y), Align2::RIGHT_CENTER, format!("{n} lignes"), regular(12.0), t.dim); }
         }
         let fy = r.bottom() - 22.0;
-        text(ui.painter(), pos2(r.left() + 22.0, fy), Align2::LEFT_CENTER, "Gardé en mémoire vive, jamais écrit sur le disque", regular(12.0), t.dim);
+        text(ui.painter(), pos2(r.left() + 22.0, fy), Align2::LEFT_CENTER, "Oublié à l'arrêt de Lucarne     Ctrl+Entrée  garder sous un nom", regular(12.0), t.dim);
         let c = Rect::from_center_size(pos2(r.right() - 50.0, fy), vec2(70.0, 26.0));
         let (resp, h) = hot(ui, c, "vider");
         rr(ui.painter(), c, 14.0, t.surface.lerp_to_gamma(t.raised, h));
@@ -347,5 +717,151 @@ impl Shell {
             self.set_open(Open::None);
             self.s.toast("Copié, prêt à coller");
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::mpsc::{Receiver, channel};
+
+    struct Bench { ctx: Context, sh: Shell, rx: Receiver<Action>, t: f64 }
+    impl Bench {
+        fn new() -> Bench {
+            let s = Shared::demo();
+            let (tx, rx) = channel();
+            *s.tx.lock().unwrap() = Some(tx);
+            let app = |id: &str, name: &str| App { id: id.into(), name: name.into(), hint: String::new(), exec: id.into(), icon: String::new(), class: String::new(), terminal: false, acts: vec![] };
+            {
+                let mut d = s.get();
+                // Ni guide de bienvenue, ni parcours du disque pendant l'essai.
+                (d.cfg.guide_seen, d.cfg.layout_seen, d.index_at) = (true, true, Some(Instant::now()));
+                d.apps = Arc::new(vec![app("firefox", "Firefox"), app("files", "Filelight")]);
+                d.clips.push_front("https://example.org/a".into());
+            }
+            let ctx = Context::default();
+            let mut b = Bench { sh: Shell::new(&ctx, s), ctx, rx, t: 0.0 };
+            b.open();
+            b
+        }
+        fn frame(&mut self, mut events: Vec<egui::Event>) {
+            self.t += 1.0 / 60.0;
+            let modifiers = events.iter().find_map(|e| if let egui::Event::Key { modifiers, .. } = e { Some(*modifiers) } else { None }).unwrap_or_default();
+            events.insert(0, egui::Event::ModifiersChanged(modifiers));
+            let raw = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1600.0, 900.0))), time: Some(self.t), focused: true, events, ..Default::default() };
+            let (sh, ctx) = (&mut self.sh, self.ctx.clone());
+            let mut o = ctx.run_ui(raw, |ui| sh.ui(ui));
+            o.textures_delta.clear(); // rien ne peint : les textures sont rendues sans être envoyées
+        }
+        fn open(&mut self) { self.sh.set_open(Open::Search); for _ in 0..40 { self.frame(vec![]) } }
+        fn write(&mut self, s: &str) { self.frame(vec![egui::Event::Text(s.into())]); self.frame(vec![]) }
+        fn key(&mut self, key: Key, modifiers: Modifiers) { self.frame(vec![egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers }]); self.frame(vec![]) }
+        fn enter(&mut self) { self.key(Key::Enter, Modifiers::NONE) }
+        fn first(&self) -> String { self.sh.search.items.first().map_or(String::new(), |i| i.title.clone()) }
+        /// Les actions demandées, sans les enregistrements.
+        fn asked(&self) -> Vec<String> { self.rx.try_iter().filter(|a| !matches!(a, Action::Save)).map(|a| format!("{a:?}")).collect() }
+    }
+
+    #[test]
+    fn alias_puis_favori_au_clavier() {
+        let mut b = Bench::new();
+        b.write("firef");
+        assert_eq!(b.first(), "Firefox");
+        b.key(Key::K, Modifiers::CTRL);
+        assert_eq!((b.first(), b.sh.search.q.as_str()), ("Ouvrir".into(), ""));
+        b.write("alias");
+        b.enter();
+        b.write("nav");
+        b.enter();
+        // Retour à la frappe d'avant, l'alias gardé.
+        assert_eq!(b.sh.search.q, "firef");
+        assert_eq!(b.sh.s.get().store.alias_of("app:firefox"), Some("nav"));
+        b.key(Key::K, Modifiers::CTRL);
+        b.write("favoris");
+        b.enter();
+        assert!(b.asked().is_empty(), "rien ne doit s'être lancé");
+        // Échap quitte les actions, puis la recherche.
+        b.key(Key::K, Modifiers::CTRL);
+        b.key(Key::Escape, Modifiers::NONE);
+        assert!(b.sh.open == Open::Search && b.sh.search.sub.is_none());
+        b.key(Key::Escape, Modifiers::NONE);
+        assert!(b.sh.open == Open::None);
+        b.open();
+        assert_eq!((b.first(), b.sh.search.items[0].tag, b.sh.search.items[1].title.as_str()), ("Firefox".into(), "Favori", "Ouvrir le lien copié"));
+        b.write("nav");
+        assert_eq!(b.first(), "Firefox");
+        b.enter();
+        assert!(b.asked()[0].starts_with("Launch"));
+    }
+    #[test]
+    fn web_textes_et_aide() {
+        let mut b = Bench::new();
+        b.write("yt lo fi 20h");
+        b.enter();
+        assert_eq!(b.asked(), [r#"Url("https://www.youtube.com/results?search_query=lo%20fi%2020h")"#]);
+        b.open();
+        b.write("texte adr 12 rue des Lilas");
+        b.enter();
+        b.open();
+        b.write("adr");
+        b.enter();
+        assert_eq!(b.asked(), [r#"Copy("12 rue des Lilas")"#]);
+        // Sans autre réponse, le web ; l'exemple choisi dans l'aide se place dans le champ.
+        b.open();
+        b.write("zzqx");
+        assert_eq!((b.sh.search.items.len(), b.first()), (1, "Chercher « zzqx »".into()));
+        b.sh.set_open(Open::None);
+        b.open();
+        b.write("?");
+        b.enter();
+        assert_eq!(b.sh.search.q, "18% de 240");
+        b.write("0");
+        assert_eq!((b.sh.search.q.as_str(), b.first().as_str()), ("18% de 2400", "432"));
+    }
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn commande_de_terminal_intacte() {
+        let mut b = Bench::new();
+        let c = r#"echo "a  b" 50% $HOME \n 'c'"#;
+        b.write(&format!("> {c}"));
+        let Do::Act(Action::Launch(a)) = b.sh.search.items[0].run.clone() else { panic!() };
+        let v = crate::sys::split_exec(&a.exec);
+        assert_eq!((v.len(), v[2].as_str()), (3, format!("{c}\nexec \"${{SHELL:-sh}}\"").as_str()));
+    }
+    #[test]
+    fn copies_et_emojis() {
+        let mut b = Bench::new();
+        b.write(":coeur rouge");
+        b.enter();
+        assert_eq!(b.asked(), [r#"Copy("❤\u{fe0f}")"#]);
+        b.open();
+        b.write(":");
+        assert_eq!(b.sh.search.items[0].key.as_deref(), Some("sign:❤️"));
+        // Une copie se retrouve par son contenu et se garde sous un nom.
+        b.sh.set_open(Open::None);
+        b.open();
+        b.write("example");
+        let i = b.sh.search.items.iter().position(|i| i.tag == "Copie").unwrap();
+        for _ in 0..i { b.key(Key::ArrowDown, Modifiers::NONE) }
+        b.key(Key::K, Modifiers::CTRL);
+        b.write("garder");
+        b.enter();
+        b.write("Mon site");
+        b.enter();
+        let d = b.sh.s.get();
+        assert_eq!((d.store.texts[0].key.as_str(), d.store.texts[0].body.as_str()), ("mon-site", "https://example.org/a"));
+        assert!(d.store.picks.values().all(|k| !k.contains("example")));
+    }
+    #[test]
+    fn apprend_les_choix() {
+        let mut b = Bench::new();
+        b.write("fi");
+        let i = b.sh.search.items.iter().position(|i| i.title == "Filelight").unwrap();
+        assert!(i > 0);
+        for _ in 0..i { b.key(Key::ArrowDown, Modifiers::NONE) }
+        b.enter();
+        b.open();
+        b.write("fi");
+        assert_eq!(b.first(), "Filelight");
     }
 }

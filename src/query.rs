@@ -24,7 +24,7 @@ pub fn parse(q: &str, now: DateTime<Local>) -> Option<Intent> {
             return Some(Intent::Timer { secs, focus });
         }
     }
-    if let Some(v) = convert(&low).or_else(|| calc_line(&low)) {
+    if let Some(v) = convert(&low).or_else(|| calc_line(&low)).or_else(|| dates(&low, now.date_naive())) {
         return Some(Intent::Value(v));
     }
     event(q, now)
@@ -203,6 +203,30 @@ pub fn convert(q: &str) -> Option<String> {
     Some(format!("{} {to}", fmt(v)))
 }
 
+// ---------- dates ----------
+/// « dans 45 jours », « il y a 3 semaines », « jours avant 14/07 ».
+fn dates(q: &str, today: NaiveDate) -> Option<String> {
+    use crate::services::{DAYS, MONTHS};
+    let (rest, sign) = if let Some(r) = q.strip_prefix("dans ") { (r, 1) } else if let Some(r) = q.strip_prefix("il y a ") { (r, -1) } else {
+        let r = ["jours avant ", "jours jusqu'au ", "jours jusqu’au ", "jours depuis "].iter().find_map(|p| q.strip_prefix(p))?;
+        let r = r.trim().trim_start_matches("le ");
+        let mut d = day(r, today)?;
+        // « depuis 14/07 » vise la dernière fois, pas la prochaine.
+        if q.starts_with("jours depuis") && d > today && r.split('/').count() == 2 { d = d.with_year(d.year() - 1)? }
+        let n = (d - today).num_days().abs();
+        return Some(format!("{} jour{}", fmt(n as f64), if n > 1 { "s" } else { "" }));
+    };
+    let (n, unit) = rest.trim().split_once(' ')?;
+    let n: i64 = n.parse().ok().filter(|n| (0..=40_000).contains(n))?;
+    let d = match unit.trim() {
+        "jour" | "jours" | "j" => today + Duration::days(sign * n),
+        "semaine" | "semaines" => today + Duration::weeks(sign * n),
+        u @ ("mois" | "an" | "ans") => { let m = chrono::Months::new(n as u32 * if u == "mois" { 1 } else { 12 }); if sign > 0 { today.checked_add_months(m)? } else { today.checked_sub_months(m)? } }
+        _ => return None,
+    };
+    Some(format!("{} {} {} {}", DAYS[d.weekday().num_days_from_monday() as usize], d.day(), MONTHS[d.month0() as usize], d.year()))
+}
+
 // ---------- rendez-vous ----------
 fn time(w: &str) -> Option<NaiveTime> {
     let (w, pm) = if let Some(x) = w.strip_suffix("pm") { (x, Some(true)) } else if let Some(x) = w.strip_suffix("am") { (x, Some(false)) } else { (w, None) };
@@ -273,6 +297,15 @@ mod tests {
         assert_eq!(val("10 km en miles").as_deref(), Some("6,2137 miles"));
         assert_eq!(val("72 f en c").as_deref(), Some("22,22 °C"));
         assert_eq!(val("5 kg en km"), None);
+    }
+    #[test]
+    fn calcul_de_dates() {
+        assert_eq!(val("dans 45 jours").as_deref(), Some("dimanche 7 février 2027"));
+        assert_eq!(val("dans 1 mois").as_deref(), Some("dimanche 24 janvier 2027"));
+        assert_eq!(val("il y a 2 semaines").as_deref(), Some("jeudi 10 décembre 2026"));
+        assert_eq!(val("jours avant 31/12").as_deref(), Some("7 jours"));
+        assert_eq!(val("jours depuis 23/12").as_deref(), Some("1 jour"));
+        for q in ["dans 3", "dans la rue", "dans 99999999 ans", "jours avant"] { assert_eq!(val(q), None, "{q}") }
     }
     #[test]
     fn minuteurs() {
