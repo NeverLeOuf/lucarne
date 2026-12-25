@@ -16,7 +16,7 @@ Barre, recherche et outils de bureau en un seul binaire Rust, pour Linux (KDE Wa
 
 ## Commandes
 - `cargo test`, `cargo build --release`
-- Windows : `cargo build --release --target x86_64-pc-windows-gnu`
+- Windows : `cargo check --target x86_64-pc-windows-gnu` pour vérifier depuis Linux. Le programme qui en sort plante sur un vrai Windows : celui qu'on distribue est compilé par GitHub en `x86_64-pc-windows-msvc`.
 - Publier : changer `version` dans `Cargo.toml` ; la fusion dans `main` fabrique et publie l'AppImage et le setup (`.github/workflows/version.yml`).
 - `./install.sh` après chaque compilation, sur le PC de l'utilisateur.
 

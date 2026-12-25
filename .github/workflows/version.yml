@@ -37,44 +37,39 @@ jobs:
       - uses: actions/upload-artifact@v7
         with: { name: linux, path: dist, if-no-files-found: error }
 
+  # Avec les outils de Microsoft : compilé par MinGW, le programme s'arrête au chargement sur un vrai Windows.
   windows:
-    runs-on: ubuntu-24.04
+    runs-on: windows-latest
+    defaults:
+      run: { shell: pwsh }
     steps:
       - uses: actions/checkout@v7
       - run: |
-          sudo apt-get update
-          sudo apt-get install -y mingw-w64 nsis
-          rustup toolchain install stable --profile minimal --target x86_64-pc-windows-gnu
+          rustup toolchain install stable --profile minimal
           rustup default stable
       - uses: actions/cache@v6
         with:
           path: |
             ~/.cargo/registry
             target
-          key: windows-${{ hashFiles('Cargo.lock') }}
-      - run: cargo build --release --target x86_64-pc-windows-gnu
+          key: windows-msvc-${{ hashFiles('Cargo.lock') }}
+      - run: cargo build --release --target x86_64-pc-windows-msvc
       - run: |
-          mkdir dist
-          version="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
-          makensis -V2 -DVERSION="$version" -DEXE="$PWD/target/x86_64-pc-windows-gnu/release/lucarne.exe" -DOUT="$PWD/dist/Lucarne-Setup.exe" packaging/lucarne.nsi
+          $nsis = "${env:ProgramFiles(x86)}\NSIS\makensis.exe"
+          if (-not (Test-Path $nsis)) { choco install nsis -y --no-progress }
+          mkdir dist | Out-Null
+          $version = (Select-String -Path Cargo.toml -Pattern '^version = "(.*)"').Matches[0].Groups[1].Value
+          & $nsis -V2 "-DVERSION=$version" "-DEXE=$PWD\target\x86_64-pc-windows-msvc\release\lucarne.exe" "-DOUT=$PWD\dist\Lucarne-Setup.exe" packaging\lucarne.nsi
+          if ($LASTEXITCODE) { exit 1 }
+      - run: ./packaging/essai-setup.ps1 dist/Lucarne-Setup.exe
       - uses: actions/upload-artifact@v7
         with: { name: windows, path: dist, if-no-files-found: error }
-
-  setup:
-    needs: windows
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/download-artifact@v8
-        with: { name: windows, path: dist }
-      - run: ./packaging/essai-setup.ps1 dist/Lucarne-Setup.exe
-        shell: pwsh
       - uses: actions/upload-artifact@v7
         if: always()
         with: { name: capture-windows, path: windows.png, if-no-files-found: ignore }
 
   publier:
-    needs: [linux, setup]
+    needs: [linux, windows]
     if: github.event_name == 'push'
     runs-on: ubuntu-24.04
     permissions:

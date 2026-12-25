@@ -284,7 +284,7 @@ dans `~/.local/share/lucarne/store.json` (en clair : n'y garde pas de mot de pas
 ## Compiler
 
     cargo build --release
-    cargo build --release --target x86_64-pc-windows-gnu
+    cargo build --release --target x86_64-pc-windows-msvc    (sous Windows ; compilé avec MinGW, il s'arrête au lancement)
     ./packaging/appimage.sh dist
 
 Publier une version : changer `version` dans `Cargo.toml` et fusionner dans `main`. GitHub teste, fabrique l'AppImage et le
