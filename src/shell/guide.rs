@@ -239,7 +239,7 @@ impl Shell {
         if m.playing {
             let b = Rect::from_min_size(art.left_bottom() + vec2(10.0, -36.0), vec2(38.0, 26.0));
             rr(&p, b, 10.0, Color32::from_black_alpha(170));
-            pill::music_bars(&p, b.center(), 5, 16.0, self.now, hue);
+            pill::music_bars(&p, b.center(), 5, 16.0, self.now, if t.dark { hue } else { hue.lerp_to_gamma(Color32::WHITE, 0.6) });
             ui.ctx().request_repaint_after_secs(0.033);
         }
         let cx = a.center().x;

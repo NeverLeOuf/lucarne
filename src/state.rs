@@ -13,6 +13,7 @@ use std::{
 #[serde(default)]
 pub struct Config {
     pub theme: String, // auto | sombre | clair
+    pub palette: String, // fond (couleurs du fond d'écran) ou un des thèmes de theme::PALETTES
     pub accent: String, // auto | teinte en degrés
     pub opacity: f32,
     pub bottom: bool,
@@ -142,6 +143,7 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             theme: "auto".into(),
+            palette: "fond".into(),
             accent: "auto".into(),
             opacity: 1.0,
             bottom: false,
