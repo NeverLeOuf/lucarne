@@ -456,6 +456,7 @@ pub struct Data {
     pub zen: bool, // tout est caché jusqu'à nouvel ordre
     pub screens: Vec<String>, // écrans qui portent une barre
     pub edge_hit: [Option<String>; 2], // écran où l'on pousse, haut, bas — KWin : on pousse contre le bord
+    pub edge_held: [Option<String>; 2], // écran dont la souris touche encore ce bord — KWin
     pub edge_kwin: bool,           // KWin surveille le bord à notre place, sans prendre de clic
     pub edge: [bool; 2], // haut, bas : curseur collé au bord (Windows)
     pub windows: Vec<Win>,

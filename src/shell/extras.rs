@@ -28,7 +28,6 @@ impl Peek {
     /// Où l'aperçu reçoit la souris : plus nulle part dès qu'il se referme.
     pub fn area(&self) -> Option<Rect> { self.rect.filter(|_| self.cur.is_some()).map(|r| r.rect()) }
     /// Où l'aperçu est peint, fondu de sortie compris.
-    #[cfg(any(windows, test))]
     pub fn painted(&self) -> Option<Rect> { self.rect.map(|r| r.rect()) }
     /// Un clic a répondu : l'aperçu attend que la souris reparte pour revenir.
     pub fn dismiss(&mut self) { self.cur = None; self.wait = None; self.block = true }

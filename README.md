@@ -82,6 +82,8 @@ Sous Windows, Meta+Ctrl+Q envoie seulement Win+Ctrl+D.
   l'application, derniers fichiers (historique partagé du bureau, lu sur place).
 - Fichier déposé sur une icône : l'ouvrir avec. Tenu dessus : sa fenêtre vient devant. Déposé au centre : la réserve.
 - Molette sur une icône : son volume, ou la fenêtre suivante si elle ne joue rien.
+- Un panneau ouvert depuis l'encoche porte un bouton « Encoche », en haut à gauche, qui y ramène ; Échap aussi. Les réglages
+  s'ouvrent toujours au centre de l'écran.
 - Musique : clic ou glissement sur la barre de lecture, clic sur une ligne des paroles pour y aller.
 - Panneau central : molette sur les onglets, clic sur un jour, molette sur le minuteur (une minute par cran).
 - Meta+Ctrl+Y rester éveillé, Z silence, G pipette, H garder devant, U vue globale, K focus de 25 minutes. Pipette, « garder devant » et vue globale : KDE seulement.
@@ -122,7 +124,7 @@ rappelle alors les barres un instant.
 Clic droit sur la pilule, onglet Contrôles ou `lucarne settings` : les réglages. L'engrenage peut revenir dans la barre.
 Trois comportements devant une application :
 
-- **Auto** (par défaut) : visible sur le bureau (Meta+D ou clic sur le fond d'écran compris), elle s'efface dès qu'une fenêtre la touche et revient par-dessus quand le curseur va au bord.
+- **Auto** (par défaut) : visible sur le bureau (Meta+D ou clic sur le fond d'écran compris), elle s'efface dès qu'une fenêtre la touche et revient par-dessus quand le curseur va au bord. Elle y reste tant que la souris n'en repart pas.
 - Devant un navigateur, dont les onglets touchent le bord, seul le milieu du bord appelle la barre, en poussant
   environ une demi-seconde. Aucun clic n'est pris aux onglets. Les alertes s'affichent plus bas. Réglage : « Pousser contre le bord ».
 - **Cachée** : seulement au bord de l'écran.
@@ -228,7 +230,12 @@ dans `~/.local/share/lucarne/store.json` (en clair : n'y garde pas de mot de pas
 - Windows : essayé sous Wine seulement, jamais sur un vrai Windows. La transparence autour des îlots, les médias,
   le Wi-Fi, le Bluetooth et le masquage de la barre des tâches y restent à vérifier.
 - Windows : pas de notifications ni de codes dans la pilule, pas de réglage de luminosité, pas d'icônes de la zone de notification.
-- Linux : la liste des fenêtres demande KDE. Sans layer-shell (GNOME), la barre devient une simple fenêtre.
+- Linux : la liste des fenêtres demande KDE. Sans layer-shell (GNOME), la barre devient une simple fenêtre X11
+  posée en haut ou en bas, découpée au contour des îlots si le bureau n'a pas de transparence ; elle demande `libxkbcommon-x11`.
+  Essayé avec KWin X11 et Openbox dans le cloud, jamais sur un vrai PC, et pas encore installé. Pas de bande réservée en mode
+  fixe, et une seule barre. `lucarne` lancé dans un terminal dit « mode fenêtre » dans ce cas. Le `.exe` n'est pas fait pour Wine.
+- Barre appelée au bord, retour à l'encoche, réglages au centre et arrêt attendu par `lucarne quit` : vérifiés avec KWin 6.8.4
+  et 6.3 sans écran, pas encore sur un vrai PC.
 - Devant une application en plein écran, le curseur au bord ne fait pas venir la barre ; le raccourci de recherche, si.
 - Recherche : les textes gardés se copient, à toi de coller ; pas de remplacement automatique dans les autres applications.
   Pas d'extensions. Les émojis se dessinent avec la police du système (Noto Color Emoji ou Segoe UI Emoji) ; sans elle, seul

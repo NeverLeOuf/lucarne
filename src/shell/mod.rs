@@ -15,6 +15,8 @@ pub const BAR: f32 = 48.0;
 const Y: f32 = 6.0;
 const H: f32 = 36.0;
 const M: f32 = 10.0;
+/// Bandeau du bouton de retour, au-dessus d'un panneau ouvert depuis l'encoche.
+const BACK: f32 = 40.0;
 
 /// Présence d'un bord : caché, appelé, et depuis quand.
 #[derive(Clone, Copy, Default)]
@@ -63,6 +65,7 @@ pub(crate) struct View {
     edge: [bool; 2],
     zen: bool,
     edge_hit: [bool; 2],
+    edge_held: [bool; 2],
     edge_kwin: bool,
     cpu: Vec<f32>,
     ram: Vec<f32>,
@@ -119,6 +122,7 @@ pub struct Shell {
     shown_w: Vec<(String, f32)>,
     sound_sel: i32,
     hub_tab: usize,
+    back: Open, // panneau qui offre un retour à l'encoche
     wave: f64,        // début de l'arrivée des cartes
     wave_from: Vec2,  // d'où elles arrivent
     day_sel: Option<NaiveDate>,
@@ -155,7 +159,7 @@ impl Shell {
             img: Images::new(ctx), s, t, from: t, to: t, fade: 1.0, v: View::default(), open: Open::None, shown: [Open::None; 5], rects: [z; 5], prog: [0.0; 5],
             first: true, hover_since: None, leave_since: None, pill: Default::default(), search: Default::default(), cal: Default::default(), todo_input: String::new(),
             id: 0, screen: String::new(), lead: true, super_held: false, held_open: false, held_until: 0.0, active: None, focus_seen: false, quit: false, prefs: None, vis: Default::default(), app_key: String::new(), vol_ring: None, outs: false,
-            anim: Default::default(), gen_: 0, glide: None, peek: Default::default(), now: 0.0, menu_id: String::new(), menu_app: None, front: String::new(), menu_path: vec![], shown_w: vec![], sound_sel: 0, hub_tab: 0, wave: -9.0, wave_from: Vec2::ZERO, day_sel: None, ticked: None, recents: vec![], drag_app: None, spin: 0.0, width: 1280.0, want: 0, panes: vec![], tray_max: 10, sides: [false; 5], by_key: false, dial: 0.0, lyric_at: None,
+            anim: Default::default(), gen_: 0, glide: None, peek: Default::default(), now: 0.0, menu_id: String::new(), menu_app: None, front: String::new(), menu_path: vec![], shown_w: vec![], sound_sel: 0, hub_tab: 0, back: Open::None, wave: -9.0, wave_from: Vec2::ZERO, day_sel: None, ticked: None, recents: vec![], drag_app: None, spin: 0.0, width: 1280.0, want: 0, panes: vec![], tray_max: 10, sides: [false; 5], by_key: false, dial: 0.0, lyric_at: None,
             gone: [false; 5], due: [0.0; 5], near: [None; 5], was: (Open::None, 0), gauged: vec![],
         }
     }
@@ -172,7 +176,6 @@ impl Shell {
         island(p, r, radius, skin, lift);
     }
     /// Contours visibles : sous Windows, le reste de la fenêtre laisse passer les clics.
-    #[cfg(windows)]
     pub fn islands(&self) -> Vec<(Rect, f32)> {
         let mut v: Vec<(Rect, f32)> = (0..5).map(|i| (self.fl_h(self.rects[i].rect(), self.low(i)), lerp(24.0..=R_PANEL, self.prog[i]))).collect();
         v.extend(self.peek.painted().map(|r| (self.fl_h(r, self.peek.low), 18.0)));
@@ -240,6 +243,7 @@ impl Shell {
 
     pub fn set_open(&mut self, o: Open) {
         if o == self.open { return }
+        if o != Open::None { self.back = if o != Open::Hub && (self.open == Open::Hub || o == Open::Music) { o } else { Open::None } }
         self.open = o;
         self.by_key = false;
         self.focus_seen = false;
@@ -293,6 +297,9 @@ impl Shell {
         self.toggle(Open::Hub);
         self.by_key = self.open == Open::Hub;
     }
+    /// Retour à l'encoche, sur l'onglet quitté.
+    fn go_back(&mut self) { let day = self.day_sel; self.set_open(Open::Hub); (self.by_key, self.day_sel) = (true, day) }
+    fn has_back(&self, o: Open) -> bool { o != Open::None && self.back == o }
     fn toggle(&mut self, o: Open) { self.set_open(if self.open == o { Open::None } else { o }) }
 
     fn snapshot(&mut self) {
@@ -337,6 +344,7 @@ impl Shell {
         v.toast = d.toast.clone();
         (v.drag, v.drag_pos, v.awake, v.quiet) = (d.drag_over && self.lead, d.drag_pos.filter(|_| self.lead), d.awake, d.quiet);
         v.edge = d.edge;
+        v.edge_held = [0, 1].map(|i| d.edge_held[i].as_ref().is_some_and(|n| self.screen.is_empty() || *n == self.screen));
         (v.edge_hit, v.edge_kwin, v.zen) = ([0, 1].map(|i| d.edge_hit[i].take_if(|n| self.screen.is_empty() || *n == self.screen).is_some()), d.edge_kwin, d.zen);
         let f = |q: &std::collections::VecDeque<f32>| q.iter().copied().collect::<Vec<_>>();
         (v.cpu, v.ram, v.down, v.up) = (f(&d.stats.cpu), f(&d.stats.ram), f(&d.stats.down), f(&d.stats.up));
@@ -412,7 +420,9 @@ impl Shell {
         let focused = ctx.input(|i| i.focused);
         if focused { self.focus_seen = true }
         if self.keyboard() && self.focus_seen && !focused { self.set_open(Open::None) }
-        if ctx.input(|i| i.key_pressed(Key::Escape)) && !(self.open == Open::Search && self.search.back()) { self.set_open(Open::None) }
+        if ctx.input(|i| i.key_pressed(Key::Escape)) && !(self.open == Open::Search && self.search.back()) {
+            if self.open == Open::Tray && self.menu_path.pop().is_some() {} else if self.has_back(self.open) { self.go_back() } else { self.set_open(Open::None) }
+        }
 
         // Dispositions fermées, de gauche à droite.
         let p = root.painter().clone();
@@ -474,6 +484,8 @@ impl Shell {
             let sz = self.panel_size(self.open);
             let x = if i == 3 { (self.pop_x(self.open) - sz.x / 2.0).clamp(M, (screen.right() - M - sz.x).max(M)) } else { (screen.width() - sz.x) / 2.0 };
             targets[i] = Rect::from_min_size(pos2(x, if i == 3 { under + 8.0 } else if nh { 0.0 } else { Y }), sz);
+            // Les réglages restent au centre de l'écran : ils ne bougent pas quand on change la barre depuis eux.
+            if self.open == Open::Prefs { targets[i] = Rect::from_center_size(screen.center(), sz) }
         }
         let mouse = ctx.input(|i| i.pointer.latest_pos()).map_or(screen.center().x, |m| m.x);
         for i in 0..5 {
@@ -577,8 +589,10 @@ impl Shell {
         let m = ctx.input(|i| i.pointer.hover_pos());
         let mut v = self.vis[g];
         if self.v.edge_hit[low as usize] && covered && !v.summoned { v.summoned = true; v.grace = t + 0.9; v.away_since = None }
-        let edge = (self.v.edge[low as usize] && self.v.cfg.edge != "jamais") || m.is_some_and(|m| if low { m.y >= ctx.viewport_rect().bottom() - 2.0 } else { m.y < 2.0 });
+        let edge = self.v.edge_held[low as usize] || (self.v.edge[low as usize] && self.v.cfg.edge != "jamais") || m.is_some_and(|m| if low { m.y >= ctx.viewport_rect().bottom() - 2.0 } else { m.y < 2.0 });
         if !covered { self.vis[g] = Vis::default(); return }
+        // Une bulle appelée au clavier fait venir la barre d'où elle sort : jamais de panneau suspendu dans le vide.
+        if self.open.island() == 3 && !matches!(self.open, Open::None | Open::Prefs) && self.side(self.low(3)) == g { v.summoned = true }
         if v.summoned {
             let split = self.v.cfg.split;
             // Chaque bord ne retient que ce qui en sort : ses îlots, sa bulle, son aperçu.
@@ -676,6 +690,11 @@ impl Shell {
             u.set_clip_rect(clip);
             u.set_opacity(b);
             if self.open != what { u.disable() }
+            let mut full = full;
+            if self.has_back(what) {
+                if self.chip(&u, Rect::from_min_size(full.min + vec2(14.0, 12.0), vec2(92.0, 28.0)), "‹  Encoche", "retour encoche") { self.go_back() }
+                full.min.y += BACK;
+            }
             match what {
                 Open::Search => self.search_ui(&mut u, full, now),
                 Open::Switch => self.switch_ui(&mut u, full),
@@ -700,7 +719,8 @@ impl Shell {
         }
     }
 
-    fn panel_size(&self, o: Open) -> Vec2 {
+    fn panel_size(&self, o: Open) -> Vec2 { self.inner_size(o) + vec2(0.0, if self.has_back(o) { BACK } else { 0.0 }) }
+    fn inner_size(&self, o: Open) -> Vec2 {
         match o {
             Open::Search => vec2(680.0, self.search.height()),
             Open::Switch => self.switch_size(),
@@ -714,7 +734,7 @@ impl Shell {
             Open::Layout => vec2(800.0, 314.0),
             Open::Quick => vec2(372.0, 362.0 + self.mixer_height() + if self.v.st.brightness.is_some() { 52.0 } else { 0.0 } + if self.v.st.battery.is_some() { 26.0 } else { 0.0 }),
             Open::Calendar => vec2(344.0, 520.0),
-            Open::Prefs => vec2(560.0, 640.0f32.min(self.pill.screen_h - self.band(self.low(3)) - 14.0 - if self.v.cfg.split { self.band(!self.low(3)) } else { 0.0 })),
+            Open::Prefs => vec2(560.0, 640.0f32.min(self.pill.screen_h - 2.0 * (self.band(true).max(self.band(false)) + 8.0) - BACK)),
             Open::Monitor => vec2(440.0, 520.0),
             Open::None => vec2(10.0, H),
         }
@@ -1347,13 +1367,14 @@ mod tests {
                     for b in &v[i + 1..] { assert!(!a.shrink(0.5).intersects(b.shrink(0.5)), "{a:?} et {b:?} se chevauchent : {ctx}") }
                 }
                 if solid { continue }
-                // Chaque bulle s'ouvre du côté de son bouton, sans sortir de l'écran.
+                // Chaque bulle s'ouvre du côté de son bouton, sans sortir de l'écran ; les réglages, au centre.
                 for o in [Open::Quick, Open::Sound, Open::Prefs, Open::Monitor] {
                     let mut c = sh.v.cfg.clone();
                     c.solid = false;
                     let sh = run(c, size, o);
                     let r = sh.fl_h(sh.rects[3].rect(), sh.low(3));
                     assert!(screen.contains_rect(r) && r.height() > 100.0, "{o:?} {r:?} : {ctx}");
+                    if o == Open::Prefs { assert!((r.center() - screen.center()).length() < 1.0, "réglages hors du centre : {ctx}"); continue }
                     assert_eq!(r.center().y > 400.0, sh.low(sh.anchor(o)), "{o:?} du mauvais côté : {ctx}");
                 }
             } } } }
@@ -1476,6 +1497,70 @@ mod essais {
         assert!(b.shell.open == Open::Hub);
         b.images(200, vec![]);
         assert!(b.shell.open == Open::None && !b.shell.keyboard());
+    }
+    #[test]
+    fn retour_a_l_encoche() {
+        let mut b = Banc::new();
+        for o in [Open::Music, Open::Prefs, Open::Sound, Open::Guide, Open::Calendar] {
+            b.shell.set_open(Open::None);
+            b.shell.hub_at(1);
+            b.images(5, vec![]);
+            b.shell.set_open(o);
+            b.images(60, vec![]);
+            assert!(b.shell.open == o && b.shell.has_back(o), "{o:?} offre un retour");
+            b.shell.go_back();
+            b.images(60, vec![]);
+            assert!(b.shell.open == Open::Hub && b.shell.hub_tab == 1, "retour à l'onglet quitté");
+        }
+        // Ouvert d'ailleurs, un panneau n'a pas de retour ; la musique mène toujours à l'encoche.
+        b.shell.set_open(Open::None);
+        b.shell.set_open(Open::Prefs);
+        assert!(!b.shell.has_back(Open::Prefs));
+        b.shell.set_open(Open::None);
+        b.shell.set_open(Open::Music);
+        assert!(b.shell.has_back(Open::Music));
+    }
+    #[test]
+    fn une_bulle_fait_venir_sa_barre() {
+        let mut b = Banc::new();
+        b.s.get().cfg.preset(0);
+        b.images(60, vec![]);
+        assert!(b.shell.vis[0].hidden, "rien à l'écran au repos");
+        b.shell.set_open(Open::Quick);
+        b.images(60, vec![]);
+        assert!(!b.shell.vis_of(3).hidden);
+        b.shell.set_open(Open::None);
+        b.images(300, vec![]);
+        assert!(b.shell.vis[0].hidden, "elle repart avec la bulle");
+    }
+    #[test]
+    fn reglages_au_centre_partout() {
+        let mut b = Banc::new();
+        b.shell.set_open(Open::Prefs);
+        let mut seen: Option<Rect> = None;
+        for i in 0..4 {
+            { b.s.get().cfg.choose(i); }
+            b.images(120, vec![]);
+            assert!(b.shell.open == Open::Prefs);
+            let (r, screen) = (b.shell.rects[3].rect(), b.shell.width);
+            assert!((r.center().x - screen / 2.0).abs() < 1.0 && (r.center().y - b.shell.pill.screen_h / 2.0).abs() < 1.0, "préréglage {i} : {r:?}");
+            if let Some(o) = seen { assert!((o.min - r.min).length() < 1.0 && (o.max - r.max).length() < 1.0, "préréglage {i} : {o:?} puis {r:?}") }
+            seen = Some(r);
+        }
+    }
+    #[test]
+    fn la_barre_reste_tant_que_la_souris_est_au_bord() {
+        let mut b = Banc::new();
+        { let mut d = b.s.get(); (d.windows[0].top, d.windows[0].low) = (true, true); }
+        b.images(10, vec![]);
+        assert!(b.shell.vis[0].hidden);
+        let low = b.shell.low(0) as usize;
+        { let mut d = b.s.get(); (d.edge_hit[low], d.edge_held[low]) = (Some(String::new()), Some(String::new())); }
+        b.images(300, vec![]);
+        assert!(!b.shell.vis[0].hidden, "souris immobile au bord");
+        b.s.get().edge_held[low] = None;
+        b.images(300, vec![]);
+        assert!(b.shell.vis[0].hidden, "souris partie");
     }
     #[test]
     fn chaque_ecran_sa_barre() {
