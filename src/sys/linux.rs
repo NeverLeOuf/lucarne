@@ -11,7 +11,7 @@ use std::{
 use zbus::{blocking::{Connection, MessageIterator, Proxy, connection}, zvariant::{OwnedObjectPath, OwnedValue, Value}};
 
 const NAME: &str = "org.lucarne.Shell";
-type Props = HashMap<String, OwnedValue>;
+pub(super) type Props = HashMap<String, OwnedValue>;
 type Objects = HashMap<OwnedObjectPath, HashMap<String, Props>>;
 
 pub(super) fn session() -> Option<&'static Connection> {
@@ -109,6 +109,7 @@ pub fn start(s: &S) {
     spawn("keys", move || { let _ = hotkeys(&c); });
     super::clip_wl::start(s);
     super::tray::start(s);
+    super::appmenu::start(s);
     let c = s.get().cfg.clone();
     watch(&c, false, &[]);
     let c = s.clone();
@@ -401,10 +402,11 @@ fn status_loop(s: &S) {
         }
         let bat = sysfs("power_supply").into_iter().find(|p| read(p.join("type")).as_deref() == Some("Battery") && read(p.join("scope")).as_deref() != Some("Device"))
             .and_then(|p| Some((read(p.join("capacity"))?.parse::<f32>().ok()? / 100.0, read(p.join("status")).is_some_and(|s| s != "Discharging"))));
+        let night = super::cycle::night();
         let br = backlight().and_then(|(p, m)| Some(read(p.join("brightness"))?.parse::<f32>().ok()? / m));
         s.update(|d| {
             let mut n = d.status.clone();
-            (n.wifi, n.net_name, n.bt, n.bt_dev, n.battery, n.brightness) = (wifi, name.clone(), bt, dev.clone(), bat, br);
+            (n.wifi, n.net_name, n.bt, n.bt_dev, n.battery, n.brightness, n.night) = (wifi, name.clone(), bt, dev.clone(), bat, br, night);
             let c = n != d.status;
             d.status = n;
             c
@@ -414,7 +416,7 @@ fn status_loop(s: &S) {
     }
 }
 
-fn out(cmd: &str, args: &[&str]) -> Option<String> {
+pub(super) fn out(cmd: &str, args: &[&str]) -> Option<String> {
     let o = Command::new(cmd).args(args).output().ok()?;
     o.status.success().then(|| String::from_utf8_lossy(&o.stdout).into_owned())
 }
@@ -637,7 +639,7 @@ pub(super) fn strip_tags(s: &str) -> String {
 }
 
 // ---------- actions ----------
-fn sh(cmd: &str, args: &[&str]) -> Result<(), String> {
+pub(super) fn sh(cmd: &str, args: &[&str]) -> Result<(), String> {
     let o = Command::new(cmd).args(args).output().map_err(|e| format!("{cmd} : {e}"))?;
     if o.status.success() { Ok(()) } else { Err(format!("{cmd} : {}", String::from_utf8_lossy(&o.stderr).trim())) }
 }
@@ -757,9 +759,11 @@ pub fn act(s: &S, a: Action) -> Result<(), String> {
             c.env_remove("LUCARNE");
             detach(c)
         }
+        // Coupées dans KDE : un raccourci n'y ferait rien, on les allume.
+        Action::NightLight if super::cycle::night().is_some_and(|n| !n.on) => super::cycle::set_warm(Pick::Auto),
         Action::NightLight => session().ok_or("D-Bus")?.call_method(Some("org.kde.kglobalaccel"), "/component/kwin", Some("org.kde.kglobalaccel.Component"), "invokeShortcut", &("Toggle Night Color",)).map(|_| ()).map_err(z),
         Action::SystemSettings(p) => {
-            let (cmd, arg) = if have("systemsettings") { ("systemsettings", match p { "wifi" => "kcm_networkmanagement", "bluetooth" => "kcm_bluetooth", "sound" => "kcm_pulseaudio", _ => "" }) } else { ("gnome-control-center", p) };
+            let (cmd, arg) = if have("systemsettings") { ("systemsettings", match p { "wifi" => "kcm_networkmanagement", "bluetooth" => "kcm_bluetooth", "sound" => "kcm_pulseaudio", "night" => "kcm_nightlight", _ => "" }) } else { ("gnome-control-center", p) };
             let mut c = Command::new(cmd);
             if !arg.is_empty() { c.arg(arg); }
             detach(c)
@@ -906,7 +910,7 @@ pub(super) fn icon_theme() -> &'static Vec<PathBuf> {
         names.iter().flat_map(|n| bases.iter().map(move |b| b.join(n))).filter(|p| p.is_dir()).collect()
     })
 }
-fn ini(p: &Path, sec: &str, key: &str) -> Option<String> {
+pub(super) fn ini(p: &Path, sec: &str, key: &str) -> Option<String> {
     let t = std::fs::read_to_string(p).ok()?;
     let mut on = false;
     for l in t.lines() {
@@ -947,7 +951,14 @@ pub fn wallpaper() -> Option<PathBuf> {
         });
         let mut p = PathBuf::from(&img);
         if !p.is_absolute() { p = Path::new("/usr/share/wallpapers").join(img) }
-        return pick_wall(p);
+        // Plasma note après un « # » quelle version d'un fond à deux images il montre.
+        let s = p.to_string_lossy().into_owned();
+        let (path, frag) = s.rsplit_once('#').filter(|x| ["day-night", "light", "dark"].contains(&x.1)).unwrap_or((&s, ""));
+        let p = PathBuf::from(path);
+        let dark = p.join("contents/images_dark");
+        // De jour comme de nuit les teintes se valent : le thème en cours suffit à choisir.
+        if dark.is_dir() && frag != "light" && (frag == "dark" || prefers_dark() == Some(true)) { return biggest(&dark, false) }
+        return pick_wall(p, true);
     }
     let dark = prefers_dark() == Some(true);
     let u = out("gsettings", &["get", "org.gnome.desktop.background", if dark { "picture-uri-dark" } else { "picture-uri" }])?;
@@ -955,12 +966,12 @@ pub fn wallpaper() -> Option<PathBuf> {
     p.is_file().then_some(p)
 }
 /// Un paquet Plasma contient une image par résolution ; une petite suffit pour les couleurs.
-fn pick_wall(p: PathBuf) -> Option<PathBuf> {
-    if p.is_file() { return Some(p) }
-    let mut v: Vec<_> = std::fs::read_dir(p.join("contents/images")).ok()?.flatten().map(|e| e.path())
+pub(super) fn pick_wall(p: PathBuf, small: bool) -> Option<PathBuf> { if p.is_file() { Some(p) } else { biggest(&p.join("contents/images"), !small) } }
+fn biggest(dir: &Path, big: bool) -> Option<PathBuf> {
+    let mut v: Vec<_> = std::fs::read_dir(dir).ok()?.flatten().map(|e| e.path())
         .filter(|p| p.extension().and_then(|e| e.to_str()).is_some_and(|e| ["png", "jpg", "jpeg", "webp"].contains(&e))).collect();
     v.sort_by_key(|p| std::fs::metadata(p).map(|m| m.len()).unwrap_or(u64::MAX));
-    v.into_iter().next()
+    if big { v.pop() } else { v.into_iter().next() }
 }
 pub fn prefers_dark() -> Option<bool> {
     let p = proxy(session()?, "org.freedesktop.portal.Desktop", "/org/freedesktop/portal/desktop", "org.freedesktop.portal.Settings")?;

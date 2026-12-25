@@ -161,18 +161,34 @@ fn menu_of(v: &Value) -> Option<MenuItem> {
     // « _ » marque la lettre d'accès, « __ » un vrai trait bas.
     let label = label.replace("__", "\u{1}").replace('_', "").replace('\u{1}', "_");
     let on = get("toggle-type").and_then(s_of).filter(|t| !t.is_empty()).map(|_| get("toggle-state").and_then(n_of) == Some(1.0));
-    Some(MenuItem { id: n_of(id)? as i32, label, on, enabled: get("enabled").is_none_or(b_of), sep: get("type").and_then(s_of).as_deref() == Some("separator"), sub: kids.iter().filter_map(menu_of).collect() })
+    Some(MenuItem { id: n_of(id)? as i32, label, on, enabled: get("enabled").is_none_or(b_of), sep: get("type").and_then(s_of).as_deref() == Some("separator"), more: get("children-display").and_then(s_of).as_deref() == Some("submenu"), sub: kids.iter().filter_map(menu_of).collect() })
 }
 pub fn tray_menu(s: &S, id: &str, path: &str) -> Result<(), String> {
     let p = proxy(session().ok_or("D-Bus")?, split(id).0, path, MENU).ok_or("menu absent")?;
     let _ = p.call_method("AboutToShow", &(0i32,));
-    let r = p.call_method("GetLayout", &(0i32, -1i32, &["type", "label", "visible", "enabled", "toggle-type", "toggle-state", "children-display"][..])).map_err(e)?;
-    let b = r.body();
-    let st: zbus::zvariant::Structure = b.deserialize().map_err(e)?;
-    let mut v = st.fields().get(1).and_then(menu_of).map(|m| m.sub).unwrap_or_default();
+    let mut v = layout(&p)?;
+    // Beaucoup d'applications ne remplissent un sous-menu qu'au moment de l'ouvrir : on les prévient, puis on relit.
+    // Deux tours : les menus, puis les listes qu'ils contiennent (fichiers récents…).
+    fn asleep(v: &[MenuItem], top: bool, out: &mut Vec<i32>) { for m in v { if m.more && (top || m.sub.is_empty()) { out.push(m.id) } asleep(&m.sub, false, out) } }
+    // Une application lente ne retient pas le volume et les lancements, qui attendent derrière : on montre ce qu'on a.
+    let end = std::time::Instant::now() + std::time::Duration::from_millis(1500);
+    for turn in 0..2 {
+        let mut ids = vec![];
+        asleep(&v, turn == 0, &mut ids);
+        let mut again = false;
+        for n in ids.into_iter().take(40).take_while(|_| std::time::Instant::now() < end) { again |= p.call::<_, _, bool>("AboutToShow", &(n,)).unwrap_or(false) }
+        if !again { break }
+        v = layout(&p)?;
+    }
     tidy(&mut v);
     s.update(|d| { d.menu = Some((id.into(), v)); true });
     Ok(())
+}
+fn layout(p: &zbus::blocking::Proxy) -> Result<Vec<MenuItem>, String> {
+    let r = p.call_method("GetLayout", &(0i32, -1i32, &["type", "label", "visible", "enabled", "toggle-type", "toggle-state", "children-display"][..])).map_err(e)?;
+    let b = r.body();
+    let st: zbus::zvariant::Structure = b.deserialize().map_err(e)?;
+    Ok(st.fields().get(1).and_then(menu_of).map(|m| m.sub).unwrap_or_default())
 }
 /// Ni séparateur en tête, ni en queue, ni deux de suite.
 fn tidy(v: &mut Vec<MenuItem>) {
@@ -256,7 +272,7 @@ fn shrink(px: &[u8], w: usize, h: usize, stride: usize, rgba: bool) -> Option<eg
 #[derive(serde::Serialize, serde::Deserialize, Default)]
 struct Saved { panels: Vec<(i64, String)>, #[serde(default)] shapes: Vec<(i64, String, String, i64, i64, i64)>, keys: Vec<(String, Vec<i32>)> }
 fn saved_path() -> PathBuf { data_dir().join("barre-kde.json") }
-fn plasma(js: &str) -> Result<String, String> {
+pub(super) fn plasma(js: &str) -> Result<String, String> {
     proxy(session().ok_or("D-Bus")?, "org.kde.plasmashell", "/PlasmaShell", "org.kde.PlasmaShell").ok_or("Plasma absent")?.call("evaluateScript", &(js,)).map_err(|_| "La barre de KDE ne répond pas".into())
 }
 const META_KEY: i32 = 16_777_250; // la touche Meta seule

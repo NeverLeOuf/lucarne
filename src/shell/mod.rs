@@ -113,6 +113,8 @@ pub struct Shell {
     pub(crate) peek: extras::Peek,
     now: f64,
     menu_id: String,
+    menu_app: Option<Tray>, // le menu montré est celui d'une application, pas d'une icône de notification
+    front: String,          // dernière fenêtre active
     menu_path: Vec<i32>,
     shown_w: Vec<(String, f32)>,
     sound_sel: i32,
@@ -153,17 +155,17 @@ impl Shell {
             img: Images::new(ctx), s, t, from: t, to: t, fade: 1.0, v: View::default(), open: Open::None, shown: [Open::None; 5], rects: [z; 5], prog: [0.0; 5],
             first: true, hover_since: None, leave_since: None, pill: Default::default(), search: Default::default(), cal: Default::default(), todo_input: String::new(),
             id: 0, screen: String::new(), lead: true, super_held: false, held_open: false, held_until: 0.0, active: None, focus_seen: false, quit: false, prefs: None, vis: Default::default(), app_key: String::new(), vol_ring: None, outs: false,
-            anim: Default::default(), gen_: 0, glide: None, peek: Default::default(), now: 0.0, menu_id: String::new(), menu_path: vec![], shown_w: vec![], sound_sel: 0, hub_tab: 0, wave: -9.0, wave_from: Vec2::ZERO, day_sel: None, ticked: None, recents: vec![], drag_app: None, spin: 0.0, width: 1280.0, want: 0, panes: vec![], tray_max: 10, sides: [false; 5], by_key: false, dial: 0.0, lyric_at: None,
+            anim: Default::default(), gen_: 0, glide: None, peek: Default::default(), now: 0.0, menu_id: String::new(), menu_app: None, front: String::new(), menu_path: vec![], shown_w: vec![], sound_sel: 0, hub_tab: 0, wave: -9.0, wave_from: Vec2::ZERO, day_sel: None, ticked: None, recents: vec![], drag_app: None, spin: 0.0, width: 1280.0, want: 0, panes: vec![], tray_max: 10, sides: [false; 5], by_key: false, dial: 0.0, lyric_at: None,
             gone: [false; 5], due: [0.0; 5], near: [None; 5], was: (Open::None, 0), gauged: vec![],
         }
     }
     fn target(s: &S) -> Theme {
         let t = crate::tools::theme(s);
         let d = s.get();
-        if d.cfg.frost { t.frost(Self::density(&d.cfg, d.blur)) } else { t }
+        if d.cfg.frost { t.frost(Self::density(&d.cfg, d.blur, t.dark)) } else { t }
     }
     /// Toujours assez dense pour lire dessus ; sans flou derrière, le fond devient presque plein.
-    fn density(c: &Config, blur: bool) -> f32 { let k = 0.45 + 0.47 * c.tint.clamp(0.0, 1.0); if blur { k } else { k.max(0.95) } }
+    fn density(c: &Config, blur: bool, dark: bool) -> f32 { let k = if dark { 0.45 } else { 0.54 } + if dark { 0.47 } else { 0.38 } * c.tint.clamp(0.0, 1.0); if blur { k } else { k.max(0.95) } }
     /// Fond d'un îlot ou d'un panneau, dans la matière choisie.
     fn plate(&mut self, p: &Painter, r: Rect, radius: f32, skin: &Theme, lift: f32) {
         if self.v.cfg.frost && p.opacity() > 0.3 { self.panes.push((r, radius.min(r.height() / 2.0))) }
@@ -198,7 +200,7 @@ impl Shell {
     /// En haut, non : ce bord appartient aux onglets des navigateurs.
     fn reach(&self, r: Rect, i: usize) -> Rect { if i != 3 && self.low(i) && self.prog[i] == 0.0 { r.with_max_y(r.bottom().max(self.pill.screen_h)) } else { r } }
     /// Îlot d'où sort la bulle d'un panneau ; la pilule quand les boutons sont rangés dedans.
-    fn anchor(&self, o: Open) -> usize { match o { Open::App => 0, Open::Monitor => 1, _ if self.v.cfg.status_in_pill() => 4, _ => 2 } }
+    fn anchor(&self, o: Open) -> usize { match o { Open::App => 0, Open::Monitor => 1, Open::Tray if self.menu_app.is_some() => 1, _ if self.v.cfg.status_in_pill() => 4, _ => 2 } }
     /// Groupe de présence d'un bord : 1 pour le haut quand il vit à part de la barre des tâches.
     fn side(&self, low: bool) -> usize { (self.v.cfg.split && !low) as usize }
     fn vis_of(&self, i: usize) -> &Vis { &self.vis[self.side(self.low(i))] }
@@ -213,7 +215,7 @@ impl Shell {
     fn strips(&self) -> Vec<(Rect, bool)> {
         let c = &self.v.cfg;
         if !c.solid { return vec![] }
-        let top = if c.status_top() { Some(2) } else if c.info_top() { Some(1) } else { None };
+        let top = if c.status_top() { Some(2) } else if c.side_top() { Some(1) } else { None };
         std::iter::once(0).chain(top).filter_map(|i| {
             let (low, y) = (self.low(i), self.rects[i].rect().top() - Y);
             (y > -self.band(low)).then(|| (Rect::from_min_size(pos2(0.0, y), vec2(self.width, self.band(low))), low))
@@ -223,6 +225,7 @@ impl Shell {
     fn pop_x(&self, o: Open) -> f32 {
         match o {
             Open::App => self.anim.iter().find(|a| a.0.split('/').next() == Some(self.app_key.as_str()) || a.0.starts_with(&self.app_key)).map_or(self.rects[0].rect().center().x, |a| self.rects[0].rect().left() + a.1.x.x + self.unit() / 2.0),
+            Open::Tray if self.menu_app.is_some() => self.rects[1].rect().left() + 150.0,
             _ => self.rects[self.anchor(o)].rect().center().x,
         }
     }
@@ -352,6 +355,7 @@ impl Shell {
             if self.pill.stash_n != usize::MAX { self.s.save_store() }
             self.pill.stash_n = saved;
         }
+        self.track_front();
         if let Some(id) = ask { self.open_menu(&id) }
         for c in cmds {
             match c {
@@ -387,7 +391,7 @@ impl Shell {
         let tgt = Self::target(&self.s);
         if tgt != self.to { self.from = self.t; self.to = tgt; self.fade = 0.0 }
         if self.fade < 1.0 {
-            self.fade = (self.fade + dt / 0.6).min(1.0);
+            self.fade = if pace().kind == Motion::Off { 1.0 } else { (self.fade + dt * pace().speed / if self.from.dark == self.to.dark { 0.6 } else { 1.0 }).min(1.0) };
             self.t = self.from.lerp(&self.to, self.fade * self.fade * (3.0 - 2.0 * self.fade));
             self.t.apply(&ctx);
             ctx.request_repaint();
@@ -408,7 +412,7 @@ impl Shell {
         let focused = ctx.input(|i| i.focused);
         if focused { self.focus_seen = true }
         if self.keyboard() && self.focus_seen && !focused { self.set_open(Open::None) }
-        if ctx.input(|i| i.key_pressed(Key::Escape)) { self.set_open(Open::None) }
+        if ctx.input(|i| i.key_pressed(Key::Escape)) && !(self.open == Open::Search && self.search.back()) { self.set_open(Open::None) }
 
         // Dispositions fermées, de gauche à droite.
         let p = root.painter().clone();
@@ -423,7 +427,7 @@ impl Shell {
         let lw = |d: &[DockItem], w: f32| hb + d.iter().map(|d| d.w).sum::<f32>() + if d.is_empty() { 0.0 } else { 6.0 } + w;
         // Place d'un coin du haut, jusqu'à la pilule la plus large.
         let corner = (screen.width() - pill::WIDE) / 2.0 - M - 16.0;
-        let (info_top, status_top) = (self.v.cfg.info_top(), self.v.cfg.status_top());
+        let (info_top, status_top) = (self.v.cfg.side_top(), self.v.cfg.status_top());
         let zones = self.status_zones().iter().map(|z| z.4).sum::<f32>();
         // Les icônes de notification prennent ce qui reste : jusqu'à la pilule, ou jusqu'aux applications.
         let room = if status_top || !split { corner } else { screen.width() - 2.0 * M - 16.0 - lw(&dock, self.desks_width()) };
@@ -531,7 +535,7 @@ impl Shell {
         }
         self.peek_ui(root, &dock);
         // Les mesures ne tournent vraiment que si quelqu'un les regarde.
-        let want = if self.open == Open::Monitor || (self.open == Open::Hub && self.hub_tab == 3) { 2 } else if !self.shown_w.is_empty() && !self.vis_of(1).hidden { 1 } else { 0 };
+        let want = if self.open == Open::Monitor || (self.open == Open::Hub && self.hub_tab == 3) { 2 } else if self.shown_w.iter().any(|w| w.0 != "menu") && !self.vis_of(1).hidden { 1 } else { 0 };
         if want != self.want { self.want = want; self.s.get().look(self.id, |l| l.0 = want); self.s.poke() }
         // Clic à côté d'un panneau.
         if self.modal() && ctx.input(|i| i.pointer.any_pressed()) && let Some(m) = ctx.input(|i| i.pointer.interact_pos())
@@ -1130,8 +1134,12 @@ impl Shell {
     fn fit_widgets(&mut self, p: &Painter, room: f32) -> f32 {
         let mut x = 16.0;
         self.shown_w.clear();
-        if self.v.cfg.info_in_pill() { return 0.0 }
-        for n in &self.v.cfg.widgets {
+        if let Some(n) = self.front_name() {
+            let w = width(p, &n, semi(13.0)).min(160.0) + 18.0;
+            if x + w <= room { x += w; self.shown_w.push(("menu".into(), w)) }
+        }
+        let none = vec![];
+        for n in if self.v.cfg.info_in_pill() { &none } else { &self.v.cfg.widgets } {
             let Some(w) = self.widget_w(p, n) else { continue };
             if x + w > room { continue }
             x += w;
@@ -1154,6 +1162,17 @@ impl Shell {
         let mut x = r.left() + 16.0;
         let m = ui.input(|i| i.pointer.hover_pos());
         for (name, w) in self.shown_w.clone() {
+            if name == "menu" {
+                let q = Rect::from_min_size(pos2(x - 8.0, r.top()), vec2(w, r.height()));
+                let (b, h) = hot(ui, self.reach(q, 1), "menu-application");
+                rr(ui.painter(), q.shrink2(vec2(1.0, 4.0)), 10.0, self.t.raised.gamma_multiply(h));
+                let s = self.front_name().unwrap_or_default();
+                text_clip(ui.painter(), pos2(x, r.center().y), Align2::LEFT_CENTER, &s, semi(13.0), self.t.text, w - 16.0);
+                if b.hovered() { self.peek.hover = Some(("widget menu".into(), format!("{s}\nClic : ses menus"), q.center().x)) }
+                if b.clicked() { glow(ui, &b, q.shrink2(vec2(1.0, 4.0)), 10.0); self.peek.dismiss(); self.open_front() }
+                x += w;
+                continue;
+            }
             let Some((g, s, _)) = self.widget(&name) else { continue };
             let (k, tip) = Self::widget_text(&name);
             let high = matches!(name.as_str(), "cpu" | "ram") && s.trim_end_matches(" %").parse::<f32>().is_ok_and(|v| v > 88.0);
@@ -1164,7 +1183,7 @@ impl Shell {
             if resp.hovered() && m.is_some_and(|m| m.x >= x - 8.0 && m.x < x + w - 8.0) { self.peek.hover = Some((format!("widget {name}"), format!("{tip}\nClic : tout voir"), x + w / 2.0 - 8.0)) }
             x += w;
         }
-        if resp.clicked() { self.peek.dismiss(); self.toggle(Open::Monitor) }
+        if resp.clicked() && self.shown_w.iter().any(|w| w.0 != "menu") { self.peek.dismiss(); self.toggle(Open::Monitor) }
     }
 
     // ---------- îlot d'état ----------
@@ -1508,6 +1527,17 @@ mod essais {
         b.shell.super_held = false;
         b.images(2, vec![]);
         assert!(b.shell.open == Open::None, "relâcher la touche valide le choix");
+    }
+    /// Le nom de l'application est en haut à gauche en deux barres : son étiquette sort du haut, elle aussi.
+    #[test]
+    fn etiquette_du_menu_du_bon_bord() {
+        let mut b = Banc::new();
+        { let mut d = b.s.get(); d.cfg.set_layout(3); d.cfg.app_menu = true; d.windows[0].active = true; }
+        b.images(60, vec![]);
+        assert_eq!(b.shell.shown_w.first().map(|w| w.0.as_str()), Some("menu"));
+        let r = b.shell.fl_h(b.shell.rects[1].rect(), b.shell.low(1));
+        b.images(60, vec![egui::Event::PointerMoved(pos2(r.left() + 24.0, r.center().y))]);
+        assert!(b.shell.peek.on() && !b.shell.peek.low);
     }
     /// En deux barres, l'aperçu d'un bouton du haut sort du haut, et s'efface seul quand la souris s'en va.
     #[test]

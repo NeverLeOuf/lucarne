@@ -79,6 +79,17 @@ Lucarne propose le choix une fois, puis Meta+Ctrl+J ou les réglages en changent
   bas, seulement la recherche et les applications. Le haut et le bas ont chacun leur présence.
 - **Tout en bas**.
 
+Réglages, « Tout prêt », pour ne rien régler soi-même :
+
+- **Minimaliste** : rien à l'écran, chaque bord fait venir sa barre.
+- **Essentiel** : recherche et applications en bas, le reste dans l'encoche.
+- **macOS** : nom et menus de l'application en haut à gauche, encoche au centre, boutons à droite, dock en bas.
+- **Complet** : deux barres garnies, infos système comprises.
+
+Ce sont des points de départ : chaque réglage se retouche ensuite. Thème, taille, mesures suivies et applications épinglées ne bougent
+pas. La barre qu'on s'était faite est gardée, « Ma barre » la reprend. **Économe** coupe flou, animations et miniatures, avec
+n'importe lequel.
+
 Réglages, « Réseau, son et autres boutons » : les mettre dans l'encoche, en haut ou en bas, et choisir lesquels.
 « L'essentiel » garde réseau, son, batterie et notifications ; le guide et les réglages restent dans l'onglet Contrôles et
 au clic droit sur la pilule. Rangés dans l'encoche, ils laissent une barre réduite à la recherche et aux applications.
@@ -104,6 +115,21 @@ Réglages, Apparence : **Verre** (par défaut : une teinte égale sur un fond fl
 reflet ni relief), avec sa densité, ou **Unie**. Sans flou disponible, le verre devient presque plein pour rester lisible.
 L'ancien verre liquide a été retiré ; ce nouveau verre le remplace.
 
+### Jour et nuit (KDE)
+
+Réglages, « Jour et nuit, sur tout le bureau » : chacun se met en automatique, ou reste sur ce que tu préfères.
+
+- **Thème** : clair le jour, sombre la nuit (Plasma 6.5 et après), ou toujours l'un des deux. Un thème global que tu avais
+  choisi garde sa moitié de la journée.
+- **Couleurs chaudes** : le soir, toujours ou jamais, avec trois chaleurs. Le bouton « Nuit » des contrôles dit jusqu'à quand
+  elles durent et les met en pause.
+- **Fond d'écran** : Lucarne tire de ton image une version claire et une version sombre, et Plasma passe de l'une à l'autre
+  en fondu. L'original n'est pas touché.
+
+« Tout suivre le soleil » règle les trois d'un coup. C'est Plasma qui fait le travail, avec ses propres horaires : rien ne tourne
+dans Lucarne, et tout se retrouve dans les réglages de KDE. « Remettre comme avant » rend le thème, les couleurs et le fond
+d'origine, notés dans `~/.local/share/lucarne/jour-nuit.json` avant le premier changement.
+
 ### Animations
 
 Rappelée par le bord, la barre sort depuis la souris : l'îlot le plus proche part d'abord et avec le plus d'élan. Un clic
@@ -119,6 +145,12 @@ appartient aux onglets des navigateurs.
 Sous Linux, chaque écran a sa barre, qui s'efface selon ses propres fenêtres et suit les branchements à chaud. Un
 raccourci s'ouvre sur l'écran où se trouve la souris si elle est sur une barre, sinon sur celui de la fenêtre active ; un seul
 panneau est ouvert à la fois. Réglages, Présence à l'écran, « Une barre sur chaque écran » pour n'en garder qu'une.
+
+### Menus des applications (KDE)
+
+Réglages, « Menus des applications », coupé par défaut. Façon Mac : la barre porte le nom de l'application active, et un clic
+ouvre ses menus, Fichier, Édition et la suite. Ils quittent alors les fenêtres. Une application qui n'en publie pas ouvre son
+panneau habituel. Si KWin refuse de donner les menus, Lucarne le dit et ne retire rien aux fenêtres.
 
 ### Remplacer la barre de KDE
 
@@ -187,6 +219,15 @@ L'historique du presse-papiers reste en mémoire vive.
   ce que le verre consomme restent à juger là-bas.
 - Micro et caméra utilisés : Linux seulement, et jamais essayés avec un vrai micro ni une vraie webcam. Quand une application
   passe par PipeWire pour filmer, l'encoche dit « Caméra en service » sans la nommer.
+- Jour et nuit : vérifié avec un faux Plasma (réglages écrits puis rendus à l'identique, images fabriquées), jamais sur un
+  vrai KDE, et pas encore installé. Avant Plasma 6.5, pas de passage automatique du thème ; le fond suit alors le thème. Un fond en diaporama
+  ou animé n'a pas de versions jour et nuit. Quand KDE change de thème, il remplace icônes et couleurs réglées à part.
+  Windows : la barre suit le thème clair ou sombre, mais ne le change pas.
+- Barres toutes prêtes, « macOS » comprise, et « Ma barre » : vérifiées par tests et rendus hors écran, pas encore installées. Sous Windows, « macOS »
+  montre le nom de l'application, sans ses menus.
+- Menus des applications : vérifié avec un faux KWin et un faux menu, jamais sur un vrai KDE, et pas encore installé. Il faut
+  relancer `./install.sh`, puis les applications déjà ouvertes, à l'allumage comme à la coupure du réglage. Surtout les applications KDE et Qt : beaucoup d'autres
+  ne publient pas leurs menus. Les raccourcis clavier ne sont pas écrits à côté des commandes.
 - Windows : pas de flou derrière le verre, donc un fond presque plein ; le clic au bord de l'écran n'y atteint pas les icônes.
 - Miniatures, icônes de notification, pastilles et bureaux virtuels : KDE seulement.
 - Pas encore essayé sur un vrai KDE : l'aperçu d'application qui s'efface en entier, Meta+Tab validé en relâchant Meta,
@@ -203,5 +244,7 @@ L'historique du presse-papiers reste en mémoire vive.
 
 Plusieurs idées (barre qui sort depuis la souris, lumière au clic, matière) viennent de
 [Smooth](https://github.com/fursonek/smooth) ; aucun code n'en est repris.
+
+L'idée du menu des applications dans la barre vient de [Lickintosh](https://github.com/kelian-4/lickintosh), sans code repris.
 
 Polices : Inter (OFL) et Phosphor (MIT), licences dans `assets/`.

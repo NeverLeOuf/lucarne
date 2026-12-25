@@ -262,13 +262,41 @@ impl Shell {
     pub(super) fn open_menu(&mut self, id: &str) {
         let Some(i) = self.v.tray.iter().find(|i| i.id == id).cloned() else { return };
         if i.menu.is_empty() { self.s.act(Action::Tray(i.id, "ContextMenu")); return }
+        self.menu_app = None;
+        self.show_menu(i);
+        self.set_open(Open::Tray);
+    }
+    fn show_menu(&mut self, i: Tray) {
         self.s.get().menu = None;
         self.v.menu = None;
         self.menu_path.clear();
         self.menu_id = i.id.clone();
         self.s.act(Action::TrayMenu(i.id, i.menu));
+    }
+    /// Application au premier plan. Nos propres panneaux prennent le clavier : la dernière fenêtre active reste la bonne.
+    pub(super) fn track_front(&mut self) {
+        if let Some(w) = self.v.windows.iter().find(|w| w.active) { self.front = w.id.clone() }
+        else if !self.v.windows.iter().any(|w| w.id == self.front) { self.front.clear() }
+    }
+    pub(super) fn front_name(&self) -> Option<String> {
+        let w = self.v.windows.iter().find(|w| self.v.cfg.app_menu && w.id == self.front)?;
+        Some(find_app(&self.v.apps, &w.app).map_or_else(|| w.app.rsplit('.').next().unwrap_or_default().to_owned(), |a| a.name.clone())).filter(|n| !n.is_empty())
+    }
+    /// Menu de l'application au premier plan ; à défaut, son panneau habituel, pour que le nom ne soit jamais muet.
+    pub(super) fn open_front(&mut self) {
+        let was = self.open;
+        self.set_open(Open::None);
+        if matches!(was, Open::App) || (was == Open::Tray && self.menu_app.is_some()) { return }
+        let Some(w) = self.v.windows.iter().find(|w| w.id == self.front).cloned() else { return };
+        let app = find_app(&self.v.apps, &w.app).cloned();
+        let at = self.s.get().app_menus.get(w.id.trim_matches(['{', '}'])).cloned();
+        let Some((dest, path)) = at else { self.app_key = app.map_or(w.app, |a| a.id); self.set_open(Open::App); return };
+        let i = Tray { id: format!("{dest}{path}"), name: self.front_name().unwrap_or_default(), icon: format!("icon:{}", app.map_or(w.app, |a| a.icon)), menu: path, ..Default::default() };
+        self.show_menu(i.clone());
+        self.menu_app = Some(i);
         self.set_open(Open::Tray);
     }
+    fn menu_owner(&self) -> Option<Tray> { self.menu_app.clone().or_else(|| self.v.tray.iter().find(|i| i.id == self.menu_id).cloned()) }
     fn menu_rows(&self) -> Option<Vec<MenuItem>> {
         let (id, v) = self.v.menu.as_ref()?;
         if *id != self.menu_id { return None }
@@ -282,7 +310,7 @@ impl Shell {
     }
     pub(super) fn tray_ui(&mut self, ui: &mut Ui, r: Rect) {
         let t = self.t;
-        let Some(i) = self.v.tray.iter().find(|i| i.id == self.menu_id).cloned() else { if self.open == Open::Tray { self.set_open(Open::None) } return };
+        let Some(i) = self.menu_owner() else { if self.open == Open::Tray { self.set_open(Open::None) } return };
         let head = Rect::from_min_size(r.min, vec2(r.width(), 46.0));
         if self.menu_path.is_empty() {
             let q = Rect::from_center_size(head.left_center() + vec2(28.0, 2.0), Vec2::splat(20.0));
@@ -305,12 +333,12 @@ impl Shell {
                 let c = if m.enabled { t.text } else { t.dim.gamma_multiply(0.6) };
                 if m.on == Some(true) { text(p, q.left_center() + vec2(18.0, 0.0), Align2::CENTER_CENTER, ic::CHECK, icon(14.0), t.accent); }
                 text_clip(p, q.left_center() + vec2(34.0, 0.0), Align2::LEFT_CENTER, &m.label, regular(13.0), c, q.width() - 64.0);
-                if !m.sub.is_empty() { text(p, q.right_center() - vec2(16.0, 0.0), Align2::CENTER_CENTER, ic::CARET_RIGHT, icon(12.0), t.dim); }
+                if m.more || !m.sub.is_empty() { text(p, q.right_center() - vec2(16.0, 0.0), Align2::CENTER_CENTER, ic::CARET_RIGHT, icon(12.0), t.dim); }
                 if resp.clicked() { hit = Some(m.clone()) }
             }
         });
         if let Some(m) = hit {
-            if m.sub.is_empty() { self.s.act(Action::TrayPick(i.id, i.menu, m.id)); self.set_open(Open::None) } else { self.menu_path.push(m.id) }
+            if m.sub.is_empty() && !m.more { self.s.act(Action::TrayPick(i.id, i.menu, m.id)); self.set_open(Open::None) } else { self.menu_path.push(m.id) }
         }
     }
 }

@@ -53,12 +53,14 @@ pub struct Config {
     pub screens: bool,      // une barre sur chaque écran (Linux)
     pub notch: bool,        // pilule en forme d'encoche
     pub tray: bool,         // icônes de notification
+    pub app_menu: bool,     // nom et menus de l'application active dans la barre
     pub previews: bool,     // miniatures au survol
     pub middle_close: bool, // clic du milieu : ferme au lieu de rouvrir
     pub files_preview: bool,
     pub files_sizes: bool,
     pub files_grid: bool,
     pub widgets: Vec<String>,
+    pub mine: Option<serde_json::Map<String, serde_json::Value>>, // la barre d'avant une barre toute prête
     pub pinned: Vec<String>,
     pub roots: Vec<PathBuf>,
 }
@@ -73,8 +75,10 @@ impl Config {
     /// Les mesures du PC vivent dans l'encoche : la barre ne garde que les applications et l'état.
     pub fn info_in_pill(&self) -> bool { match self.info.as_str() { "encoche" => true, "barre" | "haut" => false, _ => self.split && !self.status_top() } }
     pub fn info_top(&self) -> bool { self.split && match self.info.as_str() { "haut" => true, "auto" => self.status_top(), _ => false } }
+    /// L'îlot de gauche est en haut : les mesures, ou seulement le nom de l'application quand elles vivent dans l'encoche.
+    pub fn side_top(&self) -> bool { self.info_top() || (self.status_top() && self.app_menu && self.info_in_pill()) }
     /// Côté de chaque îlot : 0 applications, 1 mesures, 2 boutons, 4 pilule. Vrai : en bas.
-    pub fn low(&self, i: usize) -> bool { match i { 1 => self.low_main() && !self.info_top(), 2 => self.low_main() && !self.status_top(), 4 => self.low_pill(), _ => self.low_main() } }
+    pub fn low(&self, i: usize) -> bool { match i { 1 => self.low_main() && !self.side_top(), 2 => self.low_main() && !self.status_top(), 4 => self.low_pill(), _ => self.low_main() } }
     /// Hauteur des îlots de la barre, et de la bande qu'elle occupe.
     pub fn bar_h(&self) -> f32 { if self.split && self.thick { 48.0 } else { 36.0 } }
     pub fn band(&self, low: bool) -> f32 { if low == self.low_main() { self.bar_h() + 12.0 } else { crate::shell::BAR } }
@@ -95,8 +99,41 @@ impl Config {
         let kind = match self.motion.as_str() { "vives" => Motion::Lively, "calmes" => Motion::Calm, "aucune" => Motion::Off, _ if still => Motion::Off, _ => Motion::Lively };
         Pace { kind, speed: if self.pace.is_finite() { self.pace.clamp(0.5, 2.0) } else { 1.0 } }
     }
+    /// Barres toutes prêtes : 0 rien à l'écran, 1 l'essentiel, 2 à la façon du Mac, 3 tout sous les yeux. Goûts et données
+    /// (thème, taille, applications épinglées, mesures suivies…) n'y changent jamais.
+    pub fn preset(&mut self, i: usize) {
+        let words = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        self.set_layout([1, 1, 3, 3][i]);
+        (self.info, self.status) = (if i == 2 { "encoche" } else { "auto" }.into(), ["barre", "encoche", "haut", "haut"][i].into());
+        (self.mode, self.pill_mode) = if i == 0 { ("cachee".into(), "cachee".into()) } else { ("esquive".into(), "esquive".into()) };
+        self.buttons = match i { 0 => words(&["son", "batterie"]), 3 => words(&["reseau", "bluetooth", "son", "batterie", "notifs"]), _ => words(&MINIMAL) };
+        (self.notch, self.center, self.solid, self.labels, self.show_apps, self.pill_status) = (true, true, false, false, true, true);
+        (self.thick, self.tray, self.app_menu) = (i > 0, i != 1, i == 2);
+    }
+    pub fn is_preset(&self, i: usize) -> bool { let mut c = self.clone(); c.preset(i); c == *self }
+    /// Choisit une barre toute prête. Celle que l'utilisateur s'était faite est gardée, pour y revenir.
+    pub fn choose(&mut self, i: usize) {
+        if !(0..4).any(|i| self.is_preset(i)) && let Ok(serde_json::Value::Object(mut m)) = serde_json::to_value(&*self) {
+            m.retain(|k, _| BAR.contains(&k.as_str()));
+            self.mine = Some(m);
+        }
+        self.preset(i);
+    }
+    /// Revient à la barre que l'utilisateur s'était faite, sans toucher au reste.
+    pub fn back(&mut self) {
+        let Some(m) = self.mine.clone() else { return };
+        if let Ok(serde_json::Value::Object(mut all)) = serde_json::to_value(&*self) {
+            all.extend(m);
+            if let Ok(c) = serde_json::from_value(serde_json::Value::Object(all)) { *self = c }
+        }
+    }
+    /// Le moins de travail possible pour l'ordinateur : ni flou, ni mouvement, ni miniature.
+    pub fn frugal(&self) -> bool { !self.frost && self.motion == "aucune" && !self.previews && !self.gauges && !self.files_sizes }
+    pub fn set_frugal(&mut self, on: bool) { (self.frost, self.motion, self.previews, self.gauges, self.files_sizes) = (!on, if on { "aucune" } else { "auto" }.into(), !on, !on, !on) }
     pub fn zoom(&self) -> f32 { if self.zoom.is_finite() { self.zoom.clamp(0.8, 2.0) } else { 1.0 } }
 }
+/// Tout ce qu'une barre toute prête peut changer.
+const BAR: [&str; 18] = ["split", "bottom", "info", "status", "hide_taskbar", "auto_hide", "mode", "pill_mode", "buttons", "notch", "center", "solid", "labels", "show_apps", "pill_status", "thick", "tray", "app_menu"];
 /// Boutons gardés par défaut, et tous ceux qu'on peut ajouter.
 pub const MINIMAL: [&str; 4] = ["reseau", "son", "batterie", "notifs"];
 pub const BUTTONS: [(&str, &str); 7] = [("reseau", "Réseau"), ("bluetooth", "Bluetooth"), ("son", "Son"), ("batterie", "Batterie"), ("notifs", "Notifications"), ("guide", "Guide"), ("reglages", "Réglages")];
@@ -144,12 +181,14 @@ impl Default for Config {
             guide_seen: false,
             notch: false,
             tray: true,
+            app_menu: false,
             previews: true,
             middle_close: true,
             files_preview: false,
             files_sizes: true,
             files_grid: false,
             widgets: ["cpu", "ram", "net"].map(String::from).to_vec(),
+            mine: None,
             pinned: vec![],
             roots: vec![],
         }
@@ -215,7 +254,7 @@ pub struct Win {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Tray { pub id: String, pub name: String, pub icon: String, pub alert: bool, pub menu: String, pub only_menu: bool }
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct MenuItem { pub id: i32, pub label: String, pub on: Option<bool>, pub enabled: bool, pub sep: bool, pub sub: Vec<MenuItem> }
+pub struct MenuItem { pub id: i32, pub label: String, pub on: Option<bool>, pub enabled: bool, pub sep: bool, pub more: bool, pub sub: Vec<MenuItem> }
 /// Ce qu'une application affiche sur son icône.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Badge { pub count: i64, pub progress: f32, pub show_count: bool, pub show_progress: bool, pub urgent: bool }
@@ -241,7 +280,18 @@ pub struct Status {
     pub brightness: Option<f32>,
     pub mic_by: Vec<String>, // applications qui écoutent le micro
     pub cam_by: Vec<String>, // et qui regardent par la caméra
+    pub night: Option<Night>,
 }
+/// Couleurs chaudes du soir, telles que KWin les annonce. `next` : prochain changement, en secondes ; 0 : aucun.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Night { pub on: bool, pub paused: bool, pub day: bool, pub next: i64 }
+/// Suivre le soleil, ou s'en tenir à une version. `Own` : ce qu'il y avait avant Lucarne.
+#[cfg_attr(windows, allow(dead_code))]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Pick { Auto, Light, Dark, #[default] Own }
+/// Cycle jour et nuit du bureau. Couleurs chaudes : `Auto` le soir, `Dark` toujours, `Light` jamais.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Cycle { pub sun: bool, pub theme: Pick, pub warm: Pick, pub heat: u32, pub wall: Option<Pick>, pub light: String, pub dark: String, pub changed: bool }
 /// Une application qui joue du son.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Stream {
@@ -389,6 +439,9 @@ pub struct Data {
     pub store: Store,
     pub seed: Seed,
     pub prefers_dark: Option<bool>,
+    pub cycle: Option<Cycle>,
+    pub cycle_busy: bool,
+    pub cycle_err: Option<String>,
     pub still: bool, // le système demande de couper les animations
     pub zen: bool, // tout est caché jusqu'à nouvel ordre
     pub screens: Vec<String>, // écrans qui portent une barre
@@ -398,6 +451,7 @@ pub struct Data {
     pub windows: Vec<Win>,
     pub desktop: bool, // « Afficher le bureau » est actif : les fenêtres existent mais ne se voient plus
     pub tray: Vec<Tray>,
+    pub app_menus: HashMap<String, (String, String)>, // fenêtre → où lire son menu
     pub menu: Option<(String, Vec<MenuItem>)>, // menu demandé, une fois reçu
     pub badges: HashMap<String, Badge>,
     pub desks: Vec<(String, String, bool)>, // identifiant, nom, en cours
@@ -568,6 +622,40 @@ pub fn find_code(text: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn barres_toutes_pretes() {
+        let mut c = Config { pinned: vec!["a".into()], theme: "clair".into(), zoom: 1.4, city: "Lille".into(), ..Default::default() };
+        c.widgets = vec!["temp".into()];
+        for i in [0, 2, 3, 1, 2, 0] {
+            c.preset(i);
+            assert_eq!([0, 1, 2, 3].map(|j| c.is_preset(j)), [0, 1, 2, 3].map(|j| i == j));
+            assert!(c.pinned == ["a"] && c.theme == "clair" && c.zoom == 1.4 && c.city == "Lille" && c.widgets == ["temp"]);
+        }
+        let before = c.clone();
+        c.set_frugal(true);
+        assert!(c.frugal() && c.is_preset(0));
+        c.set_frugal(false);
+        assert!(c == before);
+    }
+    /// Un essai ne coûte rien : la barre qu'on s'était faite revient entière, les goûts changés entre-temps restent.
+    #[test]
+    fn retour_a_sa_barre() {
+        let mut c = Config::default();
+        c.choose(2);
+        (c.solid, c.thick, c.buttons) = (true, false, vec!["son".into()]);
+        let perso = c.clone();
+        c.choose(0);
+        c.choose(3);
+        c.theme = "clair".into();
+        c = serde_json::from_str(&serde_json::to_string(&c).unwrap()).unwrap();
+        c.back();
+        assert!(c.solid && !c.thick && c.app_menu && c.buttons == ["son"] && c.theme == "clair");
+        (c.theme, c.mine) = (perso.theme.clone(), perso.mine.clone());
+        assert!(c == perso);
+        // Tout ce qu'une barre toute prête modifie est bien gardé.
+        let (a, b) = (serde_json::to_value(&perso).unwrap(), |i| { let mut c = perso.clone(); c.preset(i); serde_json::to_value(&c).unwrap() });
+        for i in 0..4 { for (k, v) in b(i).as_object().unwrap() { assert!(a[k] == *v || BAR.contains(&k.as_str()), "{k}") } }
+    }
     #[test]
     fn codes() {
         assert_eq!(find_code("Votre code est 482913.").as_deref(), Some("482913"));
