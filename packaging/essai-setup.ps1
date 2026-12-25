@@ -23,10 +23,17 @@ $dlls = 'opengl32.dll', 'libgallium_wgl.dll'
 $env:GALLIUM_DRIVER = 'llvmpipe'
 
 $err = Join-Path ([IO.Path]::GetTempPath()) 'lucarne.txt'
-Start-Process "$dir\lucarne.exe" -RedirectStandardError $err
+$p = Start-Process "$dir\lucarne.exe" '--version' -Wait -PassThru
+Check ('le programme se charge ({0:X8})' -f $p.ExitCode) ($p.ExitCode -eq 0)
+$p = Start-Process "$dir\lucarne.exe" -RedirectStandardError $err -PassThru
+$null = $p.Handle # sans quoi le code de sortie se perd
 Start-Sleep 10
 $before = Bar
-if (-not $before.Count) { Get-Content $err }
+if (-not $before.Count) {
+    Write-Host ('Sortie : {0:X8}' -f $p.ExitCode)
+    Get-Content $err
+    Get-WinEvent -FilterHashtable @{ LogName = 'Application'; Level = 2 } -MaxEvents 5 -ErrorAction SilentlyContinue | Format-List TimeCreated, Message
+}
 Check 'la barre tourne' ($before.Count -ge 1)
 Start-Process "$dir\lucarne.exe" 'hub' -Wait
 Start-Sleep 2
