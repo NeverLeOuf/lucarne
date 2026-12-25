@@ -1160,7 +1160,7 @@ impl Shell {
                 rr(ui.painter(), q.shrink2(vec2(1.0, 4.0)), 10.0, self.t.raised.gamma_multiply(h));
                 let s = self.front_name().unwrap_or_default();
                 text_clip(ui.painter(), pos2(x, r.center().y), Align2::LEFT_CENTER, &s, semi(13.0), self.t.text, w - 16.0);
-                if b.hovered() { self.peek.hover = Some(("menu".into(), format!("{s}\nClic : ses menus"), q.center().x)) }
+                if b.hovered() { self.peek.hover = Some(("widget menu".into(), format!("{s}\nClic : ses menus"), q.center().x)) }
                 if b.clicked() { glow(ui, &b, q.shrink2(vec2(1.0, 4.0)), 10.0); self.peek.dismiss(); self.open_front() }
                 x += w;
                 continue;
@@ -1480,6 +1480,17 @@ mod essais {
         b.shell.super_held = false;
         b.images(2, vec![]);
         assert!(b.shell.open == Open::None, "relâcher la touche valide le choix");
+    }
+    /// Le nom de l'application est en haut à gauche en deux barres : son étiquette sort du haut, elle aussi.
+    #[test]
+    fn etiquette_du_menu_du_bon_bord() {
+        let mut b = Banc::new();
+        { let mut d = b.s.get(); d.cfg.set_layout(3); d.cfg.app_menu = true; d.windows[0].active = true; }
+        b.images(60, vec![]);
+        assert_eq!(b.shell.shown_w.first().map(|w| w.0.as_str()), Some("menu"));
+        let r = b.shell.fl_h(b.shell.rects[1].rect(), b.shell.low(1));
+        b.images(60, vec![egui::Event::PointerMoved(pos2(r.left() + 24.0, r.center().y))]);
+        assert!(b.shell.peek.on() && !b.shell.peek.low);
     }
     /// En deux barres, l'aperçu d'un bouton du haut sort du haut, et s'efface seul quand la souris s'en va.
     #[test]

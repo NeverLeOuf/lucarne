@@ -170,11 +170,13 @@ pub fn tray_menu(s: &S, id: &str, path: &str) -> Result<(), String> {
     // Beaucoup d'applications ne remplissent un sous-menu qu'au moment de l'ouvrir : on les prévient, puis on relit.
     // Deux tours : les menus, puis les listes qu'ils contiennent (fichiers récents…).
     fn asleep(v: &[MenuItem], top: bool, out: &mut Vec<i32>) { for m in v { if m.more && (top || m.sub.is_empty()) { out.push(m.id) } asleep(&m.sub, false, out) } }
+    // Une application lente ne retient pas le volume et les lancements, qui attendent derrière : on montre ce qu'on a.
+    let end = std::time::Instant::now() + std::time::Duration::from_millis(1500);
     for turn in 0..2 {
         let mut ids = vec![];
         asleep(&v, turn == 0, &mut ids);
         let mut again = false;
-        for n in ids.into_iter().take(40) { again |= p.call::<_, _, bool>("AboutToShow", &(n,)).unwrap_or(false) }
+        for n in ids.into_iter().take(40).take_while(|_| std::time::Instant::now() < end) { again |= p.call::<_, _, bool>("AboutToShow", &(n,)).unwrap_or(false) }
         if !again { break }
         v = layout(&p)?;
     }
