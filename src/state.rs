@@ -26,6 +26,7 @@ pub struct Config {
     pub city: String,
     pub weather: bool,
     pub lyrics: bool,
+    pub updates: bool,      // cherche une nouvelle version une fois par jour (Windows)
     pub clipboard: bool,
     pub notifications: bool,
     pub labels: bool,       // un bouton titré par fenêtre
@@ -154,6 +155,7 @@ impl Default for Config {
             city: String::new(),
             weather: false,
             lyrics: false,
+            updates: true,
             clipboard: true,
             notifications: true,
             labels: false,
@@ -500,6 +502,8 @@ pub struct Data {
     pub awake: bool,
     pub quiet: bool,
     pub toast: Option<(String, Instant)>,
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub update: crate::update::Update,
 }
 
 impl Data {

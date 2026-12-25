@@ -1245,3 +1245,5 @@ pub fn autostart(set: Option<bool>) -> Result<bool, String> {
     }
     Ok(f.exists())
 }
+/// Un lancement automatique réglé avant l'AppImage viserait encore l'ancienne Lucarne.
+pub fn refresh_autostart() { if super::appimage::source().is_some() && autostart(None) == Ok(true) { let _ = autostart(Some(true)); } }

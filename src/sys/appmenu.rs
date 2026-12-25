@@ -23,7 +23,7 @@ pub fn start(s: &S) {
                     let c = s.clone();
                     spawn("menus-kwin", move || { let _ = run(c, tx); });
                     ready = rx.recv().is_ok();
-                    if !ready { s.toast("KWin ne donne pas les menus des applications : relance ./install.sh, puis Lucarne") }
+                    if !ready { s.toast("KWin ne donne pas les menus des applications : relance Lucarne (et ./install.sh si tu la compiles)") }
                 }
                 if let Some(c) = session() && ready { let _ = if on { c.request_name(VIEW).map(|_| ()) } else { c.release_name(VIEW).map(|_| ()) }; }
             }

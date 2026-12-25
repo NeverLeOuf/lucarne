@@ -13,6 +13,7 @@ mod sys;
 mod theme;
 mod tools;
 mod ui;
+mod update;
 
 const HELP: &str = "lucarne                     lance la barre
 lucarne search|switch|clip|hub|quick|calendar|monitor|prefs|close|quit
@@ -24,6 +25,8 @@ lucarne calc                calculatrice
 lucarne photos [image]      visionneuse
 lucarne settings            réglages
 lucarne hotkey [restore]    donne Alt+Espace à Lucarne, ou le rend
+lucarne remove              retire ce que l'AppImage a posé, garde notes et réglages
+lucarne --version           version
 lucarne kde                 remet la barre de KDE, si Lucarne s'est arrêtée brutalement";
 
 fn main() {
@@ -31,11 +34,16 @@ fn main() {
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
     unsafe { libc::mallopt(libc::M_ARENA_MAX, 2); }
     let a: Vec<String> = std::env::args().skip(1).collect();
+    #[cfg(target_os = "linux")]
+    sys::appimage::settle(&a);
     if let Err(e) = match a.first().map(String::as_str) {
         #[cfg(target_os = "linux")]
         Some("shot") => shot::run(&a[1..]),
         None => bar(),
         Some("--help" | "-h" | "help") => { println!("{HELP}"); Ok(()) }
+        Some("--version" | "-V") => { println!("lucarne {}", update::VERSION); Ok(()) }
+        #[cfg(target_os = "linux")]
+        Some("remove") => sys::appimage::remove(),
         Some("settings") if sys::send("prefs") => Ok(()),
         Some(t @ ("files" | "tasks" | "notes" | "calc" | "photos" | "settings")) => tools::run(t, a.get(1).map_or("", String::as_str)),
         #[cfg(target_os = "linux")]
@@ -55,6 +63,10 @@ fn bar() -> Result<(), String> {
     sys::revive(&s);
     let _ = rayon::ThreadPoolBuilder::new().num_threads(4).thread_name(|_| "index".into()).build_global();
     services::start(&s);
+    #[cfg(target_os = "linux")]
+    sys::refresh_autostart();
+    #[cfg(windows)]
+    update::watch(s.clone());
     #[cfg(target_os = "linux")]
     let r = if std::env::var_os("LUCARNE_WINDOW").is_some() { host::run(s) } else {
         sys::layer::run(s.clone()).or_else(|e| { eprintln!("lucarne : pas de layer-shell ({e}), mode fenêtre"); host::run(s) })

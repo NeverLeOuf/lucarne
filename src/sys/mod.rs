@@ -1,6 +1,8 @@
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "linux")]
+pub mod appimage;
+#[cfg(target_os = "linux")]
 #[path = "probe_linux.rs"]
 pub mod probe;
 #[cfg(target_os = "linux")]
