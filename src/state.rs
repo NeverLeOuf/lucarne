@@ -233,7 +233,7 @@ pub struct Notif {
     pub at: DateTime<Local>,
     pub code: Option<String>,
 }
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct App {
     pub id: String,
     pub name: String,
@@ -370,7 +370,7 @@ pub struct Data {
     pub menu: Option<(String, Vec<MenuItem>)>, // menu demandé, une fois reçu
     pub badges: HashMap<String, Badge>,
     pub desks: Vec<(String, String, bool)>, // identifiant, nom, en cours
-    pub shots: HashMap<String, (u64, egui::ColorImage)>,
+    pub shots: HashMap<String, (u64, Arc<egui::ColorImage>)>,
     pub shooting: bool,
     pub app_keys: HashMap<usize, String>, // raccourci réellement obtenu pour chaque icône
     pub ask_menu: Option<String>, // icône sans action directe : ouvrir son menu
@@ -466,7 +466,7 @@ fn store_path() -> PathBuf {
 pub fn data_dir() -> PathBuf {
     dirs::data_dir().unwrap_or_default().join("lucarne")
 }
-fn load<T: Default + serde::de::DeserializeOwned>(p: &Path) -> T {
+pub fn load<T: Default + serde::de::DeserializeOwned>(p: &Path) -> T {
     let Ok(b) = std::fs::read(p) else { return T::default() };
     serde_json::from_slice(&b).unwrap_or_else(|e| {
         // Ne jamais écraser en silence un fichier illisible.

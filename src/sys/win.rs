@@ -465,6 +465,10 @@ fn start_menu(v: &mut Vec<App>, d: &Path) {
         }
     }
 }
+/// Change quand une application est installée ou retirée.
+pub fn apps_stamp() -> Vec<Option<std::time::SystemTime>> {
+    ["ProgramData", "APPDATA"].iter().map(|k| std::fs::metadata(PathBuf::from(std::env::var_os(k)?).join("Microsoft\\Windows\\Start Menu\\Programs")).ok()?.modified().ok()).collect()
+}
 pub fn apps() -> Vec<App> {
     unsafe { let _ = CoInitializeEx(None, COINIT_MULTITHREADED); }
     let mut v = apps_folder().unwrap_or_default();

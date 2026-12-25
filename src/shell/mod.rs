@@ -92,6 +92,7 @@ pub struct Shell {
     pub(crate) todo_input: String,
     pub super_held: bool,
     pub(crate) held_open: bool,
+    held_until: f64,
     active: Option<String>,
     focus_seen: bool,
     pub quit: bool,
@@ -137,7 +138,7 @@ impl Shell {
         Shell {
             img: Images::new(ctx), s, t, from: t, to: t, fade: 1.0, v: View::default(), open: Open::None, shown: [Open::None; 5], rects: [z; 5], prog: [0.0; 5],
             first: true, hover_since: None, leave_since: None, pill: Default::default(), search: Default::default(), cal: Default::default(), todo_input: String::new(),
-            super_held: false, held_open: false, active: None, focus_seen: false, quit: false, prefs: None, vis: Default::default(), app_key: String::new(), vol_ring: None, outs: false,
+            super_held: false, held_open: false, held_until: 0.0, active: None, focus_seen: false, quit: false, prefs: None, vis: Default::default(), app_key: String::new(), vol_ring: None, outs: false,
             anim: Default::default(), gen_: 0, glide: None, peek: Default::default(), now: 0.0, menu_id: String::new(), menu_path: vec![], shown_w: vec![], sound_sel: 0, hub_tab: 0, wave: -9.0, wave_from: Vec2::ZERO, day_sel: None, ticked: None, recents: vec![], drag_app: None, spin: 0.0, width: 1280.0, want: 0, panes: vec![], light: vec2(-0.5, -0.85), by_key: false, dial: 0.0, lyric_at: None,
         }
     }
@@ -161,14 +162,6 @@ impl Shell {
         v.extend(self.peek.painted().map(|r| (self.fl_h(r, self.low(0)), 18.0)));
         v.extend(self.strip().map(|r| (self.fl_h(r, self.low(0)), 0.0)));
         v.retain(|r| r.0.width() > 2.0 && r.0.height() > 9.0 && r.0.bottom() > 0.0 && r.0.top() < self.pill.screen_h);
-        v
-    }
-    /// Tout ce qui est peint : le reste de la surface est transparent.
-    #[cfg(target_os = "linux")]
-    pub fn drawn(&self) -> Vec<Rect> {
-        let mut v: Vec<Rect> = (0..5).filter(|i| *i != 3 || self.prog[3] > 0.0).map(|i| self.fl_h(self.rects[i].rect(), self.low(i))).collect();
-        v.extend(self.peek.painted().map(|r| self.fl_h(r, self.low(0))));
-        v.extend(self.strip().map(|r| self.fl_h(r, self.low(0))));
         v
     }
     #[cfg(target_os = "linux")]
@@ -254,6 +247,8 @@ impl Shell {
         if i == self.hub_tab || i > 4 { return }
         (self.wave, self.wave_from) = (self.now, vec2(if i > self.hub_tab { 34.0 } else { -34.0 }, 0.0));
         self.hub_tab = i;
+        // Le champ de saisie appartient à l'onglet quitté.
+        self.pill.typing = false;
     }
     /// Les mesures du PC, là où l'utilisateur les a rangées.
     fn monitor(&mut self) {
@@ -331,7 +326,7 @@ impl Shell {
                 Cmd::Calendar => self.toggle(Open::Calendar),
                 Cmd::Monitor => self.monitor(),
                 Cmd::Switch if self.open == Open::Switch => self.search.step(1),
-                Cmd::Switch => { self.set_open(Open::Switch); self.search.sel = 1; self.held_open = self.super_held }
+                Cmd::Switch => { self.set_open(Open::Switch); self.search.sel = 1; self.held_open = self.super_held; self.held_until = self.now + 0.5 }
                 Cmd::Close => self.set_open(Open::None),
                 Cmd::Quit => self.quit = true,
                 Cmd::Prefs => self.toggle(Open::Prefs),
@@ -351,6 +346,8 @@ impl Shell {
         self.img.poll(&ctx);
         self.snapshot();
         self.panes.clear();
+        // Sous Wayland, la touche tenue ne nous est connue qu'une fois le clavier reçu, juste après l'ouverture.
+        if self.open == Open::Switch && self.super_held && self.now < self.held_until { self.held_open = true }
         if self.v.cfg.glass {
             // Le reflet suit la souris, avec un peu d'inertie.
             let to = ctx.input(|i| i.pointer.hover_pos()).map_or(vec2(-0.5, -0.85), |m| { let c = self.rects.iter().map(|r| r.rect()).chain(None).enumerate().map(|(i, r)| self.fl(&ctx, r, self.low(i))).min_by(|a, b| a.distance_to_pos(m).total_cmp(&b.distance_to_pos(m))).unwrap_or(Rect::NOTHING); let d = (m - c.center()) / vec2(c.width().max(1.0), c.height().max(1.0)); (vec2(-0.5, -0.85) + d * 1.6).normalized() });
@@ -549,13 +546,15 @@ impl Shell {
         match self.open {
             Open::None if self.v.cfg.hub_hover && over && !self.v.drag && self.pill.hoverable() => {
                 let st = *self.hover_since.get_or_insert(t);
-                if t - st > 0.32 { if let Some(c) = self.pill.cell { self.hub_tab = c.tab() } self.set_open(Open::Hub) }
-                ctx.request_repaint();
+                if t - st > 0.32 { if let Some(c) = self.pill.cell { self.hub_tab = c.tab() } self.set_open(Open::Hub); ctx.request_repaint() }
+                else { ctx.request_repaint_after_secs((0.33 - (t - st) as f32).max(0.0)) }
             }
-            Open::Hub if !over && !self.by_key && !self.pill.typing && !ctx.input(|i| i.pointer.any_down()) => {
+            // Un texte commencé retient le panneau ; un champ vide ne le retient qu'un moment.
+            Open::Hub if !over && !self.by_key && !(self.pill.typing && !self.todo_input.is_empty()) && !ctx.input(|i| i.pointer.any_down()) => {
                 let st = *self.leave_since.get_or_insert(t);
-                if t - st > 0.35 { self.set_open(Open::None) }
-                ctx.request_repaint();
+                let wait = if self.pill.typing { 3.0 } else { 0.35 };
+                if t - st > wait { self.set_open(Open::None); ctx.request_repaint() }
+                else { ctx.request_repaint_after_secs((wait - (t - st)) as f32 + 0.01) }
             }
             _ => { self.hover_since = None; self.leave_since = None }
         }
@@ -1193,8 +1192,8 @@ mod tests {
 #[cfg(all(test, target_os = "linux"))]
 mod essais {
     use super::*;
-    /// Une barre complète, sans écran : chaque image rend ce qui est peint et ce que l'hôte croit peint.
-    struct Banc { ctx: Context, s: S, shell: Shell, n: u32 }
+    /// Une barre complète, sans écran. Chaque image rend les zones que l'hôte montrerait au compositeur.
+    struct Banc { ctx: Context, s: S, shell: Shell, n: u32, last: Vec<ClippedPrimitive>, next: f32 }
     impl Banc {
         fn new() -> Banc {
             let (ctx, s) = (Context::default(), Shared::demo());
@@ -1204,7 +1203,7 @@ mod essais {
                 d.windows = ["a", "b"].map(|n| Win { id: n.into(), title: format!("Fenêtre {n}"), app: n.into(), ..Default::default() }).to_vec();
             }
             let shell = Shell::new(&ctx, s.clone());
-            let mut b = Banc { ctx, s, shell, n: 0 };
+            let mut b = Banc { ctx, s, shell, n: 0, last: vec![], next: 0.0 };
             b.images(30, vec![]);
             b
         }
@@ -1213,10 +1212,20 @@ mod essais {
             let raw = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1600.0, 900.0))), time: Some(self.n as f64 / 60.0), focused: true, events, ..Default::default() };
             let shell = &mut self.shell;
             let mut out = self.ctx.run_ui(raw, |ui| shell.ui(ui));
-            out.textures_delta.clear();
-            out.shapes.iter().map(|s| s.shape.visual_bounding_rect().intersect(s.clip_rect)).filter(|r| r.is_positive()).collect()
+            self.next = out.viewport_output.values().map(|v| v.repaint_delay.as_secs_f32()).fold(f32::MAX, f32::min);
+            let prims = self.ctx.tessellate(out.shapes, out.pixels_per_point);
+            let d = crate::sys::damage::damage(&self.last, &prims, &out.textures_delta);
+            self.last = prims;
+            out.textures_delta.clear(); // aucun peintre ici pour les recevoir
+            d
         }
         fn images(&mut self, n: usize, first: Vec<egui::Event>) { let mut e = Some(first); for _ in 0..n { self.image(e.take().unwrap_or_default()); } }
+        /// Laisse passer `n` soixantièmes de seconde en ne dessinant que quand la barre l'a demandé, comme l'hôte.
+        fn laisse(&mut self, n: u32, first: Vec<egui::Event>) {
+            self.image(first);
+            let (end, mut due) = (self.n + n, self.n as f32 + self.next * 60.0);
+            while self.n < end { if self.n as f32 + 1.0 >= due { self.image(vec![]); due = self.n as f32 + self.next * 60.0 } else { self.n += 1 } }
+        }
         fn icone(&self, key: &str) -> Pos2 { let r = self.shell.fl_h(self.shell.rects[0].rect(), self.shell.low(0)); pos2(r.left() + self.shell.anim[key].x.x + self.shell.unit() / 2.0, r.center().y) }
         fn survole(&mut self, key: &str) { let m = self.icone(key); self.images(40, vec![egui::Event::PointerMoved(m)]); }
     }
@@ -1228,17 +1237,63 @@ mod essais {
             b.images(60, vec![]);
             b.survole("a");
             assert!(b.shell.peek.on(), "disposition {layout} : l'aperçu s'ouvre");
+            let low = b.shell.low(0);
+            let shown = b.shell.fl_h(b.shell.peek.painted().unwrap(), low);
             let mut first = vec![egui::Event::PointerGone];
-            let mut faded = 0;
+            let (mut faded, mut wiped) = (0, false);
             for _ in 0..40 {
-                let painted = b.image(std::mem::take(&mut first));
-                let told = b.shell.drawn();
+                let was = b.shell.peek.visible();
+                let told = b.image(std::mem::take(&mut first));
                 if b.shell.peek.visible() && !b.shell.peek.on() { faded += 1 }
-                // L'hôte ne rafraîchit que ces zones : tout ce qui est peint doit y tenir, ombres comprises.
-                for r in painted { assert!(told.iter().any(|t| t.expand(48.0).contains_rect(r)), "disposition {layout} : {r:?} peint hors de {told:?}") }
+                // La dernière image, celle où il n'est plus peint, doit bien effacer toute sa place.
+                if was && !b.shell.peek.visible() { wiped = told.iter().any(|t| t.expand(1.0).contains_rect(shown)); assert!(wiped, "disposition {layout} : {shown:?} hors de {told:?}") }
             }
-            assert!(faded > 2 && !b.shell.peek.visible() && b.shell.peek.painted().is_none());
+            assert!(faded > 2 && wiped && b.shell.peek.painted().is_none());
         }
+    }
+    #[test]
+    fn au_repos_rien_ne_bouge() {
+        let mut b = Banc::new();
+        b.images(120, vec![]);
+        for _ in 0..30 { assert!(b.image(vec![]).is_empty()); }
+        assert!(b.next > 0.5, "la barre se réveille dans {} s", b.next);
+    }
+    #[test]
+    fn le_centre_s_ouvre_et_se_referme_seul() {
+        let mut b = Banc::new();
+        b.s.get().cfg.hub_hover = true;
+        b.laisse(60, vec![]);
+        b.laisse(60, vec![egui::Event::PointerMoved(pos2(800.0, 30.0))]);
+        assert!(b.shell.open == Open::Hub && b.shell.rects[4].done());
+        b.laisse(60, vec![egui::Event::PointerGone]);
+        assert!(b.shell.open == Open::None && b.shell.prog[4] == 0.0, "le centre reste à l'écran");
+    }
+    #[test]
+    fn champ_vide_rend_le_clavier() {
+        let mut b = Banc::new();
+        b.shell.set_open(Open::Hub);
+        b.images(60, vec![egui::Event::PointerMoved(pos2(800.0, 30.0))]);
+        b.shell.pill.typing = true;
+        b.shell.set_tab(1);
+        assert!(!b.shell.keyboard(), "changer d'onglet rend le clavier");
+        // Champ cliqué, rien d'écrit, souris partie : le panneau finit par se refermer.
+        b.shell.pill.typing = true;
+        b.images(60, vec![egui::Event::PointerMoved(pos2(5.0, 880.0))]);
+        assert!(b.shell.open == Open::Hub);
+        b.images(200, vec![]);
+        assert!(b.shell.open == Open::None && !b.shell.keyboard());
+    }
+    #[test]
+    fn touche_tenue_connue_apres_l_ouverture() {
+        let mut b = Banc::new();
+        b.s.get().cmds.push(Cmd::Switch);
+        b.images(3, vec![]);
+        assert!(b.shell.open == Open::Switch && !b.shell.held_open);
+        b.shell.super_held = true;
+        b.images(2, vec![]);
+        b.shell.super_held = false;
+        b.images(2, vec![]);
+        assert!(b.shell.open == Open::None, "relâcher la touche valide le choix");
     }
     #[test]
     fn apercu_ferme_avec_son_application() {
