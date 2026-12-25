@@ -1,0 +1,88 @@
+# Vérifie chaque PR, et publie une version quand celle de Cargo.toml arrive dans main sans avoir encore été publiée.
+name: Version
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+concurrency:
+  group: version-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    # Une base ancienne, pour que l'AppImage marche aussi sur les distributions qui ne sont pas toutes neuves.
+    container: ubuntu:22.04
+    env:
+      DEBIAN_FRONTEND: noninteractive
+    steps:
+      - run: |
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates curl git gcc pkg-config file zsync libxkbcommon-dev libwayland-dev libegl1-mesa-dev libarchive-tools
+          curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+      - uses: actions/checkout@v7
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: linux-${{ hashFiles('Cargo.lock') }}
+      - run: cargo test --profile rapide
+      - run: cargo build --release
+      - run: ./packaging/appimage.sh dist
+      - run: ./dist/Lucarne-x86_64.AppImage --appimage-extract-and-run --version
+      - uses: actions/upload-artifact@v7
+        with: { name: linux, path: dist, if-no-files-found: error }
+
+  windows:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y mingw-w64 nsis
+          rustup toolchain install stable --profile minimal --target x86_64-pc-windows-gnu
+          rustup default stable
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: windows-${{ hashFiles('Cargo.lock') }}
+      - run: cargo build --release --target x86_64-pc-windows-gnu
+      - run: |
+          mkdir dist
+          version="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
+          makensis -V2 -DVERSION="$version" -DEXE="$PWD/target/x86_64-pc-windows-gnu/release/lucarne.exe" -DOUT="$PWD/dist/Lucarne-Setup.exe" packaging/lucarne.nsi
+      - uses: actions/upload-artifact@v7
+        with: { name: windows, path: dist, if-no-files-found: error }
+
+  setup:
+    needs: windows
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with: { name: windows, path: dist }
+      - run: ./packaging/essai-setup.ps1 dist/Lucarne-Setup.exe
+        shell: pwsh
+
+  publier:
+    needs: [linux, setup]
+    if: github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with: { path: dist, merge-multiple: true }
+      - run: |
+          tag="v$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
+          if gh release view "$tag" >/dev/null 2>&1; then echo "$tag est déjà publiée"; exit 0; fi
+          gh release create "$tag" dist/* --target "$GITHUB_SHA" --title "Lucarne ${tag#v}" --generate-notes

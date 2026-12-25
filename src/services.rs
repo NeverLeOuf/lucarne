@@ -244,10 +244,10 @@ pub fn look(s: &S) {
 }
 
 fn agent() -> ureq::Agent {
-    ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(12))).user_agent("lucarne/0.1").build().into()
+    ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(12))).user_agent(concat!("lucarne/", env!("CARGO_PKG_VERSION"))).build().into()
 }
 
-/// Seules requêtes réseau de Lucarne, toutes deux désactivées par défaut.
+/// Les requêtes réseau de Lucarne, toutes deux désactivées par défaut. Sous Windows, voir aussi `update`.
 fn web(s: &S) {
     let ag = agent();
     let (mut song, mut wkey, mut wat) = (String::new(), String::new(), None::<Instant>);

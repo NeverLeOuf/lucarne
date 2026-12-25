@@ -94,6 +94,13 @@ pub fn single(s: &S) -> bool {
     matches!(c.request_name_with_flags(NAME, RequestNameFlags::DoNotQueue.into()), Ok(RequestNameReply::PrimaryOwner | RequestNameReply::AlreadyOwner))
 }
 
+/// Attend que la Lucarne en cours ait rendu son nom.
+pub fn wait_free(max: Duration) {
+    let Some(p) = session().and_then(|c| zbus::blocking::fdo::DBusProxy::new(c).ok()) else { return };
+    let end = Instant::now() + max;
+    while Instant::now() < end && zbus::names::BusName::try_from(NAME).ok().and_then(|n| p.name_has_owner(n).ok()) == Some(true) { std::thread::sleep(Duration::from_millis(50)) }
+}
+
 pub fn start(s: &S) {
     let c = s.clone();
     spawn("status", move || status_loop(&c));
@@ -1120,7 +1127,8 @@ pub fn autostart(set: Option<bool>) -> Result<bool, String> {
     let f = dirs::config_dir().ok_or("pas de dossier de configuration")?.join("autostart/lucarne.desktop");
     match set {
         Some(true) => {
-            let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+            // L'AppImage elle-même, et non sa copie : c'est elle que les mises à jour remplacent.
+            let exe = super::appimage::source().map_or_else(std::env::current_exe, Ok).map_err(|e| e.to_string())?;
             let _ = std::fs::create_dir_all(f.parent().unwrap());
             std::fs::write(&f, format!("[Desktop Entry]\nType=Application\nName=Lucarne\nExec=\"{}\"\nX-KDE-autostart-phase=2\n", exe.display())).map_err(|e| e.to_string())?;
         }
@@ -1129,3 +1137,5 @@ pub fn autostart(set: Option<bool>) -> Result<bool, String> {
     }
     Ok(f.exists())
 }
+/// L'AppImage a pu changer de nom ou de dossier depuis que le lancement automatique est réglé.
+pub fn refresh_autostart() { if super::appimage::source().is_some() && autostart(None) == Ok(true) { let _ = autostart(Some(true)); } }

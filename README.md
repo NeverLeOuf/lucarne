@@ -4,10 +4,25 @@ Une barre vivante, une recherche instantanée et six outils, dans un seul binair
 
 ![Barre et pilule](docs/hub.png)
 
-## Lancer
+## Installer
 
-- **Linux** : `./install.sh`, puis `lucarne`. `./install.sh --remove` défait tout.
-- **Windows** : double-clic sur `dist/lucarne.exe`. Rien à installer. Pour quitter : `lucarne.exe quit`.
+Tout est sur la page des [versions](https://github.com/NeverLeOuf/lucarne/releases/latest), rien à compiler.
+
+- **Linux** : `Lucarne-x86_64.AppImage`. Ouvre-la avec [Gear Lever](https://flathub.org/apps/it.mijorus.gearlever), qui la range
+  dans le menu et trouve seul les versions suivantes. Avec [AM](https://github.com/ivan-hc/AM), l'adresse du dépôt suffit :
+  `am -e https://github.com/NeverLeOuf/lucarne lucarne`, puis `am -u`. Après une mise à jour, relance Lucarne : la nouvelle
+  prend la place de l'ancienne.
+- **Windows** : `Lucarne-Setup.exe`, sans droits d'administrateur. Lucarne demande ensuite à GitHub, une fois par jour, s'il y a
+  mieux ; Réglages, Version, « Installer ». Le setup n'est pas signé : si Windows s'en inquiète, « Informations complémentaires »,
+  puis « Exécuter quand même ».
+
+Pour retirer Lucarne sous Linux : `./Lucarne-x86_64.AppImage remove` (ou `lucarne remove` avec AM), puis supprime l'AppImage. Sous Windows, depuis les
+applications installées. Notes et réglages restent.
+
+Au lancement, l'AppImage pose une copie dans `~/.local/share/lucarne/app` : KWin n'accorde les miniatures et les menus qu'à un
+programme qui ne change pas de place.
+
+Avec les sources : `./install.sh`, puis `lucarne`. `./install.sh --remove` défait tout ; à faire avant de passer à l'AppImage.
 
 | Raccourci | Windows | KDE |
 |---|---|---|
@@ -218,13 +233,18 @@ illisible est gardée à côté, en `notes.json.bak`.
 
 ## Vie privée
 
-Aucune connexion par défaut. La météo (Open-Meteo) et les paroles (LRCLIB) s'activent dans les réglages.
+Sous Linux, aucune connexion par défaut. Sous Windows, la version installée demande à GitHub une fois par jour s'il y a une mise à jour
+(réglable), sans rien envoyer sur toi. La météo (Open-Meteo) et les paroles (LRCLIB) s'activent dans les réglages.
 L'historique du presse-papiers reste en mémoire vive.
 Une recherche web ouvre ton navigateur, rien ne part avant Entrée. Favoris, alias, textes gardés et choix appris restent
 dans `~/.local/share/lucarne/store.json` (en clair : n'y garde pas de mot de passe) ; « Oublier les choix appris » efface l'apprentissage.
 
 ## Limites connues
 
+- AppImage : essayée dans un bureau Wayland sans écran (Sway), pas encore sur un vrai KDE ni avec Gear Lever ou AM. PC 64 bits
+  Intel ou AMD, glibc 2.35 au moins (Ubuntu 22.04, Debian 12, Fedora 36 et après).
+- Setup Windows : pose, remplacement et retrait essayés chez GitHub sur un Windows sans écran. Le bouton « Installer » des réglages n'a pas encore
+  servi avec une vraie version suivante.
 - Windows : essayé sous Wine seulement, jamais sur un vrai Windows. La transparence autour des îlots, les médias,
   le Wi-Fi, le Bluetooth et le masquage de la barre des tâches y restent à vérifier.
 - Windows : pas de notifications ni de codes dans la pilule, pas de réglage de luminosité, pas d'icônes de la zone de notification.
@@ -250,7 +270,7 @@ dans `~/.local/share/lucarne/store.json` (en clair : n'y garde pas de mot de pas
 - Barres toutes prêtes, « macOS » comprise, et « Ma barre » : vérifiées par tests et rendus hors écran, pas encore installées. Sous Windows, « macOS »
   montre le nom de l'application, sans ses menus.
 - Menus des applications : vérifié avec un faux KWin et un faux menu, jamais sur un vrai KDE, et pas encore installé. Il faut
-  relancer `./install.sh`, puis les applications déjà ouvertes, à l'allumage comme à la coupure du réglage. Surtout les applications KDE et Qt : beaucoup d'autres
+  relancer Lucarne (et `./install.sh` si tu la compiles), puis les applications déjà ouvertes, à l'allumage comme à la coupure du réglage. Surtout les applications KDE et Qt : beaucoup d'autres
   ne publient pas leurs menus. Les raccourcis clavier ne sont pas écrits à côté des commandes.
 - Windows : pas de flou derrière le verre, donc un fond presque plein ; le clic au bord de l'écran n'y atteint pas les icônes.
 - Miniatures, icônes de notification, pastilles et bureaux virtuels : KDE seulement.
@@ -265,6 +285,10 @@ dans `~/.local/share/lucarne/store.json` (en clair : n'y garde pas de mot de pas
 
     cargo build --release
     cargo build --release --target x86_64-pc-windows-gnu
+    ./packaging/appimage.sh dist
+
+Publier une version : changer `version` dans `Cargo.toml` et fusionner dans `main`. GitHub teste, fabrique l'AppImage et le
+setup, puis les publie. Sans nouveau numéro, rien n'est publié.
 
 Plusieurs idées (barre qui sort depuis la souris, lumière au clic, matière) viennent de
 [Smooth](https://github.com/fursonek/smooth) ; aucun code n'en est repris.

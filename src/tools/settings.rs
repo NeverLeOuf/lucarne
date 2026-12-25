@@ -246,6 +246,24 @@ impl Settings {
             card(ui, &t, "Fichiers", |ui| {
                 line(ui, &t, "Taille des dossiers", "Calculée en tâche de fond. À couper sur un disque réseau lent.", |ui| { toggle(ui, &mut self.c.files_sizes, &t); });
             });
+            card(ui, &t, "Version", |ui| {
+                let title = format!("Lucarne {}", crate::update::VERSION);
+                #[cfg(target_os = "linux")]
+                line(ui, &t, &title, if crate::sys::appimage::source().is_some() { "Ton gestionnaire d'AppImage installe les nouvelles versions ; relance ensuite Lucarne." } else { "Compilée sur ce PC : git pull, puis ./install.sh." }, |_| {});
+                #[cfg(windows)]
+                {
+                    use crate::update::{self, Update as U};
+                    if !update::installed() { line(ui, &t, &title, "Lancée sans installation. Lucarne-Setup.exe apporte les mises à jour.", |_| {}); return }
+                    let u = self.s.get().update.clone();
+                    let say = match &u { U::Idle => String::new(), U::Busy(m) => (*m).into(), U::Latest => "C'est la dernière.".into(), U::Ready(v, _) => format!("La version {v} est disponible. Lucarne se relancera."), U::Failed(e) => e.clone() };
+                    line(ui, &t, &title, &say, |ui| match u {
+                        U::Busy(_) => {}
+                        U::Ready(_, url) => if button(ui, "", "Installer", true, &t).clicked() { update::install(&self.s, url) },
+                        _ => if button(ui, "", "Chercher", false, &t).clicked() { update::look(&self.s) },
+                    });
+                    line(ui, &t, "Chercher les mises à jour", "Demande à GitHub une fois par jour, sans rien envoyer sur toi.", |ui| { toggle(ui, &mut self.c.updates, &t); });
+                }
+            });
             card(ui, &t, "Services en ligne", |ui| {
                 line(ui, &t, "Météo", "Envoie le nom de la ville à Open-Meteo.", |ui| { toggle(ui, &mut self.c.weather, &t); });
                 if self.c.weather { ui.add(TextEdit::singleline(&mut self.c.city).desired_width(300.0).margin(Margin::symmetric(10, 8)).background_color(t.raised).hint_text("Ta ville")); }
