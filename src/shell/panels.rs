@@ -96,7 +96,7 @@ impl Shell {
         rr(&p, q, 10.0, t.raised);
         let e = ui.put(q.shrink2(vec2(10.0, 2.0)), TextEdit::singleline(&mut self.todo_input).frame(Frame::NONE).font(regular(13.0)).align(Align2::LEFT_CENTER).hint_text(RichText::new("Ajouter…").color(t.dim)));
         // Le clavier n'est demandé au système que si on clique dans le champ.
-        if e.clicked() || e.has_focus() { self.pill.typing = true }
+        self.pill.typing = e.clicked() || e.has_focus();
         if ui.input(|i| i.key_pressed(Key::Enter)) && !self.todo_input.trim().is_empty() {
             let x = std::mem::take(&mut self.todo_input);
             self.apply(Intent::Todo(x.trim().into()));
@@ -238,7 +238,7 @@ impl Shell {
             ring(&p, m, 46.0, left / tm.total.max(1) as f32, 5.0, t.accent, t.raised);
             text(&p, m - vec2(0.0, 5.0), Align2::CENTER_CENTER, hms(left.ceil() as i64), display(20.0), t.text);
             text(&p, m + vec2(0.0, 14.0), Align2::CENTER_CENTER, if tm.focus { "Focus" } else { "restant" }, regular(12.0), t.dim);
-            let add = |s: &Self, m: i64| { let mut d = s.s.get(); if let Some(x) = &mut d.store.timer && x.end + chrono::Duration::minutes(m) > now { x.end += chrono::Duration::minutes(m); x.total = x.total.saturating_add_signed(m * 60).max(60) } };
+            let add = |s: &Self, m: i64| { let mut d = s.s.get(); if let Some(x) = &mut d.store.timer && x.end + chrono::Duration::minutes(m) > now { x.end += chrono::Duration::minutes(m); x.total = x.total.saturating_add_signed(m * 60).max(60) } drop(d); s.s.save_store() };
             if self.chip(ui, cell(1), "+5 min", "plus") { add(self, 5) }
             if self.chip(ui, cell(3), "Arrêter", "arret") { self.s.get().store.timer = None; self.s.save_store() }
             // Molette sur le cadran : une minute par cran.

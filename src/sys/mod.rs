@@ -6,6 +6,8 @@ pub mod probe;
 #[cfg(target_os = "linux")]
 mod clip_wl;
 #[cfg(target_os = "linux")]
+pub mod damage;
+#[cfg(target_os = "linux")]
 pub mod layer;
 #[cfg(target_os = "linux")]
 pub use linux::*;

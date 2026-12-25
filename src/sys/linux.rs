@@ -665,7 +665,14 @@ pub fn act(s: &S, a: Action) -> Result<(), String> {
             let s = s.clone();
             // À part : une capture ne doit retarder ni un clic ni le volume.
             spawn("miniatures", move || {
-                for id in ids { if let Ok(i) = super::tray::shot(&id) { s.update(|d| { let n = d.shots.get(&id).map_or(0, |x| x.0) + 1; d.shots.insert(id, (n, i)); true }) } }
+                for id in ids { if let Ok(i) = super::tray::shot(&id) { s.update(|d| {
+                    let old = d.shots.get(&id);
+                    // Fenêtre immobile : rien à renvoyer à la carte graphique.
+                    if old.is_some_and(|x| *x.1 == i) { return false }
+                    let n = old.map_or(0, |x| x.0) + 1;
+                    d.shots.insert(id, (n, std::sync::Arc::new(i)));
+                    true
+                }) } }
                 s.get().shooting = false;
             });
             Ok(())
@@ -761,6 +768,10 @@ fn data_dirs() -> Vec<PathBuf> {
     let sys = std::env::var("XDG_DATA_DIRS").ok().filter(|s| !s.is_empty()).unwrap_or_else(|| "/usr/local/share:/usr/share".into());
     v.extend(sys.split(':').map(PathBuf::from));
     v
+}
+/// Change quand une application est installée ou retirée.
+pub fn apps_stamp() -> Vec<Option<std::time::SystemTime>> {
+    data_dirs().iter().map(|d| std::fs::metadata(d.join("applications")).ok()?.modified().ok()).collect()
 }
 pub fn apps() -> Vec<App> {
     fn walk(d: &Path, base: &Path, f: &mut dyn FnMut(String, PathBuf)) {

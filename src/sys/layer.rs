@@ -85,7 +85,8 @@ struct Host {
     fx: Option<(ExtBackgroundEffectManagerV1, ExtBackgroundEffectSurfaceV1)>,
     panes: Vec<(egui::Rect, f32)>,
     swap: Option<SwapDamage>,
-    drawn_at: Vec<egui::Rect>, // zones peintes à l'image précédente
+    last: Vec<egui::ClippedPrimitive>, // image précédente
+    out: Option<WlOutput>, // écran où se trouve la barre
     full: bool,
     registry: RegistryState,
     seats: SeatState,
@@ -161,7 +162,7 @@ pub fn run(s: S) -> Result<(), String> {
     let ext = gfx.egl.query_string(Some(gfx.dpy), egl::EXTENSIONS).map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
     let swap = ["KHR", "EXT"].iter().filter(|k| ext.contains(&format!("EGL_{k}_swap_buffers_with_damage"))).find_map(|k| gfx.egl.get_proc_address(&format!("eglSwapBuffersWithDamage{k}"))).map(|f| unsafe { std::mem::transmute::<extern "system" fn(), SwapDamage>(f) });
     let mut h = Host {
-        fx, panes: vec![], swap, drawn_at: vec![], full: true,
+        fx, panes: vec![], swap, last: vec![], out: None, full: true,
         registry: RegistryState::new(&globals),
         seats: SeatState::new(&globals, &qh),
         outputs: OutputState::new(&globals, &qh),
@@ -237,9 +238,11 @@ impl Host {
             self.set_cursor();
         }
         // Clavier exclusif seulement quand un champ en a besoin.
+        let mut told = false;
         let kb = self.shell.keyboard();
         if kb != self.kb {
             self.kb = kb;
+            told = true;
             // Un panneau appelé au clavier passe aussi devant une application en plein écran.
             self.layer.set_layer(if kb { Layer::Overlay } else { Layer::Top });
             self.layer.set_keyboard_interactivity(if kb { KeyboardInteractivity::Exclusive } else { KeyboardInteractivity::None });
@@ -251,10 +254,12 @@ impl Host {
             }
             self.layer.wl_surface().set_input_region(Some(r.wl_region()));
             self.region = region;
+            told = true;
         }
         // Le flou suit les vitres au pixel près, sans déborder de leurs coins.
         if self.shell.panes != self.panes && let Some((_, fx)) = &self.fx && let Ok(r) = Region::new(&self.compositor) {
             self.panes = self.shell.panes.clone();
+            told = true;
             for [x, y, w, h] in self.panes.iter().flat_map(|(q, rad)| bands((*q * z).shrink(1.0), rad * z - 1.0)) { r.add(x, y, w, h) }
             fx.set_blur_region((!self.panes.is_empty()).then(|| r.wl_region()));
         }
@@ -265,6 +270,15 @@ impl Host {
             self.next = None;
         }
         let prims = ctx.tessellate(out.shapes, out.pixels_per_point);
+        let now = super::damage::damage(&self.last, &prims, &out.textures_delta);
+        if self.shell.quit { self.exit = true }
+        if !self.full && now.is_empty() && out.textures_delta.is_empty() {
+            // Même image : la carte graphique et le compositeur restent au repos.
+            if told { self.layer.commit() }
+            // Une animation qui n'a encore rien montré : sans image rendue, c'est à nous de la cadencer.
+            if std::mem::take(&mut self.dirty) { self.next = Some(Instant::now() + Duration::from_millis(8)) }
+            return Ok(());
+        }
         let p = self.painter.as_mut().unwrap();
         p.clear(px, [0.0; 4]);
         p.paint_and_update_textures(px, out.pixels_per_point, &prims, &mut out.textures_delta);
@@ -272,17 +286,15 @@ impl Host {
         surf.set_buffer_scale(self.scale);
         surf.frame(qh, FrameCallbackData(surf.clone()));
         self.waiting = true;
-        // Seuls les îlots ont bougé : le compositeur n'a pas à recomposer tout l'écran.
-        let now: Vec<egui::Rect> = self.shell.drawn().iter().map(|r| r.expand(48.0) * scale).collect();
-        let all: Vec<egui::Rect> = self.drawn_at.iter().chain(&now).copied().collect();
+        // Seul ce qui a changé : le compositeur n'a pas à recomposer tout l'écran.
         let (_, es) = self.window.as_ref().unwrap();
         let es = *es;
         let fast = !self.full && self.swap.is_some_and(|f| {
             let (w, h) = (px[0] as f32, px[1] as f32);
             // EGL compte depuis le bas.
             let mut v: Vec<i32> = vec![];
-            for r in &all {
-                let r = r.intersect(egui::Rect::from_min_size(egui::Pos2::ZERO, vec2(w, h)));
+            for r in &now {
+                let r = (*r * scale).expand(1.0).intersect(egui::Rect::from_min_size(egui::Pos2::ZERO, vec2(w, h)));
                 if r.width() < 1.0 || r.height() < 1.0 { continue }
                 let (a, b) = (r.left().floor() as i32, (h - r.bottom()).floor() as i32);
                 v.extend([a, b, r.right().ceil() as i32 - a, (h - r.top()).ceil() as i32 - b]);
@@ -292,8 +304,7 @@ impl Host {
         });
         if !fast { self.gfx.egl.swap_buffers(self.gfx.dpy, es).map_err(|e| format!("EGL : {e}"))?; }
         self.full = false;
-        self.drawn_at = now;
-        if self.shell.quit { self.exit = true }
+        self.last = prims;
         Ok(())
     }
     fn set_cursor(&self) {
@@ -303,7 +314,9 @@ impl Host {
     }
     /// Toute la hauteur de l'écran, pour qu'un clic n'importe où referme un panneau.
     fn fit(&mut self) {
-        let h = self.outputs.outputs().filter_map(|o| self.outputs.info(&o)?.logical_size).map(|s| s.1).max().unwrap_or(0);
+        let high = |o: &WlOutput| Some(self.outputs.info(o)?.logical_size?.1);
+        // Tant que la barre n'est sur aucun écran, le plus haut de tous.
+        let h = self.out.as_ref().and_then(high).or_else(|| self.outputs.outputs().filter_map(|o| high(&o)).max()).unwrap_or(0);
         if h >= 480 && h as u32 != self.size.1 { self.layer.set_size(0, h as u32); self.layer.commit() }
     }
     fn resize(&mut self) {
@@ -383,14 +396,19 @@ impl CompositorHandler for Host {
     }
     fn transform_changed(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &WlSurface, _: Transform) {}
     fn frame(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &WlSurface, _: u32) { self.waiting = false }
-    fn surface_enter(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &WlSurface, _: &WlOutput) {}
+    fn surface_enter(&mut self, _: &Connection, _: &QueueHandle<Self>, s: &WlSurface, o: &WlOutput) {
+        if s == self.layer.wl_surface() { self.out = Some(o.clone()); self.fit() }
+    }
     fn surface_leave(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &WlSurface, _: &WlOutput) {}
 }
 impl OutputHandler for Host {
     fn output_state(&mut self) -> &mut OutputState { &mut self.outputs }
     fn new_output(&mut self, _: &Connection, _: &QueueHandle<Self>, _: WlOutput) { self.fit() }
     fn update_output(&mut self, _: &Connection, _: &QueueHandle<Self>, _: WlOutput) { self.fit() }
-    fn output_destroyed(&mut self, _: &Connection, _: &QueueHandle<Self>, _: WlOutput) { self.fit() }
+    fn output_destroyed(&mut self, _: &Connection, _: &QueueHandle<Self>, o: WlOutput) {
+        if self.out.as_ref() == Some(&o) { self.out = None }
+        self.fit()
+    }
 }
 impl LayerShellHandler for Host {
     fn closed(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &LayerSurface) { self.exit = true }
@@ -435,6 +453,8 @@ impl KeyboardHandler for Host {
     fn leave(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &WlKeyboard, _: &WlSurface, _: u32) {
         self.focused = false;
         self.mods = Default::default();
+        // Le relâchement ne nous parviendra pas.
+        self.shell.super_held = false;
         self.events.push(Event::ModifiersChanged(self.mods));
         self.events.push(Event::WindowFocused(false));
         self.dirty = true;

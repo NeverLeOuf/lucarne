@@ -140,6 +140,10 @@ N'écrase jamais rien et supprime toujours vers la corbeille.
 ou un chemin complet pour savoir qui tient un fichier. Vue par programme, en arbre ou un par un ; mise en pause
 d'un programme ; liste de ce qui se lance au démarrage.
 
+**Notes** : brouillons gardés tout seuls. Deux fenêtres ouvertes en même temps réunissent leurs onglets au lieu de
+s'écraser ; si le même onglet est modifié des deux côtés, la dernière version enregistrée l'emporte. Une session
+illisible est gardée à côté, en `notes.json.bak`.
+
 ## Vie privée
 
 Aucune connexion par défaut. La météo (Open-Meteo) et les paroles (LRCLIB) s'activent dans les réglages.
@@ -160,6 +164,9 @@ L'historique du presse-papiers reste en mémoire vive.
 - « Deux barres », les boutons au choix, l'onglet Contrôles et le fond dépoli : vérifiés par tests et rendus hors écran, pas
   encore installés ni essayés sur le PC. Le flou réel de KWin reste à juger là-bas.
 - Miniatures, icônes de notification, pastilles et bureaux virtuels : KDE seulement.
+- Pas encore essayé sur un vrai KDE : l'aperçu d'application qui s'efface en entier, Meta+Tab validé en relâchant Meta,
+  la hauteur juste avec deux écrans de tailles différentes. Vérifié en revanche dans un compositeur Wayland sans écran (Sway).
+- Champ « Ajouter… » du centre : vide, il rend le clavier trois secondes après le départ de la souris ; avec un texte commencé, il le garde jusqu'à Entrée ou Échap.
 - Une seule barre, sur un seul écran. Pas de synchronisation Google ou Outlook.
 
 ## Compiler

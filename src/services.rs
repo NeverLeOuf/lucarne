@@ -31,9 +31,11 @@ pub fn start(s: &S) {
     });
     let s2 = s.clone();
     spawn("apps", move || loop {
+        let seen = sys::apps_stamp();
         let apps = sys::apps();
-        s2.update(|d| { let ch = d.apps.len() != apps.len(); d.apps = Arc::new(apps); ch });
-        std::thread::sleep(Duration::from_secs(120));
+        s2.update(|d| { let ch = *d.apps != apps; if ch { d.apps = Arc::new(apps) } ch });
+        // Une application installée ou retirée se voit en quelques secondes ; relecture complète de temps en temps.
+        for _ in 0..24 { std::thread::sleep(Duration::from_secs(5)); if sys::apps_stamp() != seen { break } }
     });
     let s2 = s.clone();
     spawn("index", move || reindex(&s2));
@@ -194,8 +196,13 @@ fn stats(s: &S) {
             let new_alert = st.alert != alert;
             st.alert = alert;
             // Dans la barre, on ne redessine que si un chiffre affiché change.
-            let net = |k: &str, v: f32| if d.cfg.widgets.iter().any(|w| w == k) { crate::ui::human(v as u64) } else { String::new() };
-            let now = format!("{:.0} {:.0} {:.0} {} {} {} {}", sy.global_cpu_usage(), ram * 100.0, temp.unwrap_or(0.0), net("net", rx as f32 / dt), net("up", tx as f32 / dt), st.uptime / 60, st.disks.first().map_or(String::new(), |x| crate::ui::human(x.2 - x.1)));
+            let on = |k: &str, f: &dyn Fn() -> String| if d.cfg.widgets.iter().any(|w| w == k) { f() } else { String::new() };
+            let pct = |v: f32| format!("{:.0}", v * 100.0);
+            let now = [
+                on("cpu", &|| pct(sy.global_cpu_usage() / 100.0)), on("ram", &|| pct(ram)), on("temp", &|| format!("{:.0}", temp.unwrap_or(0.0))),
+                on("net", &|| crate::ui::human((rx as f32 / dt) as u64)), on("up", &|| crate::ui::human((tx as f32 / dt) as u64)), on("uptime", &|| (st.uptime / 60).to_string()),
+                on("disk", &|| st.disks.first().map_or(String::new(), |x| crate::ui::human(x.2 - x.1))),
+            ].join(" ");
             let c = now != said;
             said = now;
             c || new_alert || level == 2
@@ -236,6 +243,13 @@ fn web(s: &S) {
     let ag = agent();
     let (mut song, mut wkey, mut wat) = (String::new(), String::new(), None::<Instant>);
     loop {
+        let town = |d: &Data| if d.cfg.weather { d.cfg.city.clone() } else { String::new() };
+        // Une ville qu'on est en train de taper : on attend la fin du mot avant de la demander.
+        let typed = town(&s.get());
+        if typed != wkey && !typed.is_empty() {
+            s.pause(Duration::from_millis(1200), |d| town(d) != typed);
+            if town(&s.get()) != typed { continue }
+        }
         let (city, lyr, media) = { let d = s.get(); (if d.cfg.weather { d.cfg.city.clone() } else { String::new() }, d.cfg.lyrics, d.media.clone()) };
         if city != wkey || (!city.is_empty() && wat.is_none_or(|t| t.elapsed() > Duration::from_secs(1800))) {
             let r = if city.is_empty() { Ok(None) } else { weather(&ag, &city).map(Some) };

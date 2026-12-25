@@ -95,7 +95,7 @@ impl PillState {
         // Réveils : au plus une image par seconde quand un contenu avance.
         let next = match &self.mode {
             // Les barres de musique bougent à 30 images par seconde, et seulement si on les voit.
-            Mode::Time if v.media.as_ref().is_some_and(|m| m.playing) => seen.then_some(0.033),
+            Mode::Time if seen && v.media.as_ref().is_some_and(|m| m.playing) => Some(0.033),
             // Hors de l'écran, seul l'instant où il se termine compte.
             Mode::Time if v.timer.is_some() && !seen => v.timer.as_ref().map(|t| ((t.end - now).num_milliseconds() as f32 / 1000.0).max(0.05)),
             Mode::Time if v.timer.is_some() => Some(1.0 - now.timestamp_subsec_millis() as f32 / 1000.0 + 0.01),
