@@ -238,7 +238,18 @@ pub struct Status {
     pub brightness: Option<f32>,
     pub mic_by: Vec<String>, // applications qui écoutent le micro
     pub cam_by: Vec<String>, // et qui regardent par la caméra
+    pub night: Option<Night>,
 }
+/// Couleurs chaudes du soir, telles que KWin les annonce. `next` : prochain changement, en secondes ; 0 : aucun.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Night { pub on: bool, pub paused: bool, pub day: bool, pub next: i64 }
+/// Suivre le soleil, ou s'en tenir à une version. `Own` : ce qu'il y avait avant Lucarne.
+#[cfg_attr(windows, allow(dead_code))]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Pick { Auto, Light, Dark, #[default] Own }
+/// Cycle jour et nuit du bureau. Couleurs chaudes : `Auto` le soir, `Dark` toujours, `Light` jamais.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Cycle { pub sun: bool, pub theme: Pick, pub warm: Pick, pub heat: u32, pub wall: Option<Pick>, pub light: String, pub dark: String, pub changed: bool }
 /// Une application qui joue du son.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Stream {
@@ -386,6 +397,9 @@ pub struct Data {
     pub store: Store,
     pub seed: Seed,
     pub prefers_dark: Option<bool>,
+    pub cycle: Option<Cycle>,
+    pub cycle_busy: bool,
+    pub cycle_err: Option<String>,
     pub still: bool, // le système demande de couper les animations
     pub zen: bool, // tout est caché jusqu'à nouvel ordre
     pub edge_hit: [bool; 2], // haut, bas — KWin : on pousse contre le bord

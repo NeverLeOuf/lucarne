@@ -127,12 +127,12 @@ impl Theme {
         } else {
             Theme {
                 dark,
-                bg: oklch(0.972, c * 0.22, h),
-                surface: oklch(0.935, c * 0.35, h),
-                raised: oklch(0.885, c * 0.55, h),
+                bg: oklch(0.955, c * 0.20, h),
+                surface: oklch(0.992, c * 0.06, h), // cartes blanches sur fond doux
+                raised: oklch(0.905, c * 0.42, h),
                 text: oklch(0.25, 0.025, h),
                 dim: oklch(0.42, 0.03, h),
-                accent: oklch(0.52, s.accent_c, s.accent_h),
+                accent: oklch(0.53, (s.accent_c * 1.35).min(0.19), s.accent_h),
                 on_accent: oklch(0.985, 0.01, s.accent_h),
                 second: oklch(0.55, 0.11, h),
                 warn: oklch(0.56, 0.19, 25.0),

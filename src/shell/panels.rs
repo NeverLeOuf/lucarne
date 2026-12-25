@@ -5,6 +5,12 @@ use crate::query::{self, Intent};
 #[derive(Default)]
 pub(crate) struct CalState { shift: i32, day: Option<NaiveDate>, input: String }
 
+/// Ce que font les couleurs chaudes, et jusqu'à quand.
+fn night_text(n: Option<&crate::state::Night>) -> String {
+    let Some(n) = n else { return "Éclairage chaud".into() };
+    let at = chrono::DateTime::from_timestamp(n.next, 0).filter(|_| n.next > 0).map(|d| d.with_timezone(&Local).format("%H:%M").to_string());
+    match (n.on, n.paused, at) { (false, ..) => "Désactivée".into(), (_, true, _) => "En pause".into(), (.., None) => "Toujours chaude".into(), (.., Some(h)) => if n.day { format!("Dès {h}") } else { format!("Jusqu'à {h}") } }
+}
 /// Bande de musique de la Journée, écart compris.
 const STRIP: f32 = 66.0;
 fn title(p: &Painter, pos: Pos2, s: &str, t: &Theme) { text(p, pos, Align2::LEFT_CENTER, s, semi(12.0), t.dim); }
@@ -365,7 +371,7 @@ impl Shell {
             (if st.wifi.is_some() { ic::WIFI_HIGH } else { ic::NETWORK }, if st.wifi.is_some() { "Wi-Fi" } else { "Réseau" }, if st.wifi == Some(false) { "Désactivé".into() } else { net }, st.wifi.unwrap_or(!st.net_name.is_empty()), st.wifi.map(|w| Action::Wifi(!w)), "wifi"),
             (ic::BLUETOOTH, "Bluetooth", st.bt_dev.as_ref().map_or(match st.bt { None => "Absent", Some(true) => "Activé", _ => "Désactivé" }.into(), |d| d.0.clone()), st.bt == Some(true), st.bt.map(|b| Action::Bluetooth(!b)), "bluetooth"),
             (if st.mic_muted { ic::MICROPHONE_SLASH } else { ic::MICROPHONE }, "Micro", if st.mic_muted { "Coupé" } else { "Ouvert" }.into(), !st.mic_muted, Some(Action::MicMute), "sound"),
-            (ic::MOON_STARS, "Nuit", "Éclairage chaud".into(), false, Some(Action::NightLight), ""),
+            (ic::MOON_STARS, "Nuit", night_text(st.night.as_ref()), st.night.as_ref().is_some_and(|n| n.on && !n.paused), Some(Action::NightLight), "night"),
             (ic::COFFEE, "Éveillé", if self.v.awake { "Ni veille ni verrou" } else { "Veille normale" }.into(), self.v.awake, Some(Action::Awake(!self.v.awake)), ""),
             (ic::BELL_SLASH, "Silence", if self.v.quiet { "Notifs en attente" } else { "Notifs affichées" }.into(), self.v.quiet, Some(Action::Quiet(!self.v.quiet)), ""),
         ];
@@ -383,7 +389,7 @@ impl Shell {
             text_clip(&p, pos2(q.left() + 56.0, q.center().y + 9.0), Align2::LEFT_CENTER, &sub, regular(12.0), t.dim, cw - 64.0);
             if resp.clicked() && let Some(a) = act {
                 // Réponse immédiate ; le service corrigera si l'action échoue.
-                { let mut d = self.s.get(); match &a { Action::Wifi(b) => d.status.wifi = Some(*b), Action::Bluetooth(b) => d.status.bt = Some(*b), Action::MicMute => d.status.mic_muted ^= true, Action::Awake(b) => d.awake = *b, Action::Quiet(b) => d.quiet = *b, _ => {} } }
+                { let mut d = self.s.get(); match &a { Action::Wifi(b) => d.status.wifi = Some(*b), Action::Bluetooth(b) => d.status.bt = Some(*b), Action::MicMute => d.status.mic_muted ^= true, Action::Awake(b) => d.awake = *b, Action::Quiet(b) => d.quiet = *b, Action::NightLight => if let Some(n) = &mut d.status.night { if n.on { n.paused ^= true } else { n.on = true } }, _ => {} } }
                 self.s.act(a);
             }
             if resp.secondary_clicked() { if !page.is_empty() { self.s.act(Action::SystemSettings(page)); self.set_open(Open::None) } }

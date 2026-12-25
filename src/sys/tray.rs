@@ -256,7 +256,7 @@ fn shrink(px: &[u8], w: usize, h: usize, stride: usize, rgba: bool) -> Option<eg
 #[derive(serde::Serialize, serde::Deserialize, Default)]
 struct Saved { panels: Vec<(i64, String)>, #[serde(default)] shapes: Vec<(i64, String, String, i64, i64, i64)>, keys: Vec<(String, Vec<i32>)> }
 fn saved_path() -> PathBuf { data_dir().join("barre-kde.json") }
-fn plasma(js: &str) -> Result<String, String> {
+pub(super) fn plasma(js: &str) -> Result<String, String> {
     proxy(session().ok_or("D-Bus")?, "org.kde.plasmashell", "/PlasmaShell", "org.kde.PlasmaShell").ok_or("Plasma absent")?.call("evaluateScript", &(js,)).map_err(|_| "La barre de KDE ne répond pas".into())
 }
 const META_KEY: i32 = 16_777_250; // la touche Meta seule

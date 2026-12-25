@@ -104,6 +104,21 @@ Réglages, Apparence : **Verre** (par défaut : une teinte égale sur un fond fl
 reflet ni relief), avec sa densité, ou **Unie**. Sans flou disponible, le verre devient presque plein pour rester lisible.
 L'ancien verre liquide a été retiré ; ce nouveau verre le remplace.
 
+### Jour et nuit (KDE)
+
+Réglages, « Jour et nuit, sur tout le bureau » : chacun se met en automatique, ou reste sur ce que tu préfères.
+
+- **Thème** : clair le jour, sombre la nuit (Plasma 6.5 et après), ou toujours l'un des deux. Un thème global que tu avais
+  choisi garde sa moitié de la journée.
+- **Couleurs chaudes** : le soir, toujours ou jamais, avec trois chaleurs. Le bouton « Nuit » des contrôles dit jusqu'à quand
+  elles durent et les met en pause.
+- **Fond d'écran** : Lucarne tire de ton image une version claire et une version sombre, et Plasma passe de l'une à l'autre
+  en fondu. L'original n'est pas touché.
+
+« Tout suivre le soleil » règle les trois d'un coup. C'est Plasma qui fait le travail, avec ses propres horaires : rien ne tourne
+dans Lucarne, et tout se retrouve dans les réglages de KDE. « Remettre comme avant » rend le thème, les couleurs et le fond
+d'origine, notés dans `~/.local/share/lucarne/jour-nuit.json` avant le premier changement.
+
 ### Animations
 
 Rappelée par le bord, la barre sort depuis la souris : l'îlot le plus proche part d'abord et avec le plus d'élan. Un clic
@@ -181,6 +196,10 @@ L'historique du presse-papiers reste en mémoire vive.
   ce que le verre consomme restent à juger là-bas.
 - Micro et caméra utilisés : Linux seulement, et jamais essayés avec un vrai micro ni une vraie webcam. Quand une application
   passe par PipeWire pour filmer, l'encoche dit « Caméra en service » sans la nommer.
+- Jour et nuit : vérifié avec un faux Plasma (réglages écrits puis rendus à l'identique, images fabriquées), jamais sur un
+  vrai KDE, et pas encore installé. Avant Plasma 6.5, pas de passage automatique du thème ; le fond suit alors le thème. Un fond en diaporama
+  ou animé n'a pas de versions jour et nuit. Quand KDE change de thème, il remplace icônes et couleurs réglées à part.
+  Windows : la barre suit le thème clair ou sombre, mais ne le change pas.
 - Windows : pas de flou derrière le verre, donc un fond presque plein ; le clic au bord de l'écran n'y atteint pas les icônes.
 - Miniatures, icônes de notification, pastilles et bureaux virtuels : KDE seulement.
 - Pas encore essayé sur un vrai KDE : l'aperçu d'application qui s'efface en entier, Meta+Tab validé en relâchant Meta,

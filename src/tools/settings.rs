@@ -3,9 +3,9 @@ use super::{Tool, theme};
 use crate::{icons as ic, state::*, theme::{Theme, *}, ui::*};
 use egui::*;
 
-pub struct Settings { s: S, c: Config, auto: bool, key: String, msg: Option<(String, bool)>, root: String }
+pub struct Settings { s: S, c: Config, auto: bool, key: String, msg: Option<(String, bool)>, root: String, #[cfg_attr(windows, allow(dead_code))] asked: bool }
 impl Settings {
-    pub fn new(s: &S) -> Settings { let c = s.get().cfg.clone(); Settings { s: s.clone(), c, auto: crate::sys::autostart(None).unwrap_or(false), key: crate::sys::search_key(), msg: None, root: String::new() } }
+    pub fn new(s: &S) -> Settings { let c = s.get().cfg.clone(); Settings { s: s.clone(), c, auto: crate::sys::autostart(None).unwrap_or(false), key: crate::sys::search_key(), msg: None, root: String::new(), asked: false } }
 }
 fn card(ui: &mut Ui, t: &Theme, title: &str, f: impl FnOnce(&mut Ui)) {
     ui.label(RichText::new(title).font(semi(12.0)).color(t.dim));
@@ -67,6 +67,41 @@ impl Tool for Settings {
     }
 }
 impl Settings {
+    /// Thème, couleurs et fond du bureau entier : suivre le soleil, ou en choisir un.
+    #[cfg(target_os = "linux")]
+    fn cycle_card(&mut self, ui: &mut Ui, t: &Theme) {
+        use crate::sys::cycle::*;
+        let (c, busy, err) = { let d = self.s.get(); (d.cycle.clone(), d.cycle_busy, d.cycle_err.clone()) };
+        if !std::mem::replace(&mut self.asked, true) { change(&self.s, || Ok(())) }
+        let Some(c) = c else { return };
+        let three = |ui: &mut Ui, names: [&str; 3], on: Pick, sun: bool| choice(ui, t, &[(names[0], on == Pick::Auto), (names[1], on == Pick::Light), (names[2], on == Pick::Dark)][if sun { 0 } else { 1 }..]).map(|i| [Pick::Auto, Pick::Light, Pick::Dark][if sun { i } else { i + 1 }]);
+        let s = self.s.clone();
+        card(ui, t, "Jour et nuit, sur tout le bureau", |ui| {
+            if let Some(e) = &err { ui.label(RichText::new(e).color(t.warn)); }
+            ui.add_enabled_ui(!busy, |ui| {
+                let full = c.sun && c.theme == Pick::Auto && c.warm == Pick::Auto && matches!(c.wall, Some(Pick::Auto) | None);
+                if c.sun {
+                    line(ui, t, "Tout suivre le soleil", "Thème, couleurs et fond d'écran, en un clic.", |ui| {
+                        if button(ui, "", if full { "Actif" } else { "Activer" }, full, t).clicked() && !full { let wall = c.wall.is_some(); change(&s, move || { set_theme(Pick::Auto)?; set_warm(Pick::Auto)?; if wall { set_wall(Pick::Auto)? } Ok(()) }) }
+                    });
+                }
+                let say = if c.sun { format!("{} le jour, {} la nuit. KDE applique ces thèmes en entier : icônes et couleurs réglées à part sont remplacées.", c.light, c.dark) } else { "Le passage automatique demande Plasma 6.5.".into() };
+                line(ui, t, "Thème", &say, |ui| if let Some(p) = three(ui, ["Auto", "Clair", "Sombre"], c.theme, c.sun) { change(&s, move || set_theme(p)) });
+                line(ui, t, "Couleurs chaudes", "Moins de bleu à l'écran, pour les yeux et le sommeil.", |ui| if let Some(p) = three(ui, ["Le soir", "Jamais", "Toujours"], c.warm, true) { change(&s, move || set_warm(p)) });
+                if c.warm != Pick::Light {
+                    let v = [5200, 4500, 3600];
+                    let near = (0..3).min_by_key(|i| c.heat.abs_diff(v[*i])).unwrap_or(1);
+                    line(ui, t, "Chaleur", "L'écran la montre quelques secondes.", |ui| if let Some(i) = choice(ui, t, &[("Légère", near == 0), ("Moyenne", near == 1), ("Forte", near == 2)]) { change(&s, move || set_heat(v[i])) });
+                }
+                if let Some(w) = c.wall {
+                    let say = if w == Pick::Own { "Lucarne en prépare une version claire et une version sombre. Ton image n'est pas modifiée." } else { "Deux versions de ton image. L'originale n'est pas modifiée." };
+                    line(ui, t, "Fond d'écran", say, |ui| if c.sun { if let Some(p) = three(ui, ["Auto", "Clair", "Sombre"], w, true) { change(&s, move || set_wall(p)) } } else if button(ui, "", "Suivre le thème", w == Pick::Auto, t).clicked() { change(&s, || set_wall(Pick::Auto)) });
+                }
+                if c.sun { line(ui, t, "Horaires", "Lever et coucher du soleil, ou les heures que tu fixes dans KDE.", |ui| if button(ui, "", "Régler", false, t).clicked() { open_sun() }) }
+                if c.changed { line(ui, t, "Remettre comme avant", "Thème, couleurs et fond d'avant Lucarne.", |ui| if button(ui, "", "Remettre", false, t).clicked() { change(&s, restore) }) }
+            });
+        });
+    }
     /// Contenu commun à la fenêtre et au panneau de la barre.
     pub fn body(&mut self, ui: &mut Ui, panel: bool) {
         let mut t = theme(&self.s);
@@ -90,13 +125,13 @@ impl Settings {
             });
             card(ui, &t, "Apparence", |ui| {
                 let m = &mut self.c.theme;
-                line(ui, &t, "Thème", "Les couleurs viennent toujours du fond d'écran.", |ui| { let o = ["auto", "sombre", "clair"]; if let Some(i) = choice(ui, &t, &[("Auto", m == o[0]), ("Sombre", m == o[1]), ("Clair", m == o[2])]) { *m = o[i].into() } });
+                line(ui, &t, "Thème", "Celui de Lucarne. Auto suit le bureau ; les couleurs viennent du fond d'écran.", |ui| { let o = ["auto", "sombre", "clair"]; if let Some(i) = choice(ui, &t, &[("Auto", m == o[0]), ("Sombre", m == o[1]), ("Clair", m == o[2])]) { *m = o[i].into() } });
                 line(ui, &t, "Couleur d'accent", "La première suit le fond d'écran.", |ui| {
                     ui.spacing_mut().item_spacing.x = 6.0;
                     for h in ["300", "250", "200", "150", "95", "55", "20", "auto"] {
                         let on = self.c.accent == h;
                         let (r, resp) = ui.allocate_exact_size(vec2(22.0, 22.0), Sense::click());
-                        let c = if h == "auto" { Theme::from_seed(self.s.get().seed, t.dark).accent } else { oklch(if t.dark { 0.82 } else { 0.52 }, 0.13, h.parse().unwrap_or(0.0)) };
+                        let c = if h == "auto" { Theme::from_seed(self.s.get().seed, t.dark).accent } else { oklch(if t.dark { 0.82 } else { 0.53 }, if t.dark { 0.13 } else { 0.175 }, h.parse().unwrap_or(0.0)) };
                         ui.painter().circle_filled(r.center(), 8.0, c);
                         if on || resp.hovered() { ui.painter().circle_stroke(r.center(), 10.5, Stroke::new(1.5, if on { t.text } else { t.dim })); }
                         if h == "auto" { text(ui.painter(), r.center(), Align2::CENTER_CENTER, "A", semi(10.0), t.on_accent); }
@@ -108,6 +143,8 @@ impl Settings {
                 if self.c.frost { line(ui, &t, "Densité", "À gauche plus transparent, à droite plus lisible.", |ui| { let (r, _) = ui.allocate_exact_size(vec2(170.0, 30.0), Sense::hover()); if let Some(v) = slider(ui, r, self.c.tint, ic::EYE, &t, "verre") { self.c.tint = v } }); }
                 else { line(ui, &t, "Opacité de la barre", "", |ui| { let (r, _) = ui.allocate_exact_size(vec2(170.0, 30.0), Sense::hover()); if let Some(v) = slider(ui, r, (self.c.opacity - 0.3) / 0.7, ic::EYE, &t, "opacite") { self.c.opacity = 0.3 + 0.7 * v } }); }
             });
+            #[cfg(target_os = "linux")]
+            self.cycle_card(ui, &t);
             card(ui, &t, "Animations", |ui| {
                 let k = self.c.pace(self.s.get().still).kind;
                 let say = match k { Motion::Off if self.c.motion == "auto" => "Coupées, comme dans les réglages du système.", Motion::Off => "Tout apparaît d'un coup.", Motion::Calm => "Mêmes mouvements, sans rebond ni lumière au clic.", _ => "La barre sort depuis la souris, un clic s'éclaire, les icônes rebondissent." };

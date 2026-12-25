@@ -152,10 +152,10 @@ impl Shell {
     fn target(s: &S) -> Theme {
         let t = crate::tools::theme(s);
         let d = s.get();
-        if d.cfg.frost { t.frost(Self::density(&d.cfg, d.blur)) } else { t }
+        if d.cfg.frost { t.frost(Self::density(&d.cfg, d.blur, t.dark)) } else { t }
     }
     /// Toujours assez dense pour lire dessus ; sans flou derrière, le fond devient presque plein.
-    fn density(c: &Config, blur: bool) -> f32 { let k = 0.45 + 0.47 * c.tint.clamp(0.0, 1.0); if blur { k } else { k.max(0.95) } }
+    fn density(c: &Config, blur: bool, dark: bool) -> f32 { let k = if dark { 0.45 } else { 0.54 } + if dark { 0.47 } else { 0.38 } * c.tint.clamp(0.0, 1.0); if blur { k } else { k.max(0.95) } }
     /// Fond d'un îlot ou d'un panneau, dans la matière choisie.
     fn plate(&mut self, p: &Painter, r: Rect, radius: f32, skin: &Theme, lift: f32) {
         if self.v.cfg.frost && p.opacity() > 0.3 { self.panes.push((r, radius.min(r.height() / 2.0))) }
@@ -380,7 +380,7 @@ impl Shell {
         let tgt = Self::target(&self.s);
         if tgt != self.to { self.from = self.t; self.to = tgt; self.fade = 0.0 }
         if self.fade < 1.0 {
-            self.fade = (self.fade + dt / 0.6).min(1.0);
+            self.fade = (self.fade + dt * pace().speed / if self.from.dark == self.to.dark { 0.6 } else { 1.0 }).min(1.0);
             self.t = self.from.lerp(&self.to, self.fade * self.fade * (3.0 - 2.0 * self.fade));
             self.t.apply(&ctx);
             ctx.request_repaint();

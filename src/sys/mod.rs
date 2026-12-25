@@ -12,6 +12,8 @@ pub mod layer;
 #[cfg(target_os = "linux")]
 pub use linux::*;
 #[cfg(target_os = "linux")]
+pub mod cycle;
+#[cfg(target_os = "linux")]
 mod tray;
 #[cfg(target_os = "linux")]
 pub use tray::{replace_panel, tray_icon};
