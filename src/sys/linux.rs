@@ -226,7 +226,16 @@ function covers(w, top) {
 function bare(w) { return !!w.noBorder || Math.abs(w.frameGeometry.height - w.clientGeometry.height) < 2; }
 // Le curseur est lu par à-coups, et seulement quand une fenêtre cache la barre : aucune surface
 // ne prend de clic au bord, et KWin n'y dessine pas son halo.
-function push() { for (const e of sides) if (e.on) pushSide(e); }
+// Souris immobile et rien à décider : on attend son prochain mouvement, sans réveiller le processeur.
+let watching = false, armed = false, at = null;
+function wake() { sleepless(true); beat.start(); }
+function sleepless(v) { if (armed !== v) return; armed = !v; if (v) workspace.cursorPosChanged.disconnect(wake); else workspace.cursorPosChanged.connect(wake); }
+function push() {
+  for (const e of sides) if (e.on) pushSide(e);
+  const c = workspace.cursorPos, still = at && c.x === at.x && c.y === at.y;
+  at = { x: c.x, y: c.y };
+  if (still && !sides.some(e => e.since && !e.done)) { beat.stop(); sleepless(false); }
+}
 // Tant que la souris reste au bord, la barre reste là : Lucarne ne la voit pas, elle n'y a aucune surface.
 function leave(e) {
   if (e.held) { e.held = false; callDBus("org.lucarne.Shell", "/", "org.lucarne.Shell", "EdgeLeft", !e.top); }
@@ -259,7 +268,7 @@ function dump() {
     if (w.normalWindow && !w.skipSwitcher)
       a.unshift({ id: String(w.internalId), title: String(w.caption), app: String(w.desktopFileName || w.resourceClass), active: w === workspace.activeWindow, pid: Number(w.pid) || 0, top: covers(w, true), low: covers(w, false), urgent: !!w.demandsAttention, desks: w.onAllDesktops ? [] : w.desktops.map(d => String(d.id)), bare: bare(w), out: w.output ? String(w.output.name) : "" });
   const need = "REGLE" !== "jamais" && sides.some(e => e.on && (e.always || a.some(w => e.top ? w.top : w.low)));
-  if (need !== beat.active) { if (need) beat.start(); else { beat.stop(); sides.forEach(leave); } }
+  if (need !== watching) { watching = need; sleepless(true); if (need) beat.start(); else { beat.stop(); sides.forEach(leave); } }
   callDBus("org.lucarne.Shell", "/", "org.lucarne.Shell", "Windows", JSON.stringify(a));
 }
 function check(w) { const k = covers(w, true) + "/" + covers(w, false); if (seen[w.internalId] !== k) { seen[w.internalId] = k; dump(); } }

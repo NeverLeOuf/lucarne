@@ -298,7 +298,7 @@ impl Shell {
         self.by_key = self.open == Open::Hub;
     }
     /// Retour à l'encoche, sur l'onglet quitté.
-    fn go_back(&mut self) { self.set_open(Open::Hub); self.by_key = true }
+    fn go_back(&mut self) { let day = self.day_sel; self.set_open(Open::Hub); (self.by_key, self.day_sel) = (true, day) }
     fn has_back(&self, o: Open) -> bool { o != Open::None && self.back == o }
     fn toggle(&mut self, o: Open) { self.set_open(if self.open == o { Open::None } else { o }) }
 
@@ -420,7 +420,9 @@ impl Shell {
         let focused = ctx.input(|i| i.focused);
         if focused { self.focus_seen = true }
         if self.keyboard() && self.focus_seen && !focused { self.set_open(Open::None) }
-        if ctx.input(|i| i.key_pressed(Key::Escape)) && !(self.open == Open::Search && self.search.back()) { if self.has_back(self.open) { self.go_back() } else { self.set_open(Open::None) } }
+        if ctx.input(|i| i.key_pressed(Key::Escape)) && !(self.open == Open::Search && self.search.back()) {
+            if self.open == Open::Tray && self.menu_path.pop().is_some() {} else if self.has_back(self.open) { self.go_back() } else { self.set_open(Open::None) }
+        }
 
         // Dispositions fermées, de gauche à droite.
         let p = root.painter().clone();
@@ -589,6 +591,8 @@ impl Shell {
         if self.v.edge_hit[low as usize] && covered && !v.summoned { v.summoned = true; v.grace = t + 0.9; v.away_since = None }
         let edge = self.v.edge_held[low as usize] || (self.v.edge[low as usize] && self.v.cfg.edge != "jamais") || m.is_some_and(|m| if low { m.y >= ctx.viewport_rect().bottom() - 2.0 } else { m.y < 2.0 });
         if !covered { self.vis[g] = Vis::default(); return }
+        // Une bulle appelée au clavier fait venir la barre d'où elle sort : jamais de panneau suspendu dans le vide.
+        if self.open.island() == 3 && !matches!(self.open, Open::None | Open::Prefs) && self.side(self.low(3)) == g { v.summoned = true }
         if v.summoned {
             let split = self.v.cfg.split;
             // Chaque bord ne retient que ce qui en sort : ses îlots, sa bulle, son aperçu.
@@ -1515,6 +1519,19 @@ mod essais {
         b.shell.set_open(Open::None);
         b.shell.set_open(Open::Music);
         assert!(b.shell.has_back(Open::Music));
+    }
+    #[test]
+    fn une_bulle_fait_venir_sa_barre() {
+        let mut b = Banc::new();
+        b.s.get().cfg.preset(0);
+        b.images(60, vec![]);
+        assert!(b.shell.vis[0].hidden, "rien à l'écran au repos");
+        b.shell.set_open(Open::Quick);
+        b.images(60, vec![]);
+        assert!(!b.shell.vis_of(3).hidden);
+        b.shell.set_open(Open::None);
+        b.images(300, vec![]);
+        assert!(b.shell.vis[0].hidden, "elle repart avec la bulle");
     }
     #[test]
     fn reglages_au_centre_partout() {
