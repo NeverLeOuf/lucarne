@@ -179,6 +179,7 @@ impl Settings {
                 if cfg!(target_os = "linux") {
                     line(ui, &t, "Miniatures des fenêtres", "Au survol d'une icône et dans le sélecteur.", |ui| { toggle(ui, &mut self.c.previews, &t); });
                     line(ui, &t, "Icônes de notification", "Celles des applications en arrière-plan. Clic droit : leur menu.", |ui| { toggle(ui, &mut self.c.tray, &t); });
+                    line(ui, &t, "Menus des applications", "Façon Mac (KDE) : le nom de l'application active ouvre Fichier, Édition… Ils quittent les fenêtres ; relance les applications déjà ouvertes.", |ui| { toggle(ui, &mut self.c.app_menu, &t); });
                 }
                 line(ui, &t, "Infos système", if self.c.info_in_pill() { "Dans l'encoche, onglet Système. Elle ne signale que les vrais soucis." } else { "Processeur, mémoire, disque… affichés en permanence." }, |ui| {
                     let (p, h) = (self.c.info_in_pill(), self.c.info_top());

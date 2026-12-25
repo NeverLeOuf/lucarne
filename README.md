@@ -133,6 +133,12 @@ animations coupées dans KDE ou Windows, coupées ici aussi.
 En bas, icônes et boutons répondent jusqu'au bord de l'écran : il suffit d'y lancer la souris. Pas en haut, où le bord
 appartient aux onglets des navigateurs.
 
+### Menus des applications (KDE)
+
+Réglages, « Menus des applications », coupé par défaut. Façon Mac : la barre porte le nom de l'application active, et un clic
+ouvre ses menus, Fichier, Édition et la suite. Ils quittent alors les fenêtres. Une application qui n'en publie pas ouvre son
+panneau habituel. Si KWin refuse de donner les menus, Lucarne le dit et ne retire rien aux fenêtres.
+
 ### Remplacer la barre de KDE
 
 Réglages, « Remplacer la barre de KDE » : elle se range hors de l'écran et
@@ -204,6 +210,9 @@ L'historique du presse-papiers reste en mémoire vive.
   vrai KDE, et pas encore installé. Avant Plasma 6.5, pas de passage automatique du thème ; le fond suit alors le thème. Un fond en diaporama
   ou animé n'a pas de versions jour et nuit. Quand KDE change de thème, il remplace icônes et couleurs réglées à part.
   Windows : la barre suit le thème clair ou sombre, mais ne le change pas.
+- Menus des applications : vérifié avec un faux KWin et un faux menu, jamais sur un vrai KDE, et pas encore installé. Il faut
+  relancer `./install.sh`, puis les applications déjà ouvertes, à l'allumage comme à la coupure du réglage. Surtout les applications KDE et Qt : beaucoup d'autres
+  ne publient pas leurs menus. Les raccourcis clavier ne sont pas écrits à côté des commandes.
 - Windows : pas de flou derrière le verre, donc un fond presque plein ; le clic au bord de l'écran n'y atteint pas les icônes.
 - Miniatures, icônes de notification, pastilles et bureaux virtuels : KDE seulement.
 - Pas encore essayé sur un vrai KDE : l'aperçu d'application qui s'efface en entier, Meta+Tab validé en relâchant Meta,
@@ -218,5 +227,7 @@ L'historique du presse-papiers reste en mémoire vive.
 
 Plusieurs idées (barre qui sort depuis la souris, lumière au clic, matière) viennent de
 [Smooth](https://github.com/fursonek/smooth) ; aucun code n'en est repris.
+
+L'idée du menu des applications dans la barre vient de [Lickintosh](https://github.com/kelian-4/lickintosh), sans code repris.
 
 Polices : Inter (OFL) et Phosphor (MIT), licences dans `assets/`.

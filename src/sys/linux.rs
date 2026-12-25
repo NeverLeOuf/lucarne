@@ -109,6 +109,7 @@ pub fn start(s: &S) {
     spawn("keys", move || { let _ = hotkeys(&c); });
     super::clip_wl::start(s);
     super::tray::start(s);
+    super::appmenu::start(s);
     let c = s.get().cfg.clone();
     watch(&c, false);
     let c = s.clone();

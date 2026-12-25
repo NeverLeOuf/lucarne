@@ -17,7 +17,7 @@ mkdir -p "$HOME/.local/bin" "$apps" "$icons"
 install -m755 target/release/lucarne "$bin"
 install -m644 assets/lucarne.svg "$icons/lucarne.svg"
 entry() { # fichier nom commentaire arguments catégories
-  printf '[Desktop Entry]\nType=Application\nName=%s\nComment=%s\nExec="%s" %s\nIcon=lucarne\nCategories=%s\nTerminal=false\nX-KDE-DBUS-Restricted-Interfaces=org.kde.KWin.ScreenShot2\n' "$2" "$3" "$bin" "$4" "$5" > "$apps/$1.desktop"
+  printf '[Desktop Entry]\nType=Application\nName=%s\nComment=%s\nExec="%s" %s\nIcon=lucarne\nCategories=%s\nTerminal=false\nX-KDE-DBUS-Restricted-Interfaces=org.kde.KWin.ScreenShot2\nX-KDE-Wayland-Interfaces=org_kde_plasma_window_management\n' "$2" "$3" "$bin" "$4" "$5" > "$apps/$1.desktop"
 }
 entry lucarne "Lucarne" "Barre et recherche" "" "Utility;"
 entry lucarne-files "Fichiers (Lucarne)" "Explorateur à onglets" "files %f" "System;FileManager;"

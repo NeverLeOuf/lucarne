@@ -52,6 +52,7 @@ pub struct Config {
     pub guide_seen: bool,
     pub notch: bool,        // pilule en forme d'encoche
     pub tray: bool,         // icônes de notification
+    pub app_menu: bool,     // nom et menus de l'application active dans la barre
     pub previews: bool,     // miniatures au survol
     pub middle_close: bool, // clic du milieu : ferme au lieu de rouvrir
     pub files_preview: bool,
@@ -158,6 +159,7 @@ impl Default for Config {
             guide_seen: false,
             notch: false,
             tray: true,
+            app_menu: false,
             previews: true,
             middle_close: true,
             files_preview: false,
@@ -228,7 +230,7 @@ pub struct Win {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Tray { pub id: String, pub name: String, pub icon: String, pub alert: bool, pub menu: String, pub only_menu: bool }
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct MenuItem { pub id: i32, pub label: String, pub on: Option<bool>, pub enabled: bool, pub sep: bool, pub sub: Vec<MenuItem> }
+pub struct MenuItem { pub id: i32, pub label: String, pub on: Option<bool>, pub enabled: bool, pub sep: bool, pub more: bool, pub sub: Vec<MenuItem> }
 /// Ce qu'une application affiche sur son icône.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Badge { pub count: i64, pub progress: f32, pub show_count: bool, pub show_progress: bool, pub urgent: bool }
@@ -424,6 +426,7 @@ pub struct Data {
     pub windows: Vec<Win>,
     pub desktop: bool, // « Afficher le bureau » est actif : les fenêtres existent mais ne se voient plus
     pub tray: Vec<Tray>,
+    pub app_menus: HashMap<String, (String, String)>, // fenêtre → où lire son menu
     pub menu: Option<(String, Vec<MenuItem>)>, // menu demandé, une fois reçu
     pub badges: HashMap<String, Badge>,
     pub desks: Vec<(String, String, bool)>, // identifiant, nom, en cours
