@@ -115,9 +115,16 @@ impl Settings {
             if let Some((m, bad)) = &self.msg { ui.label(RichText::new(m).color(if *bad { t.warn } else { t.accent })); }
             ui.add_space(8.0);
             card(ui, &t, "Tout prêt", |ui| {
-                for (i, name, say) in [(0, "Discret", "Rien à l'écran. Le bord du bas fait venir la barre, le milieu du haut l'encoche."), (1, "Essentiel", "En bas la recherche et tes applications. Le reste dans l'encoche."), (2, "Complet", "Infos système en haut à gauche, boutons en haut à droite, applications en bas.")] {
-                    line(ui, &t, name, say, |ui| { let on = self.c.is_preset(i); if button(ui, "", if on { "Choisi" } else { "Choisir" }, on, &t).clicked() { self.c.preset(i) } });
+                ui.label(RichText::new("Un point de départ : tout se change ensuite, plus bas. Thème, taille et applications épinglées ne bougent pas.").font(regular(12.0)).color(t.dim));
+                for (i, name, say) in [
+                    (0, "Minimaliste", "Rien à l'écran. Le bord du bas fait venir la barre, le milieu du haut l'encoche."),
+                    (1, "Essentiel", "En bas la recherche et tes applications. Le reste dans l'encoche."),
+                    (2, "macOS", if cfg!(target_os = "linux") { "Nom et menus de l'application en haut à gauche, boutons à droite, dock en bas. Les menus quittent les fenêtres : relance les applications ouvertes." } else { "Nom de l'application en haut à gauche, boutons à droite, dock en bas." }),
+                    (3, "Complet", "Infos système en haut à gauche, boutons en haut à droite, applications en bas."),
+                ] {
+                    line(ui, &t, name, say, |ui| { let on = self.c.is_preset(i); if button(ui, "", if on { "Choisi" } else { "Choisir" }, on, &t).clicked() && !on { self.c.choose(i) } });
                 }
+                if self.c.mine.is_some() && (0..4).any(|i| self.c.is_preset(i)) { line(ui, &t, "Ma barre", "Celle que tu avais avant d'essayer un préréglage.", |ui| if button(ui, "", "Reprendre", false, &t).clicked() { self.c.back() }) }
                 line(ui, &t, "Économe", "Ni flou, ni animation, ni miniature : le moins de travail pour l'ordinateur.", |ui| { let mut on = self.c.frugal(); if toggle(ui, &mut on, &t).changed() { self.c.set_frugal(on) } });
             });
             card(ui, &t, "Disposition", |ui| {

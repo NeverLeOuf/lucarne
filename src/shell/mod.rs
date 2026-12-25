@@ -207,7 +207,7 @@ impl Shell {
     fn strips(&self) -> Vec<(Rect, bool)> {
         let c = &self.v.cfg;
         if !c.solid { return vec![] }
-        let top = if c.status_top() { Some(2) } else if c.info_top() { Some(1) } else { None };
+        let top = if c.status_top() { Some(2) } else if c.side_top() { Some(1) } else { None };
         std::iter::once(0).chain(top).filter_map(|i| {
             let (low, y) = (self.low(i), self.rects[i].rect().top() - Y);
             (y > -self.band(low)).then(|| (Rect::from_min_size(pos2(0.0, y), vec2(self.width, self.band(low))), low))
@@ -420,7 +420,7 @@ impl Shell {
         let lw = |d: &[DockItem], w: f32| hb + d.iter().map(|d| d.w).sum::<f32>() + if d.is_empty() { 0.0 } else { 6.0 } + w;
         // Place d'un coin du haut, jusqu'à la pilule la plus large.
         let corner = (screen.width() - pill::WIDE) / 2.0 - M - 16.0;
-        let (info_top, status_top) = (self.v.cfg.info_top(), self.v.cfg.status_top());
+        let (info_top, status_top) = (self.v.cfg.side_top(), self.v.cfg.status_top());
         let zones = self.status_zones().iter().map(|z| z.4).sum::<f32>();
         // Les icônes de notification prennent ce qui reste : jusqu'à la pilule, ou jusqu'aux applications.
         let room = if status_top || !split { corner } else { screen.width() - 2.0 * M - 16.0 - lw(&dock, self.desks_width()) };

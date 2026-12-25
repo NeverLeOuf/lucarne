@@ -79,9 +79,16 @@ Lucarne propose le choix une fois, puis Meta+Ctrl+J ou les réglages en changent
   bas, seulement la recherche et les applications. Le haut et le bas ont chacun leur présence.
 - **Tout en bas**.
 
-Réglages, « Tout prêt », pour ne rien régler soi-même : **Discret** (rien à l'écran, chaque bord fait venir sa barre),
-**Essentiel** (recherche et applications en bas, le reste dans l'encoche) ou **Complet** (deux barres garnies). Tout se retouche
-ensuite ; thème, taille et applications épinglées ne bougent pas. **Économe** coupe flou, animations et miniatures.
+Réglages, « Tout prêt », pour ne rien régler soi-même :
+
+- **Minimaliste** : rien à l'écran, chaque bord fait venir sa barre.
+- **Essentiel** : recherche et applications en bas, le reste dans l'encoche.
+- **macOS** : nom et menus de l'application en haut à gauche, encoche au centre, boutons à droite, dock en bas.
+- **Complet** : deux barres garnies, infos système comprises.
+
+Ce sont des points de départ : chaque réglage se retouche ensuite. Thème, taille, mesures suivies et applications épinglées ne bougent
+pas. La barre qu'on s'était faite est gardée, « Ma barre » la reprend. **Économe** coupe flou, animations et miniatures, avec
+n'importe lequel.
 
 Réglages, « Réseau, son et autres boutons » : les mettre dans l'encoche, en haut ou en bas, et choisir lesquels.
 « L'essentiel » garde réseau, son, batterie et notifications ; le guide et les réglages restent dans l'onglet Contrôles et
@@ -210,6 +217,8 @@ L'historique du presse-papiers reste en mémoire vive.
   vrai KDE, et pas encore installé. Avant Plasma 6.5, pas de passage automatique du thème ; le fond suit alors le thème. Un fond en diaporama
   ou animé n'a pas de versions jour et nuit. Quand KDE change de thème, il remplace icônes et couleurs réglées à part.
   Windows : la barre suit le thème clair ou sombre, mais ne le change pas.
+- Barres toutes prêtes, « macOS » comprise, et « Ma barre » : vérifiées par tests et rendus hors écran, pas encore installées. Sous Windows, « macOS »
+  montre le nom de l'application, sans ses menus.
 - Menus des applications : vérifié avec un faux KWin et un faux menu, jamais sur un vrai KDE, et pas encore installé. Il faut
   relancer `./install.sh`, puis les applications déjà ouvertes, à l'allumage comme à la coupure du réglage. Surtout les applications KDE et Qt : beaucoup d'autres
   ne publient pas leurs menus. Les raccourcis clavier ne sont pas écrits à côté des commandes.
