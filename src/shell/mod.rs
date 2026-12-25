@@ -1339,6 +1339,27 @@ mod essais {
             assert!(faded > 2 && wiped && b.shell.peek.painted().is_none());
         }
     }
+    /// Ouvrir l'historique après de très longues copies ne met en page que ce qui se voit, et suit chaque ajout.
+    #[test]
+    fn copies_tres_longues() {
+        let mut b = Banc::new();
+        b.s.get().clips = ["Été", "deux"].map(String::from).into();
+        let a = b.shell.copies("");
+        assert!(a.len() == 2 && Arc::ptr_eq(&a, &b.shell.copies("")));
+        assert_eq!(*b.shell.copies("ete"), ["Été"]);
+        b.s.get().clips.push_front("ete\n".repeat(200_000));
+        assert_eq!(b.shell.copies("ete").len(), 2);
+        // Au plafond, une copie de plus ne change pas le nombre.
+        { let mut d = b.s.get(); d.clips.push_front("neuf".into()); d.clips.truncate(3) }
+        assert_eq!(b.shell.copies("")[0], "neuf");
+        b.s.get().clips.clear();
+        assert!(b.shell.copies("").is_empty());
+        let ctx = Context::default();
+        let mut o = ctx.run_ui(RawInput::default(), |ui| { text_clip(ui.painter(), pos2(0.0, 20.0), Align2::LEFT_CENTER, &"ete\n".repeat(200_000), regular(13.0), Color32::WHITE, 200.0); });
+        o.textures_delta.clear();
+        let laid = o.shapes.iter().find_map(|x| if let Shape::Text(t) = &x.shape { Some(t.galley.clone()) } else { None }).unwrap();
+        assert!(laid.text().len() < 300 && laid.elided && laid.size().x <= 200.0);
+    }
     #[test]
     fn au_repos_rien_ne_bouge() {
         let mut b = Banc::new();
