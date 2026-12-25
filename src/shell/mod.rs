@@ -91,6 +91,10 @@ pub struct Shell {
     pub(crate) cal: panels::CalState,
     pub(crate) todo_input: String,
     pub super_held: bool,
+    /// Plusieurs barres : laquelle, sur quel écran, et si les ordres sont pour elle.
+    pub id: usize,
+    pub screen: String,
+    pub lead: bool,
     pub(crate) held_open: bool,
     held_until: f64,
     active: Option<String>,
@@ -130,6 +134,10 @@ pub struct Shell {
     lyric_at: Option<Spring>,
 }
 
+impl Drop for Shell {
+    /// Son écran a été débranché : plus personne n'y regarde les mesures.
+    fn drop(&mut self) { self.s.get().look(self.id, |l| *l = Default::default()) }
+}
 impl Shell {
     pub fn new(ctx: &Context, s: S) -> Shell {
         install_fonts(ctx);
@@ -139,7 +147,7 @@ impl Shell {
         Shell {
             img: Images::new(ctx), s, t, from: t, to: t, fade: 1.0, v: View::default(), open: Open::None, shown: [Open::None; 5], rects: [z; 5], prog: [0.0; 5],
             first: true, hover_since: None, leave_since: None, pill: Default::default(), search: Default::default(), cal: Default::default(), todo_input: String::new(),
-            super_held: false, held_open: false, held_until: 0.0, active: None, focus_seen: false, quit: false, prefs: None, vis: Default::default(), app_key: String::new(), vol_ring: None, outs: false,
+            id: 0, screen: String::new(), lead: true, super_held: false, held_open: false, held_until: 0.0, active: None, focus_seen: false, quit: false, prefs: None, vis: Default::default(), app_key: String::new(), vol_ring: None, outs: false,
             anim: Default::default(), gen_: 0, glide: None, peek: Default::default(), now: 0.0, menu_id: String::new(), menu_path: vec![], shown_w: vec![], sound_sel: 0, hub_tab: 0, wave: -9.0, wave_from: Vec2::ZERO, day_sel: None, ticked: None, recents: vec![], drag_app: None, spin: 0.0, width: 1280.0, want: 0, panes: vec![], tray_max: 10, sides: [false; 5], by_key: false, dial: 0.0, lyric_at: None,
         }
     }
@@ -243,7 +251,7 @@ impl Shell {
             Open::Prefs => self.prefs = Some(crate::tools::Prefs::new(&self.s)),
             _ => {}
         }
-        self.s.get().want_net = o == Open::Quick;
+        self.s.get().look(self.id, |l| l.1 = o == Open::Quick);
         self.s.poke();
     }
     /// Arrivée en cascade : la n-ième carte part un peu après la précédente.
@@ -277,7 +285,7 @@ impl Shell {
     fn snapshot(&mut self) {
         let mut d = self.s.get();
         // Déposé sur une icône : ouvrir avec cette application.
-        if !d.drops.is_empty() && let Some(m) = d.drop_pos.take() && let Some(a) = self.app_at(m) {
+        if self.lead && !d.drops.is_empty() && let Some(m) = d.drop_pos.take() && let Some(a) = self.app_at(m) {
             self.s.act(Action::Launch(Box::new(a.with_files(&std::mem::take(&mut d.drops)))));
         }
         let v = &mut self.v;
@@ -313,14 +321,13 @@ impl Shell {
         v.stash = d.store.stash.clone();
         v.timer = d.store.timer.clone();
         v.toast = d.toast.clone();
-        (v.drag, v.drag_pos, v.awake, v.quiet) = (d.drag_over, d.drag_pos, d.awake, d.quiet);
+        (v.drag, v.drag_pos, v.awake, v.quiet) = (d.drag_over && self.lead, d.drag_pos.filter(|_| self.lead), d.awake, d.quiet);
         v.edge = d.edge;
-        (v.edge_hit, v.edge_kwin, v.zen) = (std::mem::take(&mut d.edge_hit), d.edge_kwin, d.zen);
+        (v.edge_hit, v.edge_kwin, v.zen) = ([0, 1].map(|i| d.edge_hit[i].take_if(|n| self.screen.is_empty() || *n == self.screen).is_some()), d.edge_kwin, d.zen);
         let f = |q: &std::collections::VecDeque<f32>| q.iter().copied().collect::<Vec<_>>();
         (v.cpu, v.ram, v.down, v.up) = (f(&d.stats.cpu), f(&d.stats.ram), f(&d.stats.down), f(&d.stats.up));
-        let drops = std::mem::take(&mut d.drops);
-        let cmds = std::mem::take(&mut d.cmds);
-        let ask = d.ask_menu.take();
+        // Un raccourci ou un fichier déposé ne concerne qu'une barre.
+        let (drops, cmds, ask) = if self.lead { (std::mem::take(&mut d.drops), std::mem::take(&mut d.cmds), d.ask_menu.take()) } else { Default::default() };
         if !drops.is_empty() {
             for p in drops { if !d.store.stash.contains(&p) { d.store.stash.insert(0, p) } }
             d.store.stash.truncate(24);
@@ -472,13 +479,13 @@ impl Shell {
         self.first = false;
 
         // Choix de la disposition, une fois, quand rien d'autre n'est ouvert.
-        if self.v.cfg.guide_seen && !self.v.cfg.layout_seen && self.now > 1.5 && self.open == Open::None {
+        if self.lead && self.v.cfg.guide_seen && !self.v.cfg.layout_seen && self.now > 1.5 && self.open == Open::None {
             let c = { let mut d = self.s.get(); d.cfg.layout_seen = true; d.cfg.clone() };
             save_config(&c);
             self.set_open(Open::Layout);
         }
         // Premier lancement : le guide se présente une fois.
-        if !self.v.cfg.guide_seen && self.now > 1.5 && self.open == Open::None {
+        if self.lead && !self.v.cfg.guide_seen && self.now > 1.5 && self.open == Open::None {
             let c = { let mut d = self.s.get(); d.cfg.guide_seen = true; d.cfg.clone() };
             save_config(&c);
             self.set_open(Open::Guide);
@@ -500,7 +507,7 @@ impl Shell {
         self.peek_ui(root, &dock);
         // Les mesures ne tournent vraiment que si quelqu'un les regarde.
         let want = if self.open == Open::Monitor || (self.open == Open::Hub && self.hub_tab == 3) { 2 } else if !self.shown_w.is_empty() && !self.vis_of(1).hidden { 1 } else { 0 };
-        if want != self.want { self.want = want; self.s.get().want = want; self.s.poke() }
+        if want != self.want { self.want = want; self.s.get().look(self.id, |l| l.0 = want); self.s.poke() }
         // Clic à côté d'un panneau.
         if self.modal() && ctx.input(|i| i.pointer.any_pressed()) && let Some(m) = ctx.input(|i| i.pointer.interact_pos())
             && !self.fl(&ctx, targets[self.open.island()], self.low(self.open.island())).contains(m) && ![0, 1, 2, 4].iter().any(|i| self.fl(&ctx, closed[*i], self.low(*i)).contains(m)) {
@@ -531,7 +538,7 @@ impl Shell {
         let covered = self.v.zen || match if g == 1 { self.v.cfg.pill_mode.as_str() } else { self.v.cfg.mode.as_str() } {
             "fixe" => false,
             "cachee" => true,
-            _ => !self.v.desktop && self.v.windows.iter().any(|w| if low { w.low } else { w.top }),
+            _ => !self.v.desktop && self.v.windows.iter().any(|w| self.here(w) && if low { w.low } else { w.top }),
         };
         let t = ctx.input(|i| i.time);
         let m = ctx.input(|i| i.pointer.hover_pos());
@@ -558,7 +565,8 @@ impl Shell {
         self.vis[g] = v;
     }
     /// La fenêtre sous la barre a ses propres onglets ou boutons contre le bord.
-    fn over_tabs(&self, low: bool) -> bool { !low && !self.v.desktop && self.v.windows.iter().find(|w| w.top).is_some_and(|w| w.bare) }
+    fn over_tabs(&self, low: bool) -> bool { !low && !self.v.desktop && self.v.windows.iter().find(|w| w.top && self.here(w)).is_some_and(|w| w.bare) }
+    fn here(&self, w: &Win) -> bool { self.screen.is_empty() || w.out.is_empty() || w.out == self.screen }
 
     fn hover_logic(&mut self, ctx: &Context, _now: DateTime<Local>) {
         self.pill.screen_h = ctx.viewport_rect().height();
@@ -1362,6 +1370,45 @@ mod essais {
         assert!(b.shell.open == Open::Hub);
         b.images(200, vec![]);
         assert!(b.shell.open == Open::None && !b.shell.keyboard());
+    }
+    #[test]
+    fn chaque_ecran_sa_barre() {
+        let mut b = Banc::new();
+        b.shell.screen = "DP-1".into();
+        // Une fenêtre de l'autre écran ne cache pas cette barre, une d'ici si.
+        { let mut d = b.s.get(); (d.windows[0].top, d.windows[0].low, d.windows[0].out) = (true, true, "HDMI-1".into()); }
+        b.images(10, vec![]);
+        assert!(!b.shell.vis[0].hidden);
+        b.s.get().windows[0].out = "DP-1".into();
+        b.images(10, vec![]);
+        assert!(b.shell.vis[0].hidden);
+        // On pousse contre le bord de l'autre écran, puis d'ici.
+        let low = b.shell.low(0) as usize;
+        b.s.get().edge_hit[low] = Some("HDMI-1".into());
+        b.images(2, vec![]);
+        assert!(b.shell.vis[0].hidden && b.s.get().edge_hit[low].is_some());
+        b.s.get().edge_hit[low] = Some("DP-1".into());
+        b.images(2, vec![]);
+        assert!(!b.shell.vis[0].hidden);
+        // Un ordre attend la barre à qui il s'adresse.
+        b.shell.lead = false;
+        b.s.get().cmds.push(Cmd::Search);
+        b.images(2, vec![]);
+        assert!(b.shell.open == Open::None && b.s.get().cmds.len() == 1);
+        b.shell.lead = true;
+        b.images(2, vec![]);
+        assert!(b.shell.open == Open::Search && b.s.get().cmds.is_empty());
+    }
+    #[test]
+    fn mesures_pour_la_barre_la_plus_curieuse() {
+        let (ctx, s) = (Context::default(), Shared::demo());
+        let mut a = Shell::new(&ctx, s.clone());
+        a.id = 1;
+        s.get().look(1, |l| *l = (2, true));
+        s.get().look(2, |l| l.0 = 1);
+        assert!(s.get().want == 2 && s.get().want_net);
+        drop(a);
+        assert!(s.get().want == 1 && !s.get().want_net, "un écran débranché ne compte plus");
     }
     #[test]
     fn touche_tenue_connue_apres_l_ouverture() {

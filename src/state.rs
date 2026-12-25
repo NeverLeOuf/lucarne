@@ -46,6 +46,7 @@ pub struct Config {
     pub edge: String,       // malin | large | jamais : où le bord appelle la barre
     pub zoom: f32,          // taille de toute l'interface
     pub guide_seen: bool,
+    pub screens: bool,      // une barre sur chaque écran (Linux)
     pub notch: bool,        // pilule en forme d'encoche
     pub tray: bool,         // icônes de notification
     pub previews: bool,     // miniatures au survol
@@ -126,6 +127,7 @@ impl Default for Config {
             auto_hide: false,
             edge: "malin".into(),
             zoom: 1.2,
+            screens: true,
             guide_seen: false,
             notch: false,
             tray: true,
@@ -193,6 +195,7 @@ pub struct Win {
     pub low: bool, // idem en bas
     pub urgent: bool, // demande l'attention
     pub desks: Vec<String>, // bureaux virtuels où elle se trouve ; vide : partout
+    pub out: String, // écran où elle se trouve ; vide : inconnu
     pub bare: bool, // sans barre de titre : ses onglets ou boutons touchent le bord
 }
 /// Icône de la zone de notification.
@@ -372,7 +375,8 @@ pub struct Data {
     pub seed: Seed,
     pub prefers_dark: Option<bool>,
     pub zen: bool, // tout est caché jusqu'à nouvel ordre
-    pub edge_hit: [bool; 2], // haut, bas — KWin : on pousse contre le bord
+    pub screens: Vec<String>, // écrans qui portent une barre
+    pub edge_hit: [Option<String>; 2], // écran où l'on pousse, haut, bas — KWin : on pousse contre le bord
     pub edge_kwin: bool,           // KWin surveille le bord à notre place, sans prendre de clic
     pub edge: [bool; 2], // haut, bas : curseur collé au bord (Windows)
     pub windows: Vec<Win>,
@@ -396,6 +400,7 @@ pub struct Data {
     pub stats: Stats,
     pub want: u8, // qui regarde les mesures : 0 personne, 1 la barre, 2 un panneau détaillé
     pub blur: bool, // le compositeur sait flouter ce qu'il y a derrière
+    pub looks: HashMap<usize, (u8, bool)>, // la même chose, barre par barre
     pub want_net: bool, // panneau rapide ouvert
     pub weather: Option<Weather>,
     pub weather_err: Option<String>,
@@ -414,6 +419,16 @@ pub struct Data {
     pub awake: bool,
     pub quiet: bool,
     pub toast: Option<(String, Instant)>,
+}
+
+impl Data {
+    /// Une barre dit ce qu'elle montre ; on mesure pour la plus curieuse.
+    pub fn look(&mut self, id: usize, f: impl FnOnce(&mut (u8, bool))) {
+        f(self.looks.entry(id).or_default());
+        self.looks.retain(|_, l| *l != (0, false));
+        self.want = self.looks.values().map(|l| l.0).max().unwrap_or(0);
+        self.want_net = self.looks.values().any(|l| l.1);
+    }
 }
 
 pub struct Shared {

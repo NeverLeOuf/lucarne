@@ -229,7 +229,7 @@ fn win_loop(s: &S) {
             if app.eq_ignore_ascii_case(&me) && let Some(t) = crate::tools::TITLES.iter().find(|t| t.1 == title) { app = format!("lucarne-{}", t.0) }
             let mut r = RECT::default();
             let up = unsafe { GetWindowRect(h, &mut r).is_ok() && !IsIconic(h).as_bool() } && r.left < sw && r.right > 0;
-            Win { id: id.to_string(), title, app, active: h == fg, pid, top: up && r.top < bt && r.bottom > 0, low: up && r.bottom > sh - bb && r.top < sh, urgent: false, desks: vec![], bare: false }
+            Win { id: id.to_string(), title, app, active: h == fg, pid, top: up && r.top < bt && r.bottom > 0, low: up && r.bottom > sh - bb && r.top < sh, urgent: false, desks: vec![], bare: false, ..Default::default() }
         }).collect();
         s.update(|d| { let c = d.windows != list; d.windows = list; c });
         if n % 4 == 0 { let hide = s.get().cfg.hide_taskbar; if hide || HIDDEN.load(Relaxed) { taskbar(hide) } }

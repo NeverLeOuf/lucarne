@@ -70,14 +70,14 @@ impl Bus {
     /// Appelé par notre script KWin à chaque changement de fenêtre.
     fn windows(&self, json: &str) {
         #[derive(serde::Deserialize)]
-        struct W { id: String, title: String, app: String, active: bool, #[serde(default)] pid: i64, #[serde(default)] top: bool, #[serde(default)] low: bool, #[serde(default)] urgent: bool, #[serde(default)] desks: Vec<String>, #[serde(default)] bare: bool }
+        struct W { id: String, title: String, app: String, active: bool, #[serde(default)] pid: i64, #[serde(default)] top: bool, #[serde(default)] low: bool, #[serde(default)] urgent: bool, #[serde(default)] desks: Vec<String>, #[serde(default)] bare: bool, #[serde(default)] out: String }
         if let Ok(v) = serde_json::from_str::<Vec<W>>(json) {
-            let v: Vec<Win> = v.into_iter().map(|w| Win { id: w.id, title: w.title, app: w.app, active: w.active, pid: w.pid.max(0) as u32, top: w.top, low: w.low, urgent: w.urgent, desks: w.desks, bare: w.bare }).collect();
+            let v: Vec<Win> = v.into_iter().map(|w| Win { id: w.id, title: w.title, app: w.app, active: w.active, pid: w.pid.max(0) as u32, top: w.top, low: w.low, urgent: w.urgent, desks: w.desks, bare: w.bare, out: w.out }).collect();
             self.0.update(|d| { let c = d.windows != v; d.windows = v; c });
         }
     }
     /// Le script KWin annonce qu'on pousse contre le bord.
-    fn edge(&self, low: bool) { self.0.update(|d| { d.edge_hit[low as usize] = true; true }) }
+    fn edge(&self, low: bool, screen: &str) { self.0.update(|d| { d.edge_hit[low as usize] = Some(screen.into()); true }) }
     fn edge_ready(&self) { self.0.update(|d| { d.edge_kwin = true; true }) }
 }
 
@@ -108,7 +108,7 @@ pub fn start(s: &S) {
     super::clip_wl::start(s);
     super::tray::start(s);
     let c = s.get().cfg.clone();
-    watch(&c, false);
+    watch(&c, false, &[]);
     let c = s.clone();
     spawn("bureau", move || { let _ = desktop_loop(&c); });
 }
@@ -171,7 +171,7 @@ pub(super) fn auto_desks(on: bool) {
 
 // ---------- fenêtres (KWin) ----------
 /// Suit les fenêtres ; la bande surveillée a la hauteur réelle de la barre.
-pub(super) fn watch(c: &Config, zen: bool) {
+pub(super) fn watch(c: &Config, zen: bool, screens: &[String]) {
     let z = c.zoom();
     let side = |low: bool| {
         let (main, pill) = (c.low_main() == low, c.low_pill() == low);
@@ -179,22 +179,23 @@ pub(super) fn watch(c: &Config, zen: bool) {
         let always = zen || (main && c.mode == "cachee") || (pill && c.split && c.pill_mode == "cachee");
         format!("{{ top: {}, on: {}, always: {always}, band: {:.0}, since: 0, from: 0, done: false }}", !low, main || pill, c.band(low) * z)
     };
-    let js = WATCH.replace("COTES", &format!("[{}, {}]", side(false), side(true))).replace("CENTRE", &format!("{:.0}", 150.0 * z)).replace("ATTENTE", &format!("{:.0}", c.delay.clamp(0.0, 1.0) * 1000.0))
+    let js = WATCH.replace("BARRES", &serde_json::to_string(screens).unwrap_or("[]".into())).replace("COTES", &format!("[{}, {}]", side(false), side(true))).replace("CENTRE", &format!("{:.0}", 150.0 * z)).replace("ATTENTE", &format!("{:.0}", c.delay.clamp(0.0, 1.0) * 1000.0))
         .replace("REGLE", match c.edge.as_str() { "large" => "large", "jamais" => "jamais", _ => "malin" });
     kwin_script(&js, "lucarne-watch", true);
 }
 const WATCH: &str = r#"
-// Écran où la barre s'est placée : celui actif au lancement.
-const screen = workspace.activeScreen;
+// Écrans qui portent une barre ; pas encore connus, celui actif au lancement.
+const bars = BARRES, first = workspace.activeScreen;
+function ours(o) { return !!o && (bars.length ? bars.indexOf(o.name) >= 0 : o === first); }
 const seen = {};
 // Vrai quand la dernière chose activée est le fond d'écran. Un panneau ou notre recherche n'y changent rien.
 let desk = false;
 // Une fenêtre recouvre-t-elle la bande de la barre en haut (ou en bas) de l'écran ?
 const sides = COTES;
 function covers(w, top) {
-  if (desk || w.minimized || w.output !== screen) return false;
+  if (desk || w.minimized || !ours(w.output)) return false;
   if (!w.onAllDesktops && w.desktops.length && w.desktops.indexOf(workspace.currentDesktop) < 0) return false;
-  const g = w.frameGeometry, s = screen.geometry;
+  const g = w.frameGeometry, s = w.output.geometry;
   return top ? g.y < s.y + sides[0].band : g.y + g.height > s.y + s.height - sides[1].band;
 }
 // Navigateurs et applications à onglets : leur contenu touche le bord, sans barre de titre au-dessus.
@@ -203,17 +204,20 @@ function bare(w) { return !!w.noBorder || Math.abs(w.frameGeometry.height - w.cl
 // ne prend de clic au bord, et KWin n'y dessine pas son halo.
 function push() { for (const e of sides) if (e.on) pushSide(e); }
 function pushSide(e) {
-  const c = workspace.cursorPos, s = screen.geometry;
-  if (c.x < s.x || c.x >= s.x + s.width || (e.top ? c.y > s.y + 1 : c.y < s.y + s.height - 2)) { e.since = 0; e.done = false; return; }
+  const c = workspace.cursorPos;
+  const o = workspace.screens.find(o => { const g = o.geometry; return ours(o) && c.x >= g.x && c.x < g.x + g.width && c.y >= g.y - 1 && c.y <= g.y + g.height; });
+  if (o !== e.out) { e.out = o; e.since = 0; e.done = false; }
+  const s = o && o.geometry;
+  if (!o || (e.top ? c.y > s.y + 1 : c.y < s.y + s.height - 2)) { e.since = 0; e.done = false; return; }
   let over = null;
-  for (const w of workspace.stackingOrder) if (w.normalWindow && !w.skipSwitcher && covers(w, e.top)) over = w;
+  for (const w of workspace.stackingOrder) if (w.normalWindow && !w.skipSwitcher && w.output === o && covers(w, e.top)) over = w;
   if (over ? over.fullScreen : !e.always) return;
   // En bas, pas d'onglets à protéger : un simple temps d'arrêt suffit.
   const careful = e.top && "REGLE" === "malin" && over && bare(over), now = Date.now();
   // Viser un onglet fait glisser la souris le long du bord : on repart alors de zéro.
   if (!e.since || (careful && Math.abs(c.x - e.from) > 24)) { e.since = now; e.from = c.x; }
   if (e.done || (careful && Math.abs(c.x - s.x - s.width / 2) > CENTRE)) return;
-  if (now - e.since >= ATTENTE + (careful ? 330 : e.top ? 0 : 90)) { e.done = true; callDBus("org.lucarne.Shell", "/", "org.lucarne.Shell", "Edge", !e.top); }
+  if (now - e.since >= ATTENTE + (careful ? 330 : e.top ? 0 : 90)) { e.done = true; callDBus("org.lucarne.Shell", "/", "org.lucarne.Shell", "Edge", !e.top, String(o.name)); }
 }
 const beat = new QTimer(); beat.interval = 60;
 beat.timeout.connect(push);
@@ -224,7 +228,7 @@ function dump() {
   const a = [];
   for (const w of workspace.stackingOrder)
     if (w.normalWindow && !w.skipSwitcher)
-      a.unshift({ id: String(w.internalId), title: String(w.caption), app: String(w.desktopFileName || w.resourceClass), active: w === workspace.activeWindow, pid: Number(w.pid) || 0, top: covers(w, true), low: covers(w, false), urgent: !!w.demandsAttention, desks: w.onAllDesktops ? [] : w.desktops.map(d => String(d.id)), bare: bare(w) });
+      a.unshift({ id: String(w.internalId), title: String(w.caption), app: String(w.desktopFileName || w.resourceClass), active: w === workspace.activeWindow, pid: Number(w.pid) || 0, top: covers(w, true), low: covers(w, false), urgent: !!w.demandsAttention, desks: w.onAllDesktops ? [] : w.desktops.map(d => String(d.id)), bare: bare(w), out: w.output ? String(w.output.name) : "" });
   const need = "REGLE" !== "jamais" && sides.some(e => e.on && (e.always || a.some(w => e.top ? w.top : w.low)));
   if (need !== beat.active) { if (need) beat.start(); else beat.stop(); }
   callDBus("org.lucarne.Shell", "/", "org.lucarne.Shell", "Windows", JSON.stringify(a));

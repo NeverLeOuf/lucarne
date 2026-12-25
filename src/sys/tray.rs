@@ -40,23 +40,23 @@ pub fn start(s: &S) {
     });
     let c = s.clone();
     spawn("panneau", move || {
-        let key = |g: &Config, zen: bool| (format!("{} {} {} {} {} {} {}", g.zoom(), g.delay, g.edge, g.layout(), g.bar_h(), g.mode, g.pill_mode), zen);
-        let look = || { let g = c.get(); (g.cfg.clone(), g.zen) };
+        let key = |g: &Config, zen: bool, on: &[String]| (format!("{} {} {} {} {} {} {}", g.zoom(), g.delay, g.edge, g.layout(), g.bar_h(), g.mode, g.pill_mode), zen, on.join("/"));
+        let look = || { let g = c.get(); (g.cfg.clone(), g.zen, g.screens.clone()) };
         // Lancement : reprend la gestion, ou défait celle d'une session où elle a été coupée.
         let mut auto = c.get().cfg.desks_auto;
         super::linux::auto_desks(auto);
-        let (mut was, mut last) = (false, { let (g, z) = look(); key(&g, z) });
+        let (mut was, mut last) = (false, { let (g, z, on) = look(); key(&g, z, &on) });
         loop {
-            let (g, zen) = look();
-            let k = key(&g, zen);
-            if k != last { last = k; watch(&g, zen) }
+            let (g, zen, bars) = look();
+            let k = key(&g, zen, &bars);
+            if k != last { last = k; watch(&g, zen, &bars) }
             if g.desks_auto != auto { auto = g.desks_auto; super::linux::auto_desks(auto) }
             let on = c.get().cfg.hide_taskbar;
             if on != was || (!on && saved_path().exists()) {
                 if let Err(m) = replace_panel(on) { c.toast(m) }
                 was = on;
             }
-            c.pause(Duration::from_secs(5), |d| d.cfg.hide_taskbar != was || d.cfg.desks_auto != auto || key(&d.cfg, d.zen) != last);
+            c.pause(Duration::from_secs(5), |d| d.cfg.hide_taskbar != was || d.cfg.desks_auto != auto || key(&d.cfg, d.zen, &d.screens) != last);
         }
     });
 }

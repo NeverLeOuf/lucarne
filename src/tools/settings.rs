@@ -117,6 +117,7 @@ impl Settings {
                     line(ui, &t, "Pousser contre le bord", match self.c.edge.as_str() { "large" => "Toute la largeur du bord appelle la barre, même dans un navigateur.", "jamais" => "Le bord n'appelle jamais la barre. Restent le bureau et les raccourcis.", _ => "Dans un navigateur, seul le milieu du bord l'appelle : les onglets restent libres." }, |ui| { let o = ["malin", "large", "jamais"]; if let Some(i) = choice(ui, &t, &[("Malin", self.c.edge == o[0]), ("Partout", self.c.edge == o[1]), ("Jamais", self.c.edge == o[2])]) { self.c.edge = o[i].into() } });
                     line(ui, &t, "Alertes par-dessus", "La pilule surgit seule pour un code, une notification ou la fin d'un minuteur.", |ui| { toggle(ui, &mut self.c.peek, &t); });
                 }
+                if cfg!(target_os = "linux") { line(ui, &t, "Une barre sur chaque écran", "Coupé : une seule, sur l'écran actif au lancement.", |ui| { toggle(ui, &mut self.c.screens, &t); }) }
                 line(ui, &t, "Forme de la pilule", "", |ui| if let Some(i) = choice(ui, &t, &[("Encoche", self.c.notch), ("Flottante", !self.c.notch)]) { self.c.notch = i == 0 });
                 line(ui, &t, "Déplier la pilule au survol", "", |ui| { toggle(ui, &mut self.c.hub_hover, &t); });
                 if cfg!(windows) { line(ui, &t, "Masquer la barre des tâches", "Elle revient dès que Lucarne se ferme.", |ui| { toggle(ui, &mut self.c.hide_taskbar, &t); }) }

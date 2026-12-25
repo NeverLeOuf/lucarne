@@ -99,6 +99,12 @@ Réglages, Apparence : **Unie**, ou **Dépolie** (une teinte égale sur un fond 
 avec sa densité. Sans flou disponible, le fond devient presque plein pour rester lisible. Le verre liquide a été retiré ;
 qui l'avait choisi retrouve le fond uni.
 
+### Plusieurs écrans
+
+Sous Linux, chaque écran a sa barre, qui s'efface selon ses propres fenêtres et suit les branchements à chaud. Un
+raccourci s'ouvre sur l'écran où se trouve la souris si elle est sur une barre, sinon sur celui de la fenêtre active ; un seul
+panneau est ouvert à la fois. Réglages, Présence à l'écran, « Une barre sur chaque écran » pour n'en garder qu'une.
+
 ### Remplacer la barre de KDE
 
 Réglages, « Remplacer la barre de KDE » : elle se range hors de l'écran et
@@ -167,7 +173,9 @@ L'historique du presse-papiers reste en mémoire vive.
 - Pas encore essayé sur un vrai KDE : l'aperçu d'application qui s'efface en entier, Meta+Tab validé en relâchant Meta,
   la hauteur juste avec deux écrans de tailles différentes. Vérifié en revanche dans un compositeur Wayland sans écran (Sway).
 - Champ « Ajouter… » du centre : vide, il rend le clavier trois secondes après le départ de la souris ; avec un texte commencé, il le garde jusqu'à Entrée ou Échap.
-- Une seule barre, sur un seul écran. Pas de synchronisation Google ou Outlook.
+- Une barre par écran : Linux seulement, et pas encore essayé sur un vrai KDE à deux écrans, seulement sous Sway. Chaque barre montre
+  toutes les fenêtres, y compris celles des autres écrans. Alertes et notifications s'affichent sur chacune. Sous Windows, une seule barre.
+- Pas de synchronisation Google ou Outlook.
 
 ## Compiler
 

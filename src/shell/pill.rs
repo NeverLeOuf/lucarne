@@ -143,7 +143,7 @@ impl Shell {
     }
     pub(super) fn pill_width(&mut self, p: &Painter, now: DateTime<Local>) -> f32 {
         // Fin du minuteur : détectée ici car la pilule en a besoin tout de suite.
-        if let Some(t) = &self.v.timer && t.end <= now {
+        if self.lead && let Some(t) = &self.v.timer && t.end <= now {
             self.pill.finish(t.focus);
             self.s.get().store.timer = None;
             self.s.save_store();
