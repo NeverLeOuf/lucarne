@@ -16,7 +16,7 @@ fn line(ui: &mut Ui, t: &Theme, title: &str, sub: &str, f: impl FnOnce(&mut Ui))
     ui.horizontal(|ui| {
         let w = ui.available_width();
         ui.vertical(|ui| {
-            ui.set_width(w * 0.6);
+            ui.set_width(w * 0.5); // laisse la place à trois choix
             ui.spacing_mut().item_spacing.y = 2.0;
             if sub.is_empty() { ui.add_space(6.0) } // centré sur son bouton
             ui.label(RichText::new(title).font(semi(13.0)));
