@@ -22,6 +22,11 @@ impl eframe::App for Host {
         self.shell.ui(ui);
         #[cfg(windows)]
         crate::sys::shape(&self.shell.islands(), ctx.pixels_per_point());
+        #[cfg(target_os = "linux")]
+        {
+            crate::sys::x11::attach(_frame);
+            crate::sys::x11::shape(&self.shell.islands(), &self.shell.regions(), ctx.pixels_per_point());
+        }
         let (low, split) = { let g = self.s.get(); (g.cfg.low_main(), g.cfg.split) };
         let (tall, bottom) = (self.shell.expanded(), (low, split));
         if tall != self.tall || self.bottom != Some(bottom) {
@@ -38,15 +43,22 @@ impl eframe::App for Host {
             #[cfg(windows)]
             crate::sys::grab_focus(kb);
             #[cfg(not(windows))]
-            if kb { ctx.send_viewport_cmd(V::Focus) }
+            crate::sys::x11::focus(kb);
         }
         if self.shell.quit { ctx.send_viewport_cmd(V::Close) }
     }
 }
 
 pub fn run(s: S) -> Result<(), String> {
+    let viewport = egui::ViewportBuilder::default().with_title("Lucarne").with_app_id("lucarne").with_icon(crate::tools::icon()).with_decorations(false).with_transparent(true).with_always_on_top().with_taskbar(false).with_resizable(false).with_position(pos2(0.0, 0.0)).with_inner_size(vec2(1280.0, BAR)).with_drag_and_drop(true);
+    // Une barre, pour le gestionnaire de fenêtres : devant, sur tous les bureaux, hors de la liste des fenêtres.
+    #[cfg(target_os = "linux")]
+    let viewport = viewport.with_window_type(egui::X11WindowType::Dock);
     let opt = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default().with_title("Lucarne").with_app_id("lucarne").with_icon(crate::tools::icon()).with_decorations(false).with_transparent(true).with_always_on_top().with_taskbar(false).with_resizable(false).with_position(pos2(0.0, 0.0)).with_inner_size(vec2(1280.0, BAR)).with_drag_and_drop(true),
+        viewport,
+        // GNOME n'offre pas de layer-shell, et Wayland interdit à une fenêtre de se placer : par X11, elle le peut.
+        #[cfg(target_os = "linux")]
+        event_loop_builder: std::env::var_os("DISPLAY").filter(|d| !d.is_empty()).map(|_| -> eframe::EventLoopBuilderHook { Box::new(|b| { winit::platform::x11::EventLoopBuilderExtX11::with_x11(b); }) }),
         persist_window: false,
         ..Default::default()
     };
