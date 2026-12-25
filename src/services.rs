@@ -215,6 +215,7 @@ fn stats(s: &S) {
 pub fn look(s: &S) {
     let (mut wall, mut stamp) = (None, None);
     let mut cfg_t = config_mtime();
+    let mut watch = sys::Watch::new();
     loop {
         let w = sys::wallpaper();
         let m = w.as_ref().and_then(|w| std::fs::metadata(w).ok()).and_then(|m| m.modified().ok());
@@ -230,7 +231,7 @@ pub fn look(s: &S) {
             let c = load_config();
             s.update(|d| { let ch = d.cfg != c; if d.cfg.roots != c.roots { d.index_at = None } d.cfg = c; ch });
         }
-        std::thread::sleep(Duration::from_secs(3));
+        watch.wait();
     }
 }
 

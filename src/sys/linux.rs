@@ -98,7 +98,7 @@ pub fn start(s: &S) {
     let c = s.clone();
     spawn("status", move || status_loop(&c));
     let c = s.clone();
-    spawn("audio", move || audio_loop(&c));
+    spawn("audio", move || loop { audio_loop(&c) });
     let c = s.clone();
     spawn("mpris", move || media_loop(&c));
     let c = s.clone();
@@ -471,7 +471,11 @@ fn audio_loop(s: &S) {
             if app { read_streams(s) }
         }
         let _ = ch.wait();
+        // Le serveur de son redémarre sans doute : on revient s'abonner.
+        return std::thread::sleep(Duration::from_secs(3));
     }
+    // Sans `pactl`, il ne reste que le volume à relire de temps en temps ; sans `wpctl` non plus, rien.
+    if !have("wpctl") { loop { std::thread::park() } }
     loop {
         std::thread::sleep(Duration::from_secs(5));
         read_audio(s);
@@ -701,6 +705,61 @@ pub fn act(s: &S, a: Action) -> Result<(), String> {
         _ => Ok(()),
     }
 }
+/// Fichiers dont dépend l'allure de la barre : thème et fond de KDE ou de GNOME, réglages de Lucarne.
+/// Prévient dès qu'ils changent, au lieu de les relire toutes les trois secondes.
+pub struct Watch { fd: i32, recent: bool }
+impl Watch {
+    pub fn new() -> Watch { Watch::on(&dirs::config_dir().unwrap_or_default()) }
+    fn on(d: &Path) -> Watch {
+        use std::os::unix::ffi::OsStrExt;
+        let _ = std::fs::create_dir_all(d.join("lucarne"));
+        let fd = unsafe { libc::inotify_init1(libc::IN_CLOEXEC | libc::IN_NONBLOCK) };
+        for p in [d.to_owned(), d.join("lucarne"), d.join("kdedefaults"), d.join("dconf")] {
+            if let Ok(c) = std::ffi::CString::new(p.as_os_str().as_bytes()) { unsafe { libc::inotify_add_watch(fd, c.as_ptr(), libc::IN_CLOSE_WRITE | libc::IN_MOVED_TO); } }
+        }
+        Watch { fd, recent: true }
+    }
+    /// Vrai si l'un de ces fichiers a changé avant `max`.
+    fn changed(&self, max: Duration) -> bool {
+        let end = Instant::now() + max;
+        loop {
+            let mut p = libc::pollfd { fd: self.fd, events: libc::POLLIN, revents: 0 };
+            let left = end.saturating_duration_since(Instant::now());
+            if unsafe { libc::poll(&mut p, 1, left.as_millis() as i32) } > 0 && self.read() { return true }
+            if left.is_zero() { return false }
+        }
+    }
+    /// Vide la file ; vrai si un fichier qui compte y figure.
+    fn read(&self) -> bool {
+        const HEAD: usize = std::mem::size_of::<libc::inotify_event>();
+        let (mut buf, mut hit) = ([0u8; 4096], false);
+        loop {
+            let n = unsafe { libc::read(self.fd, buf.as_mut_ptr().cast(), buf.len()) };
+            if n <= 0 { return hit }
+            let (mut i, n) = (0, n as usize);
+            while i + HEAD <= n {
+                let len = u32::from_ne_bytes(buf[i + 12..i + 16].try_into().unwrap()) as usize;
+                let name = buf[i + HEAD..(i + HEAD + len).min(n)].split(|b| *b == 0).next().unwrap_or_default();
+                hit |= [&b"kdeglobals"[..], b"plasma-org.kde.plasma.desktop-appletsrc", b"config.json", b"user"].contains(&name);
+                i += HEAD + len;
+            }
+        }
+    }
+    /// Dort jusqu'au prochain changement. Le bureau annonce parfois son thème un peu après l'avoir écrit : on
+    /// repasse une fois. Le reste du temps, un coup d'œil toutes les trente secondes suffit.
+    pub fn wait(&mut self) {
+        if self.fd < 0 { return std::thread::sleep(Duration::from_secs(3)) }
+        let was = std::mem::replace(&mut self.recent, false);
+        if self.changed(Duration::from_secs(if was { 3 } else { 30 })) {
+            // Une rafale d'écritures ne compte que pour une.
+            std::thread::sleep(Duration::from_millis(300));
+            self.read();
+            self.recent = true;
+        }
+    }
+}
+impl Drop for Watch { fn drop(&mut self) { if self.fd >= 0 { unsafe { libc::close(self.fd); } } } }
+
 pub fn have(cmd: &str) -> bool {
     std::env::var_os("PATH").is_some_and(|p| std::env::split_paths(&p).any(|d| d.join(cmd).is_file()))
 }
@@ -908,6 +967,22 @@ mod tests {
     #[test]
     fn exec() {
         assert_eq!(split_exec(r#"sh -c "echo \"a b\" 100%%" %U"#), ["sh", "-c", "echo \"a b\" 100%"]);
+    }
+    #[test]
+    fn reglages_surveilles() {
+        let d = std::env::temp_dir().join(format!("lucarne-veille-{}", std::process::id()));
+        let w = Watch::on(&d);
+        assert!(!w.changed(Duration::from_millis(50)));
+        // Un fichier quelconque ne réveille personne.
+        std::fs::write(d.join("autrerc"), "x").unwrap();
+        assert!(!w.changed(Duration::from_millis(50)));
+        for f in ["kdeglobals", "lucarne/config.json"] {
+            std::fs::write(d.join("tmp"), "x").unwrap();
+            std::fs::rename(d.join("tmp"), d.join(f)).unwrap();
+            assert!(w.changed(Duration::from_secs(2)), "{f}");
+            assert!(!w.changed(Duration::from_millis(50)));
+        }
+        std::fs::remove_dir_all(d).unwrap();
     }
     #[test]
     fn listes_de_raccourcis() {
