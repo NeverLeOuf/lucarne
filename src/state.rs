@@ -1,5 +1,5 @@
 //! État partagé entre les services (threads) et l'interface.
-use crate::{index::Index, theme::Seed};
+use crate::{index::Index, theme::Seed, ui::{Motion, Pace}};
 use chrono::{DateTime, Local};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -31,9 +31,12 @@ pub struct Config {
     pub labels: bool,       // un bouton titré par fenêtre
     pub split: bool,        // encoche en haut, barre des tâches en bas
     pub pill_mode: String,  // esquive | cachee | fixe : l'encoche, quand elle est séparée
-    pub info: String,       // auto | encoche | barre : où lire processeur, mémoire, disque…
+    pub info: String,       // auto | encoche | barre | haut : où lire processeur, mémoire, disque…
+    pub status: String,     // barre | haut | encoche : où vivent réseau, son, notifications…
+    pub buttons: Vec<String>, // lesquels
+    pub pill_status: bool,  // réseau et son aussi dans l'encoche fermée
     pub desks_auto: bool,   // un bureau vide toujours prêt, les vides de trop retirés
-    pub glass: bool,        // verre liquide au lieu d'un fond uni
+    pub frost: bool,        // verre au lieu d'un fond uni
     pub tint: f32,          // densité du verre, 0 à 1
     pub solid: bool,        // barre pleine au lieu d'îlots
     pub center: bool,       // icônes au centre (dispositions séparées)
@@ -42,6 +45,10 @@ pub struct Config {
     pub auto_hide: bool,    // la barre du système a été rangée par le choix d'une disposition
     pub edge: String,       // malin | large | jamais : où le bord appelle la barre
     pub zoom: f32,          // taille de toute l'interface
+    pub motion: String,     // auto | vives | calmes | aucune ; auto suit le système
+    pub pace: f32,          // vitesse des animations
+    pub live: bool,         // micro et caméra en service signalés dans la pilule
+    pub gauges: bool,       // courbe et anneaux à côté des mesures
     pub guide_seen: bool,
     pub notch: bool,        // pilule en forme d'encoche
     pub tray: bool,         // icônes de notification
@@ -58,20 +65,40 @@ impl Config {
     /// La barre des tâches est-elle en bas ? Et la pilule ?
     pub fn low_main(&self) -> bool { self.bottom || self.split }
     pub fn low_pill(&self) -> bool { self.bottom && !self.split }
+    /// Les boutons ont quitté la barre des tâches pour le coin haut droit.
+    pub fn status_top(&self) -> bool { self.split && self.status == "haut" }
+    /// Aucun bouton sur les barres : ils ne vivent que dans l'encoche.
+    pub fn status_in_pill(&self) -> bool { self.status == "encoche" }
     /// Les mesures du PC vivent dans l'encoche : la barre ne garde que les applications et l'état.
-    pub fn info_in_pill(&self) -> bool { match self.info.as_str() { "encoche" => true, "barre" => false, _ => self.split } }
+    pub fn info_in_pill(&self) -> bool { match self.info.as_str() { "encoche" => true, "barre" | "haut" => false, _ => self.split && !self.status_top() } }
+    pub fn info_top(&self) -> bool { self.split && match self.info.as_str() { "haut" => true, "auto" => self.status_top(), _ => false } }
+    /// Côté de chaque îlot : 0 applications, 1 mesures, 2 boutons, 4 pilule. Vrai : en bas.
+    pub fn low(&self, i: usize) -> bool { match i { 1 => self.low_main() && !self.info_top(), 2 => self.low_main() && !self.status_top(), 4 => self.low_pill(), _ => self.low_main() } }
     /// Hauteur des îlots de la barre, et de la bande qu'elle occupe.
     pub fn bar_h(&self) -> f32 { if self.split && self.thick { 48.0 } else { 36.0 } }
     pub fn band(&self, low: bool) -> f32 { if low == self.low_main() { self.bar_h() + 12.0 } else { crate::shell::BAR } }
-    pub fn layout(&self) -> usize { if self.split { 1 } else if self.bottom { 2 } else { 0 } }
-    /// 0 : tout en haut ; 1 : encoche et barre séparées ; 2 : tout en bas. En bas, celle du système laisse la place.
+    pub fn layout(&self) -> usize { if self.status_top() { 3 } else if self.split { 1 } else if self.bottom { 2 } else { 0 } }
+    /// 0 : tout en haut ; 1 : encoche et barre séparées ; 2 : tout en bas ; 3 : deux barres, l'état en haut et
+    /// les applications en bas. En bas, celle du système laisse la place.
     pub fn set_layout(&mut self, i: usize) {
-        (self.split, self.bottom) = (i == 1, i == 2);
+        if i == self.layout() { return }
+        (self.split, self.bottom) = (i == 1 || i == 3, i == 2);
+        // Les mesures suivent la disposition choisie ; les boutons rangés dans l'encoche y restent, sauf en deux barres.
+        self.info = "auto".into();
+        if i == 3 { self.status = "haut".into() } else if self.status == "haut" { self.status = "barre".into() }
         if i > 0 && !self.hide_taskbar { (self.hide_taskbar, self.auto_hide) = (true, true) }
         if i == 0 && self.auto_hide { (self.hide_taskbar, self.auto_hide) = (false, false) }
     }
+    /// Allure des animations. `still` : le système demande de les couper.
+    pub fn pace(&self, still: bool) -> Pace {
+        let kind = match self.motion.as_str() { "vives" => Motion::Lively, "calmes" => Motion::Calm, "aucune" => Motion::Off, _ if still => Motion::Off, _ => Motion::Lively };
+        Pace { kind, speed: if self.pace.is_finite() { self.pace.clamp(0.5, 2.0) } else { 1.0 } }
+    }
     pub fn zoom(&self) -> f32 { if self.zoom.is_finite() { self.zoom.clamp(0.8, 2.0) } else { 1.0 } }
 }
+/// Boutons gardés par défaut, et tous ceux qu'on peut ajouter.
+pub const MINIMAL: [&str; 4] = ["reseau", "son", "batterie", "notifs"];
+pub const BUTTONS: [(&str, &str); 7] = [("reseau", "Réseau"), ("bluetooth", "Bluetooth"), ("son", "Son"), ("batterie", "Batterie"), ("notifs", "Notifications"), ("guide", "Guide"), ("reglages", "Réglages")];
 impl Default for Config {
     fn default() -> Self {
         Self {
@@ -95,9 +122,12 @@ impl Default for Config {
             split: false,
             pill_mode: "esquive".into(),
             info: "auto".into(),
+            status: "barre".into(),
+            buttons: MINIMAL.map(String::from).to_vec(),
+            pill_status: true,
             desks_auto: false,
-            glass: false,
-            tint: 0.55,
+            frost: true,
+            tint: 0.45,
             solid: false,
             center: true,
             thick: true,
@@ -105,6 +135,10 @@ impl Default for Config {
             auto_hide: false,
             edge: "malin".into(),
             zoom: 1.2,
+            motion: "auto".into(),
+            pace: 1.0,
+            live: true,
+            gauges: true,
             guide_seen: false,
             notch: false,
             tray: true,
@@ -208,6 +242,8 @@ pub struct Status {
     pub bt_dev: Option<(String, Option<u8>)>,
     pub battery: Option<(f32, bool)>,
     pub brightness: Option<f32>,
+    pub mic_by: Vec<String>, // applications qui écoutent le micro
+    pub cam_by: Vec<String>, // et qui regardent par la caméra
 }
 /// Une application qui joue du son.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -360,6 +396,7 @@ pub struct Data {
     pub store: Store,
     pub seed: Seed,
     pub prefers_dark: Option<bool>,
+    pub still: bool, // le système demande de couper les animations
     pub zen: bool, // tout est caché jusqu'à nouvel ordre
     pub edge_hit: [bool; 2], // haut, bas — KWin : on pousse contre le bord
     pub edge_kwin: bool,           // KWin surveille le bord à notre place, sans prendre de clic
@@ -539,5 +576,25 @@ mod tests {
     fn vieille_config_acceptee() {
         let c: Config = serde_json::from_str(r#"{"city":"Lille"}"#).unwrap();
         assert!(c.city == "Lille" && !c.weather && c.theme == "auto");
+        // Le verre liquide n'existe plus : une configuration qui l'avait choisi revient au fond uni.
+        let c: Config = serde_json::from_str(r#"{"glass":true,"split":true}"#).unwrap();
+        assert!(c.frost && c.layout() == 1 && c.info_in_pill());
+    }
+    #[test]
+    fn dispositions() {
+        let mut c = Config::default();
+        for i in [3, 1, 3, 0, 2, 3, 2, 1, 0] {
+            c.set_layout(i);
+            assert_eq!(c.layout(), i);
+            // Applications, mesures, boutons, pilule : en bas ?
+            assert_eq!([0, 1, 2, 4].map(|n| c.low(n)), match i { 0 => [false; 4], 1 => [true, true, true, false], 2 => [true; 4], _ => [true, false, false, false] }, "disposition {i}");
+            assert_eq!(c.info_in_pill(), i == 1);
+        }
+        // Barre du bas réduite à la recherche et aux applications.
+        c.set_layout(1);
+        c.status = "encoche".into();
+        assert!(c.layout() == 1 && c.status_in_pill() && c.info_in_pill());
+        c.set_layout(2);
+        assert!(c.status_in_pill());
     }
 }

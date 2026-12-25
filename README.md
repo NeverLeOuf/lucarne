@@ -42,7 +42,7 @@ retrouve aussi ici ; Ctrl+K, ou Ctrl+Entrée dans le presse-papiers, le garde so
 
 ## Le guide
 
-Le « ? » de la barre, ou Meta+Espace (Meta+Alt+Espace s'il est pris) : une lettre par fonction. Les mêmes lettres
+L'onglet Contrôles de l'encoche (ou le « ? », si tu l'ajoutes à la barre), ou Meta+Espace (Meta+Alt+Espace s'il est pris) : une lettre par fonction. Les mêmes lettres
 marchent directement avec Meta+Ctrl : S le son, M la musique, F les fichiers, X coupe l'application active…
 Il s'ouvre seul au tout premier lancement.
 
@@ -52,12 +52,21 @@ Il s'ouvre seul au tout premier lancement.
 ## Le centre
 
 Des compartiments séparés par un filet : date et heure, musique, minuteur, prochain rendez-vous. Un clic ouvre le
-compartiment, le survol déplie le panneau à l'onglet correspondant : Journée, Musique, Outils, Système, Notifications.
+compartiment, le survol déplie le panneau à l'onglet correspondant : Journée, Musique, Outils, Système, Notifications,
+Contrôles.
 Une seule échelle de tailles pour toute l'interface, vérifiée par un test (`echelle_unique`).
+
+**Journée** : quand de la musique est chargée, elle s'y pilote aussi, sur une ligne en bas du panneau.
+
+**Micro et caméra** (Linux) : l'encoche dit quelle application écoute ou filme, tant que ça dure. Réglable.
 
 **Système** : processeur, mémoire, disque, réseau, et ce qui travaille le plus. En « Encoche + barre », ces chiffres
 quittent la barre du bas et ne vivent plus que là ; l'encoche ne les signale que si un problème dure. Réglage
-« Infos système » : Encoche ou Barre, pour toutes les dispositions.
+« Infos système » : Encoche ou Barre, pour toutes les dispositions ; En haut ou En bas quand il y a deux bords.
+Sur une barre, une petite courbe (processeur) et des anneaux (mémoire, disque) les accompagnent s'il reste de la place.
+
+**Contrôles** : Wi-Fi, Bluetooth, micro, nuit, éveil, silence, volume, luminosité, capture, verrouillage, réglages. Toujours
+là, où que soient les boutons des barres. L'encoche fermée peut aussi montrer réseau et son (réglable).
 
 ## Bureaux virtuels
 
@@ -78,14 +87,20 @@ Sous Windows, Meta+Ctrl+Q envoie seulement Win+Ctrl+D.
 - Meta+Ctrl+Y rester éveillé, Z silence, G pipette, H garder devant, U vue globale, K focus de 25 minutes. Pipette, « garder devant » et vue globale : KDE seulement.
   Éveillé et Silence prennent fin si Lucarne s'arrête.
 
-## Trois dispositions
+## Quatre dispositions
 
 Lucarne propose le choix une fois, puis Meta+Ctrl+J ou les réglages en changent à chaud :
 
 - **Tout en haut** : applications, pilule et état sur une ligne. La barre du système reste en bas.
 - **Encoche + barre** : la pilule seule en haut ; en bas, une vraie barre des tâches (icônes au centre ou à gauche,
   fine ou confort). Chaque bord a sa propre présence : Auto, Cachée ou Fixe.
+- **Deux barres** : en haut, les infos système à gauche, l'encoche au centre, réseau, son et notifications à droite ; en
+  bas, seulement la recherche et les applications. Le haut et le bas ont chacun leur présence.
 - **Tout en bas**.
+
+Réglages, « Réseau, son et autres boutons » : les mettre dans l'encoche, en haut ou en bas, et choisir lesquels.
+« L'essentiel » garde réseau, son, batterie et notifications ; le guide et les réglages restent dans l'onglet Contrôles et
+au clic droit sur la pilule. Rangés dans l'encoche, ils laissent une barre réduite à la recherche et aux applications.
 
 Fond en îlots séparés, ou en barre pleine d'un bord à l'autre. Choisir une disposition qui utilise le bas range la
 barre du système ; revenir en haut la remet. **Meta+Ctrl+B** cache tout, jusqu'au prochain Meta+Ctrl+B ; le bord
@@ -93,7 +108,7 @@ rappelle alors les barres un instant.
 
 ## Barre et réglages
 
-L'engrenage à droite de la barre ouvre les réglages (aussi : clic droit sur la pilule, ou `lucarne settings`).
+Clic droit sur la pilule, onglet Contrôles ou `lucarne settings` : les réglages. L'engrenage peut revenir dans la barre.
 Trois comportements devant une application :
 
 - **Auto** (par défaut) : visible sur le bureau (Meta+D ou clic sur le fond d'écran compris), elle s'efface dès qu'une fenêtre la touche et revient par-dessus quand le curseur va au bord.
@@ -104,9 +119,19 @@ Trois comportements devant une application :
 
 ### Matière
 
-Réglages, Apparence : **Unie**, ou **Verre liquide** (fond flouté par KWin, bord épais, reflet qui suit la souris),
-avec sa densité. Sans flou disponible, le verre devient presque opaque pour rester lisible.
-Le verre ne déforme pas l'image derrière lui : Wayland n'y donne pas accès.
+Réglages, Apparence : **Verre** (par défaut : une teinte égale sur un fond flouté par KWin, un fin liseré clair, ni
+reflet ni relief), avec sa densité, ou **Unie**. Sans flou disponible, le verre devient presque plein pour rester lisible.
+L'ancien verre liquide a été retiré ; ce nouveau verre le remplace.
+
+### Animations
+
+Rappelée par le bord, la barre sort depuis la souris : l'îlot le plus proche part d'abord et avec le plus d'élan. Un clic
+éclaire le bouton depuis le point touché, une application lancée fait bondir son icône. Réglages, Animations : **Vives**,
+**Calmes** (sans rebond ni lumière) ou **Aucune**, et trois vitesses. Tant qu'on n'a rien choisi, Lucarne suit le système :
+animations coupées dans KDE ou Windows, coupées ici aussi.
+
+En bas, icônes et boutons répondent jusqu'au bord de l'écran : il suffit d'y lancer la souris. Pas en haut, où le bord
+appartient aux onglets des navigateurs.
 
 ### Remplacer la barre de KDE
 
@@ -172,9 +197,15 @@ dans `~/.local/share/lucarne/store.json` (en clair : n'y garde pas de mot de pas
   leur nom s'affiche. Pas d'aperçu des PDF ni des documents de bureautique. Le nouvel Alt+Espace n'a été vérifié que par des tests et des captures, pas encore installé sur le PC.
 - Fichiers : on peut déposer depuis une autre application, mais pas encore glisser vers elle.
 - Moniteur : l'historique ne court que fenêtre ouverte. Graphique par programme : AMD et Intel sous Linux, toutes cartes sous Windows ; pas de température sous Windows. Les processus d'autres comptes restent invisibles à la recherche de port ou de fichier.
-- Barre en haut ou en bas, pas sur les côtés. En « Encoche + barre », seule la barre du bas réserve sa place ; l'encoche fixe se pose par-dessus les fenêtres.
-- Windows, « Encoche + barre » : la fenêtre de Lucarne couvre tout l'écran, découpée au contour des îlots.
+- Barre en haut ou en bas, pas sur les côtés. En « Encoche + barre » et « Deux barres », seule la barre du bas réserve sa place ; ce qui est en haut se pose par-dessus les fenêtres.
+- Windows, « Encoche + barre » et « Deux barres » : la fenêtre de Lucarne couvre tout l'écran, découpée au contour des îlots.
 - Les barres de musique de la pilule sont une animation, pas une mesure du son.
+- « Deux barres », les boutons au choix, l'onglet Contrôles, le verre, les nouvelles animations, le clic au bord et la musique
+  dans la Journée : vérifiés par tests et rendus hors écran, pas encore installés ni essayés sur le PC. Le flou réel de KWin et
+  ce que le verre consomme restent à juger là-bas.
+- Micro et caméra utilisés : Linux seulement, et jamais essayés avec un vrai micro ni une vraie webcam. Quand une application
+  passe par PipeWire pour filmer, l'encoche dit « Caméra en service » sans la nommer.
+- Windows : pas de flou derrière le verre, donc un fond presque plein ; le clic au bord de l'écran n'y atteint pas les icônes.
 - Miniatures, icônes de notification, pastilles et bureaux virtuels : KDE seulement.
 - Pas encore essayé sur un vrai KDE : l'aperçu d'application qui s'efface en entier, Meta+Tab validé en relâchant Meta,
   la hauteur juste avec deux écrans de tailles différentes. Vérifié en revanche dans un compositeur Wayland sans écran (Sway).
@@ -185,5 +216,8 @@ dans `~/.local/share/lucarne/store.json` (en clair : n'y garde pas de mot de pas
 
     cargo build --release
     cargo build --release --target x86_64-pc-windows-gnu
+
+Plusieurs idées (barre qui sort depuis la souris, lumière au clic, matière) viennent de
+[Smooth](https://github.com/fursonek/smooth) ; aucun code n'en est repris.
 
 Polices : Inter (OFL) et Phosphor (MIT). Noms des émojis : Emojibase (MIT), licences dans `assets/`.

@@ -621,7 +621,9 @@ impl Shell {
         s.to = y;
         s.step(ui.input(|i| i.stable_dt).min(0.05), 32.0, 0.9);
         if !s.done() { ui.ctx().request_repaint() }
-        rr(ui.painter(), Rect::from_min_size(pos2(r.left(), s.x), vec2(r.width(), ROW)), 14.0, self.t.surface.lerp_to_gamma(self.t.raised, 0.5));
+        // En clair, sur le verre, les gris se confondent : la ligne choisie prend un peu d'accent.
+        let glow = if self.t.dark { self.t.surface.lerp_to_gamma(self.t.raised, 0.5) } else { self.t.accent.gamma_multiply(0.15) };
+        rr(ui.painter(), Rect::from_min_size(pos2(r.left(), s.x), vec2(r.width(), ROW)), 14.0, glow);
         hit
     }
 

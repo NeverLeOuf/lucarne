@@ -5,19 +5,21 @@ use crate::query::{self, Intent};
 #[derive(Default)]
 pub(crate) struct CalState { shift: i32, day: Option<NaiveDate>, input: String }
 
+/// Bande de musique de la Journée, écart compris.
+const STRIP: f32 = 66.0;
 fn title(p: &Painter, pos: Pos2, s: &str, t: &Theme) { text(p, pos, Align2::LEFT_CENTER, s, semi(12.0), t.dim); }
 
 impl Shell {
-    pub(super) fn hub_size(&self) -> Vec2 { vec2(620.0, 14.0 + 36.0 + 10.0 + 230.0 + 14.0) }
-    /// Panneau central : un sujet par onglet, toujours la même taille.
+    pub(super) fn hub_size(&self) -> Vec2 { vec2(680.0, 14.0 + 36.0 + 10.0 + 230.0 + 14.0 + if self.hub_tab == 0 && self.v.media.is_some() { STRIP } else { 0.0 }) }
+    /// Panneau central : un sujet par onglet, toujours la même taille ; la Journée s'allonge quand il y a de la musique.
     pub(super) fn hub_ui(&mut self, ui: &mut Ui, r: Rect, now: DateTime<Local>) {
         let t = self.t;
         let p = ui.painter().clone();
         let bar = Rect::from_min_size(r.min + vec2(14.0, 14.0), vec2(r.width() - 28.0, 36.0));
         rr(&p, bar, 14.0, t.surface);
         let n = self.v.notifs.len();
-        let names = ["Journée".to_owned(), "Musique".into(), "Outils".into(), "Système".into(), if n > 0 { format!("Notifications  {n}") } else { "Notifications".into() }];
-        let cw = (bar.width() - 8.0) / 5.0;
+        let names = ["Journée".to_owned(), "Musique".into(), "Outils".into(), "Système".into(), if n > 0 { format!("Notifications  {n}") } else { "Notifications".into() }, "Contrôles".into()];
+        let cw = (bar.width() - 8.0) / 6.0;
         let x = ui.ctx().animate_value_with_time(ui.scope_id().with("onglet"), self.hub_tab as f32, 0.16);
         rr(&p, Rect::from_min_size(pos2(bar.left() + 4.0 + x * cw, bar.top() + 4.0), vec2(cw, 28.0)), 10.0, t.raised);
         for (i, s) in names.iter().enumerate() {
@@ -32,13 +34,49 @@ impl Shell {
         if self.spin.abs() > 45.0 { let up = self.spin < 0.0; self.spin = 0.0; self.set_tab(if up { self.hub_tab + 1 } else { self.hub_tab.saturating_sub(1) }) }
         let b = Rect::from_min_max(pos2(bar.left(), bar.bottom() + 10.0), pos2(bar.right(), r.bottom() - 14.0));
         let base = ui.opacity();
-        match self.hub_tab { 0 => self.hub_day(ui, b, now), 1 => self.hub_music(ui, b), 2 => self.hub_tools(ui, b, now), 3 => self.hub_sys(ui, b), _ => self.hub_notifs(ui, b) }
+        match self.hub_tab { 0 => self.hub_day(ui, b, now), 1 => self.hub_music(ui, b), 2 => self.hub_tools(ui, b, now), 3 => self.hub_sys(ui, b), 4 => self.hub_notifs(ui, b), _ => self.hub_controls(ui, b) }
         ui.set_opacity(base);
     }
 
-    fn hub_day(&mut self, ui: &mut Ui, b: Rect, now: DateTime<Local>) {
+    /// Ce qui joue, sur une ligne : la pochette et le titre mènent aux paroles.
+    fn music_strip(&mut self, ui: &mut Ui, r: Rect) {
+        let (t, Some(m)) = (self.t, self.v.media.clone()) else { return };
+        let base = ui.opacity();
+        let (r, p) = self.rise(ui, base, r, 8);
+        let hue = self.img.tint(&m.art).map_or(t.accent, |c| pill::vivid(c, t.dark));
+        let y = r.center().y;
+        let (tx, bx) = (r.left() + 60.0, r.right() - 122.0);
+        let mid = r.left() + r.width() * 0.44;
+        let (resp, h) = hot(ui, r.with_max_x(mid), "morceau");
+        rr(&p, r, 14.0, t.surface.lerp_to_gamma(hue, 0.10 + 0.06 * h));
+        let art = Rect::from_center_size(pos2(r.left() + 30.0, y), Vec2::splat(40.0));
+        if let Some(x) = self.img.get(&m.art, 256) { cover(&p, art, 10.0, &x, 1.0) } else { rr(&p, art, 10.0, t.raised); text(&p, art.center(), Align2::CENTER_CENTER, ic::MUSIC_NOTES, icon_fill(22.0), hue); }
+        let up = if m.artist.is_empty() { 0.0 } else { 9.0 };
+        text_clip(&p, pos2(tx, y - up), Align2::LEFT_CENTER, &m.title, semi(13.0), t.text, mid - tx - 14.0);
+        text_clip(&p, pos2(tx, y + 9.0), Align2::LEFT_CENTER, &m.artist, regular(12.0), t.dim, mid - tx - 14.0);
+        if resp.clicked() { self.set_open(Open::Music) }
+        if m.len > 0.0 {
+            let pos = (self.v.media_pos.0 + self.v.media_pos.1.map_or(0.0, |t| t.elapsed().as_secs_f64())).min(m.len);
+            let bar = Rect::from_min_max(pos2(mid + 42.0, y - 2.0), pos2(bx - 50.0, y + 2.0));
+            if let Some(x) = seek(ui, bar, pos, m.len, hue, &t, "position journee") { self.s.act(Action::Seek(x)) }
+            text(&p, pos2(bar.left() - 10.0, y), Align2::RIGHT_CENTER, hms(pos as i64), regular(12.0), t.dim);
+            text(&p, pos2(bar.right() + 10.0, y), Align2::LEFT_CENTER, hms(m.len as i64), regular(12.0), t.dim);
+            if m.playing { ui.ctx().request_repaint_after_secs(1.0) }
+        }
+        for (i, (g, id, act)) in [(ic::SKIP_BACK, "prec", "Previous"), (if m.playing { ic::PAUSE } else { ic::PLAY }, "lecture", "PlayPause"), (ic::SKIP_FORWARD, "suiv", "Next")].into_iter().enumerate() {
+            if icon_btn(ui, pos2(bx + 26.0 + i as f32 * 38.0, y), 18.0, g, &t, ("journee", id)).clicked() { self.s.act(Action::Media(act)) }
+        }
+        ui.set_opacity(base);
+    }
+
+    fn hub_day(&mut self, ui: &mut Ui, mut b: Rect, now: DateTime<Local>) {
         let t = self.t;
         let base = ui.opacity();
+        if self.v.media.is_some() {
+            let r = b.with_min_y(b.bottom() - STRIP + 10.0);
+            b.max.y -= STRIP;
+            self.music_strip(ui, r);
+        }
         let today = now.date_naive();
         let sel = self.day_sel.unwrap_or(today);
         let dw = (b.width() - 6.0 * 10.0) / 7.0;
@@ -318,12 +356,10 @@ impl Shell {
     }
 
     // ---------- contrôles rapides ----------
-    pub(super) fn quick_ui(&mut self, ui: &mut Ui, r: Rect) {
-        let t = self.t;
-        let p = ui.painter().clone();
-        let st = self.v.st.clone();
-        let (l, w) = (r.left() + 14.0, r.width() - 28.0);
-        let cw = (w - 10.0) / 2.0;
+    /// Interrupteurs communs au panneau rapide et à l'encoche. Clic droit : la page du système.
+    fn tiles(&mut self, ui: &mut Ui, at: Pos2, w: f32, cols: usize, th: f32) {
+        let (t, st) = (self.t, self.v.st.clone());
+        let cw = (w + 10.0) / cols as f32 - 10.0;
         let net = if st.net_name.is_empty() { "Hors ligne".to_owned() } else { st.net_name.clone() };
         let tiles: [(&str, &str, String, bool, Option<Action>, &'static str); 6] = [
             (if st.wifi.is_some() { ic::WIFI_HIGH } else { ic::NETWORK }, if st.wifi.is_some() { "Wi-Fi" } else { "Réseau" }, if st.wifi == Some(false) { "Désactivé".into() } else { net }, st.wifi.unwrap_or(!st.net_name.is_empty()), st.wifi.map(|w| Action::Wifi(!w)), "wifi"),
@@ -335,14 +371,16 @@ impl Shell {
         ];
         let base = ui.opacity();
         for (i, (g, name, sub, on, act, page)) in tiles.into_iter().enumerate() {
-            let (mut q, p) = self.rise(ui, base, Rect::from_min_size(pos2(l + (i % 2) as f32 * (cw + 10.0), r.top() + 14.0 + (i / 2) as f32 * 72.0), vec2(cw, 62.0)), i);
+            let (mut q, p) = self.rise(ui, base, Rect::from_min_size(at + vec2((i % cols) as f32 * (cw + 10.0), (i / cols) as f32 * (th + 10.0)), vec2(cw, th)), i);
             let (resp, h) = tap(ui, &mut q, name);
             let k = ui.ctx().animate_bool_with_time(resp.id.with("on"), on, 0.2);
-            rr(&p, q, 14.0, t.surface.lerp_to_gamma(t.raised, h * 0.7).lerp_to_gamma(t.accent, k));
-            let (c1, c2) = (t.text.lerp_to_gamma(t.on_accent, k), t.dim.lerp_to_gamma(t.on_accent, k));
-            text(&p, pos2(q.left() + 27.0, q.center().y), Align2::CENTER_CENTER, g, icon_fill(22.0), c1);
-            text(&p, pos2(q.left() + 50.0, q.center().y - 9.0), Align2::LEFT_CENTER, name, semi(13.0), c1);
-            text_clip(&p, pos2(q.left() + 50.0, q.center().y + 9.0), Align2::LEFT_CENTER, &sub, regular(12.0), c2, cw - 60.0);
+            // Allumé : la pastille prend la couleur d'accent, la tuile s'en teinte à peine.
+            rr(&p, q, 14.0, t.surface.lerp_to_gamma(t.raised, h * 0.7).lerp_to_gamma(t.accent, 0.13 * k));
+            let c = pos2(q.left() + 29.0, q.center().y);
+            p.circle_filled(c, 18.0, t.raised.lerp_to_gamma(t.accent, k));
+            text(&p, c, Align2::CENTER_CENTER, g, icon_fill(18.0), t.text.lerp_to_gamma(t.on_accent, k));
+            text(&p, pos2(q.left() + 56.0, q.center().y - 9.0), Align2::LEFT_CENTER, name, semi(13.0), t.text);
+            text_clip(&p, pos2(q.left() + 56.0, q.center().y + 9.0), Align2::LEFT_CENTER, &sub, regular(12.0), t.dim, cw - 64.0);
             if resp.clicked() && let Some(a) = act {
                 // Réponse immédiate ; le service corrigera si l'action échoue.
                 { let mut d = self.s.get(); match &a { Action::Wifi(b) => d.status.wifi = Some(*b), Action::Bluetooth(b) => d.status.bt = Some(*b), Action::MicMute => d.status.mic_muted ^= true, Action::Awake(b) => d.awake = *b, Action::Quiet(b) => d.quiet = *b, _ => {} } }
@@ -351,14 +389,56 @@ impl Shell {
             if resp.secondary_clicked() { if !page.is_empty() { self.s.act(Action::SystemSettings(page)); self.set_open(Open::None) } }
         }
         ui.set_opacity(base);
-        let mut y = r.top() + 230.0;
-        let q = Rect::from_min_size(pos2(l, y), vec2(w - 52.0, 42.0));
-        if let Some(v) = slider(ui, q, st.vol.min(1.0), vol_icon(st.vol, st.muted), &t, "volume") { self.s.get().status.vol = v; self.s.act(Action::Volume(v)) }
-        let m = Rect::from_min_size(pos2(q.right() + 10.0, y), vec2(42.0, 42.0));
+    }
+    /// Volume général et son bouton muet.
+    fn volume_row(&mut self, ui: &mut Ui, r: Rect) {
+        let (t, vol, muted) = (self.t, self.v.st.vol, self.v.st.muted);
+        if let Some(v) = slider(ui, r.with_max_x(r.right() - r.height() - 10.0), vol.min(1.0), vol_icon(vol, muted), &t, "volume") { self.s.get().status.vol = v; self.s.act(Action::Volume(v)) }
+        let m = Rect::from_min_max(pos2(r.right() - r.height(), r.top()), r.max);
         let (resp, h) = hot(ui, m, "muet");
-        rr(&p, m, 14.0, if st.muted { t.accent } else { t.surface.lerp_to_gamma(t.raised, h) });
-        text(&p, m.center(), Align2::CENTER_CENTER, ic::SPEAKER_X, icon(18.0), if st.muted { t.on_accent } else { t.text });
+        rr(ui.painter(), m, 14.0, if muted { t.accent } else { t.surface.lerp_to_gamma(t.raised, h) });
+        text(ui.painter(), m.center(), Align2::CENTER_CENTER, ic::SPEAKER_X, icon(18.0), if muted { t.on_accent } else { t.text });
         if resp.clicked() { self.s.get().status.muted ^= true; self.s.act(Action::Mute) }
+    }
+    /// Réseau, son et le reste, sans quitter l'encoche.
+    fn hub_controls(&mut self, ui: &mut Ui, b: Rect) {
+        let t = self.t;
+        // Les icônes de notification viennent ici quand elles n'ont plus de barre.
+        let tray = self.v.cfg.status_in_pill() && !self.tray_items().is_empty();
+        let (th, sh, ch, gap) = if tray { (52.0, 36.0, 30.0, 9.0) } else { (62.0, 40.0, 36.0, 10.0) };
+        self.tiles(ui, b.min, b.width(), 3, th);
+        let mut y = b.top() + 2.0 * th + 10.0 + gap;
+        let half = (b.width() - 10.0) / 2.0;
+        let light = self.v.st.brightness;
+        self.volume_row(ui, Rect::from_min_size(pos2(b.left(), y), vec2(if light.is_some() { half } else { b.width() }, sh)));
+        if let Some(l) = light && let Some(v) = slider(ui, Rect::from_min_size(pos2(b.left() + half + 10.0, y), vec2(half, sh)), l, ic::SUN, &t, "lum") { self.s.get().status.brightness = Some(v); self.s.act(Action::Brightness(v)) }
+        y += sh + gap;
+        let names = ["Son par appli", "Capture", "Verrouiller", if cfg!(target_os = "linux") { "Éteindre…" } else { "Veille" }, "Guide", "Réglages"];
+        let cw = (b.width() - 50.0) / 6.0;
+        for (i, n) in names.into_iter().enumerate() {
+            if !self.chip(ui, Rect::from_min_size(pos2(b.left() + i as f32 * (cw + 10.0), y), vec2(cw, ch)), n, n) { continue }
+            match i {
+                0 => self.set_open(Open::Sound),
+                1 => self.guide_do('I'),
+                2 => self.guide_do('L'),
+                3 => { self.set_open(Open::None); self.s.act(if cfg!(target_os = "linux") { Action::Power("promptAll") } else { Action::Suspend }) }
+                4 => self.set_open(Open::Guide),
+                _ => self.set_open(Open::Prefs),
+            }
+        }
+        if tray { self.draw_tray(ui, Rect::from_min_max(pos2(b.left() - 6.0, y + ch + 4.0), b.max)) }
+    }
+
+    pub(super) fn quick_ui(&mut self, ui: &mut Ui, r: Rect) {
+        let t = self.t;
+        let p = ui.painter().clone();
+        let st = self.v.st.clone();
+        let (l, w) = (r.left() + 14.0, r.width() - 28.0);
+        let base = ui.opacity();
+        self.tiles(ui, r.min + vec2(14.0, 14.0), w, 2, 62.0);
+        ui.set_opacity(base);
+        let mut y = r.top() + 230.0;
+        self.volume_row(ui, Rect::from_min_size(pos2(l, y), vec2(w, 42.0)));
         y += 52.0;
         if let Some(b) = st.brightness {
             if let Some(v) = slider(ui, Rect::from_min_size(pos2(l, y), vec2(w, 42.0)), b, ic::SUN, &t, "lum") { self.s.get().status.brightness = Some(v); self.s.act(Action::Brightness(v)) }
