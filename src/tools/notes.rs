@@ -3,32 +3,53 @@ use super::{Tool, theme};
 use crate::{icons as ic, state::*, theme::*, ui::*};
 use egui::*;
 use serde::{Deserialize, Serialize};
-use std::{path::{Path, PathBuf}, time::Instant};
+use std::{collections::HashSet, path::{Path, PathBuf}, time::{Instant, SystemTime}};
 
 #[derive(Serialize, Deserialize, Clone, Default)]
-struct Doc { path: Option<PathBuf>, text: String, #[serde(default)] dirty: bool, #[serde(default)] crlf: bool }
+struct Doc {
+    path: Option<PathBuf>, text: String, #[serde(default)] dirty: bool, #[serde(default)] crlf: bool,
+    /// Même onglet d'une fenêtre à l'autre, et d'une ouverture à l'autre.
+    #[serde(default)] uid: u64,
+    /// Changé ici depuis le dernier enregistrement de la session.
+    #[serde(skip)] touched: bool,
+    /// Déjà présent dans la session sur le disque.
+    #[serde(skip)] synced: bool,
+}
+fn uid() -> u64 {
+    static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    let t = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| d.as_nanos() as u64);
+    (t ^ ((std::process::id() as u64) << 40)).wrapping_add(N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)).max(1)
+}
+fn blank() -> Doc { Doc { uid: uid(), ..Default::default() } }
 #[derive(Serialize, Deserialize, Default)]
 #[serde(default)]
 struct Session { docs: Vec<Doc>, cur: usize, mono: bool, size: f32 }
 
-pub struct Notes { s: S, file: PathBuf, st: Session, saved: Instant, pending: bool, ask: Option<(bool, String)>, msg: Option<(String, bool, Instant)>, find: Option<String>, last_find: usize }
+pub struct Notes { s: S, file: PathBuf, st: Session, saved: Instant, pending: bool, ask: Option<(bool, String)>, msg: Option<(String, bool, Instant)>, find: Option<String>, last_find: usize, closed: HashSet<u64>, seen: Option<SystemTime> }
 
+fn stamp(p: &Path) -> Option<SystemTime> { std::fs::metadata(p).ok()?.modified().ok() }
 fn load(p: &Path) -> Result<Doc, String> {
     if std::fs::metadata(p).map_err(|e| e.to_string())?.len() > 20 << 20 { return Err("Fichier trop gros pour Notes (20 Mo au plus)".into()) }
     let t = String::from_utf8(std::fs::read(p).map_err(|e| e.to_string())?).map_err(|_| "Ce fichier n'est pas du texte UTF-8")?;
     let crlf = t.contains("\r\n");
-    Ok(Doc { path: Some(p.into()), text: if crlf { t.replace("\r\n", "\n") } else { t }, dirty: false, crlf })
+    Ok(Doc { path: Some(p.into()), text: if crlf { t.replace("\r\n", "\n") } else { t }, dirty: false, crlf, uid: uid(), ..Default::default() })
 }
 impl Notes {
     pub fn new(ctx: &Context, s: &S, arg: &str) -> Notes { Self::with(ctx, s, arg, data_dir().join("notes.json")) }
     fn with(_: &Context, s: &S, arg: &str, file: PathBuf) -> Notes {
-        let st: Session = std::fs::read(&file).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
-        let mut n = Notes { s: s.clone(), file, st, saved: Instant::now(), pending: false, ask: None, msg: None, find: None, last_find: 0 };
+        let seen = stamp(&file);
+        // Illisible, le fichier est gardé en .bak : les brouillons ne s'effacent pas en silence.
+        let st: Session = crate::state::load(&file);
+        let mut n = Notes { s: s.clone(), file, st, closed: Default::default(), seen, saved: Instant::now(), pending: false, ask: None, msg: None, find: None, last_find: 0 };
         if n.st.size < 8.0 { n.st.size = 15.0 }
         // Un fichier non modifié est relu : il a pu changer entre-temps.
-        for d in &mut n.st.docs { if !d.dirty && let Some(p) = &d.path && let Ok(x) = load(p) { *d = x } }
+        for d in &mut n.st.docs {
+            if d.uid == 0 { d.uid = uid() }
+            d.synced = true;
+            if !d.dirty && let Some(p) = &d.path && let Ok(x) = load(p) { (d.text, d.crlf) = (x.text, x.crlf) }
+        }
         if !arg.is_empty() { n.open(Path::new(arg)) }
-        if n.st.docs.is_empty() { n.st.docs.push(Doc::default()) }
+        if n.st.docs.is_empty() { n.st.docs.push(blank()) }
         n.st.cur = n.st.cur.min(n.st.docs.len() - 1);
         n
     }
@@ -43,16 +64,41 @@ impl Notes {
         let t = if d.crlf { d.text.replace('\n', "\r\n") } else { d.text.clone() };
         // Écriture directe : conserve les liens et les droits du fichier.
         match std::fs::write(&p, t) {
-            Ok(()) => { self.msg = Some((format!("Enregistré dans {}", p.display()), false, Instant::now())); d.path = Some(p); d.dirty = false; self.pending = true }
+            Ok(()) => { self.msg = Some((format!("Enregistré dans {}", p.display()), false, Instant::now())); d.path = Some(p); d.dirty = false; d.touched = true; self.pending = true }
             Err(e) => self.msg = Some((e.to_string(), true, Instant::now())),
         }
     }
-    fn session(&mut self) { save(&self.file, &self.st); self.pending = false; self.saved = Instant::now() }
+    fn session(&mut self) {
+        if stamp(&self.file) != self.seen { self.merge() }
+        save(&self.file, &self.st);
+        for d in &mut self.st.docs { (d.touched, d.synced) = (false, true) }
+        self.seen = stamp(&self.file);
+        self.pending = false;
+        self.saved = Instant::now();
+    }
+    /// Une autre fenêtre de Notes a enregistré entre-temps : on réunit, sans rien perdre d'un côté ni de l'autre.
+    fn merge(&mut self) {
+        let Some(disk) = std::fs::read(&self.file).ok().and_then(|b| serde_json::from_slice::<Session>(&b).ok()) else { return };
+        let cur = self.st.docs[self.st.cur].uid;
+        let there: HashSet<u64> = disk.docs.iter().map(|d| d.uid).collect();
+        // Fermé là-bas, intact ici : il l'est aussi ici, sauf s'il est sous les yeux.
+        self.st.docs.retain(|d| d.uid == cur || d.touched || !d.synced || there.contains(&d.uid));
+        for x in disk.docs {
+            if x.uid == 0 || self.closed.contains(&x.uid) { continue }
+            match self.st.docs.iter_mut().find(|d| d.uid == x.uid) {
+                Some(d) => if !d.touched { *d = x },
+                None if x.path.is_none() && x.text.trim().is_empty() => {}
+                None => self.st.docs.push(x),
+            }
+        }
+        self.st.cur = self.st.docs.iter().position(|d| d.uid == cur).unwrap_or(0);
+    }
     fn close_tab(&mut self, i: usize) {
         let d = &self.st.docs[i];
         if d.dirty && !d.text.trim().is_empty() { self.st.cur = i; self.msg = Some(("Enregistre (Ctrl+S) ou vide la note avant de fermer l'onglet".into(), true, Instant::now())); return }
+        self.closed.insert(d.uid);
         self.st.docs.remove(i);
-        if self.st.docs.is_empty() { self.st.docs.push(Doc::default()) }
+        if self.st.docs.is_empty() { self.st.docs.push(blank()) }
         if self.st.cur > i || self.st.cur >= self.st.docs.len() { self.st.cur = self.st.cur.saturating_sub(1) }
         self.pending = true;
     }
@@ -67,13 +113,12 @@ impl Tool for Notes {
         let c = ui.ctx().clone();
         let cmd = |k| c.input_mut(|i| i.consume_key(Modifiers::COMMAND, k));
         if cmd(Key::S) { self.write(None) }
-        if cmd(Key::N) || cmd(Key::T) { self.st.docs.push(Doc::default()); self.st.cur = self.st.docs.len() - 1 }
+        if cmd(Key::N) || cmd(Key::T) { self.st.docs.push(blank()); self.st.cur = self.st.docs.len() - 1 }
         if cmd(Key::W) { self.close_tab(self.st.cur) }
         if cmd(Key::O) { self.ask = Some((false, dirs::document_dir().unwrap_or_default().display().to_string() + std::path::MAIN_SEPARATOR_STR)) }
         if cmd(Key::F) { self.find = Some(String::new()) }
         if cmd(Key::Tab) { self.st.cur = (self.st.cur + 1) % self.st.docs.len() }
         for f in c.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_owned()).collect::<Vec<_>>()) { self.open(&f) }
-        let area_id = Id::unique(("texte", self.st.cur));
         CentralPanel::default().frame(Frame::NONE.fill(t.bg).inner_margin(Margin::same(12))).show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 4.0;
@@ -92,7 +137,7 @@ impl Tool for Notes {
                 if let Some(i) = close { self.close_tab(i) }
                 let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 32.0), Sense::hover());
                 let y = r.center().y;
-                if icon_btn(ui, pos2(r.left() + 14.0, y), 15.0, ic::PLUS, &t, "plus").on_hover_text("Nouvelle note (Ctrl+N)").clicked() { self.st.docs.push(Doc::default()); self.st.cur = self.st.docs.len() - 1 }
+                if icon_btn(ui, pos2(r.left() + 14.0, y), 15.0, ic::PLUS, &t, "plus").on_hover_text("Nouvelle note (Ctrl+N)").clicked() { self.st.docs.push(blank()); self.st.cur = self.st.docs.len() - 1 }
                 if icon_btn(ui, pos2(r.right() - 16.0, y), 17.0, ic::FLOPPY_DISK, &t, "save").on_hover_text("Enregistrer (Ctrl+S)").clicked() { self.write(None) }
                 if icon_btn(ui, pos2(r.right() - 50.0, y), 17.0, ic::FOLDER_OPEN, &t, "open").on_hover_text("Ouvrir (Ctrl+O)").clicked() { self.ask = Some((false, dirs::document_dir().unwrap_or_default().display().to_string() + std::path::MAIN_SEPARATOR_STR)) }
                 if icon_btn(ui, pos2(r.right() - 84.0, y), 17.0, ic::TEXT_AA, &t, "mono").on_hover_text("Chasse fixe").clicked() { self.st.mono ^= true; self.pending = true }
@@ -108,6 +153,7 @@ impl Tool for Notes {
                 } else if !ui.input(|i| i.key_pressed(Key::Escape)) { if !e.has_focus() { e.request_focus() } self.ask = Some((sv, p)) }
             }
             if let Some(mut q) = self.find.take() {
+                let area_id = Id::unique(("texte", self.st.docs[self.st.cur].uid));
                 let e = ui.add(TextEdit::singleline(&mut q).desired_width(f32::INFINITY).font(regular(13.0)).margin(Margin::symmetric(12, 9)).hint_text("Chercher, Entrée pour le suivant"));
                 if ui.input(|i| i.key_pressed(Key::Enter)) && !q.is_empty() {
                     // Recherche caractère par caractère : les positions egui sont en caractères.
@@ -124,15 +170,16 @@ impl Tool for Notes {
                     self.find = Some(q);
                 } else if ui.input(|i| i.key_pressed(Key::Escape)) { self.last_find = 0 } else { if !e.has_focus() && self.last_find == 0 { e.request_focus() } self.find = Some(q) }
             }
+            let area_id = Id::unique(("texte", self.st.docs[self.st.cur].uid));
             let full = ui.available_rect_before_wrap();
             let body = full.with_max_y(full.bottom() - 26.0);
             rr(ui.painter(), body, 14.0, t.surface);
             let font = if self.st.mono { FontId::monospace(self.st.size) } else { regular(self.st.size) };
             let mut u = ui.new_child(UiBuilder::new().max_rect(body.shrink2(vec2(20.0, 16.0))));
             let d = &mut self.st.docs[self.st.cur];
-            ScrollArea::vertical().id_salt(self.st.cur).auto_shrink(false).show(&mut u, |ui| {
+            ScrollArea::vertical().id_salt(d.uid).auto_shrink(false).show(&mut u, |ui| {
                 let e = ui.add_sized(ui.available_size(), TextEdit::multiline(&mut d.text).id(area_id).frame(Frame::NONE).font(font).margin(Margin::symmetric(14, 8)).desired_width(f32::INFINITY).lock_focus(true).hint_text(RichText::new("Écris ici. Tout est gardé automatiquement.").color(t.dim)));
-                if e.changed() { d.dirty = true; self.pending = true }
+                if e.changed() { d.dirty = true; d.touched = true; self.pending = true }
             });
             let y = full.bottom() - 10.0;
             let words = d.text.split_whitespace().count();
@@ -149,6 +196,53 @@ impl Tool for Notes {
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn note(n: &mut Notes, t: &str) { n.st.docs.push(Doc { text: t.into(), dirty: true, touched: true, ..blank() }); n.st.cur = n.st.docs.len() - 1 }
+    fn textes(n: &Notes) -> Vec<&str> { let mut v: Vec<&str> = n.st.docs.iter().map(|d| d.text.as_str()).filter(|t| !t.is_empty()).collect(); v.sort(); v }
+    #[test]
+    fn deux_fenetres_sans_perte() {
+        let d = std::env::temp_dir().join(format!("lucarne-notes2-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let f = d.join("s.json");
+        let (c, s) = (Context::default(), Shared::demo());
+        let open = || Notes::with(&c, &s, "", f.clone());
+        let mut a = open();
+        note(&mut a, "commun");
+        a.session();
+        let mut b = open();
+        note(&mut a, "de A");
+        a.session();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        note(&mut b, "de B");
+        b.session();
+        assert_eq!(textes(&open()), ["commun", "de A", "de B"]);
+        // Modifié dans B, resté ouvert dans A : la version de B gagne.
+        let i = b.st.docs.iter().position(|d| d.text == "commun").unwrap();
+        (b.st.docs[i].text, b.st.docs[i].touched) = ("commun, suite".into(), true);
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        b.session();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        a.session();
+        assert_eq!(textes(&open()), ["commun, suite", "de A", "de B"]);
+        // Vidé puis fermé dans A : B ne le ressuscite pas.
+        let i = a.st.docs.iter().position(|d| d.text == "de A").unwrap();
+        a.st.docs[i].text.clear();
+        a.close_tab(i);
+        a.session();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        b.session();
+        assert_eq!(textes(&open()), ["commun, suite", "de B"]);
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+    #[test]
+    fn session_illisible_gardee() {
+        let d = std::env::temp_dir().join(format!("lucarne-notes3-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let f = d.join("s.json");
+        std::fs::write(&f, "{ abîmé").unwrap();
+        Notes::with(&Context::default(), &Shared::demo(), "", f.clone()).session();
+        assert_eq!(std::fs::read_to_string(f.with_extension("json.bak")).unwrap(), "{ abîmé");
+        std::fs::remove_dir_all(&d).unwrap();
+    }
     #[test]
     fn brouillon_et_fins_de_ligne() {
         let d = std::env::temp_dir().join(format!("lucarne-notes-{}", std::process::id()));
