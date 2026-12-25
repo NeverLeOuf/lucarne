@@ -172,7 +172,6 @@ impl Shell {
         island(p, r, radius, skin, lift);
     }
     /// Contours visibles : sous Windows, le reste de la fenêtre laisse passer les clics.
-    #[cfg(windows)]
     pub fn islands(&self) -> Vec<(Rect, f32)> {
         let mut v: Vec<(Rect, f32)> = (0..5).map(|i| (self.fl_h(self.rects[i].rect(), self.low(i)), lerp(24.0..=R_PANEL, self.prog[i]))).collect();
         v.extend(self.peek.painted().map(|r| (self.fl_h(r, self.peek.low), 18.0)));

@@ -32,6 +32,9 @@ wayland-protocols = { version = "0.32", features = ["client", "staging"] }
 zbus = "5"
 wl-clipboard-rs = "0.9"
 libc = "0.2"
+raw-window-handle = "0.6"
+x11rb = { version = "0.13", features = ["shape"] }
+winit = { version = "0.30", default-features = false, features = ["x11"] }
 
 [target.'cfg(windows)'.dependencies]
 raw-window-handle = "0.6"

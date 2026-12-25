@@ -10,6 +10,8 @@ pub mod damage;
 #[cfg(target_os = "linux")]
 pub mod layer;
 #[cfg(target_os = "linux")]
+pub mod x11;
+#[cfg(target_os = "linux")]
 pub use linux::*;
 #[cfg(target_os = "linux")]
 pub mod cycle;

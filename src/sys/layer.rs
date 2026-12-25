@@ -68,7 +68,7 @@ impl Dispatch<ExtBackgroundEffectSurfaceV1, ()> for Host {
     fn event(_: &mut Self, _: &ExtBackgroundEffectSurfaceV1, _: fx_surf::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {}
 }
 /// Un rectangle arrondi en bandes horizontales : les régions Wayland ne connaissent que des rectangles.
-fn bands(r: egui::Rect, rad: f32) -> Vec<[i32; 4]> {
+pub(super) fn bands(r: egui::Rect, rad: f32) -> Vec<[i32; 4]> {
     let (l, rt, t, b) = (r.left().round() as i32, r.right().round() as i32, r.top().round() as i32, r.bottom().round() as i32);
     let n = (rad.round() as i32).clamp(0, (b - t) / 2);
     let mut v = vec![];

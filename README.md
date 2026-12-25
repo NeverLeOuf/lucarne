@@ -228,7 +228,10 @@ dans `~/.local/share/lucarne/store.json` (en clair : n'y garde pas de mot de pas
 - Windows : essayé sous Wine seulement, jamais sur un vrai Windows. La transparence autour des îlots, les médias,
   le Wi-Fi, le Bluetooth et le masquage de la barre des tâches y restent à vérifier.
 - Windows : pas de notifications ni de codes dans la pilule, pas de réglage de luminosité, pas d'icônes de la zone de notification.
-- Linux : la liste des fenêtres demande KDE. Sans layer-shell (GNOME), la barre devient une simple fenêtre.
+- Linux : la liste des fenêtres demande KDE. Sans layer-shell (GNOME), la barre devient une simple fenêtre X11
+  posée en haut ou en bas, découpée au contour des îlots si le bureau n'a pas de transparence ; elle demande `libxkbcommon-x11`.
+  Essayé avec KWin X11 et Openbox dans le cloud, jamais sur un vrai PC, et pas encore installé. Pas de bande réservée en mode
+  fixe, et une seule barre. `lucarne` lancé dans un terminal dit « mode fenêtre » dans ce cas. Le `.exe` n'est pas fait pour Wine.
 - Devant une application en plein écran, le curseur au bord ne fait pas venir la barre ; le raccourci de recherche, si.
 - Recherche : les textes gardés se copient, à toi de coller ; pas de remplacement automatique dans les autres applications.
   Pas d'extensions. Les émojis se dessinent avec la police du système (Noto Color Emoji ou Segoe UI Emoji) ; sans elle, seul
