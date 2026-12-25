@@ -65,6 +65,8 @@ pub fn run(args: &[String]) -> Result<(), String> {
         let mut raw = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(w as f32, h as f32))), time: Some(f as f64 / 60.0), focused: true, ..Default::default() };
         if f == 2 && tool.is_none() && let Some(c) = Cmd::parse(name) { s.get().cmds.push(c) }
         if f == 30 && tool.is_none() && !arg.is_empty() && arg != "media" { raw.events.push(egui::Event::Text(arg.into())) }
+        // --actions : ouvre les actions du premier résultat, comme Ctrl+K.
+        if f == 50 && args.iter().any(|a| a == "--actions") { raw.events.push(egui::Event::Key { key: Key::K, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::CTRL }) }
         if name == "hub" { raw.events.push(egui::Event::PointerMoved(pos2(w as f32 / 2.0, 20.0))) }
         let t0 = Instant::now();
         let mut o = ctx.run_ui(raw, |ui| {

@@ -19,7 +19,25 @@ Une barre vivante, une recherche instantanée et six outils, dans un seul binair
 
 Sur un autre bureau, associe un raccourci à `lucarne search`.
 
-La recherche comprend aussi `18% de 240`, `10 km en miles`, `minuteur 10 min`, `focus 25`, `Gym ven 7h`.
+## La recherche
+
+Un seul champ. Tape un nom, ou demande ; `?` montre tout ce qu'elle comprend, et chaque exemple se place dans le champ.
+
+| Tape | Effet |
+|---|---|
+| `18% de 240`, `10 km en miles` | calcul, conversion |
+| `dans 45 jours`, `jours avant 14/07` | dates |
+| `minuteur 10 min`, `focus 25`, `Gym ven 7h`, `todo Pain` | minuteur, rendez-vous, tâche |
+| `g recette crêpes` | recherche web. Aussi `yt`, `w`, `maps`, `tr`, `gh`, `d`, `lbc`, `amz` |
+| `lien mdn developer.mozilla.org` | crée un raccourci web ; avec `{q}` dans l'adresse, il cherche |
+| `texte adr 12 rue des Lilas` | garde un texte, que `adr` recopie. Sans texte, garde la dernière copie. `{date}`, `{jour}`, `{heure}`, `{copie}` se remplissent seuls |
+| `:fleche`, `:e aigu maj` | symboles et majuscules accentuées |
+| `volume 40`, `luminosité 60` | réglages directs |
+| `> htop` | commande dans un terminal (Linux) |
+
+**Ctrl+K**, ou clic droit sur un résultat : ses actions. Copier le chemin, terminal ici, réserve, corbeille, fermer les
+fenêtres d'une application, favori, alias. Un **favori** s'affiche dès l'ouverture ; un **alias** (« ff » pour Firefox)
+passe toujours en premier. La recherche retient aussi ce que tu choisis pour chaque début de frappe, et le remonte.
 
 ## Le guide
 
@@ -134,6 +152,8 @@ d'un programme ; liste de ce qui se lance au démarrage.
 
 Aucune connexion par défaut. La météo (Open-Meteo) et les paroles (LRCLIB) s'activent dans les réglages.
 L'historique du presse-papiers reste en mémoire vive.
+Une recherche web ouvre ton navigateur, rien ne part avant Entrée. Favoris, alias, textes gardés et choix appris restent
+dans `~/.local/share/lucarne/store.json` (en clair : n'y garde pas de mot de passe) ; « Oublier les choix appris » efface l'apprentissage.
 
 ## Limites connues
 
@@ -142,6 +162,8 @@ L'historique du presse-papiers reste en mémoire vive.
 - Windows : pas de notifications ni de codes dans la pilule, pas de réglage de luminosité, pas d'icônes de la zone de notification.
 - Linux : la liste des fenêtres demande KDE. Sans layer-shell (GNOME), la barre devient une simple fenêtre.
 - Devant une application en plein écran, le curseur au bord ne fait pas venir la barre ; le raccourci de recherche, si.
+- Recherche : les textes gardés se copient, à toi de coller ; pas de remplacement automatique dans les autres applications.
+  Pas d'émojis ni d'extensions. Le nouvel Alt+Espace n'a été vérifié que par des tests et des captures, pas encore installé sur le PC.
 - Fichiers : on peut déposer depuis une autre application, mais pas encore glisser vers elle.
 - Moniteur : l'historique ne court que fenêtre ouverte. Graphique par programme : AMD et Intel sous Linux, toutes cartes sous Windows ; pas de température sous Windows. Les processus d'autres comptes restent invisibles à la recherche de port ou de fichier.
 - Barre en haut ou en bas, pas sur les côtés. En « Encoche + barre », seule la barre du bas réserve sa place ; l'encoche fixe se pose par-dessus les fenêtres.

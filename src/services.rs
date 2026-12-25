@@ -52,8 +52,15 @@ fn run(s: &S, a: Action) {
             s.get().own_copy = Some(t.clone());
             sys::copy(&t)
         }
+        // Sans identifiant : une commande tapée, qu'on ne retient pas.
+        Action::Launch(app) if app.id.is_empty() => sys::launch(&app),
         Action::Launch(app) => { s.get().store.used(&app.id); s.save_store(); sys::launch(&app) }
         Action::Open(p) => { s.get().store.used(&p.to_string_lossy()); s.save_store(); open(&p) }
+        Action::Url(u) if u.starts_with("https://") || u.starts_with("http://") => sys::open(Path::new(&u)),
+        Action::Url(u) => Err(format!("Adresse refusée : {u}")),
+        Action::Trash(p) => trash::delete(&p).map(|_| s.toast("Mis à la corbeille")).map_err(|e| e.to_string()),
+        Action::Terminal(p) => sys::terminal(&p),
+        Action::Save => { s.save_store(); Ok(()) }
         Action::Reveal(p) => tool(&["files".into(), p.to_string_lossy().into_owned()]),
         // Dans la barre, les réglages sont un panneau et non une fenêtre.
         Action::Tool(v) if v.first().is_some_and(|x| x == "settings") => { s.update(|d| { d.cmds.push(Cmd::Prefs); true }); Ok(()) }

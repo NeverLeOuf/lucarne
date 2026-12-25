@@ -381,7 +381,7 @@ impl Shell {
         let focused = ctx.input(|i| i.focused);
         if focused { self.focus_seen = true }
         if self.keyboard() && self.focus_seen && !focused { self.set_open(Open::None) }
-        if ctx.input(|i| i.key_pressed(Key::Escape)) { self.set_open(Open::None) }
+        if ctx.input(|i| i.key_pressed(Key::Escape)) && !(self.open == Open::Search && self.search.back()) { self.set_open(Open::None) }
 
         // Dispositions fermées, de gauche à droite.
         let p = root.painter().clone();

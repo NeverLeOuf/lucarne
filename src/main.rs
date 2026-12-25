@@ -2,6 +2,7 @@
 mod host;
 mod icons;
 mod index;
+mod launch;
 mod query;
 mod services;
 mod shell;
