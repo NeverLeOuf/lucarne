@@ -111,5 +111,6 @@ mod tests {
         t.set.entry(id).or_default().push(ImageDelta::full(egui::ColorImage::filled([1, 1], A), Default::default()));
         assert!(at(&damage(&v(id), &v(id), &t), 20.0));
         assert!(damage(&v(TextureId::Managed(8)), &v(TextureId::Managed(8)), &t).is_empty());
+        t.clear();
     }
 }
