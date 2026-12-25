@@ -158,7 +158,7 @@ impl Shell {
     #[cfg(windows)]
     pub fn islands(&self) -> Vec<(Rect, f32)> {
         let mut v: Vec<(Rect, f32)> = (0..5).map(|i| (self.fl_h(self.rects[i].rect(), self.low(i)), lerp(24.0..=R_PANEL, self.prog[i]))).collect();
-        v.extend(self.peek.area().map(|r| (self.fl_h(r, self.peek.low), 18.0)));
+        v.extend(self.peek.painted().map(|r| (self.fl_h(r, self.peek.low), 18.0)));
         v.extend(self.strips().into_iter().map(|(r, low)| (self.fl_h(r, low), 0.0)));
         v.retain(|r| r.0.width() > 2.0 && r.0.height() > 9.0 && r.0.bottom() > 0.0 && r.0.top() < self.pill.screen_h);
         v
@@ -167,7 +167,7 @@ impl Shell {
     #[cfg(target_os = "linux")]
     pub fn drawn(&self) -> Vec<Rect> {
         let mut v: Vec<Rect> = (0..5).filter(|i| *i != 3 || self.prog[3] > 0.0).map(|i| self.fl_h(self.rects[i].rect(), self.low(i))).collect();
-        v.extend(self.peek.area().map(|r| self.fl_h(r, self.peek.low)));
+        v.extend(self.peek.painted().map(|r| self.fl_h(r, self.peek.low)));
         v.extend(self.strips().into_iter().map(|(r, low)| self.fl_h(r, low)));
         v
     }
@@ -1269,4 +1269,68 @@ mod tests {
     }
     #[test]
     fn durees() { assert_eq!((hms(59), hms(3661)), ("00:59".into(), "1:01:01".into())) }
+}
+#[cfg(all(test, target_os = "linux"))]
+mod essais {
+    use super::*;
+    /// Une barre complète, sans écran : chaque image rend ce qui est peint et ce que l'hôte croit peint.
+    struct Banc { ctx: Context, s: S, shell: Shell, n: u32 }
+    impl Banc {
+        fn new() -> Banc {
+            let (ctx, s) = (Context::default(), Shared::demo());
+            {
+                let mut d = s.get();
+                (d.cfg.guide_seen, d.cfg.layout_seen, d.cfg.hub_hover) = (true, true, false);
+                d.windows = ["a", "b"].map(|n| Win { id: n.into(), title: format!("Fenêtre {n}"), app: n.into(), ..Default::default() }).to_vec();
+            }
+            let shell = Shell::new(&ctx, s.clone());
+            let mut b = Banc { ctx, s, shell, n: 0 };
+            b.images(30, vec![]);
+            b
+        }
+        fn image(&mut self, events: Vec<egui::Event>) -> Vec<Rect> {
+            self.n += 1;
+            let raw = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1600.0, 900.0))), time: Some(self.n as f64 / 60.0), focused: true, events, ..Default::default() };
+            let shell = &mut self.shell;
+            let mut out = self.ctx.run_ui(raw, |ui| shell.ui(ui));
+            out.textures_delta.clear();
+            out.shapes.iter().map(|s| s.shape.visual_bounding_rect().intersect(s.clip_rect)).filter(|r| r.is_positive()).collect()
+        }
+        fn images(&mut self, n: usize, first: Vec<egui::Event>) { let mut e = Some(first); for _ in 0..n { self.image(e.take().unwrap_or_default()); } }
+        fn icone(&self, key: &str) -> Pos2 { let r = self.shell.fl_h(self.shell.rects[0].rect(), self.shell.low(0)); pos2(r.left() + self.shell.anim[key].x.x + self.shell.unit() / 2.0, r.center().y) }
+        fn survole(&mut self, key: &str) { let m = self.icone(key); self.images(40, vec![egui::Event::PointerMoved(m)]); }
+    }
+    #[test]
+    fn apercu_efface_jusqu_au_bout() {
+        for layout in 0..4 {
+            let mut b = Banc::new();
+            b.s.get().cfg.set_layout(layout);
+            b.images(60, vec![]);
+            b.survole("a");
+            assert!(b.shell.peek.on(), "disposition {layout} : l'aperçu s'ouvre");
+            let mut first = vec![egui::Event::PointerGone];
+            let mut faded = 0;
+            for _ in 0..40 {
+                let painted = b.image(std::mem::take(&mut first));
+                let told = b.shell.drawn();
+                if b.shell.peek.visible() && !b.shell.peek.on() { faded += 1 }
+                // L'hôte ne rafraîchit que ces zones : tout ce qui est peint doit y tenir, ombres comprises.
+                for r in painted { assert!(told.iter().any(|t| t.expand(48.0).contains_rect(r)), "disposition {layout} : {r:?} peint hors de {told:?}") }
+            }
+            assert!(faded > 2 && !b.shell.peek.visible() && b.shell.peek.painted().is_none());
+        }
+    }
+    #[test]
+    fn apercu_ferme_avec_son_application() {
+        let mut b = Banc::new();
+        b.survole("b");
+        assert!(b.shell.peek.on());
+        // La souris est passée sur l'aperçu, d'où l'on ferme la fenêtre.
+        let c = b.shell.peek.area().unwrap().center();
+        b.images(20, vec![egui::Event::PointerMoved(c)]);
+        assert!(b.shell.peek.on());
+        b.s.get().windows.retain(|w| w.id != "b");
+        b.images(30, vec![]);
+        assert!(!b.shell.peek.visible());
+    }
 }

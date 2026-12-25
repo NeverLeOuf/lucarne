@@ -14,6 +14,8 @@ pub(crate) struct Peek {
     last: Option<(String, String, f32)>,
     rect: Option<SpringRect>,
     a: f32,
+    /// L'aperçu montré est celui d'une application, pas une simple étiquette.
+    app: bool,
     pub block: bool,
     asked: f64,
     /// Bord d'où sort l'aperçu.
@@ -23,7 +25,10 @@ pub(crate) struct Peek {
 impl Peek {
     pub fn on(&self) -> bool { self.cur.is_some() }
     pub fn visible(&self) -> bool { self.a > 0.0 }
+    /// Où l'aperçu reçoit la souris : plus nulle part dès qu'il se referme.
     pub fn area(&self) -> Option<Rect> { self.rect.filter(|_| self.cur.is_some()).map(|r| r.rect()) }
+    /// Où l'aperçu est peint, fondu de sortie compris. L'oublier laisse son image à l'écran.
+    pub fn painted(&self) -> Option<Rect> { self.rect.map(|r| r.rect()) }
     /// Un clic a répondu : l'aperçu attend que la souris reparte pour revenir.
     pub fn dismiss(&mut self) { self.cur = None; self.wait = None; self.block = true }
 }
@@ -104,6 +109,8 @@ impl Shell {
                 if t - s > 0.18 { self.peek.cur = None } else { ctx.request_repaint_after_secs(0.04) }
             }
         }
+        // L'application vient de se fermer : son aperçu n'a plus rien à montrer.
+        if self.peek.app && self.peek.cur.as_ref().is_some_and(|c| self.peek.last.as_ref().is_some_and(|l| l.0 == c.0) && !dock.iter().any(|d| d.id() == c.0)) { self.peek.cur = None }
         let on = self.peek.cur.is_some();
         self.peek.a = (self.peek.a + if on { dt / 0.12 } else { -dt / 0.10 }).clamp(0.0, 1.0);
         if on { self.peek.last = self.peek.cur.clone() }
@@ -111,6 +118,7 @@ impl Shell {
         if self.peek.a < 1.0 { ctx.request_repaint() }
         let Some((key, label, x)) = self.peek.last.clone() else { return };
         let it = dock.iter().find(|d| d.id() == key);
+        if on { self.peek.app = it.is_some() }
         let wins: Vec<Win> = it.filter(|_| self.v.cfg.previews).map_or(vec![], |i| i.wins.iter().take(5).cloned().collect());
         // Première ligne : ce que c'est. Deuxième : ce qu'on peut en faire.
         let (label, hint) = label.split_once('\n').map_or((label.clone(), String::new()), |(a, b)| (a.to_owned(), b.to_owned()));
@@ -132,6 +140,8 @@ impl Shell {
         let th = self.t;
         let mut u = root.new_child(UiBuilder::new().max_rect(r).id_salt("apercu"));
         u.set_opacity(self.peek.a);
+        // Il s'efface : un clic à cet endroit ne vise plus ses boutons.
+        if !on { u.disable() }
         let pn = u.painter().clone();
         self.plate(&pn, r, if wins.is_empty() { 15.0 } else { 20.0 }, &th, 0.4);
         u.set_clip_rect(r.shrink(1.0));
