@@ -6,9 +6,9 @@ use std::sync::{Arc, Mutex};
 
 /// Le raccourci en place, et ce que le changement demandé a donné.
 type Told = (String, Option<(String, bool)>);
-pub struct Settings { s: S, c: Config, auto: bool, key: String, wait: Option<Arc<Mutex<Option<Told>>>>, msg: Option<(String, bool)>, root: String, page: usize, #[cfg_attr(windows, allow(dead_code))] asked: bool }
+pub struct Settings { s: S, c: Config, auto: bool, key: String, wait: Option<Arc<Mutex<Option<Told>>>>, msg: Option<(String, bool)>, root: String, feed: String, page: usize, #[cfg_attr(windows, allow(dead_code))] asked: bool }
 impl Settings {
-    pub fn new(s: &S) -> Settings { let c = s.get().cfg.clone(); Settings { s: s.clone(), c, auto: crate::sys::autostart(None).unwrap_or(false), key: String::new(), wait: None, msg: None, root: String::new(), page: 0, asked: false }.ask_key(None) }
+    pub fn new(s: &S) -> Settings { let c = s.get().cfg.clone(); Settings { s: s.clone(), c, auto: crate::sys::autostart(None).unwrap_or(false), key: String::new(), wait: None, msg: None, root: String::new(), feed: String::new(), page: 0, asked: false }.ask_key(None) }
     /// KDE peut mettre plusieurs secondes à répondre : la question part à part, la fenêtre reste vive.
     fn ask_key(mut self, take: Option<bool>) -> Settings { self.key_job(take); self }
     fn key_job(&mut self, take: Option<bool>) {
@@ -331,7 +331,44 @@ impl Settings {
             line(ui, t, "Bureaux automatiques", "Un bureau vide t'attend toujours à droite ; ceux que tu vides disparaissent. Meta+Ctrl+→ y va, avec Maj en plus la fenêtre te suit.", |ui| { toggle(ui, &mut self.c.desks_auto, t); });
         }); }
     }
+    /// Google Agenda et les autres : une adresse à coller, puis plus rien à faire.
+    fn agendas_card(&mut self, ui: &mut Ui, t: &Theme) {
+        let s = self.s.clone();
+        let feeds = s.get().feeds.clone();
+        card(ui, t, "Agendas en ligne", |ui| {
+            ui.label(RichText::new("Tes rendez-vous s'affichent dans Lucarne, en lecture seule. Relus tous les quarts d'heure, sans rien envoyer.").font(regular(12.0)).color(t.dim));
+            for f in &feeds {
+                let r = s.get().feed_reads.get(&f.key()).cloned().unwrap_or_default();
+                let when = r.at.map(|a| if a.date_naive() == chrono::Local::now().date_naive() { format!("Lu à {}", a.format("%H:%M")) } else { format!("Lu le {}", a.format("%d/%m à %H:%M")) });
+                let say = if !f.on { "Masqué".into() } else if r.busy { "Lecture…".into() } else { match (r.err, when) { (Some(e), Some(w)) => format!("{e}. {w}"), (Some(e), None) => e, (None, Some(w)) => w, _ => "En attente de la première lecture".into() } };
+                ui.horizontal(|ui| {
+                    let (q, _) = ui.allocate_exact_size(vec2(12.0, 32.0), Sense::hover());
+                    ui.painter().circle_filled(q.center(), 5.0, feed_color(f.hue, t));
+                    line(ui, t, if f.name.is_empty() { "Agenda" } else { &f.name }, &say, |ui| {
+                        let (mut on, mut gone) = (f.on, false);
+                        gone |= button(ui, ic::TRASH, "", false, t).on_hover_text("Retirer de Lucarne").clicked();
+                        if toggle(ui, &mut on, t).changed() || gone {
+                            { let mut d = s.get(); if gone { d.feeds.retain(|x| x.url != f.url) } else if let Some(x) = d.feeds.iter_mut().find(|x| x.url == f.url) { x.on = on } }
+                            crate::agendas::changed(&s);
+                        }
+                    });
+                });
+            }
+            ui.horizontal(|ui| {
+                let e = ui.add(TextEdit::singleline(&mut self.feed).password(true).desired_width(300.0).margin(Margin::symmetric(10, 8)).background_color(t.raised).hint_text("Colle ici l'adresse iCal"));
+                let go = button(ui, ic::PLUS, "Ajouter", false, t).clicked() || (e.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)));
+                if go && !self.feed.trim().is_empty() {
+                    self.msg = match crate::agendas::add(&s, &self.feed) { Ok(()) => { self.feed.clear(); None } Err(e) => Some((e, true)) };
+                }
+            });
+            line(ui, t, "Google Agenda", "Sur la page qui s'ouvre : ton agenda dans la colonne de gauche, « Intégrer l'agenda », puis copie l'« Adresse secrète au format iCal ». Elle vaut un mot de passe : ne la donne à personne.", |ui| if button(ui, "", "Ouvrir la page", false, t).clicked() {
+                if let Err(e) = crate::sys::open(std::path::Path::new("https://calendar.google.com/calendar/u/0/r/settings")) { self.msg = Some((e, true)) }
+            });
+            line(ui, t, "Les autres", "iCloud, Outlook, Nextcloud… : partage ou publie l'agenda, et colle son lien iCal (webcal:// ou .ics).", |_| {});
+        });
+    }
     fn data_page(&mut self, ui: &mut Ui, t: &Theme) {
+        self.agendas_card(ui, t);
         card(ui, t, "Recherche", |ui| {
             let told = self.wait.as_ref().and_then(|w| w.lock().unwrap().take());
             if let Some((k, m)) = told { (self.key, self.wait) = (k, None); if m.is_some() { self.msg = m } }
@@ -359,14 +396,14 @@ impl Settings {
         card(ui, t, "Version", |ui| {
             let title = format!("Lucarne {}", crate::update::VERSION);
             #[cfg(target_os = "linux")]
-            line(ui, t, title, if crate::sys::appimage::source().is_some() { "Ton gestionnaire d'AppImage installe les nouvelles versions ; relance ensuite Lucarne." } else { "Compilée sur ce PC : git pull, puis ./install.sh." }, |_| {});
+            line(ui, t, &title, if crate::sys::appimage::source().is_some() { "Ton gestionnaire d'AppImage installe les nouvelles versions ; relance ensuite Lucarne." } else { "Compilée sur ce PC : git pull, puis ./install.sh." }, |_| {});
             #[cfg(windows)]
             {
                 use crate::update::{self, Update as U};
-                if !update::installed() { line(ui, t, title, "Lancée sans installation. Lucarne-Setup.exe apporte les mises à jour.", |_| {}); return }
+                if !update::installed() { line(ui, t, &title, "Lancée sans installation. Lucarne-Setup.exe apporte les mises à jour.", |_| {}); return }
                 let u = self.s.get().update.clone();
                 let say = match &u { U::Idle => String::new(), U::Busy(m) => (*m).into(), U::Latest => "C'est la dernière.".into(), U::Ready(v, _) => format!("La version {v} est disponible. Lucarne se relancera."), U::Failed(e) => e.clone() };
-                line(ui, t, title, &say, |ui| match u {
+                line(ui, t, &title, &say, |ui| match u {
                     U::Busy(_) => {}
                     U::Ready(_, url) => if button(ui, "", "Installer", true, t).clicked() { update::install(&self.s, url) },
                     _ => if button(ui, "", "Chercher", false, t).clicked() { update::look(&self.s) },

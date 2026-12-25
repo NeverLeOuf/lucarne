@@ -1,0 +1,323 @@
+//! Lecture du format iCal (RFC 5545) : ce qu'il faut pour afficher un agenda, répétitions comprises.
+use crate::state::Event;
+use chrono::{DateTime, Datelike, Days, Duration, Local, NaiveDate, NaiveDateTime, NaiveTime, TimeZone, Utc, Weekday};
+use chrono_tz::Tz;
+use std::collections::{HashMap, HashSet};
+
+pub struct Cal { pub name: String, pub events: Vec<Event> }
+/// Garde-fou : un agenda raisonnable en a mille fois moins.
+const MOST: usize = 5000;
+
+/// Recolle les lignes pliées. Sur les octets : le pli peut tomber au milieu d'une lettre accentuée.
+pub fn unfold(b: &[u8]) -> String {
+    let mut o: Vec<u8> = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        let n = if b[i..].starts_with(b"\r\n") { 2 } else if b[i] == b'\n' { 1 } else { 0 };
+        if n > 0 && matches!(b.get(i + n), Some(b' ' | b'\t')) { i += n + 1; continue }
+        if n > 0 { o.push(b'\n'); i += n } else { o.push(b[i]); i += 1 }
+    }
+    String::from_utf8(o).unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned())
+}
+
+/// Nom, paramètres, valeur. Un paramètre entre guillemets peut contenir « : » et « ; ».
+fn split(l: &str) -> Option<(&str, &str, &str)> {
+    let mut quoted = false;
+    let colon = l.char_indices().find(|(_, c)| { if *c == '"' { quoted = !quoted } *c == ':' && !quoted })?.0;
+    let (head, val) = (&l[..colon], &l[colon + 1..]);
+    let (name, par) = head.split_once(';').unwrap_or((head, ""));
+    Some((name, par, val))
+}
+fn param<'a>(p: &'a str, k: &str) -> Option<&'a str> {
+    p.split(';').find_map(|x| x.split_once('=').filter(|(n, _)| n.eq_ignore_ascii_case(k))).map(|(_, v)| v.trim_matches('"'))
+}
+fn clean(s: &str) -> String {
+    let (mut o, mut it) = (String::new(), s.chars());
+    while let Some(c) = it.next() {
+        match c { '\\' => match it.next() { Some('n' | 'N') => o.push(' '), Some(c) => o.push(c), None => {} }, c if c.is_control() => o.push(' '), c => o.push(c) }
+    }
+    o.trim().to_owned()
+}
+
+/// Fuseau d'une heure ; rien : celui de l'ordinateur.
+type Zone = Option<Tz>;
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Time { at: NaiveDateTime, zone: Zone, date: bool }
+fn local<T: TimeZone>(z: &T, n: NaiveDateTime) -> Option<DateTime<Utc>> {
+    // Une heure sautée au passage à l'heure d'été : la suivante.
+    z.from_local_datetime(&n).earliest().or_else(|| z.from_local_datetime(&n.checked_add_signed(Duration::hours(1))?).earliest()).map(|d| d.with_timezone(&Utc))
+}
+impl Time {
+    fn utc(&self) -> Option<DateTime<Utc>> { match self.zone { Some(z) => local(&z, self.at), None => local(&Local, self.at) } }
+    fn with(self, at: NaiveDateTime) -> Time { Time { at, ..self } }
+}
+fn seen_from(u: DateTime<Utc>, z: Zone) -> NaiveDateTime { match z { Some(z) => u.with_timezone(&z).naive_local(), None => u.with_timezone(&Local).naive_local() } }
+
+/// Outlook nomme les fuseaux à sa façon.
+fn zone(n: &str) -> Zone {
+    const WIN: [(&str, Tz); 34] = [
+        ("Romance Standard Time", Tz::Europe__Paris), ("W. Europe Standard Time", Tz::Europe__Berlin), ("Central Europe Standard Time", Tz::Europe__Budapest), ("Central European Standard Time", Tz::Europe__Warsaw),
+        ("GMT Standard Time", Tz::Europe__London), ("Greenwich Standard Time", Tz::Atlantic__Reykjavik), ("UTC", Tz::UTC), ("E. Europe Standard Time", Tz::Europe__Chisinau), ("FLE Standard Time", Tz::Europe__Kiev),
+        ("GTB Standard Time", Tz::Europe__Bucharest), ("Turkey Standard Time", Tz::Europe__Istanbul), ("Russian Standard Time", Tz::Europe__Moscow), ("Israel Standard Time", Tz::Asia__Jerusalem), ("Morocco Standard Time", Tz::Africa__Casablanca),
+        ("W. Central Africa Standard Time", Tz::Africa__Lagos), ("South Africa Standard Time", Tz::Africa__Johannesburg), ("Arabian Standard Time", Tz::Asia__Dubai), ("Arab Standard Time", Tz::Asia__Riyadh), ("India Standard Time", Tz::Asia__Kolkata),
+        ("SE Asia Standard Time", Tz::Asia__Bangkok), ("China Standard Time", Tz::Asia__Shanghai), ("Singapore Standard Time", Tz::Asia__Singapore), ("Tokyo Standard Time", Tz::Asia__Tokyo), ("Korea Standard Time", Tz::Asia__Seoul),
+        ("AUS Eastern Standard Time", Tz::Australia__Sydney), ("New Zealand Standard Time", Tz::Pacific__Auckland), ("Eastern Standard Time", Tz::America__New_York), ("Central Standard Time", Tz::America__Chicago),
+        ("Mountain Standard Time", Tz::America__Denver), ("US Mountain Standard Time", Tz::America__Phoenix), ("Pacific Standard Time", Tz::America__Los_Angeles), ("Atlantic Standard Time", Tz::America__Halifax),
+        ("E. South America Standard Time", Tz::America__Sao_Paulo), ("SA Eastern Standard Time", Tz::America__Cayenne),
+    ];
+    // Certains agendas préfixent le nom : « /exemple.org/Europe/Paris ».
+    let tail = |k: usize| { let v: Vec<&str> = n.rsplitn(k + 1, '/').take(k).collect(); v.into_iter().rev().collect::<Vec<_>>().join("/") };
+    n.parse().ok().or_else(|| WIN.iter().find(|w| w.0 == n).map(|w| w.1)).or_else(|| tail(2).parse().ok()).or_else(|| tail(3).parse().ok())
+}
+fn time(par: &str, v: &str) -> Option<Time> {
+    let v = v.trim();
+    let day = NaiveDate::parse_from_str(v.get(..8)?, "%Y%m%d").ok().filter(|d| (1..=9000).contains(&d.year()))?;
+    if v.len() == 8 { return Some(Time { at: day.and_time(NaiveTime::MIN), zone: None, date: true }) }
+    let h = v.get(8..)?.strip_prefix('T')?;
+    let n = |a: usize| h.get(a..a + 2).and_then(|x| x.parse::<u32>().ok());
+    let at = day.and_hms_opt(n(0)?, n(2)?, n(4).unwrap_or(0).min(59))?;
+    Some(Time { at, zone: if h.ends_with('Z') { Some(Tz::UTC) } else { param(par, "TZID").and_then(zone) }, date: false })
+}
+/// « P1DT2H30M », « P2W ».
+fn span(v: &str) -> Option<Duration> {
+    let (mut s, mut n, mut hours) = (0i64, 0i64, false);
+    for c in v.trim().trim_start_matches('+').strip_prefix('P')?.chars() {
+        match c {
+            '0'..='9' => { n = n.checked_mul(10)?.checked_add(c as i64 - 48).filter(|n| *n < 100_000_000)?; continue }
+            'T' => hours = true, 'W' => s += n * 604_800, 'D' => s += n * 86_400, 'H' => s += n * 3600, 'M' if hours => s += n * 60, 'S' => s += n, _ => return None,
+        }
+        n = 0;
+    }
+    Some(Duration::seconds(s))
+}
+
+// ---------- répétitions ----------
+#[derive(Default)]
+struct Rule { freq: u8, step: u32, count: Option<u32>, until: Option<Time>, month: Vec<i32>, mday: Vec<i32>, day: Vec<(i32, Weekday)>, pos: Vec<i32>, wkst: Option<Weekday> }
+fn weekday(s: &str) -> Option<Weekday> { Some(match s { "MO" => Weekday::Mon, "TU" => Weekday::Tue, "WE" => Weekday::Wed, "TH" => Weekday::Thu, "FR" => Weekday::Fri, "SA" => Weekday::Sat, "SU" => Weekday::Sun, _ => return None }) }
+impl Rule {
+    /// Rien pour ce qu'on ne sait pas répéter : le premier rendez-vous s'affiche quand même.
+    fn parse(v: &str) -> Option<Rule> {
+        let mut r = Rule { step: 1, ..Default::default() };
+        let nums = |v: &str| v.split(',').map(|x| x.trim().parse::<i32>().ok().filter(|n| n.abs() <= 366 && *n != 0)).collect::<Option<Vec<_>>>();
+        for (k, v) in v.trim().split(';').filter_map(|x| x.split_once('=')) {
+            match k {
+                "FREQ" => r.freq = match v { "DAILY" => 1, "WEEKLY" => 2, "MONTHLY" => 3, "YEARLY" => 4, _ => return None },
+                "INTERVAL" => r.step = v.parse().ok().filter(|n| (1..=10_000).contains(n))?,
+                "COUNT" => r.count = Some(v.parse().ok()?),
+                "UNTIL" => r.until = Some(time("", v)?),
+                "BYMONTH" => r.month = nums(v)?,
+                "BYMONTHDAY" => r.mday = nums(v)?,
+                "BYSETPOS" => r.pos = nums(v)?,
+                "WKST" => r.wkst = weekday(v),
+                "BYDAY" => r.day = v.split(',').map(|x| { let x = x.trim(); let i = x.len().checked_sub(2)?; let n = x.get(..i)?; Some((if n.is_empty() { 0 } else { n.parse().ok()? }, weekday(x.get(i..)?)?)) }).collect::<Option<_>>()?,
+                "BYYEARDAY" | "BYWEEKNO" => return None,
+                _ => {}
+            }
+        }
+        (r.freq > 0).then_some(r)
+    }
+    /// Jours de `a` à `b` exclu qui conviennent ; « 2e mardi » se compte dans cet intervalle.
+    fn days(&self, a: NaiveDate, b: NaiveDate, out: &mut Vec<NaiveDate>) {
+        for d in a.iter_days().take_while(|d| *d < b) {
+            let len = i32::try_from(crate::shell::month_days(d.year(), d.month()).1).unwrap_or(31);
+            let md = d.day() as i32;
+            if !self.mday.is_empty() && !self.mday.iter().any(|n| *n == md || len + 1 + *n == md) { continue }
+            let (i, j) = ((d - a).num_days() as i32 / 7 + 1, (b - d).num_days() as i32);
+            if !self.day.is_empty() && !self.day.iter().any(|(n, w)| *w == d.weekday() && (*n == 0 || *n == i || -*n == (j + 6) / 7)) { continue }
+            out.push(d);
+        }
+    }
+    /// Dates de la série jusqu'à `to` ; celles d'avant `from` peuvent manquer si rien n'oblige à les compter.
+    fn dates(&self, start: NaiveDateTime, from: NaiveDate, to: NaiveDate, until: Option<NaiveDateTime>) -> Vec<NaiveDateTime> {
+        let (d0, step) = (start.date(), self.step as i64);
+        let first = |y: i32, m0: i32| NaiveDate::from_ymd_opt(y + m0.div_euclid(12), m0.rem_euclid(12) as u32 + 1, 1);
+        let week = d0 - Duration::days(d0.weekday().days_since(self.wkst.unwrap_or(Weekday::Mon)) as i64);
+        let skip = if self.count.is_some() { 0 } else { ((from - d0).num_days() / (step * [1, 7, 31, 366][self.freq as usize - 1]) - 1).max(0) };
+        let (mut out, mut n, mut set) = (vec![], 0, vec![]);
+        for k in skip..skip + 50_000 {
+            set.clear();
+            let k = k * step;
+            let begin = match self.freq {
+                1 => d0.checked_add_signed(Duration::days(k)),
+                2 => week.checked_add_signed(Duration::days(7 * k)),
+                3 => first(d0.year(), d0.month0() as i32 + k as i32),
+                _ => first(d0.year() + k as i32, 0),
+            };
+            let Some(a) = begin.filter(|a| *a <= to) else { break };
+            let month_ok = |d: &NaiveDate| self.month.is_empty() || self.month.contains(&(d.month() as i32));
+            match self.freq {
+                1 => self.days(a, a + Days::new(1), &mut set),
+                2 => set.extend((0..7).map(|i| a + Days::new(i)).filter(|d| if self.day.is_empty() { d.weekday() == d0.weekday() } else { self.day.iter().any(|x| x.1 == d.weekday()) })),
+                3 | 4 => {
+                    let plain = self.day.is_empty() && self.mday.is_empty();
+                    // Sans mois précisé, « 20e lundi » se compte dans l'année.
+                    if self.freq == 4 && self.month.is_empty() && !self.day.is_empty() && self.mday.is_empty() { if let Some(b) = first(a.year() + 1, 0) { self.days(a, b, &mut set) } }
+                    else {
+                        for m in 0..if self.freq == 3 { 1 } else { 12 } {
+                            let (Some(a), Some(b)) = (first(a.year(), a.month0() as i32 + m), first(a.year(), a.month0() as i32 + m + 1)) else { continue };
+                            if !month_ok(&a) || (self.freq == 4 && plain && self.month.is_empty() && a.month() != d0.month()) { continue }
+                            // Pas de 31 février : ce mois-là est sauté.
+                            if plain { set.extend(a.with_day(d0.day())) } else { self.days(a, b, &mut set) }
+                        }
+                    }
+                }
+                _ => {}
+            }
+            set.retain(month_ok);
+            if !self.pos.is_empty() {
+                let len = set.len() as i32;
+                let mut i = 0;
+                set.retain(|_| { i += 1; self.pos.iter().any(|p| *p == i || len + 1 + *p == i) });
+            }
+            for d in &set {
+                let at = d.and_time(start.time());
+                if at < start { continue }
+                if until.is_some_and(|u| at > u) || self.count.is_some_and(|c| n >= c) || *d > to { return out }
+                n += 1;
+                if *d >= from { out.push(at) }
+            }
+        }
+        out
+    }
+}
+
+// ---------- agenda ----------
+#[derive(Default)]
+struct Raw { uid: String, title: String, start: Option<Time>, end: Option<Time>, span: Option<Duration>, rules: Vec<String>, more: Vec<Time>, less: Vec<Time>, instead: Option<Time>, off: bool, declined: Vec<String> }
+
+/// Rendez-vous entre deux jours, triés, à l'heure de l'ordinateur.
+pub fn read(text: &str, from: NaiveDate, to: NaiveDate) -> Cal {
+    let (mut name, mut raws, mut cur, mut depth) = (String::new(), vec![], None::<Raw>, 0);
+    for l in text.lines() {
+        let Some((k, par, v)) = split(l) else { continue };
+        let k = k.to_ascii_uppercase();
+        match (&mut cur, k.as_str()) {
+            (None, "BEGIN") if v.trim() == "VEVENT" => (cur, depth) = (Some(Raw::default()), 0),
+            (None, "X-WR-CALNAME") => name = clean(v),
+            (None, _) => {}
+            // Une alarme a ses propres champs : à ne pas confondre avec ceux du rendez-vous.
+            (_, "BEGIN") => depth += 1,
+            (_, "END") if depth > 0 => depth -= 1,
+            (c, "END") => raws.extend(c.take()),
+            _ if depth > 0 => {}
+            (Some(r), k) => {
+                let list = || v.split(',').filter_map(|x| time(par, x.split('/').next()?));
+                match k {
+                    "UID" => r.uid = v.trim().into(),
+                    "SUMMARY" => r.title = clean(v),
+                    "DTSTART" => r.start = time(par, v),
+                    "DTEND" => r.end = time(par, v),
+                    "DURATION" => r.span = span(v),
+                    "RRULE" => r.rules.push(v.into()),
+                    "RDATE" => r.more.extend(list()),
+                    "EXDATE" => r.less.extend(list()),
+                    "RECURRENCE-ID" => r.instead = time(par, v),
+                    "STATUS" => r.off = v.trim() == "CANCELLED",
+                    "ATTENDEE" if param(par, "PARTSTAT") == Some("DECLINED") => r.declined.push(v.trim().to_ascii_lowercase()),
+                    _ => {}
+                }
+            }
+        }
+    }
+    // Une occurrence déplacée ou annulée remplace celle de la série.
+    let mut moved: HashMap<&str, HashSet<DateTime<Utc>>> = HashMap::new();
+    for r in &raws { if let Some(u) = r.instead.and_then(|t| t.utc()) { moved.entry(&r.uid).or_default().insert(u); } }
+    // L'agenda principal de Google porte l'adresse de son propriétaire : elle dit quelles invitations il a refusées.
+    let me = format!("mailto:{}", name.to_ascii_lowercase());
+    let mut events = vec![];
+    for r in &raws {
+        let Some(start) = r.start.filter(|_| !r.off && !r.declined.contains(&me)) else { continue };
+        let long = r.span.or_else(|| Some(if start.date { r.end?.at - start.at } else { r.end?.utc()? - start.utc()? })).unwrap_or(if start.date { Duration::days(1) } else { Duration::zero() }).max(Duration::zero());
+        // Commencé avant la période, il peut encore durer.
+        let early = from.checked_sub_signed(long.min(Duration::days(400))).unwrap_or(from) - Duration::days(1);
+        let mut at: Vec<Time> = vec![];
+        let rules: Vec<Rule> = if r.instead.is_some() { vec![] } else { r.rules.iter().filter_map(|x| Rule::parse(x)).collect() };
+        if rules.is_empty() { at.push(start) }
+        for q in rules {
+            let until = match q.until { Some(u) if u.date => Some(u.at + Duration::seconds(86_399)), Some(u) if u.zone.is_some() && !start.date => u.utc().map(|u| seen_from(u, start.zone)), u => u.map(|u| u.at) };
+            at.extend(q.dates(start.at, early, to, until).into_iter().map(|d| start.with(d)));
+        }
+        at.extend(r.more.iter().copied());
+        let less: HashSet<_> = r.less.iter().filter_map(Time::utc).collect();
+        let gone = moved.get(r.uid.as_str()).filter(|_| r.instead.is_none());
+        let mut seen = HashSet::new();
+        for t in at {
+            if t.at.date() < early || t.at.date() > to { continue }
+            let Some(u) = t.utc() else { continue };
+            if !seen.insert(u) || less.contains(&u) || gone.is_some_and(|g| g.contains(&u)) || (!start.date && r.less.iter().any(|x| x.date && x.at.date() == t.at.date())) { continue }
+            // Une journée entière se compte en jours, même quand l'heure change.
+            let end = if start.date { t.at.checked_add_signed(long).and_then(|e| t.with(e).utc()) } else { u.checked_add_signed(long) };
+            let (at, end) = (u.with_timezone(&Local), end.map(|e| e.with_timezone(&Local)).filter(|_| long > Duration::zero()));
+            if end.unwrap_or(at).date_naive() < from { continue }
+            events.push(Event { title: if r.title.is_empty() { "(Sans titre)".into() } else { r.title.clone() }, at, end, all_day: start.date, hue: None });
+        }
+        if events.len() > MOST * 4 { break }
+    }
+    events.sort_by_key(|e| e.at);
+    // Trop de monde : les plus proches d'abord, le passé s'en va en premier.
+    if events.len() > MOST { let past = events.partition_point(|e| e.at < Local::now()).min(events.len() - MOST); events.drain(..past); events.truncate(MOST) }
+    Cal { name, events }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn d(y: i32, m: u32, j: u32) -> NaiveDate { NaiveDate::from_ymd_opt(y, m, j).unwrap() }
+    /// Rendez-vous de 2026, en heure universelle : l'essai donne le même résultat partout.
+    fn utc(body: &str) -> Vec<String> {
+        let t = format!("BEGIN:VCALENDAR\r\nX-WR-CALNAME:moi@exemple.fr\r\n{}END:VCALENDAR\r\n", body.trim_start().replace('\n', "\r\n"));
+        read(&unfold(t.as_bytes()), d(2026, 1, 1), d(2026, 12, 31)).events.iter().map(|e| format!("{} {}", e.at.with_timezone(&Utc).format("%m-%d %H:%M"), e.title)).collect()
+    }
+    fn rule(start: &str, rule: &str) -> Vec<String> {
+        let start: NaiveDateTime = NaiveDateTime::parse_from_str(start, "%Y%m%dT%H%M%S").unwrap();
+        Rule::parse(rule).unwrap().dates(start, d(2026, 1, 1), d(2027, 12, 31), None).iter().take(5).map(|x| x.format("%y%m%d").to_string()).collect()
+    }
+    #[test]
+    fn heure_d_ete_et_exceptions() {
+        // 9 h à Paris : 8 h universelles l'hiver, 7 h l'été. Le 30 mars est supprimé, le 6 avril déplacé.
+        let v = utc("BEGIN:VEVENT\nUID:a\nDTSTART;TZID=Europe/Paris:20260316T090000\nDTEND;TZID=Europe/Paris:20260316T100000\nRRULE:FREQ=WEEKLY;UNTIL=20260413T070000Z\nEXDATE;TZID=Europe/Paris:20260330T090000\nSUMMARY:Point\\, équi\n pe\nBEGIN:VALARM\nSUMMARY:Non\nEND:VALARM\nEND:VEVENT\nBEGIN:VEVENT\nUID:a\nRECURRENCE-ID;TZID=Europe/Paris:20260406T090000\nDTSTART;TZID=Europe/Paris:20260407T140000\nSUMMARY:Déplacé\nEND:VEVENT\n");
+        assert_eq!(v, ["03-16 08:00 Point, équipe", "03-23 08:00 Point, équipe", "04-07 12:00 Déplacé", "04-13 07:00 Point, équipe"]);
+    }
+    #[test]
+    fn annules_et_refuses() {
+        let v = utc("BEGIN:VEVENT\nUID:a\nDTSTART:20260501T080000Z\nSTATUS:CANCELLED\nSUMMARY:Annulé\nEND:VEVENT\nBEGIN:VEVENT\nUID:b\nDTSTART:20260502T080000Z\nATTENDEE;CN=\"A: B\";PARTSTAT=DECLINED:mailto:moi@exemple.fr\nSUMMARY:Refusé\nEND:VEVENT\nBEGIN:VEVENT\nUID:c\nDTSTART:20260503T080000Z\nATTENDEE;PARTSTAT=DECLINED:mailto:autre@exemple.fr\nEND:VEVENT\n");
+        assert_eq!(v, ["05-03 08:00 (Sans titre)"]);
+        // Fuseaux d'Outlook, et heure qui n'existe pas la nuit du changement.
+        assert_eq!(utc("BEGIN:VEVENT\nDTSTART;TZID=Romance Standard Time:20260701T090000\nSUMMARY:x\nEND:VEVENT\n"), ["07-01 07:00 x"]);
+        assert_eq!(utc("BEGIN:VEVENT\nDTSTART;TZID=/a.org/Europe/Paris:20260329T023000\nSUMMARY:x\nEND:VEVENT\n"), ["03-29 01:30 x"]);
+    }
+    #[test]
+    fn journees_entieres() {
+        let t = "BEGIN:VCALENDAR\nBEGIN:VEVENT\nDTSTART;VALUE=DATE:20251230\nDTEND;VALUE=DATE:20260103\nSUMMARY:Ski\nEND:VEVENT\nBEGIN:VEVENT\nDTSTART;VALUE=DATE:20200714\nRRULE:FREQ=YEARLY\nEND:VEVENT\nEND:VCALENDAR";
+        let v = read(t, d(2026, 1, 1), d(2026, 12, 31)).events;
+        assert!(v.len() == 2 && v[0].all_day && v[0].span() == (d(2025, 12, 30), d(2026, 1, 2)) && v[0].on(d(2026, 1, 2)) && !v[0].on(d(2026, 1, 3)));
+        assert_eq!(v[1].span(), (d(2026, 7, 14), d(2026, 7, 14)));
+    }
+    #[test]
+    fn repetitions() {
+        assert_eq!(rule("20250131T090000", "FREQ=MONTHLY"), ["260131", "260331", "260531", "260731", "260831"]);
+        assert_eq!(rule("20260105T090000", "FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,TH;WKST=MO"), ["260105", "260108", "260119", "260122", "260202"]);
+        assert_eq!(rule("20260113T090000", "FREQ=MONTHLY;BYDAY=2TU"), ["260113", "260210", "260310", "260414", "260512"]);
+        assert_eq!(rule("20260130T090000", "FREQ=MONTHLY;BYDAY=MO,TU,WE,TH,FR;BYSETPOS=-1"), ["260130", "260227", "260331", "260430", "260529"]);
+        assert_eq!(rule("20240229T090000", "FREQ=YEARLY"), Vec::<String>::new());
+        assert_eq!(rule("20251230T090000", "FREQ=DAILY;COUNT=4"), ["260101", "260102"]);
+        for bad in ["FREQ=SECONDLY", "FREQ=DAILY;INTERVAL=0", "FREQ=YEARLY;BYWEEKNO=3", "INTERVAL=2"] { assert!(Rule::parse(bad).is_none(), "{bad}") }
+    }
+    /// La barre s'arrête net si un service plante : aucun agenda, même abîmé, ne doit y arriver.
+    #[test]
+    fn agendas_abimes() {
+        let good = "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:é\r\nDTSTART;TZID=Europe/Paris:20260316T090000\r\nDURATION:P1DT2H\r\nRRULE:FREQ=MONTHLY;INTERVAL=1;COUNT=30;BYDAY=-1FR,2MO;BYMONTHDAY=-1,13;BYSETPOS=1\r\nEXDATE:20260401\r\nRDATE;VALUE=PERIOD:20260501T000000Z/PT1H\r\nSUMMARY:à\\\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n".as_bytes();
+        let bits: [&[u8]; 14] = [b"9", b"-", b"99999999", b"\xc3", b"0001", b"T", b";", b":", b"\r\n ", b"=", b"YEARLY", b"\"", "é".as_bytes(), b""];
+        let mut x = 7u64;
+        let mut n = |m: usize| { x = x.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407); (x >> 33) as usize % m };
+        for _ in 0..20_000 {
+            let mut b = good.to_vec();
+            for _ in 0..1 + n(4) { let (i, l) = (n(b.len()), n(6)); let e = (i + l).min(b.len()); b.splice(i..e, bits[n(bits.len())].iter().copied()); }
+            read(&unfold(&b), d(2026, 1, 1), d(2027, 2, 1));
+        }
+        for s in ["DTSTART:00010101T000000Z", "DTSTART:90001231T235959Z", "DTSTART;VALUE=DATE:90001231"] { for r in ["DAILY", "WEEKLY", "MONTHLY", "YEARLY"] { for e in ["", ";COUNT=4000000000", ";INTERVAL=10000"] {
+            utc(&format!("BEGIN:VEVENT\n{s}\nDURATION:P99999999W\nRRULE:FREQ={r}{e}\nEND:VEVENT\n"));
+        } } }
+    }
+}

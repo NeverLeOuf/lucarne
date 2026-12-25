@@ -427,7 +427,7 @@ impl Shell {
             let mut d = self.s.get();
             match &i {
                 Intent::Timer { secs, focus } => d.store.timer = Some(Timer { end: Local::now() + chrono::Duration::seconds(*secs as i64), total: *secs, focus: *focus }),
-                Intent::Event { title, at } => { d.store.events.push(Event { title: title.clone(), at: *at }); d.store.events.sort_by_key(|e| e.at) }
+                Intent::Event { title, at } => { d.store.events.push(Event { title: title.clone(), at: *at, ..Default::default() }); d.store.events.sort_by_key(|e| e.at) }
                 Intent::Todo(t) => d.store.todos.insert(0, Todo { text: t.clone(), done: false }),
                 Intent::Value(_) => {}
             }
