@@ -117,6 +117,18 @@ Fond en îlots séparés, ou en barre pleine d'un bord à l'autre. Choisir une d
 barre du système ; revenir en haut la remet. **Meta+Ctrl+B** cache tout, jusqu'au prochain Meta+Ctrl+B ; le bord
 rappelle alors les barres un instant.
 
+## Google Agenda et autres agendas
+
+Réglages, Données, « Agendas en ligne », ou le bouton du calendrier quand rien n'est branché :
+
+1. « Ouvrir la page » mène aux paramètres de Google Agenda. Choisis ton agenda dans la colonne de gauche, puis « Intégrer l'agenda ».
+2. Copie l'« Adresse secrète au format iCal ».
+3. Colle-la dans Lucarne, « Ajouter ».
+
+iCloud, Outlook, Nextcloud et les autres : pareil avec leur lien iCal (`webcal://` ou `.ics`). Chaque agenda a sa couleur, se masque
+ou se retire. Les rendez-vous apparaissent dans le calendrier, l'encoche et la pilule une demi-heure avant, même sans connexion.
+Sans agenda, rien ne tourne ; avec, une lecture tous les quarts d'heure, sans travail si rien n'a changé.
+
 ## Barre et réglages
 
 Clic droit sur la pilule, onglet Contrôles ou `lucarne settings` : les réglages. L'engrenage peut revenir dans la barre.
@@ -227,7 +239,9 @@ illisible est gardée à côté, en `notes.json.bak`.
 
 ## Vie privée
 
-Aucune connexion par défaut. La météo (Open-Meteo) et les paroles (LRCLIB) s'activent dans les réglages.
+Aucune connexion par défaut. La météo (Open-Meteo), les paroles (LRCLIB) et les agendas en ligne s'activent dans les réglages.
+Les adresses d'agenda valent un mot de passe : elles restent dans `~/.config/lucarne/agendas.json`, lisible par toi seul comme la copie
+des rendez-vous (`~/.local/share/lucarne/agendas-lus.json`). Lucarne ne parle qu'au serveur de l'agenda, toujours en https.
 L'historique du presse-papiers reste en mémoire vive.
 Une recherche web ouvre ton navigateur, rien ne part avant Entrée. Favoris, alias, textes gardés et choix appris restent
 dans `~/.local/share/lucarne/store.json` (en clair : n'y garde pas de mot de passe) ; « Oublier les choix appris » efface l'apprentissage.
@@ -270,7 +284,11 @@ dans `~/.local/share/lucarne/store.json` (en clair : n'y garde pas de mot de pas
 - Champ « Ajouter… » du centre : vide, il rend le clavier trois secondes après le départ de la souris ; avec un texte commencé, il le garde jusqu'à Entrée ou Échap.
 - Une barre par écran : Linux seulement, et pas encore essayé sur un vrai KDE à deux écrans, seulement sous Sway. Chaque barre montre
   toutes les fenêtres, y compris celles des autres écrans. Alertes et notifications s'affichent sur chacune. Sous Windows, une seule barre.
-- Pas de synchronisation Google ou Outlook.
+- Agendas en ligne : lecture seule, un rendez-vous s'ajoute ou se change chez Google, pas dans Lucarne. Un changement met jusqu'à un quart
+  d'heure à arriver (cinq minutes en ouvrant le calendrier), plus le délai du fournisseur. Certains comptes professionnels ou scolaires cachent
+  l'adresse secrète. Répétitions par numéro de semaine ou de jour dans l'année : seule la première date s'affiche. Période lue : deux mois
+  en arrière, treize en avant. Essayé dans le cloud avec un agenda public de Google, pas encore avec un compte personnel ni sur un vrai PC ;
+  cette version n'est pas encore installée.
 
 ## Compiler
 

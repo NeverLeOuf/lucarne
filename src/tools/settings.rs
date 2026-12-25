@@ -3,9 +3,9 @@ use super::{Tool, theme};
 use crate::{icons as ic, state::*, theme::{Theme, *}, ui::*};
 use egui::*;
 
-pub struct Settings { s: S, c: Config, auto: bool, key: String, msg: Option<(String, bool)>, root: String, page: usize, #[cfg_attr(windows, allow(dead_code))] asked: bool }
+pub struct Settings { s: S, c: Config, auto: bool, key: String, msg: Option<(String, bool)>, root: String, feed: String, page: usize, #[cfg_attr(windows, allow(dead_code))] asked: bool }
 impl Settings {
-    pub fn new(s: &S) -> Settings { let c = s.get().cfg.clone(); Settings { s: s.clone(), c, auto: crate::sys::autostart(None).unwrap_or(false), key: crate::sys::search_key(), msg: None, root: String::new(), page: 0, asked: false } }
+    pub fn new(s: &S) -> Settings { let c = s.get().cfg.clone(); Settings { s: s.clone(), c, auto: crate::sys::autostart(None).unwrap_or(false), key: crate::sys::search_key(), msg: None, root: String::new(), feed: String::new(), page: 0, asked: false } }
     /// Ouvert sur une page : « lucarne settings apparence ».
     pub fn at(s: &S, page: &str) -> Settings { let mut o = Settings::new(s); o.page = PAGES.iter().position(|p| p.to_lowercase() == page.to_lowercase()).unwrap_or(0); o }
 }
@@ -316,7 +316,44 @@ impl Settings {
             line(ui, t, "Bureaux automatiques", "Un bureau vide t'attend toujours à droite ; ceux que tu vides disparaissent. Meta+Ctrl+→ y va, avec Maj en plus la fenêtre te suit.", |ui| { toggle(ui, &mut self.c.desks_auto, t); });
         }); }
     }
+    /// Google Agenda et les autres : une adresse à coller, puis plus rien à faire.
+    fn agendas_card(&mut self, ui: &mut Ui, t: &Theme) {
+        let s = self.s.clone();
+        let feeds = s.get().feeds.clone();
+        card(ui, t, "Agendas en ligne", |ui| {
+            ui.label(RichText::new("Tes rendez-vous s'affichent dans Lucarne, en lecture seule. Relus tous les quarts d'heure, sans rien envoyer.").font(regular(12.0)).color(t.dim));
+            for f in &feeds {
+                let r = s.get().feed_reads.get(&f.key()).cloned().unwrap_or_default();
+                let when = r.at.map(|a| if a.date_naive() == chrono::Local::now().date_naive() { format!("Lu à {}", a.format("%H:%M")) } else { format!("Lu le {}", a.format("%d/%m à %H:%M")) });
+                let say = if !f.on { "Masqué".into() } else if r.busy { "Lecture…".into() } else { match (r.err, when) { (Some(e), Some(w)) => format!("{e}. {w}"), (Some(e), None) => e, (None, Some(w)) => w, _ => "En attente de la première lecture".into() } };
+                ui.horizontal(|ui| {
+                    let (q, _) = ui.allocate_exact_size(vec2(12.0, 32.0), Sense::hover());
+                    ui.painter().circle_filled(q.center(), 5.0, feed_color(f.hue, t));
+                    line(ui, t, if f.name.is_empty() { "Agenda" } else { &f.name }, &say, |ui| {
+                        let (mut on, mut gone) = (f.on, false);
+                        gone |= button(ui, ic::TRASH, "", false, t).on_hover_text("Retirer de Lucarne").clicked();
+                        if toggle(ui, &mut on, t).changed() || gone {
+                            { let mut d = s.get(); if gone { d.feeds.retain(|x| x.url != f.url) } else if let Some(x) = d.feeds.iter_mut().find(|x| x.url == f.url) { x.on = on } }
+                            crate::agendas::changed(&s);
+                        }
+                    });
+                });
+            }
+            ui.horizontal(|ui| {
+                let e = ui.add(TextEdit::singleline(&mut self.feed).password(true).desired_width(300.0).margin(Margin::symmetric(10, 8)).background_color(t.raised).hint_text("Colle ici l'adresse iCal"));
+                let go = button(ui, ic::PLUS, "Ajouter", false, t).clicked() || (e.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)));
+                if go && !self.feed.trim().is_empty() {
+                    self.msg = match crate::agendas::add(&s, &self.feed) { Ok(()) => { self.feed.clear(); None } Err(e) => Some((e, true)) };
+                }
+            });
+            line(ui, t, "Google Agenda", "Sur la page qui s'ouvre : ton agenda dans la colonne de gauche, « Intégrer l'agenda », puis copie l'« Adresse secrète au format iCal ». Elle vaut un mot de passe : ne la donne à personne.", |ui| if button(ui, "", "Ouvrir la page", false, t).clicked() {
+                if let Err(e) = crate::sys::open(std::path::Path::new("https://calendar.google.com/calendar/u/0/r/settings")) { self.msg = Some((e, true)) }
+            });
+            line(ui, t, "Les autres", "iCloud, Outlook, Nextcloud… : partage ou publie l'agenda, et colle son lien iCal (webcal:// ou .ics).", |_| {});
+        });
+    }
     fn data_page(&mut self, ui: &mut Ui, t: &Theme) {
+        self.agendas_card(ui, t);
         card(ui, t, "Recherche", |ui| {
             line(ui, t, "Raccourci", &if self.key.is_empty() { "Aucun raccourci actif.".to_owned() } else { format!("Actuel : {}", self.key) }, |ui| {
                 let mine = self.key == "Alt+Espace";

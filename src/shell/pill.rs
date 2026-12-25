@@ -75,7 +75,7 @@ impl PillState {
         if self.dev.is_some() && self.dev.as_ref() != Some(&dev) && let Some((n, b)) = &v.st.bt_dev { self.dev_at = Some((Instant::now(), n.clone(), *b)) }
         self.dev = Some(dev);
         let code = v.notifs.first().is_some_and(|n| n.code.is_some());
-        let soon = v.events.iter().any(|e| { let m = (e.at - now).num_seconds(); (-300..=1800).contains(&m) });
+        let soon = v.events.iter().filter(|e| !e.all_day).any(|e| { let m = (e.at - now).num_seconds(); (-300..=1800).contains(&m) });
         let m = if v.drag { Mode::Drop }
             else if fresh(self.notif_at, if code { 30.0 } else { 6.0 }).is_some() { Mode::Notif }
             else if let Some((s, _)) = v.toast.as_ref().filter(|t| t.1.elapsed().as_secs_f32() < 4.0) { Mode::Toast(s.clone()) }
@@ -111,7 +111,7 @@ impl PillState {
 
 impl Shell {
     fn soon(&self, now: DateTime<Local>) -> Option<(&Event, i64)> {
-        self.v.events.iter().map(|e| (e, (e.at - now).num_seconds())).filter(|e| (-300..=1800).contains(&e.1)).min_by_key(|e| e.1.abs())
+        self.v.events.iter().filter(|e| !e.all_day).map(|e| (e, (e.at - now).num_seconds())).filter(|e| (-300..=1800).contains(&e.1)).min_by_key(|e| e.1.abs())
     }
     fn media_line(&self) -> (String, String) {
         match (&self.v.lyric, &self.v.media) {

@@ -94,7 +94,7 @@ impl Shell {
             rr(&p, q, 14.0, if on { t.accent } else { t.surface.lerp_to_gamma(t.raised, h) });
             text(&p, q.center() - vec2(0.0, 12.0), Align2::CENTER_CENTER, day_short(d.weekday()), regular(12.0), if on { t.on_accent } else { t.dim });
             text(&p, q.center() + vec2(0.0, 7.0), Align2::CENTER_CENTER, d.day(), semi(15.0), if on { t.on_accent } else if i == 0 { t.accent } else { t.text });
-            if self.v.events.iter().any(|e| e.at.date_naive() == d) { p.circle_filled(q.center_bottom() - vec2(0.0, 7.0), 2.0, if on { t.on_accent } else { t.accent }); }
+            if self.v.busy_days.contains(&d) { p.circle_filled(q.center_bottom() - vec2(0.0, 7.0), 2.0, if on { t.on_accent } else { t.accent }); }
             if resp.clicked() { if on { self.set_open(Open::Calendar); self.cal.day = Some(d) } else { self.day_sel = Some(d) } }
         }
         let cw = (b.width() - 20.0) / 3.0;
@@ -103,14 +103,17 @@ impl Shell {
         let (c, p) = self.rise(ui, base, card(0.0), 5);
         rr(&p, c, 14.0, t.surface);
         title(&p, c.min + vec2(14.0, 20.0), &if sel == today { "Rendez-vous".to_owned() } else { format!("{} {}", DAYS[sel.weekday().num_days_from_monday() as usize], sel.day()) }, &t);
-        let mut ev: Vec<&Event> = self.v.events.iter().filter(|e| if sel == today { e.at > now - chrono::Duration::minutes(5) } else { e.at.date_naive() == sel }).collect();
-        ev.sort_by_key(|e| e.at);
+        let mut ev: Vec<&Event> = self.v.events.iter().filter(|e| if sel == today { e.ahead(now) } else { e.on(sel) }).collect();
+        // Aujourd'hui, ce qui a une heure passe avant ce qui dure toute la journée.
+        if sel == today { ev.sort_by_key(|e| (e.at.date_naive().max(today), e.all_day, e.at)) }
+        if ev.len() > 3 { text(&p, pos2(c.right() - 14.0, c.top() + 20.0), Align2::RIGHT_CENTER, format!("+ {}", ev.len() - 3), regular(12.0), t.dim); }
         if ev.is_empty() { text(&p, c.min + vec2(14.0, 48.0), Align2::LEFT_CENTER, "Rien de prévu.", regular(13.0), t.dim); }
         for (i, e) in ev.iter().take(3).enumerate() {
             let y = c.top() + 48.0 + i as f32 * 38.0;
-            let day = if e.at.date_naive() == now.date_naive() { "aujourd'hui".into() } else { format!("{} {}", day_short(e.at.weekday()), e.at.day()) };
+            let on = e.at.date_naive().max(sel);
+            let day = if on == today { "aujourd'hui".into() } else { format!("{} {}", day_short(on.weekday()), on.day()) };
             text_clip(&p, pos2(c.left() + 14.0, y - 2.0), Align2::LEFT_CENTER, &e.title, semi(13.0), t.text, cw - 28.0);
-            text(&p, pos2(c.left() + 14.0, y + 14.0), Align2::LEFT_CENTER, format!("{day}, {}", e.at.format("%H:%M")), regular(12.0), t.dim);
+            text(&p, pos2(c.left() + 14.0, y + 14.0), Align2::LEFT_CENTER, format!("{day}, {}", e.hour(on)), regular(12.0), t.dim);
         }
         // À faire
         let (c, p) = self.rise(ui, base, card(1.0), 6);
@@ -491,26 +494,38 @@ impl Shell {
             p.circle_filled(c, 17.0, if is { t.accent } else { t.raised.gamma_multiply(if on { 1.0 } else { h * 0.7 }) });
             if on && is { p.circle_stroke(c, 18.5, Stroke::new(1.5, t.accent)); }
             text(&p, c, Align2::CENTER_CENTER, d, if is { semi(13.0) } else { regular(13.0) }, if is { t.on_accent } else { t.text });
-            if self.v.events.iter().any(|e| e.at.date_naive() == date) { p.circle_filled(c + vec2(0.0, 12.0), 2.2, if is { t.on_accent } else { t.accent }); }
+            if self.v.busy_days.contains(&date) { p.circle_filled(c + vec2(0.0, 12.0), 2.2, if is { t.on_accent } else { t.accent }); }
             if resp.clicked() { self.cal.day = Some(date) }
         }
         let y0 = r.top() + 92.0 + 6.0 * 38.0 - 8.0;
         p.hline(r.left() + 20.0..=r.right() - 20.0, y0, Stroke::new(1.0, t.line));
         title(&p, pos2(r.left() + 20.0, y0 + 20.0), &format!("{} {} {}", DAYS[sel.weekday().num_days_from_monday() as usize], sel.day(), MONTHS[sel.month0() as usize]), &t);
-        let ev: Vec<Event> = self.v.events.iter().filter(|e| e.at.date_naive() == sel).cloned().collect();
+        let ev: Vec<Event> = self.v.events.iter().filter(|e| e.on(sel)).cloned().collect();
         if ev.is_empty() { text(&p, pos2(r.left() + 20.0, y0 + 52.0), Align2::LEFT_CENTER, "Rien de prévu.", regular(13.0), t.dim); }
-        for (i, e) in ev.iter().take(3).enumerate() {
-            let q = Rect::from_min_size(pos2(r.left() + 14.0, y0 + 36.0 + i as f32 * 36.0), vec2(r.width() - 28.0, 32.0));
-            let (_, h) = hot(ui, q, ("ev", i));
-            rr(&p, q, 10.0, t.surface);
-            rr(&p, Rect::from_min_size(q.min + vec2(8.0, 8.0), vec2(3.0, 16.0)), 2.0, t.accent);
-            text(&p, pos2(q.left() + 20.0, q.center().y), Align2::LEFT_CENTER, e.at.format("%H:%M"), semi(12.0), t.dim);
-            text_clip(&p, pos2(q.left() + 64.0, q.center().y), Align2::LEFT_CENTER, &e.title, regular(13.0), t.text, q.width() - 100.0);
+        let list = Rect::from_min_max(pos2(r.left() + 14.0, y0 + 36.0), pos2(r.right() - 14.0, r.bottom() - 56.0));
+        if ev.is_empty() && self.s.get().feeds.is_empty() && self.chip(ui, Rect::from_min_size(pos2(list.left(), y0 + 72.0), vec2(list.width(), 32.0)), "Connecter Google Agenda ou un autre", "agendas") {
+            self.set_open(Open::Prefs);
+            self.prefs = Some(crate::tools::Prefs::at(&self.s, "Données"));
+        }
+        let mut u = ui.new_child(UiBuilder::new().max_rect(list).id_salt(("rdv", sel)));
+        u.spacing_mut().item_spacing.y = 4.0;
+        ScrollArea::vertical().auto_shrink(false).show(&mut u, |ui| for (i, e) in ev.iter().enumerate() {
+            let (q, _) = ui.allocate_exact_size(vec2(list.width(), 32.0), Sense::hover());
+            if !ui.is_rect_visible(q) { continue }
+            let p = ui.painter();
+            let (r0, h) = hot(ui, q, ("ev", i));
+            rr(p, q, 10.0, t.surface);
+            rr(p, Rect::from_min_size(q.min + vec2(8.0, 8.0), vec2(3.0, 16.0)), 2.0, e.hue.map_or(t.accent, |h| feed_color(h, &t)));
+            let a = text(p, pos2(q.left() + 20.0, q.center().y), Align2::LEFT_CENTER, e.hour(sel), semi(12.0), t.dim);
+            let x0 = (a.right() + 10.0).max(q.left() + 64.0);
+            text_clip(p, pos2(x0, q.center().y), Align2::LEFT_CENTER, &e.title, regular(13.0), t.text, q.right() - x0 - if e.hue.is_some() { 12.0 } else { 36.0 });
+            // Ceux d'un agenda en ligne se modifient là-bas.
+            if e.hue.is_some() { r0.on_hover_text(format!("{}{}", e.title, e.end.filter(|_| !e.all_day).map_or(String::new(), |f| format!("\n{} à {}", e.at.format("%H:%M"), f.format("%H:%M"))))); continue }
             let x = Rect::from_center_size(pos2(q.right() - 16.0, q.center().y), vec2(24.0, 24.0));
             let (rx, hx) = hot(ui, x, ("evx", i));
-            text(&p, x.center(), Align2::CENTER_CENTER, ic::TRASH, icon(14.0), t.dim.lerp_to_gamma(t.warn, hx).gamma_multiply(h.max(hx)));
+            text(p, x.center(), Align2::CENTER_CENTER, ic::TRASH, icon(14.0), t.dim.lerp_to_gamma(t.warn, hx).gamma_multiply(h.max(hx)));
             if rx.clicked() { self.s.get().store.events.retain(|o| (o.at, &o.title) != (e.at, &e.title)); self.s.save_store() }
-        }
+        });
         let q = Rect::from_min_size(pos2(r.left() + 14.0, r.bottom() - 50.0), vec2(r.width() - 28.0, 36.0));
         rr(&p, q, 10.0, t.surface);
         text(&p, pos2(q.left() + 18.0, q.center().y), Align2::CENTER_CENTER, ic::PLUS, icon(14.0), t.accent);

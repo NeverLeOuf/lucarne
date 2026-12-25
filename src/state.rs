@@ -1,6 +1,6 @@
 //! État partagé entre les services (threads) et l'interface.
 use crate::{index::Index, theme::Seed, ui::{Motion, Pace}};
-use chrono::{DateTime, Local};
+use chrono::{DateTime, Local, NaiveDate};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{HashMap, VecDeque},
@@ -207,10 +207,28 @@ pub struct Todo {
     pub text: String,
     pub done: bool,
 }
-#[derive(Serialize, Deserialize, Clone, Debug)]
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
 pub struct Event {
     pub title: String,
     pub at: DateTime<Local>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub end: Option<DateTime<Local>>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub all_day: bool,
+    #[serde(skip)]
+    pub hue: Option<u16>, // teinte de l'agenda en ligne d'où il vient ; rien : écrit dans Lucarne
+}
+impl Event {
+    /// Premier et dernier jour. Une fin à minuit pile ne déborde pas sur le lendemain.
+    pub fn span(&self) -> (NaiveDate, NaiveDate) {
+        let a = self.at.date_naive();
+        (a, self.end.map_or(a, |e| (e - chrono::Duration::seconds(1)).date_naive()).max(a))
+    }
+    pub fn on(&self, d: NaiveDate) -> bool { let (a, b) = self.span(); a <= d && d <= b }
+    /// Encore d'actualité : pas fini, ou commencé depuis moins de cinq minutes.
+    pub fn ahead(&self, now: DateTime<Local>) -> bool { self.end.is_some_and(|e| e > now) || self.at > now - chrono::Duration::minutes(5) }
+    /// Heure de début, vue d'un jour donné.
+    pub fn hour(&self, d: NaiveDate) -> String { if self.all_day { "journée".into() } else if self.at.date_naive() < d { "suite".into() } else { self.at.format("%H:%M").to_string() } }
 }
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct Timer {
@@ -449,6 +467,11 @@ pub enum Action {
 pub struct Data {
     pub cfg: Config,
     pub store: Store,
+    pub feeds: Vec<crate::agendas::Feed>, // agendas en ligne
+    pub feeds_rev: u64, // change avec la liste
+    pub feeds_look: Option<Instant>, // dernière ouverture du calendrier
+    pub feed_reads: HashMap<u64, crate::agendas::Read>,
+    pub agenda: Arc<Vec<Event>>, // ce qu'ils contiennent, réuni et trié
     pub seed: Seed,
     pub prefers_dark: Option<bool>,
     pub cycle: Option<Cycle>,
@@ -523,7 +546,7 @@ pub type S = Arc<Shared>;
 
 impl Shared {
     pub fn new() -> S {
-        let d = Data { cfg: load(&cfg_path()), store: load(&store_path()), prefers_dark: None, ..Default::default() };
+        let d = Data { cfg: load(&cfg_path()), store: load(&store_path()), feeds: crate::agendas::load_feeds(), prefers_dark: None, ..Default::default() };
         Arc::new(Shared { data: Mutex::new(d), wake: OnceLock::new(), tx: Mutex::new(None), cv: Default::default() })
     }
     pub fn demo() -> S {
@@ -592,6 +615,17 @@ pub fn save<T: Serialize>(p: &Path, v: &T) {
     if ok.is_none() {
         eprintln!("lucarne : écriture impossible de {}", p.display());
     }
+}
+/// Comme `save`, pour ce que les autres comptes de l'ordinateur ne doivent pas lire.
+pub fn save_private<T: Serialize>(p: &Path, v: &T) {
+    // Créé d'abord vide et fermé aux autres : le secret n'est jamais lisible, même un instant.
+    let tmp = p.with_extension(format!("tmp{}", std::process::id()));
+    let mut o = std::fs::OpenOptions::new();
+    o.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o600);
+    let _ = (p.parent().map(std::fs::create_dir_all), std::fs::remove_file(&tmp));
+    if o.open(&tmp).is_ok() { save(p, v) } else { eprintln!("lucarne : écriture impossible de {}", p.display()) }
 }
 pub fn load_config() -> Config {
     load(&cfg_path())

@@ -8,7 +8,7 @@ use crate::{icons as ic, services::*, state::*, theme::*, ui::*};
 pub(crate) use crate::{state::Event, theme::Theme};
 use chrono::{DateTime, Datelike, Local, NaiveDate, Timelike};
 use egui::*;
-use std::{sync::Arc, time::Instant};
+use std::{collections::HashSet, sync::Arc, time::Instant};
 
 pub const HEIGHT: f32 = 720.0;
 pub const BAR: f32 = 48.0;
@@ -52,7 +52,10 @@ pub(crate) struct View {
     weather_err: Option<String>,
     apps: Arc<Vec<App>>,
     todos: Vec<Todo>,
-    events: Vec<Event>,
+    events: Vec<Event>, // les siens et ceux des agendas en ligne
+    mine: Vec<Event>,
+    agenda: Arc<Vec<Event>>,
+    busy_days: HashSet<NaiveDate>,
     stash: Vec<std::path::PathBuf>,
     timer: Option<Timer>,
     toast: Option<(String, Instant)>,
@@ -255,8 +258,8 @@ impl Shell {
                     spawn("index", move || reindex(&s));
                 }
             }
-            Open::Calendar => self.cal = Default::default(),
-            Open::Hub => self.day_sel = None,
+            Open::Calendar => { self.cal = Default::default(); crate::agendas::look(&self.s) }
+            Open::Hub => { self.day_sel = None; crate::agendas::look(&self.s) }
             Open::App => self.recents = self.app_item().and_then(|i| i.app).map(|a| crate::sys::recents(&a)).unwrap_or_default(),
             Open::Sound => self.sound_sel = 0,
             Open::Music => self.lyric_at = None,
@@ -331,7 +334,13 @@ impl Shell {
         v.weather_err = d.weather_err.clone();
         v.apps = d.apps.clone();
         v.todos = d.store.todos.clone();
-        v.events = d.store.events.clone();
+        // Réunis seulement quand l'un des deux change, pas à chaque image.
+        if v.mine != d.store.events || !Arc::ptr_eq(&v.agenda, &d.agenda) {
+            (v.mine, v.agenda) = (d.store.events.clone(), d.agenda.clone());
+            v.events = v.mine.iter().chain(v.agenda.iter()).cloned().collect();
+            v.events.sort_by_key(|e| e.at);
+            v.busy_days = v.events.iter().flat_map(|e| { let (a, b) = e.span(); a.iter_days().take_while(move |d| *d <= b).take(400) }).collect();
+        }
         v.stash = d.store.stash.clone();
         v.timer = d.store.timer.clone();
         v.toast = d.toast.clone();
@@ -1098,7 +1107,7 @@ impl Shell {
             "disk" => { let d = self.s.get(); let x = d.stats.disks.first()?; (ic::HARD_DRIVE, human(x.2 - x.1), 48.0) }
             "weather" => { let w = self.v.weather.as_ref()?; (sky(w.code, w.day).0, format!("{:.0}°", w.temp), 28.0) }
             "todo" => (ic::CHECK_CIRCLE, self.v.todos.iter().filter(|t| !t.done).count().to_string(), 14.0),
-            "event" => { let e = self.v.events.iter().filter(|e| e.at > Local::now()).min_by_key(|e| e.at)?; (ic::CALENDAR_BLANK, format!("{} {}", e.at.format("%H:%M"), e.title.chars().take(10).collect::<String>()), 110.0) }
+            "event" => { let e = self.v.events.iter().filter(|e| !e.all_day && e.at > Local::now()).min_by_key(|e| e.at)?; (ic::CALENDAR_BLANK, format!("{} {}", e.at.format("%H:%M"), e.title.chars().take(10).collect::<String>()), 110.0) }
             "uptime" => { let u = self.s.get().stats.uptime; (ic::HOURGLASS, format!("{} h {:02}", u / 3600, u / 60 % 60), 60.0) }
             _ => return None,
         })
