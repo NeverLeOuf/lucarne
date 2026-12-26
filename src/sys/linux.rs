@@ -1138,25 +1138,6 @@ pub(super) fn ini(p: &Path, sec: &str, key: &str) -> Option<String> {
     }
     None
 }
-pub fn icon(name: &str, px: u32) -> Option<egui::ColorImage> {
-    if name.starts_with('/') { return load_file(Path::new(name), px) }
-    let sizes = ["scalable", "64x64", "64", "96x96", "128x128", "128", "256x256", "48x48", "48", "512x512", "32x32", "32"];
-    for t in icon_theme() {
-        for s in sizes {
-            for dir in [t.join(s).join("apps"), t.join("apps").join(s)] {
-                for ext in ["svg", "png"] {
-                    let f = dir.join(format!("{name}.{ext}"));
-                    if f.is_file() {
-                        let i = if ext == "svg" { std::fs::read(&f).ok().and_then(|b| svg(&b, px)) } else { load_file(&f, px) };
-                        if i.is_some() { return i }
-                    }
-                }
-            }
-        }
-    }
-    ["svg", "png"].iter().map(|e| PathBuf::from(format!("/usr/share/pixmaps/{name}.{e}"))).find(|p| p.is_file()).and_then(|p| load_file(&p, px))
-}
-
 // ---------- apparence ----------
 pub fn wallpaper() -> Option<PathBuf> {
     if let Some(p) = std::env::var_os("LUCARNE_WALLPAPER") { return Some(p.into()) }

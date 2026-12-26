@@ -320,9 +320,8 @@ impl Shell {
         }
         for w in &self.v.windows {
             if let Some(s) = index::fuzzy(&w.title, q).filter(|s| *s > 100) {
-                let icon = find_app(&self.v.apps, &w.app).map_or(w.app.clone(), |a| a.icon.clone());
                 let mut i = Item::new(ic::APP_WINDOW, &w.title, "Fenêtre ouverte", "Basculer", Do::Act(Action::Focus(w.id.clone())), s + 50);
-                (i.tex, i.win) = (format!("icon:{icon}"), Some(w.id.clone()));
+                (i.tex, i.win) = (w.icon_key(find_app(&self.v.apps, &w.app)), Some(w.id.clone()));
                 v.push(i);
             }
         }
@@ -741,7 +740,7 @@ impl Shell {
             rr(&p, c, 14.0, t.surface.gamma_multiply(0.5 + 0.5 * h).lerp_to_gamma(t.raised, on));
             if on > 0.0 { p.rect_stroke(c, CornerRadius::same(14), Stroke::new(2.0, t.accent.gamma_multiply(on)), StrokeKind::Inside); }
             let a = find_app(&self.v.apps, &x.app);
-            let (key, name) = (format!("icon:{}", a.map_or(&x.app, |a| &a.icon)), a.map_or_else(|| TOOLS.iter().find(|t| x.app.ends_with(&format!("lucarne-{}", t.0))).map_or_else(|| x.app.rsplit(['\\', '/']).next().unwrap_or_default().to_owned(), |t| t.1.into()), |a| a.name.clone()));
+            let (key, name) = (x.icon_key(a), a.map_or_else(|| TOOLS.iter().find(|t| x.app.ends_with(&format!("lucarne-{}", t.0))).map_or_else(|| x.app.rsplit(['\\', '/']).next().unwrap_or_default().to_owned(), |t| t.1.into()), |a| a.name.clone()));
             if self.v.cfg.previews && self.thumb(ui.ctx(), &x.id).is_some() { self.window_card(ui, Rect::from_center_size(pos2(c.center().x, c.top() + 43.0), vec2(124.0, 72.0) + Vec2::splat(4.0 * on)), x, &key, &name) }
             else { app_icon(&p, Rect::from_center_size(pos2(c.center().x, c.top() + 42.0), Vec2::splat(44.0 + 5.0 * on)), &mut self.img, &key, &name, &t) }
             text_clip(&p, pos2(c.center().x, c.bottom() - 36.0), Align2::CENTER_CENTER, &name, semi(13.0), t.text, 124.0);

@@ -376,6 +376,7 @@ pub struct Images {
     frame: u64,
     mono: HashSet<String>,
     tint: HashMap<String, egui::Color32>,
+    lost: HashMap<String, (u32, Instant)>, // logos introuvables : nombre d'essais, prochain essai
 }
 impl Images {
     pub fn new(ctx: &egui::Context) -> Self {
@@ -394,7 +395,7 @@ impl Images {
                 ctx.request_repaint();
             });
         }
-        Images { q, rx, map: HashMap::new(), frame: 0, mono: HashSet::new(), tint: HashMap::new() }
+        Images { q, rx, map: HashMap::new(), frame: 0, mono: HashSet::new(), tint: HashMap::new(), lost: HashMap::new() }
     }
     /// À appeler une fois par image : reçoit les textures et libère les moins utilisées.
     pub fn poll(&mut self, ctx: &egui::Context) {
@@ -402,6 +403,14 @@ impl Images {
         while let Ok((k, i)) = self.rx.try_recv() {
             if k.starts_with("tray:") && i.as_ref().is_some_and(|i| i.pixels().iter().all(|p| p.r() == p.a() && p.g() == p.a() && p.b() == p.a())) { self.mono.insert(k.clone()); }
             if k.starts_with("http") || k.starts_with("file://") { if self.tint.len() > 50 { self.tint.clear() } if let Some(c) = i.as_ref().and_then(tint_of) { self.tint.insert(k.clone(), c); } }
+            // Un jeu pose son logo un moment après sa fenêtre, et une application s'installe pendant que la barre tourne.
+            if i.is_some() { self.lost.remove(&k); } else if k.starts_with("fen:") || k.starts_with("icon:") {
+                if self.lost.len() > 200 { self.lost.clear() }
+                let x = self.lost.entry(k.clone()).or_insert((0, Instant::now()));
+                let wait = Duration::from_secs(2 << x.0.min(7));
+                *x = (x.0 + 1, Instant::now() + wait);
+                if x.0 <= 5 && k.starts_with("fen:") { ctx.request_repaint_after(wait) }
+            }
             let t = i.map_or(Tex::None, |i| Tex::Ready(ctx.load_texture(&k, i, egui::TextureOptions::LINEAR)));
             self.map.insert(k, (t, self.frame));
         }
@@ -416,9 +425,18 @@ impl Images {
     pub fn tint(&self, key: &str) -> Option<egui::Color32> { self.tint.get(key).copied() }
     /// Vrai pour une icône d'une seule teinte, à colorer selon le thème.
     pub fn mono(&self, key: &str) -> bool { self.mono.contains(key) }
-    /// `key` : « icon:nom », « file:chemin » ou une URL http(s)/file.
+    /// `key` : « icon:nom », « file:chemin » ou une URL http(s)/file. Après « icon:nom », `Win::icon_key` ajoute la fenêtre à interroger si le thème n'a rien.
     pub fn get(&mut self, key: &str, px: u32) -> Option<egui::TextureHandle> {
         if key.is_empty() { return None }
+        if key.starts_with("icon:") && let Some((name, win)) = key.split_once('\u{1f}') {
+            return self.get(name, px).or_else(|| if matches!(self.map.get(name), Some((Tex::None, _))) { self.get(&format!("fen:{win}"), px) } else { None });
+        }
+        // L'ancienne réponse reste en place pendant le nouvel essai : rien ne clignote.
+        if let Some(x) = self.lost.get_mut(key).filter(|x| x.1 <= Instant::now()) {
+            x.1 = Instant::now() + Duration::from_secs(600);
+            self.q.0.lock().unwrap().push((key.into(), px));
+            self.q.1.notify_one();
+        }
         if let Some((t, used)) = self.map.get_mut(key) {
             *used = self.frame;
             return if let Tex::Ready(t) = t { Some(t.clone()) } else { None };
@@ -447,8 +465,12 @@ fn load_image(key: &str, px: u32) -> Option<egui::ColorImage> {
     if let Some(n) = key.strip_prefix("tray:") { return sys::tray_icon(n, px) }
     if let Some(c) = key.strip_prefix("emoji:") { return emoji(c, px) }
     if let Some(p) = key.strip_prefix("grand:") { return load_file(Path::new(p), px) } // même fichier, autre taille
-    if let Some(n) = key.strip_prefix("icon:") {
-        return sys::icon(n, px);
+    if let Some(n) = key.strip_prefix("icon:") { return sys::icon(n, px) }
+    if let Some(w) = key.strip_prefix("fen:") {
+        #[cfg(target_os = "linux")]
+        { let mut v = w.splitn(3, '\u{1f}'); return sys::window_icon(v.next()?, v.next()?.parse().ok()?, v.next()?, px) }
+        #[cfg(windows)]
+        { let _ = w; return None }
     }
     if key.starts_with("https://") || key.starts_with("http://") {
         let b = agent().get(key).call().ok()?.body_mut().with_config().limit(8 << 20).read_to_vec().ok()?;
