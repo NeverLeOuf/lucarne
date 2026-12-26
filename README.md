@@ -63,6 +63,16 @@ L'onglet Contrôles de l'encoche (ou le « ? », si tu l'ajoutes à la barre), o
 marchent directement avec Meta+Ctrl : S le son, M la musique, F les fichiers, X coupe l'application active…
 Il s'ouvre seul au tout premier lancement.
 
+On y lit et on essaie dans la foulée. Survole une fonction, ou va dessus avec les flèches : ce qu'elle fait s'écrit en bas, avec
+son raccourci direct. Clic, lettre, Entrée ou « Essayer » la lance. Ensuite :
+
+- un panneau (son, musique, réglages…) porte un bouton « Guide » ; Échap ramène aussi au guide, sur la même fonction ;
+- un interrupteur (éveil, silence, son de l'application, minuteur) agit sur place, sans fermer le guide ;
+- une fenêtre, une capture ou le bureau prennent l'écran : l'encoche garde un bouton « Guide » trois minutes, même barre cachée
+  (sauf après « Tout cacher », où Meta+Ctrl+B rend les barres).
+
+Une coche marque ce qui a été essayé. Sur un petit écran, les gestes du bas laissent la place aux fonctions.
+
 **Son** : une ligne par application, flèches pour choisir et régler, M pour couper.
 **Musique** : lecture et paroles synchronisées. **Taille** de toute l'interface : réglages, Apparence.
 
@@ -77,9 +87,10 @@ Une seule échelle de tailles pour toute l'interface, vérifiée par un test (`e
 
 **Micro et caméra** (Linux) : l'encoche dit quelle application écoute ou filme, tant que ça dure. Réglable.
 
-**Système** : processeur, mémoire, disque, réseau, et ce qui travaille le plus. En « Encoche + barre », ces chiffres
-quittent la barre du bas et ne vivent plus que là ; l'encoche ne les signale que si un problème dure. Réglage
-« Infos système » : Encoche ou Barre, pour toutes les dispositions ; En haut ou En bas quand il y a deux bords.
+**Système** : processeur, mémoire, disque, réseau, et ce qui travaille le plus. Sauf en « Deux barres », ces chiffres ne
+vivent que là tant qu'on ne demande rien d'autre ; l'encoche ne les signale que si un problème dure. Réglage
+« Infos système » : Encoche ou Barre, pour toutes les dispositions ; En haut ou En bas quand il y a deux bords. Ce choix reste
+quand on change de disposition, s'il y garde un sens.
 Sur une barre, une petite courbe (processeur) et des anneaux (mémoire, disque) les accompagnent s'il reste de la place.
 
 **Contrôles** : Wi-Fi, Bluetooth, micro, nuit, éveil, silence, volume, luminosité, capture, verrouillage, réglages. Toujours
@@ -115,10 +126,14 @@ Lucarne propose le choix une fois, puis Meta+Ctrl+J ou les réglages en changent
 
 - **Tout en haut** : applications, pilule et état sur une ligne. La barre du système reste en bas.
 - **Encoche + barre** : la pilule seule en haut ; en bas, une vraie barre des tâches (icônes au centre ou à gauche,
-  fine ou confort). Chaque bord a sa propre présence : Auto, Cachée ou Fixe.
+  fine ou confort). Chaque bord a sa propre présence : Auto, Cachée ou Toujours.
 - **Deux barres** : en haut, les infos système à gauche, l'encoche au centre, réseau, son et notifications à droite ; en
   bas, seulement la recherche et les applications. Le haut et le bas ont chacun leur présence.
 - **Tout en bas**.
+
+Les réglages suivent la disposition : ce qui n'aurait aucun effet n'est pas proposé. Une option allumée mais sans place à l'écran
+(titres, mesures, nom de l'application) est annoncée en tête des réglages, avec quoi faire. Sur une barre pleine, l'encoche fermée
+se fond dans la barre.
 
 Réglages, « Tout prêt », pour ne rien régler soi-même :
 
@@ -158,15 +173,16 @@ Trois comportements devant une application :
 
 - **Auto** (par défaut) : visible sur le bureau (Meta+D ou clic sur le fond d'écran compris), elle s'efface dès qu'une fenêtre la touche et revient par-dessus quand le curseur va au bord. Elle y reste tant que la souris n'en repart pas.
 - Devant un navigateur, dont les onglets touchent le bord, seul le milieu du bord appelle la barre, en poussant
-  environ une demi-seconde. Aucun clic n'est pris aux onglets. Les alertes s'affichent plus bas. Réglage : « Pousser contre le bord ».
+  environ une demi-seconde. Aucun clic n'est pris aux onglets. Les alertes s'affichent plus bas. Réglage : « Bord de l'écran ».
 - **Cachée** : seulement au bord de l'écran.
-- **Fixe** : toujours visible, les fenêtres s'arrêtent dessous.
+- **Toujours** : toujours visible, les fenêtres s'arrêtent dessous.
 
 ### Matière
 
-Réglages, Apparence : **Verre** (par défaut : une teinte égale sur un fond flouté par KWin, un fin liseré clair, ni
-reflet ni relief), avec sa densité, ou **Unie**. Sans flou disponible, le verre devient presque plein pour rester lisible.
-L'ancien verre liquide a été retiré ; ce nouveau verre le remplace.
+Réglages, Apparence : **Dépolie** (par défaut : une teinte égale sur un fond flouté par KWin, une tranche plus claire en haut
+qu'en bas, ni reflet ni relief), avec sa transparence, ou **Unie**. Sans flou disponible, elle devient presque pleine pour rester
+lisible. Elle s'appelait « Verre » : ce n'est pas du verre liquide, qui déforme ce qu'il y a derrière ; KWin ne donne à une
+application que le flou.
 
 ### Thèmes
 
@@ -206,7 +222,7 @@ appartient aux onglets des navigateurs.
 
 Sous Linux, chaque écran a sa barre, qui s'efface selon ses propres fenêtres et suit les branchements à chaud. Un
 raccourci s'ouvre sur l'écran où se trouve la souris si elle est sur une barre, sinon sur celui de la fenêtre active ; un seul
-panneau est ouvert à la fois. Réglages, Présence à l'écran, « Une barre sur chaque écran » pour n'en garder qu'une.
+panneau est ouvert à la fois. Réglages, Comportement, « Une barre sur chaque écran » pour n'en garder qu'une.
 
 ### Menus des applications (KDE)
 
@@ -312,6 +328,10 @@ dans `~/.local/share/lucarne/store.json` (en clair : n'y garde pas de mot de pas
   vrai KDE, et pas encore installé. Avant Plasma 6.5, pas de passage automatique du thème ; le fond suit alors le thème. Un fond en diaporama
   ou animé n'a pas de versions jour et nuit. Quand KDE change de thème, il remplace icônes et couleurs réglées à part.
   Windows : la barre suit le thème clair ou sombre, mais ne le change pas.
+- Guide qu'on essaie en lisant, réglages réécrits, titres et mesures qui se partagent mieux la place, encoche fondue dans la barre
+  pleine et matière dépolie : vérifiés par tests et rendus hors écran, pas encore installés ni essayés sur un vrai KDE.
+  « Couper le son » depuis le guide dépend de la fenêtre que KDE dit active à ce moment-là.
+- « Tout en haut » et « Tout en bas » partagent leur ligne avec l'encoche : au-delà de quelques fenêtres, pas de place pour les titres.
 - Thèmes et nouvelles pages de réglages : vérifiés par tests et rendus hors écran, pas encore installés. Un thème change Lucarne et
   ses outils, pas les autres applications ni les icônes.
 - Barres toutes prêtes, « macOS » comprise, et « Ma barre » : vérifiées par tests et rendus hors écran, pas encore installées. Sous Windows, « macOS »

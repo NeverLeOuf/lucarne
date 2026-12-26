@@ -15,10 +15,10 @@ enum Mode {
 }
 /// Compartiments permanents : l'heure ne quitte jamais le centre, le reste se range à côté.
 #[derive(Clone, Copy, Debug, PartialEq, Hash)]
-pub(crate) enum Cell { Clock, Media, Timer, Soon, Alert, Controls, Live }
+pub(crate) enum Cell { Clock, Media, Timer, Soon, Alert, Controls, Live, Guide }
 impl Cell {
     /// Onglet du panneau central qui détaille ce compartiment.
-    pub fn tab(self) -> usize { match self { Cell::Clock | Cell::Soon => 0, Cell::Media => 1, Cell::Timer => 2, Cell::Alert => 3, Cell::Controls | Cell::Live => 5 } }
+    pub fn tab(self) -> usize { match self { Cell::Clock | Cell::Soon => 0, Cell::Media => 1, Cell::Timer => 2, Cell::Alert => 3, Cell::Controls | Cell::Live | Cell::Guide => 5 } }
 }
 /// Largeur maximale de la pilule.
 pub(super) const WIDE: f32 = 440.0;
@@ -135,6 +135,7 @@ impl Shell {
     fn cells(&self, p: &Painter, now: DateTime<Local>) -> Vec<(Cell, f32)> {
         let date = if self.v.cfg.show_date { width(p, &self.date_label(now), regular(13.0)) + 8.0 } else { 0.0 };
         let mut v = vec![(Cell::Clock, date + width(p, "00:00", semi(13.0)) + 32.0)];
+        if self.touring() { v.push((Cell::Guide, width(p, "‹  Guide", semi(13.0)) + 32.0)) }
         if let Some(t) = &self.v.timer { v.push((Cell::Timer, 12.0 + 18.0 + 8.0 + width(p, &hms((t.end - now).num_seconds().max(0)).replace(|c: char| c.is_ascii_digit(), "0"), semi(13.0)) + 16.0)) }
         if let Some((e, s)) = self.soon(now) { v.push((Cell::Soon, 12.0 + 18.0 + 8.0 + width(p, &e.title, semi(13.0)).min(110.0) + 8.0 + width(p, &Self::soon_text(s), regular(13.0)) + 16.0)) }
         if self.v.cfg.info_in_pill() && let Some(a) = self.v.alert { v.push((Cell::Alert, 12.0 + 18.0 + 8.0 + width(p, &Self::alert_text(a), semi(13.0)) + 16.0)) }
@@ -198,6 +199,7 @@ impl Shell {
                 }
                 Mode::Done(_) => self.pill.done = None,
                 _ => match self.pill.cell {
+                    Some(Cell::Guide) if self.touring() => self.set_open(Open::Guide),
                     Some(Cell::Media) => self.set_open(Open::Music),
                     Some(Cell::Alert) => { self.hub_tab = 3; self.set_open(Open::Hub) }
                     Some(Cell::Timer) => { self.hub_tab = 2; self.set_open(Open::Hub) }
@@ -299,6 +301,7 @@ impl Shell {
                     ring(&p, lead, 8.0, left / tm.total.max(1) as f32, 2.5, t.accent, t.raised);
                     text(&p, pos2(tx, y), Align2::LEFT_CENTER, hms(left.ceil() as i64), semi(13.0), t.text);
                 }
+                Cell::Guide => { text(&p, q.center(), Align2::CENTER_CENTER, "‹  Guide", semi(13.0), t.accent.lerp_to_gamma(t.text, h)); }
                 Cell::Controls => {
                     let muted = self.v.st.muted;
                     for (x, g, warn) in [(-13.0, self.net().0, false), (13.0, vol_icon(self.v.st.vol, muted), muted)] { text(&p, pos2(q.center().x + x, y), Align2::CENTER_CENTER, g, icon(18.0), if warn { t.warn } else { t.dim.lerp_to_gamma(t.text, 0.6 + 0.4 * h) }); }

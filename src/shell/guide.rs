@@ -29,6 +29,39 @@ pub(crate) const KEYS: [(char, &str, &str, &str); 25] = [
     ('G', "Pipette", "Copier une couleur", ic::EYEDROPPER),
     ('H', "Garder devant", "La fenêtre active", ic::ARROW_LINE_UP),
 ];
+/// Ce que fait vraiment chaque fonction, à lire avant de l'essayer.
+fn about(c: char) -> &'static str {
+    let kde = cfg!(target_os = "linux");
+    match c {
+        'R' => "Une application, un fichier, un calcul, un réglage : tape les premières lettres, Entrée ouvre. Alt+Espace y va directement.",
+        'W' => "Toutes tes fenêtres ouvertes, la dernière utilisée en tête. Tape un nom pour filtrer, Entrée pour y aller.",
+        'S' => "Un curseur par application qui joue du son : baisse la musique sans toucher à l'appel. Flèches pour régler, M pour couper.",
+        'M' => "Ce qui joue en ce moment, avec sa pochette et ses paroles si tu les as activées. Clique une ligne pour y sauter.",
+        'F' => "L'explorateur de fichiers, dans sa fenêtre : onglets, deux volets, aperçu avec Espace. Il n'écrase jamais rien.",
+        'T' => "Le moniteur, dans sa fenêtre : survole un pic de la courbe pour savoir quel programme l'a causé.",
+        'N' => "Un bloc-notes, dans sa fenêtre. Rien à enregistrer : tes brouillons sont là au prochain lancement.",
+        'C' => "Une calculatrice, dans sa fenêtre, qui convertit aussi : tape « 10 km en miles ».",
+        'V' => "Tes dernières copies, textes et images. Choisis-en une pour la recopier, puis colle-la où tu veux.",
+        'E' => "Le mois et tes rendez-vous. Google Agenda et les autres se branchent dans les réglages, page Données.",
+        'P' => "Wi-Fi, Bluetooth, volume, luminosité et extinction, réunis au même endroit.",
+        'I' => "Entoure une zone de l'écran avec la souris : l'image est copiée, prête à coller.",
+        'D' => "Écarte toutes les fenêtres pour voir le bureau. Refais-le pour les retrouver à leur place.",
+        'X' => "Coupe ou remet le son de la fenêtre active, sans chercher laquelle fait du bruit.",
+        'O' => "Tout ce qui se règle : barres toutes prêtes, thèmes, taille, présence à l'écran.",
+        'L' => "Verrouille la session. Ton mot de passe la rouvre, rien n'est fermé.",
+        'Y' => "Empêche la veille et le verrouillage pendant un film ou un long calcul. Un deuxième appui rétablit la veille.",
+        'Z' => "Les notifications attendent sans s'afficher. Un deuxième appui les rétablit.",
+        'B' => "Retire toutes les barres, pour un vrai plein écran. Refais Meta+Ctrl+B pour les retrouver.",
+        'J' => "Change l'emplacement des barres, en images. Le choix s'applique tout de suite.",
+        'U' => "Toutes les fenêtres d'un coup d'œil, avec la vue d'ensemble de KDE. Échap pour en sortir.",
+        'K' => "Vingt-cinq minutes de concentration, décomptées dans l'encoche. Ici, un deuxième appui l'arrête.",
+        'Q' if kde => "Un bureau vide, sans rien fermer. Meta+Ctrl+← te ramène à tes fenêtres ; le bureau vidé disparaît tout seul.",
+        'Q' => "Un bureau vide, sans rien fermer. Win+Ctrl+← te ramène à tes fenêtres.",
+        'G' => "Clique un point de l'écran : sa couleur est copiée, en code #RRVVBB.",
+        'H' => "La fenêtre active reste au-dessus des autres, pour une vidéo ou une note. Refais-le pour la libérer.",
+        _ => "",
+    }
+}
 /// Ce qui se fait sans ouvrir le guide.
 const TIPS: [(&str, &str); 6] = [
     ("Alt+Espace", "rechercher"), ("Meta+1 à 9", "ouvrir l'icône n° 1 à 9"), ("Pousser contre le bord", "rappeler la barre"),
@@ -62,15 +95,17 @@ impl Shell {
             'F' => tool(self, "files"), 'T' => tool(self, "tasks"), 'N' => tool(self, "notes"), 'C' => tool(self, "calc"),
             'I' => quick(self, Action::Screenshot), 'L' => quick(self, Action::Lock),
             'D' => quick(self, if cfg!(target_os = "linux") { Action::Kwin("Show Desktop") } else { Action::Tool(vec!["desk".into()]) }),
-            'Y' => { let on = !self.v.awake; self.set_open(Open::None); self.s.act(Action::Awake(on)); self.s.toast(if on { "Le PC reste éveillé" } else { "Veille normale" }) }
-            'Z' => { let on = !self.v.quiet; self.set_open(Open::None); self.s.act(Action::Quiet(on)); self.s.toast(if on { "Silence activé" } else { "Notifications rétablies" }) }
+            'Y' => { let on = !self.v.awake; self.leave(); self.s.act(Action::Awake(on)); self.s.toast(if on { "Le PC reste éveillé" } else { "Veille normale" }) }
+            'Z' => { let on = !self.v.quiet; self.leave(); self.s.act(Action::Quiet(on)); self.s.toast(if on { "Silence activé" } else { "Notifications rétablies" }) }
             'B' => {
                 self.set_open(Open::None);
                 let on = { let mut d = self.s.get(); d.zen ^= true; d.zen };
                 if !on { self.s.toast("Barres de retour") }
             }
             'J' => self.toggle(Open::Layout),
-            'K' => { self.set_open(Open::None); self.apply(crate::query::Intent::Timer { secs: 1500, focus: true }) }
+            // Dans le guide, un essai doit pouvoir se défaire.
+            'K' if self.open == Open::Guide && self.v.timer.is_some() => { self.s.get().store.timer = None; self.s.save_store(); self.s.toast("Minuteur arrêté") }
+            'K' => { self.leave(); self.apply(crate::query::Intent::Timer { secs: 1500, focus: true }) }
             'G' | 'H' | 'U' if cfg!(windows) => self.s.toast("Pas encore disponible sous Windows"),
             'Q' => {
                 self.set_open(Open::None);
@@ -84,7 +119,7 @@ impl Shell {
             'G' => quick(self, Action::Pick),
             'U' => quick(self, Action::Kwin("Overview")),
             'H' => quick(self, Action::Kwin("Window Above Other Windows")),
-            'X' => { self.set_open(Open::None); self.mute_front() }
+            'X' => { self.leave(); self.mute_front() }
             _ => {}
         }
     }
@@ -98,43 +133,98 @@ impl Shell {
     }
 
     // ---------- guide ----------
+    /// Ces fonctions changent un état sans rien montrer : essayées depuis le guide, elles le laissent ouvert.
+    fn leave(&mut self) { if self.open != Open::Guide { self.set_open(Open::None) } }
+    /// Essaie une fonction depuis le guide. Si elle a besoin de l'écran, l'encoche garde un « ‹ Guide » trois minutes.
+    fn guide_try(&mut self, c: char) {
+        if !self.v.cfg.tried.contains(c) {
+            let cfg = { let mut d = self.s.get(); d.cfg.tried.push(c); d.cfg.clone() };
+            save_config(&cfg);
+        }
+        self.trying = true;
+        self.guide_do(c);
+        self.trying = false;
+        if self.open != Open::Guide { self.tour = self.now + 180.0 }
+    }
+    /// Sur un petit écran, les gestes du bas laissent la place aux fonctions.
+    fn guide_tips(&self) -> bool { self.pill.screen_h >= 650.0 + BACK }
+    pub(super) fn guide_size(&self) -> Vec2 { vec2(1040.0f32.min(self.width - 2.0 * M), if self.guide_tips() { 628.0 } else { 524.0 }) }
     pub(super) fn guide_ui(&mut self, ui: &mut Ui, r: Rect) {
         let t = self.t;
         let p = ui.painter().clone();
-        text(&p, r.min + vec2(20.0, 32.0), Align2::LEFT_CENTER, "Que veux-tu faire ?", display(20.0), t.text);
-        text(&p, r.min + vec2(20.0, 58.0), Align2::LEFT_CENTER, "Appuie sur une lettre, ou clique.", regular(13.0), t.dim);
+        let tried = KEYS.iter().filter(|k| self.v.cfg.tried.contains(k.0)).count();
+        text(&p, r.min + vec2(20.0, 30.0), Align2::LEFT_CENTER, "Que veux-tu faire ?", display(20.0), t.text);
+        // Le résultat d'un essai s'écrit ici : l'encoche, qui le dirait, est recouverte par le guide.
+        let told = self.v.toast.as_ref().filter(|x| x.1.elapsed().as_secs_f32() < 4.0).map(|x| x.0.clone());
+        if told.is_some() { ui.ctx().request_repaint_after_secs(0.5) }
+        let sub = match (&told, tried) {
+            (Some(s), _) => s.clone(),
+            (_, 0) => "Survole pour lire, clique ou appuie sur la lettre pour essayer. Tu reviendras ici ensuite.".into(),
+            (_, n) if n == KEYS.len() => "Tu as tout essayé. Après chaque essai, Échap ou le bouton Guide ramène ici.".into(),
+            (_, n) => format!("{n} sur {} essayées. Après chaque essai, Échap ou le bouton Guide ramène ici.", KEYS.len()),
+        };
+        text(&p, r.min + vec2(20.0, 56.0), Align2::LEFT_CENTER, sub, regular(13.0), if told.is_some() { t.accent } else { t.dim });
         let gk = self.s.get().guide_key.clone();
         if !gk.is_empty() {
             let w = width(&p, &gk, semi(13.0)) + 12.4;
-            text(&p, pos2(r.right() - 34.0 - w, r.top() + 34.0), Align2::RIGHT_CENTER, "Revenir ici", regular(13.0), t.dim);
+            text(&p, pos2(r.right() - 34.0 - w, r.top() + 34.0), Align2::RIGHT_CENTER, "Ouvrir le guide", regular(13.0), t.dim);
             keycap(&p, pos2(r.right() - 26.0 - w, r.top() + 34.0), &gk, 13.0, &t, 0.0);
         }
-        let (l, top) = (r.left() + 14.0, r.top() + 80.0);
-        let (cw, ch) = ((r.width() - 28.0 - 40.0) / 5.0, 72.0);
-        let mut go = None;
+        let (dx, dy) = (pressed(ui, Key::ArrowRight) as i32 - pressed(ui, Key::ArrowLeft) as i32, pressed(ui, Key::ArrowDown) as i32 - pressed(ui, Key::ArrowUp) as i32);
+        let to = self.guide_sel as i32 + dx + 5 * dy;
+        if (0..KEYS.len() as i32).contains(&to) { self.guide_sel = to as usize }
+        let (l, top) = (r.left() + 14.0, r.top() + 78.0);
+        let (cw, ch) = ((r.width() - 28.0 - 32.0) / 5.0, 58.0);
+        let moved = ui.input(|i| i.pointer.delta() != Vec2::ZERO);
+        let mut go = pressed(ui, Key::Enter).then(|| KEYS[self.guide_sel].0);
         let base = ui.opacity();
         for (i, (c, name, sub, g)) in KEYS.into_iter().enumerate() {
-            let (mut q, p) = self.rise(ui, base, Rect::from_min_size(pos2(l + (i % 5) as f32 * (cw + 10.0), top + (i / 5) as f32 * (ch + 10.0)), vec2(cw, ch)), i % 5 + i / 5 * 2);
+            let (mut q, p) = self.rise(ui, base, Rect::from_min_size(pos2(l + (i % 5) as f32 * (cw + 8.0), top + (i / 5) as f32 * (ch + 8.0)), vec2(cw, ch)), i % 5 + i / 5 * 2);
             let (resp, h) = tap(ui, &mut q, ("guide", c));
+            if resp.hovered() && moved { self.guide_sel = i }
+            let on = match c { 'Y' => self.v.awake, 'Z' => self.v.quiet, 'K' => self.v.timer.is_some(), _ => false };
             rr(&p, q, 14.0, t.surface.lerp_to_gamma(t.raised, h * 0.7));
-            keycap(&p, pos2(q.left() + 12.0, q.center().y - 1.0), &c.to_string(), 17.0, &t, h);
-            text(&p, pos2(q.right() - 20.0, q.top() + 20.0), Align2::CENTER_CENTER, g, icon(18.0), t.accent);
-            text_clip(&p, pos2(q.left() + 54.0, q.center().y - 10.0), Align2::LEFT_CENTER, name, semi(15.0), t.text, cw - 90.0);
-            text_clip(&p, pos2(q.left() + 54.0, q.center().y + 11.0), Align2::LEFT_CENTER, sub, regular(12.0), t.dim, cw - 62.0);
-            let k = Key::from_name(&c.to_string());
-            if resp.clicked() || k.is_some_and(|k| pressed(ui, k)) { go = Some(c) }
+            if i == self.guide_sel { p.rect_stroke(q, CornerRadius::same(14), Stroke::new(1.5, t.accent), StrokeKind::Inside); }
+            keycap(&p, pos2(q.left() + 12.0, q.center().y - 1.0), &c.to_string(), 15.0, &t, h.max(on as u8 as f32));
+            text(&p, pos2(q.right() - 18.0, q.top() + 18.0), Align2::CENTER_CENTER, g, icon(18.0), t.accent);
+            if self.v.cfg.tried.contains(c) { text(&p, pos2(q.right() - 18.0, q.bottom() - 16.0), Align2::CENTER_CENTER, ic::CHECK, icon(12.0), t.dim); }
+            text_clip(&p, pos2(q.left() + 48.0, q.center().y - 9.0), Align2::LEFT_CENTER, name, semi(15.0), t.text, cw - 80.0);
+            text_clip(&p, pos2(q.left() + 48.0, q.center().y + 11.0), Align2::LEFT_CENTER, if on { "Activé" } else { sub }, regular(12.0), if on { t.accent } else { t.dim }, cw - 78.0);
+            if resp.clicked() || Key::from_name(&c.to_string()).is_some_and(|k| pressed(ui, k)) { (self.guide_sel, go) = (i, Some(c)) }
         }
         ui.set_opacity(base);
-        // Deuxième partie : les gestes directs.
-        let y = top + 5.0 * (ch + 10.0) + 14.0;
-        text(&p, pos2(l + 6.0, y), Align2::LEFT_CENTER, if cfg!(target_os = "linux") { "Sans passer par ici   (chaque lettre marche aussi avec Meta+Ctrl)" } else { "Sans passer par ici" }, semi(13.0), t.dim);
-        let w3 = (r.width() - 28.0) / 3.0;
-        for (i, (k, what)) in TIPS.into_iter().enumerate() {
-            let at = pos2(l + 6.0 + (i % 3) as f32 * w3, y + 32.0 + (i / 3) as f32 * 36.0);
-            let w = keycap(&p, at, k, 12.0, &t, 0.0);
-            text_clip(&p, pos2(at.x + w + 9.0, at.y), Align2::LEFT_CENTER, what, regular(13.0), t.text, w3 - w - 20.0);
+        // La fonction choisie, expliquée : on lit ici, on essaie, on y revient.
+        let (c, name, _, g) = KEYS[self.guide_sel];
+        let y = top + 5.0 * (ch + 8.0) + 4.0;
+        let d = Rect::from_min_size(pos2(l, y), vec2(r.width() - 28.0, 90.0));
+        rr(&p, d, 14.0, t.surface);
+        text(&p, pos2(d.left() + 32.0, d.center().y), Align2::CENTER_CENTER, g, icon(28.0), t.accent);
+        let go_r = Rect::from_center_size(pos2(d.right() - 64.0, d.center().y), vec2(100.0, 36.0));
+        if self.chip(ui, go_r, "Essayer", "essayer") { go = Some(c) }
+        let mut right = go_r.left() - 16.0;
+        if cfg!(target_os = "linux") {
+            let k = format!("Meta+Ctrl+{c}");
+            let w = width(&p, &k, semi(12.0)) + 11.4;
+            keycap(&p, pos2(right - w, d.center().y - 1.0), &k, 12.0, &t, 0.0);
+            right -= w + 18.0;
         }
-        if let Some(c) = go { self.guide_do(c) }
+        let x = d.left() + 62.0;
+        text(&p, pos2(x, d.top() + 22.0), Align2::LEFT_CENTER, name, semi(15.0), t.text);
+        let say = if cfg!(windows) && matches!(c, 'G' | 'H' | 'U') { "Pas encore disponible sous Windows." } else { about(c) };
+        let say = p.layout(say.into(), regular(13.0), t.dim, right - x);
+        p.galley(pos2(x, d.top() + 38.0), say, t.dim);
+        // Deuxième partie : les gestes directs.
+        if self.guide_tips() {
+            let y = d.bottom() + 22.0;
+            text(&p, pos2(l + 6.0, y), Align2::LEFT_CENTER, "Sans passer par ici", semi(13.0), t.dim);
+            let w3 = (r.width() - 28.0) / 3.0;
+            for (i, (k, what)) in TIPS.into_iter().enumerate() {
+                let at = pos2(l + 6.0 + (i % 3) as f32 * w3, y + 28.0 + (i / 3) as f32 * 32.0);
+                let w = keycap(&p, at, k, 12.0, &t, 0.0);
+                text_clip(&p, pos2(at.x + w + 9.0, at.y), Align2::LEFT_CENTER, what, regular(13.0), t.text, w3 - w - 20.0);
+            }
+        }
+        if let Some(c) = go { self.guide_try(c) }
     }
 
     // ---------- disposition ----------

@@ -125,7 +125,13 @@ pub struct Shell {
     shown_w: Vec<(String, f32)>,
     sound_sel: i32,
     hub_tab: usize,
-    back: Open, // panneau qui offre un retour à l'encoche
+    back: Open, // panneau qui offre un retour
+    trail: Vec<Open>, // par où il est passé : l'encoche, le guide
+    guide_sel: usize,
+    tour: f64, // essai en cours depuis le guide : l'encoche propose d'y revenir jusqu'à cet instant
+    trying: bool,
+    squeezed: Vec<String>,
+    lost: Vec<String>, // mesures sans place dans la barre
     wave: f64,        // début de l'arrivée des cartes
     wave_from: Vec2,  // d'où elles arrivent
     day_sel: Option<NaiveDate>,
@@ -162,7 +168,7 @@ impl Shell {
             img: Images::new(ctx), s, t, from: t, to: t, fade: 1.0, v: View::default(), open: Open::None, shown: [Open::None; 5], rects: [z; 5], prog: [0.0; 5],
             first: true, hover_since: None, leave_since: None, pill: Default::default(), search: Default::default(), cal: Default::default(), todo_input: String::new(),
             id: 0, screen: String::new(), lead: true, super_held: false, held_open: false, held_until: 0.0, active: None, focus_seen: false, quit: false, prefs: None, vis: Default::default(), app_key: String::new(), vol_ring: None, outs: false,
-            anim: Default::default(), gen_: 0, glide: None, peek: Default::default(), now: 0.0, menu_id: String::new(), menu_app: None, front: String::new(), menu_path: vec![], shown_w: vec![], sound_sel: 0, hub_tab: 0, back: Open::None, wave: -9.0, wave_from: Vec2::ZERO, day_sel: None, ticked: None, recents: Default::default(), drag_app: None, spin: 0.0, width: 1280.0, want: 0, panes: vec![], tray_max: 10, sides: [false; 5], by_key: false, dial: 0.0, lyric_at: None,
+            anim: Default::default(), gen_: 0, glide: None, peek: Default::default(), now: 0.0, menu_id: String::new(), menu_app: None, front: String::new(), menu_path: vec![], shown_w: vec![], sound_sel: 0, hub_tab: 0, back: Open::None, trail: vec![], guide_sel: 0, tour: 0.0, trying: false, squeezed: vec![], lost: vec![], wave: -9.0, wave_from: Vec2::ZERO, day_sel: None, ticked: None, recents: Default::default(), drag_app: None, spin: 0.0, width: 1280.0, want: 0, panes: vec![], tray_max: 10, sides: [false; 5], by_key: false, dial: 0.0, lyric_at: None,
             gone: [false; 5], due: [0.0; 5], near: [None; 5], was: (Open::None, 0), gauged: vec![],
         }
     }
@@ -243,12 +249,23 @@ impl Shell {
     /// Barre toujours visible : elle réserve sa place, les fenêtres s'arrêtent dessous.
     pub fn fixed(&self) -> bool { self.v.cfg.mode == "fixe" }
     /// La pilule prend la forme d'une encoche soudée au bord.
-    pub fn notched(&self) -> bool { self.v.cfg.notch }
+    pub fn notched(&self) -> bool { self.v.cfg.notch && !self.v.cfg.fused() }
     pub fn keyboard(&self) -> bool { self.modal() || (self.open == Open::Hub && self.pill.typing) }
 
     pub fn set_open(&mut self, o: Open) {
         if o == self.open { return }
-        if o != Open::None { self.back = if o != Open::Hub && (self.open == Open::Hub || o == Open::Music) { o } else { Open::None } }
+        if o != Open::None {
+            // On revient là d'où l'on vient : le guide garde sous lui l'encoche qui l'a ouvert.
+            match self.open {
+                _ if o == Open::Hub => self.trail.clear(),
+                Open::Hub => self.trail = vec![Open::Hub],
+                Open::Guide => self.trail.push(Open::Guide),
+                _ if o == Open::Music => self.trail = vec![Open::Hub],
+                _ => self.trail.clear(),
+            }
+            self.back = if self.trail.is_empty() { Open::None } else { o };
+        }
+        if o == Open::Guide || (o == Open::None && self.open == Open::Guide && !self.trying) { self.tour = 0.0 }
         self.open = o;
         self.by_key = false;
         self.focus_seen = false;
@@ -309,8 +326,17 @@ impl Shell {
         self.toggle(Open::Hub);
         self.by_key = self.open == Open::Hub;
     }
-    /// Retour à l'encoche, sur l'onglet quitté.
-    fn go_back(&mut self) { let day = self.day_sel; self.set_open(Open::Hub); (self.by_key, self.day_sel) = (true, day) }
+    /// Retour au panneau d'avant : l'encoche, sur l'onglet quitté, ou le guide, sur la fonction essayée.
+    fn go_back(&mut self) {
+        let (day, mut trail) = (self.day_sel, std::mem::take(&mut self.trail));
+        let to = trail.pop().unwrap_or(Open::Hub);
+        self.set_open(to);
+        if to == Open::Hub { (self.by_key, self.day_sel) = (true, day) }
+        self.back = if trail.is_empty() { Open::None } else { to };
+        self.trail = trail;
+    }
+    /// Une fonction du guide est à l'essai, guide refermé.
+    fn touring(&self) -> bool { self.open == Open::None && self.now < self.tour }
     fn has_back(&self, o: Open) -> bool { o != Open::None && self.back == o }
     fn toggle(&mut self, o: Open) { self.set_open(if self.open == o { Open::None } else { o }) }
 
@@ -465,21 +491,26 @@ impl Shell {
         let mid = split && self.v.cfg.center;
         // Place de la barre : jusqu'à la pilule en haut, toute la largeur quand elle a le bas pour elle.
         let beside = if status_top || sw == 0.0 { 0.0 } else { sw + 16.0 };
-        let left = if mid { screen.width() - 2.0 * (M + beside) } else if split { screen.width() - 2.0 * M - beside } else { screen.width() / 2.0 - pill::WIDE / 2.0 - M };
-        // Au centre, sauf si les boutons de droite n'en laissent pas la place.
-        let place = |w: f32| ((screen.width() - w) / 2.0).min(screen.width() - M - beside - w).max(M);
-        let base = lw(&dock, self.desks_width());
-        let ww = self.fit_widgets(&p, if info_top { corner } else if mid { place(base) - M - 16.0 } else { left - base - 16.0 });
-        let titled = dock.iter().filter(|d| d.titled).count() as f32;
+        let left = if split { screen.width() - 2.0 * M - beside } else { screen.width() / 2.0 - pill::WIDE / 2.0 - M };
+        // Au centre, sauf si les mesures à gauche ou les boutons à droite n'en laissent pas la place.
+        let place = |w: f32, from: f32| ((screen.width() - w) / 2.0).min(screen.width() - M - beside - w).max(from);
+        let mut titled = dock.iter().filter(|d| d.titled).count() as f32;
+        // Réduits à deux lettres, les titres ne disent plus rien : les icônes seules se lisent mieux.
+        let title_w = |side: f32, n: f32| (left - 8.0 - side - hb - 6.0 - self.desks_width() - (dock.len() as f32 - n) * u) / n;
+        let tight = titled > 0.0 && title_w(0.0, titled) < u + 56.0;
+        if tight { for d in &mut dock { d.titled = false } titled = 0.0 }
+        // Les titres demandés passent avant les mesures : elles prennent ce qu'ils laissent.
+        let base = lw(&dock, self.desks_width()) + titled * 56.0;
+        let ww = self.fit_widgets(&p, if info_top { corner } else if mid { place(base, M) - M - 16.0 } else { left - base - 16.0 });
+        let side = if info_top || ww == 0.0 { 0.0 } else { ww + 16.0 };
         if titled > 0.0 {
-            let ww = if info_top { 0.0 } else { ww };
-            let side = if mid { 2.0 * (ww + 16.0 - beside).max(0.0) } else { ww };
-            let free = left - 24.0 - side - hb - 6.0 - self.desks_width() - (dock.len() as f32 - titled) * u;
+            let free = left - 8.0 - side - hb - 6.0 - self.desks_width() - (dock.len() as f32 - titled) * u;
             let w = (free / titled).min(if split { 190.0 } else { 168.0 });
             for d in &mut dock { if d.titled { d.w = if w < u + 30.0 { u } else { w } } }
         }
         let w0 = lw(&dock, self.desks_width());
-        closed[0] = mk(if mid { place(w0) } else { M }, w0, hb);
+        self.tell_squeezed(tight);
+        closed[0] = mk(if mid { place(w0, M + side) } else { M }, w0, hb);
         closed[1] = mk(if mid || info_top { M } else { closed[0].right() + 8.0 }, ww, self.row_h(self.low(1)));
         closed[2] = mk(screen.right() - M - sw, sw, self.row_h(self.low(2)));
         closed[4] = mk((screen.width() - pw) / 2.0, pw, H);
@@ -493,7 +524,7 @@ impl Shell {
         self.visibility(&ctx, 0);
         if split { self.visibility(&ctx, 1) } else { self.vis[1] = self.vis[0] }
         // Les îlots glissent hors de l'écran ; une alerte peut laisser la pilule seule.
-        let keep = self.v.cfg.peek && !self.v.zen && self.pill.alert();
+        let keep = !self.v.zen && (self.v.cfg.peek && self.pill.alert() || self.touring());
         for (i, r) in closed.iter_mut().enumerate() { if self.vis_of(i).hidden && (i != 4 || !keep) { *r = r.translate(vec2(0.0, -(Y + r.height().max(hb) + 14.0))) } }
         // Devant un navigateur, l'alerte flotte sous les onglets et l'adresse au lieu de les couvrir.
         if self.vis_of(4).hidden && keep && self.over_tabs(self.low(4)) { closed[4] = mk((screen.width() - pw) / 2.0, pw, H).translate(vec2(0.0, 96.0 / self.v.cfg.zoom())) }
@@ -640,7 +671,7 @@ impl Shell {
         let over = ctx.input(|i| i.pointer.hover_pos()).is_some_and(|m| self.reach(self.fl(ctx, self.rects[4].rect(), self.low(4)).expand(4.0), 4).contains(m));
         if over { self.by_key = false }
         match self.open {
-            Open::None if self.v.cfg.hub_hover && over && !self.v.drag && self.pill.hoverable() => {
+            Open::None if self.v.cfg.hub_hover && over && !self.v.drag && self.pill.hoverable() && self.pill.cell != Some(pill::Cell::Guide) => {
                 let st = *self.hover_since.get_or_insert(t);
                 if t - st > 0.32 { if let Some(c) = self.pill.cell { self.hub_tab = c.tab() } self.set_open(Open::Hub); ctx.request_repaint() }
                 else { ctx.request_repaint_after_secs((0.33 - (t - st) as f32).max(0.0)) }
@@ -670,7 +701,10 @@ impl Shell {
         if !self.v.cfg.frost { skin.bg = skin.bg.gamma_multiply(lerp(self.v.cfg.opacity.clamp(0.3, 1.0)..=1.0, k)) }
         // Un panneau porte du texte : son fond est plus dense que celui de la barre.
         else { skin.bg = skin.bg.lerp_to_gamma(crate::tools::theme(&self.s).bg, 0.35 * k) }
-        if i == 4 && self.notched() && self.rects[4].rect().top() < 1.5 {
+        // Sur une barre pleine, l'encoche fermée n'a pas de fond à elle ; il vient quand elle s'ouvre.
+        let fused = i == 4 && self.v.cfg.fused() && self.strips().iter().any(|s| s.1 == self.low(4));
+        if fused && k < 0.02 {}
+        else if i == 4 && self.notched() && self.rects[4].rect().top() < 1.5 {
             // Plus sombre que les îlots : elle prolonge le bord de l'écran.
             let c = if self.v.cfg.frost {
                 // Le flou déborde de l'écran : les deux coins du bord restent droits.
@@ -680,7 +714,7 @@ impl Shell {
             extras::notch_shape(root.painter(), r, radius, c, Color32::from_black_alpha(if self.t.dark { 110 } else { 50 }), self.low(4));
         } else if !(self.v.cfg.solid && i < 3) {
             let mut p = root.painter().with_clip_rect(shown);
-            if i == 3 { p.set_opacity((k * 5.0).min(1.0)) }
+            if i == 3 || fused { p.set_opacity((k * 5.0).min(1.0)) }
             self.plate(&p, r, radius, &skin, k)
         }
         let clip = r.shrink(1.0).intersect(shown);
@@ -711,7 +745,7 @@ impl Shell {
             if self.open != what { u.disable() }
             let mut full = full;
             if self.has_back(what) {
-                if self.chip(&u, Rect::from_min_size(full.min + vec2(14.0, 12.0), vec2(92.0, 28.0)), "‹  Encoche", "retour encoche") { self.go_back() }
+                if self.chip(&u, Rect::from_min_size(full.min + vec2(14.0, 12.0), vec2(92.0, 28.0)), if self.trail.last() == Some(&Open::Guide) { "‹  Guide" } else { "‹  Encoche" }, "retour") { self.go_back() }
                 full.min.y += BACK;
             }
             match what {
@@ -751,7 +785,7 @@ impl Shell {
             Open::Desks => self.desks_size(),
             Open::Sound => self.sound_size(),
             Open::Music => self.music_size(),
-            Open::Guide => vec2(1040.0, 610.0),
+            Open::Guide => self.guide_size(),
             Open::Layout => vec2(800.0, 314.0),
             Open::Quick => vec2(372.0, 362.0 + self.mixer_height() + if self.v.st.brightness.is_some() { 52.0 } else { 0.0 } + if self.v.st.battery.is_some() { 26.0 } else { 0.0 }),
             Open::Calendar => vec2(344.0, 520.0),
@@ -1171,9 +1205,21 @@ impl Shell {
         if let Some(f) = full { ring(p, at + vec2(7.0, 0.0), 6.0, f, 2.5, c, self.t.raised) }
     }
     /// Garde les premiers widgets qui tiennent : rien ne passe jamais sous la pilule.
+    /// Dit aux réglages ce qui est allumé mais n'a pas trouvé sa place.
+    fn tell_squeezed(&mut self, titles: bool) {
+        if !self.lead { return }
+        let shown = |n: &str| self.shown_w.iter().any(|w| w.0 == n);
+        let mut v: Vec<String> = vec![];
+        if titles { v.push("titres des fenêtres".into()) }
+        if self.front_name().is_some() && !shown("menu") { v.push("nom de l'application".into()) }
+        // Une mesure absente parce que le PC ne la donne pas n'est pas une question de place.
+        if !self.v.cfg.info_in_pill() { v.extend(WIDGETS.iter().filter(|w| self.lost.iter().any(|n| n == w.0)).map(|w| w.1.to_lowercase())) }
+        if v != self.squeezed { self.s.get().squeezed = v.clone(); self.squeezed = v }
+    }
     fn fit_widgets(&mut self, p: &Painter, room: f32) -> f32 {
         let mut x = 16.0;
         self.shown_w.clear();
+        self.lost.clear();
         if let Some(n) = self.front_name() {
             let w = width(p, &n, semi(13.0)).min(160.0) + 18.0;
             if x + w <= room { x += w; self.shown_w.push(("menu".into(), w)) }
@@ -1181,7 +1227,7 @@ impl Shell {
         let none = vec![];
         for n in if self.v.cfg.info_in_pill() { &none } else { &self.v.cfg.widgets } {
             let Some(w) = self.widget_w(p, n) else { continue };
-            if x + w > room { continue }
+            if x + w > room { self.lost.push(n.clone()); continue }
             x += w;
             self.shown_w.push((n.clone(), w));
         }
@@ -1376,7 +1422,7 @@ mod tests {
             let size = vec2(w, 800.0);
             let screen = Rect::from_min_size(Pos2::ZERO, size).expand(0.5);
             for layout in 0..4 { for status in ["barre", "encoche"] { for info in ["auto", "encoche", "barre", "haut"] { for solid in [false, true] {
-                let mut c = Config { solid, status: status.into(), notch: true, labels: info == "haut", ..Default::default() };
+                let mut c = Config { solid, status: status.into(), notch: true, labels: info != "encoche", app_menu: info != "haut", ..Default::default() };
                 c.set_layout(layout);
                 c.info = info.into();
                 let ctx = format!("largeur {w}, disposition {layout}, boutons {}, mesures {info}, pleine {solid}", c.status);
@@ -1559,6 +1605,55 @@ mod essais {
         b.shell.set_open(Open::None);
         b.shell.set_open(Open::Music);
         assert!(b.shell.has_back(Open::Music));
+    }
+    /// On lit, on essaie, on revient au même endroit, sans repasser par les menus.
+    #[test]
+    fn essayer_depuis_le_guide() {
+        let mut b = Banc::new();
+        let key = |k| egui::Event::Key { key: k, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE };
+        b.shell.hub_at(5);
+        b.images(5, vec![]);
+        b.shell.set_open(Open::Guide);
+        b.images(60, vec![]);
+        // Un panneau essayé porte un retour au guide, et le guide garde le sien vers l'encoche.
+        b.images(60, vec![key(Key::S)]);
+        assert!(b.shell.open == Open::Sound && b.shell.has_back(Open::Sound));
+        b.images(60, vec![key(Key::Escape)]);
+        assert!(b.shell.open == Open::Guide && guide::KEYS[b.shell.guide_sel].0 == 'S' && b.s.get().cfg.tried == "S");
+        // Un simple interrupteur s'essaie sur place, et se défait de même.
+        b.images(30, vec![key(Key::Z)]);
+        assert!(b.shell.open == Open::Guide);
+        b.images(30, vec![key(Key::K)]);
+        assert!(b.shell.open == Open::Guide && b.s.get().store.timer.is_some());
+        b.images(30, vec![key(Key::K)]);
+        assert!(b.s.get().store.timer.is_none());
+        // Un essai qui prend l'écran laisse un retour dans l'encoche, même barre cachée.
+        b.shell.guide_sel = 0;
+        b.images(60, vec![key(Key::V)]);
+        b.shell.set_open(Open::None);
+        b.s.get().cfg.preset(0);
+        b.images(400, vec![]);
+        assert!(b.shell.touring() && b.shell.rects[4].rect().bottom() > 10.0, "le retour reste à portée");
+        b.shell.set_open(Open::Guide);
+        b.images(60, vec![]);
+        assert!(guide::KEYS[b.shell.guide_sel].0 == 'V');
+        // Quitté pour de bon, il ne laisse rien derrière lui.
+        b.s.get().toast = None;
+        b.shell.set_open(Open::None);
+        b.images(200, vec![]);
+        assert!(!b.shell.touring() && b.shell.rects[4].rect().bottom() < 1.0);
+    }
+    /// Un réglage allumé qui n'a pas trouvé sa place est signalé, et seulement lui.
+    #[test]
+    fn manque_de_place_signale() {
+        let mut b = Banc::new();
+        assert!(b.s.get().squeezed.is_empty());
+        { let mut d = b.s.get(); d.cfg.info = "barre".into(); (d.stats.cpu, d.stats.ram) = ([0.5].into(), [0.5].into()); d.windows = (0..12).map(|i| Win { id: i.to_string(), title: "Fenêtre".into(), app: i.to_string(), ..Default::default() }).collect(); }
+        b.images(60, vec![]);
+        assert!(!b.s.get().squeezed.is_empty(), "douze applications ne laissent pas de place aux mesures");
+        b.s.get().cfg.info = "encoche".into();
+        b.images(60, vec![]);
+        assert!(b.s.get().squeezed.is_empty());
     }
     #[test]
     fn une_bulle_fait_venir_sa_barre() {

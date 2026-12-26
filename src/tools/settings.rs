@@ -223,68 +223,92 @@ impl Settings {
         }
     }
     fn bar_page(&mut self, ui: &mut Ui, t: &Theme) {
+        // Les libellés suivent la disposition : « En bas » n'a de sens que s'il y a deux bords.
+        let place = |ui: &mut Ui, split: bool, now: usize| if split { choice(ui, t, &[("Encoche", now == 0), ("En haut", now == 1), ("En bas", now == 2)]).map(|i| ["encoche", "haut", "barre"][i]) }
+            else { choice(ui, t, &[("Encoche", now == 0), ("Barre", now != 0)]).map(|i| ["encoche", "barre"][i]) };
         card(ui, t, "Tout prêt", |ui| {
             preset_tiles(ui, t, &mut self.c);
-            if self.c.mine.is_some() && (0..4).any(|i| self.c.is_preset(i)) { line(ui, t, "Ma barre", "Celle que tu avais avant d'essayer.", |ui| if button(ui, "", "Reprendre", false, t).clicked() { self.c.back() }) }
-            line(ui, t, "Économe", "Ni flou, ni animation, ni miniature : le moins de travail pour l'ordinateur.", |ui| { let mut on = self.c.frugal(); if toggle(ui, &mut on, t).changed() { self.c.set_frugal(on) } });
+            if self.c.mine.is_some() && (0..4).any(|i| self.c.is_preset(i)) { line(ui, t, "Ma barre", "La tienne, telle qu'elle était avant d'en essayer une autre.", |ui| if button(ui, "", "Reprendre", false, t).clicked() { self.c.back() }) }
+            line(ui, t, "Économe", "Coupe d'un geste la transparence, les animations et les miniatures. Pour un vieux PC ou la batterie.", |ui| { let mut on = self.c.frugal(); if toggle(ui, &mut on, t).changed() { self.c.set_frugal(on) } });
         });
+        // Un réglage allumé qui ne change rien à l'écran laisse croire à un bug : on dit pourquoi, et quoi faire.
+        let lost = self.s.get().squeezed.clone();
+        if !lost.is_empty() {
+            card(ui, t, "Pas assez de place", |ui| {
+                let say = if self.c.split { "Baisse la taille de l'interface (Apparence), ou mets moins de choses sur le même bord." } else { "La barre partage sa ligne avec l'encoche. « Encoche + barre » ou « Deux barres » donnent toute la largeur." };
+                line(ui, t, &format!("Allumé, mais caché : {}", lost.join(", ")), say, |ui| if !self.c.split && button(ui, "", "Deux barres", true, t).clicked() { self.c.set_layout(3) });
+            });
+        }
         card(ui, t, "Disposition", |ui| {
             if let Some(i) = segments(ui, t, &LAYOUTS.map(|l| (l.1, l.0 == self.c.layout())), true) { self.c.set_layout(LAYOUTS[i].0) }
-            line(ui, t, "Fond", "Des îlots séparés, ou une barre d'un bord à l'autre.", |ui| if let Some(i) = choice(ui, t, &[("Îlots", !self.c.solid), ("Barre pleine", self.c.solid)]) { self.c.solid = i == 1 });
+            ui.label(RichText::new(match self.c.layout() {
+                0 => "Tout sur une ligne en haut. La barre du système reste en bas.",
+                1 => "L'encoche seule en haut, une barre des tâches en bas.",
+                2 => "Tout sur une ligne en bas, à la place de la barre du système.",
+                _ => "En haut les infos et les boutons, en bas la recherche et les applications.",
+            }).font(regular(12.0)).color(t.dim));
+            line(ui, t, "Fond", if self.c.solid { "Une barre d'un bord à l'autre de l'écran." } else { "Des îlots séparés : le fond d'écran reste visible entre eux." }, |ui| if let Some(i) = choice(ui, t, &[("Îlots", !self.c.solid), ("Barre pleine", self.c.solid)]) { self.c.solid = i == 1 });
             if self.c.split {
-                line(ui, t, "Icônes", "", |ui| if let Some(i) = choice(ui, t, &[("Au centre", self.c.center), ("À gauche", !self.c.center)]) { self.c.center = i == 0 });
-                line(ui, t, "Hauteur de la barre", "", |ui| if let Some(i) = choice(ui, t, &[("Fine", !self.c.thick), ("Confort", self.c.thick)]) { self.c.thick = i == 1 });
+                line(ui, t, "Place des applications", "Où elles se rangent dans la barre du bas.", |ui| if let Some(i) = choice(ui, t, &[("Au centre", self.c.center), ("À gauche", !self.c.center)]) { self.c.center = i == 0 });
+                line(ui, t, "Hauteur de la barre", if self.c.thick { "Grandes icônes, faciles à viser." } else { "Petites icônes, plus de place pour les fenêtres." }, |ui| if let Some(i) = choice(ui, t, &[("Fine", !self.c.thick), ("Confort", self.c.thick)]) { self.c.thick = i == 1 });
             }
         });
-        card(ui, t, "Contenu de la barre", |ui| {
-            line(ui, t, "Applications", "Clic droit : fenêtres, volume, épingler. Molette : volume de l'application. Glisser : ranger.", |ui| { toggle(ui, &mut self.c.show_apps, t); });
-            line(ui, t, "Titres des fenêtres", "Un bouton par fenêtre, jamais regroupées.", |ui| { toggle(ui, &mut self.c.labels, t); });
-            line(ui, t, "Clic du milieu", "Sur une application ouverte.", |ui| if let Some(i) = choice(ui, t, &[("Fermer", self.c.middle_close), ("Rouvrir", !self.c.middle_close)]) { self.c.middle_close = i == 0 });
-            if cfg!(target_os = "linux") {
-                line(ui, t, "Miniatures des fenêtres", "Au survol d'une icône et dans le sélecteur.", |ui| { toggle(ui, &mut self.c.previews, t); });
-                line(ui, t, "Icônes de notification", "Celles des applications en arrière-plan. Clic droit : leur menu.", |ui| { toggle(ui, &mut self.c.tray, t); });
-                line(ui, t, "Menus des applications", "Façon Mac (KDE) : le nom de l'application active ouvre Fichier, Édition… Ils quittent les fenêtres ; relance les applications déjà ouvertes.", |ui| { toggle(ui, &mut self.c.app_menu, t); });
+        card(ui, t, "Applications", |ui| {
+            line(ui, t, "Applications dans la barre", if self.c.show_apps { "Les épinglées et celles qui sont ouvertes. Clic droit pour leurs options, glisser pour les ranger." } else { "Coupé : il ne reste que le bouton de recherche." }, |ui| { toggle(ui, &mut self.c.show_apps, t); });
+            // Sans applications dans la barre, ces réglages ne changeraient rien.
+            if self.c.show_apps {
+                line(ui, t, "Titres des fenêtres", "Un bouton par fenêtre, avec son titre, au lieu d'une icône par application.", |ui| { toggle(ui, &mut self.c.labels, t); });
+                line(ui, t, "Clic du milieu", if self.c.middle_close { "Sur une icône : ferme la fenêtre." } else { "Sur une icône : ouvre une fenêtre de plus." }, |ui| if let Some(i) = choice(ui, t, &[("Fermer", self.c.middle_close), ("Rouvrir", !self.c.middle_close)]) { self.c.middle_close = i == 0 });
             }
-            line(ui, t, "Infos système", if self.c.info_in_pill() { "Dans l'encoche, onglet Système. Elle ne signale que les vrais soucis." } else { "Processeur, mémoire, disque… affichés en permanence." }, |ui| {
-                let (p, h) = (self.c.info_in_pill(), self.c.info_top());
-                if self.c.split { if let Some(i) = choice(ui, t, &[("Encoche", p), ("En haut", h), ("En bas", !p && !h)]) { self.c.info = ["encoche", "haut", "barre"][i].into() } }
-                else if let Some(i) = choice(ui, t, &[("Encoche", p), ("Barre", !p)]) { self.c.info = ["encoche", "barre"][i].into() }
-            });
-            if !self.c.info_in_pill() { line(ui, t, "Courbe et anneaux", "À côté de chaque mesure, s'il y a la place.", |ui| { toggle(ui, &mut self.c.gauges, t); }) }
-            if cfg!(target_os = "linux") { line(ui, t, "Micro et caméra utilisés", "L'encoche dit quelle application écoute ou filme.", |ui| { toggle(ui, &mut self.c.live, t); }) }
-            line(ui, t, "Date", "", |ui| { toggle(ui, &mut self.c.show_date, t); });
+            if cfg!(target_os = "linux") {
+                line(ui, t, "Miniatures des fenêtres", "Leur image en petit, au survol d'une icône et avec Meta+Tab.", |ui| { toggle(ui, &mut self.c.previews, t); });
+                line(ui, t, "Menus des applications", "Façon Mac (KDE) : Fichier, Édition… quittent les fenêtres et s'ouvrent depuis le nom de l'application. Relance celles déjà ouvertes.", |ui| { toggle(ui, &mut self.c.app_menu, t); });
+            }
+        });
+        card(ui, t, "Infos système", |ui| {
+            let (p, h) = (self.c.info_in_pill(), self.c.info_top());
+            line(ui, t, "Où les lire", if p { "Dans l'encoche, onglet Système. Rien n'est affiché en permanence, sauf un vrai souci." } else { "Affichées en permanence. Choisis lesquelles ci-dessous." }, |ui| if let Some(v) = place(ui, self.c.split, if p { 0 } else if h { 1 } else { 2 }) { self.c.info = v.into() });
+            if !p {
+                ui.horizontal_wrapped(|ui| for (id, n) in WIDGETS {
+                    let g = match id { "cpu" => ic::CPU, "ram" => ic::MEMORY, "net" => ic::ARROW_DOWN, "up" => ic::ARROW_UP, "temp" => ic::THERMOMETER, "disk" => ic::HARD_DRIVE, "weather" => ic::CLOUD_SUN, "todo" => ic::CHECK_CIRCLE, "event" => ic::CALENDAR_BLANK, _ => ic::HOURGLASS };
+                    let on = self.c.widgets.iter().any(|w| w == id);
+                    if button(ui, g, n, on, t).clicked() { if on { self.c.widgets.retain(|w| w != id) } else { self.c.widgets.push(id.into()) } }
+                });
+                if self.c.widgets.iter().any(|w| w == "weather") && !self.c.weather { ui.label(RichText::new("La météo attend ta ville : page Données, Services en ligne.").font(regular(12.0)).color(t.warn)); }
+                line(ui, t, "Petits graphiques", "Une courbe pour le processeur, un anneau pour la mémoire et le disque, s'il y a la place.", |ui| { toggle(ui, &mut self.c.gauges, t); });
+            }
         });
         card(ui, t, "Réseau, son et autres boutons", |ui| {
-            line(ui, t, "Où les mettre", if self.c.status_in_pill() { "Dans l'encoche seulement : la barre se réduit à la recherche et aux applications." } else { "L'onglet Contrôles de l'encoche les garde aussi, quel que soit ce choix." }, |ui| {
-                let (p, h) = (self.c.status_in_pill(), self.c.status_top());
-                if self.c.split { if let Some(i) = choice(ui, t, &[("Encoche", p), ("En haut", h), ("En bas", !p && !h)]) { self.c.status = ["encoche", "haut", "barre"][i].into() } }
-                else if let Some(i) = choice(ui, t, &[("Encoche", p), ("Barre", !p)]) { self.c.status = ["encoche", "barre"][i].into() }
-            });
-            if !self.c.status_in_pill() {
+            let (p, h) = (self.c.status_in_pill(), self.c.status_top());
+            line(ui, t, "Où les mettre", if p { "Dans l'encoche seulement, onglet Contrôles. La barre garde la recherche et les applications." } else { "Sur la barre. L'onglet Contrôles de l'encoche les garde aussi." }, |ui| if let Some(v) = place(ui, self.c.split, if p { 0 } else if h { 1 } else { 2 }) { self.c.status = v.into() });
+            if !p {
                 let is = |v: &[&str]| self.c.buttons.len() == v.len() && v.iter().all(|x| self.c.buttons.iter().any(|b| b == x));
                 let all = BUTTONS.map(|b| b.0);
                 let (few, full) = (is(&MINIMAL), is(&all));
-                line(ui, t, "Lesquels", "Micro coupé, silence et PC éveillé s'ajoutent tant qu'ils durent.", |ui| if let Some(i) = choice(ui, t, &[("L'essentiel", few), ("Tous", full)]) { self.c.buttons = if i == 0 { MINIMAL.map(String::from).to_vec() } else { all.map(String::from).to_vec() } });
+                line(ui, t, "Lesquels", "Micro coupé, silence et PC éveillé s'ajoutent seuls, le temps qu'ils durent.", |ui| if let Some(i) = choice(ui, t, &[("L'essentiel", few), ("Tous", full)]) { self.c.buttons = if i == 0 { MINIMAL.map(String::from).to_vec() } else { all.map(String::from).to_vec() } });
                 ui.horizontal_wrapped(|ui| for (id, n) in BUTTONS {
                     let on = self.c.buttons.iter().any(|b| b == id);
                     if button(ui, "", n, on, t).clicked() { if on { self.c.buttons.retain(|b| b != id) } else { self.c.buttons.push(id.into()) } }
                 });
             }
-            if self.c.status_in_pill() || (self.c.split && !self.c.status_top()) { line(ui, t, "Visibles dans l'encoche fermée", "Un clic ouvre l'onglet Contrôles, la molette règle le volume.", |ui| { toggle(ui, &mut self.c.pill_status, t); }) }
+            if cfg!(target_os = "linux") { line(ui, t, "Applications en arrière-plan", if p { "Leurs petites icônes, dans l'onglet Contrôles. Clic droit pour leur menu." } else { "Leurs petites icônes, à côté des boutons. Clic droit pour leur menu." }, |ui| { toggle(ui, &mut self.c.tray, t); }) }
         });
-        if !self.c.info_in_pill() { card(ui, t, "Widgets de la barre", |ui| ui.horizontal_wrapped(|ui| {
-            for (id, n, g) in [("cpu", "Processeur", ic::CPU), ("ram", "Mémoire", ic::MEMORY), ("net", "Réception", ic::ARROW_DOWN), ("up", "Envoi", ic::ARROW_UP), ("temp", "Température", ic::THERMOMETER), ("disk", "Disque libre", ic::HARD_DRIVE), ("weather", "Météo", ic::CLOUD_SUN), ("todo", "À faire", ic::CHECK_CIRCLE), ("event", "Prochain rendez-vous", ic::CALENDAR_BLANK), ("uptime", "Durée d'allumage", ic::HOURGLASS)] {
-                let on = self.c.widgets.iter().any(|w| w == id);
-                if button(ui, g, n, on, t).clicked() { if on { self.c.widgets.retain(|w| w != id) } else { self.c.widgets.push(id.into()) } }
-            }
-        }).inner); }
+        card(ui, t, "Encoche", |ui| {
+            // Fondue dans une barre pleine, sa forme ne se voit plus.
+            if !self.c.fused() { line(ui, t, "Forme", if self.c.notch { "Soudée au bord de l'écran, comme sur un MacBook." } else { "Une pilule détachée du bord." }, |ui| if let Some(i) = choice(ui, t, &[("Encoche", self.c.notch), ("Flottante", !self.c.notch)]) { self.c.notch = i == 0 }) }
+            line(ui, t, "Date", "À côté de l'heure.", |ui| { toggle(ui, &mut self.c.show_date, t); });
+            if self.c.status_in_pill() || (self.c.split && !self.c.status_top()) { line(ui, t, "Réseau et son à côté de l'heure", if self.c.status_in_pill() { "Un clic ouvre les contrôles, la molette règle le volume." } else { "Les mêmes que dans la barre du bas, toujours sous les yeux." }, |ui| { toggle(ui, &mut self.c.pill_status, t); }) }
+            line(ui, t, "S'ouvre au survol", if self.c.hub_hover { "La souris dessus suffit à déplier le panneau." } else { "Il faut cliquer pour l'ouvrir." }, |ui| { toggle(ui, &mut self.c.hub_hover, t); });
+            line(ui, t, "Surgit pour une alerte", "Même cachée, elle vient montrer un code, une notification ou la fin d'un minuteur.", |ui| { toggle(ui, &mut self.c.peek, t); });
+            if cfg!(target_os = "linux") { line(ui, t, "Micro et caméra", "Dit quelle application t'écoute ou te filme, tant que ça dure.", |ui| { toggle(ui, &mut self.c.live, t); }) }
+        });
     }
     fn look_page(&mut self, ui: &mut Ui, t: &Theme) {
         card(ui, t, "Thèmes", |ui| { let seed = self.s.get().seed; theme_tiles(ui, t, seed, &mut self.c) });
         card(ui, t, "Apparence", |ui| {
             let m = &mut self.c.theme;
-            line(ui, t, "Clair ou sombre", "Pour Lucarne seule. Auto suit le bureau.", |ui| { let o = ["auto", "sombre", "clair"]; if let Some(i) = choice(ui, t, &[("Auto", m == o[0]), ("Sombre", m == o[1]), ("Clair", m == o[2])]) { *m = o[i].into() } });
-            line(ui, t, "Couleur d'accent", "« A » garde celle du thème.", |ui| {
+            line(ui, t, "Clair ou sombre", "Pour Lucarne seulement. Auto suit ton bureau.", |ui| { let o = ["auto", "sombre", "clair"]; if let Some(i) = choice(ui, t, &[("Auto", m == o[0]), ("Sombre", m == o[1]), ("Clair", m == o[2])]) { *m = o[i].into() } });
+            line(ui, t, "Couleur des boutons", "« A » garde celle du thème.", |ui| {
                 ui.spacing_mut().item_spacing.x = 6.0;
                 for h in ["300", "250", "200", "150", "95", "55", "20", "auto"] {
                     let on = self.c.accent == h;
@@ -296,40 +320,47 @@ impl Settings {
                     if resp.clicked() { self.c.accent = h.into() }
                 }
             });
-            line(ui, t, "Taille", "", |ui| { let z = [1.0, 1.2, 1.4, 1.6]; let on = |i: usize| (self.c.zoom - z[i]).abs() < 0.05; if let Some(i) = choice(ui, t, &[("Petite", on(0)), ("Normale", on(1)), ("Grande", on(2)), ("Très grande", on(3))]) { self.c.zoom = z[i] } });
-            line(ui, t, "Matière", if self.c.frost { "Ce qui est derrière se devine, flouté et teinté." } else { "" }, |ui| if let Some(i) = choice(ui, t, &[("Unie", !self.c.frost), ("Verre", self.c.frost)]) { self.c.frost = i == 1 });
-            if self.c.frost { line(ui, t, "Densité", "À gauche plus transparent, à droite plus lisible.", |ui| { let (r, _) = ui.allocate_exact_size(vec2(170.0, 30.0), Sense::hover()); if let Some(v) = slider(ui, r, self.c.tint, ic::EYE, t, "verre") { self.c.tint = v } }); }
-            else { line(ui, t, "Opacité de la barre", "", |ui| { let (r, _) = ui.allocate_exact_size(vec2(170.0, 30.0), Sense::hover()); if let Some(v) = slider(ui, r, (self.c.opacity - 0.3) / 0.7, ic::EYE, t, "opacite") { self.c.opacity = 0.3 + 0.7 * v } }); }
+            line(ui, t, "Taille", "Textes, icônes et barres, tout ensemble.", |ui| { let z = [1.0, 1.2, 1.4, 1.6]; let on = |i: usize| (self.c.zoom - z[i]).abs() < 0.05; if let Some(i) = choice(ui, t, &[("Petite", on(0)), ("Normale", on(1)), ("Grande", on(2)), ("Très grande", on(3))]) { self.c.zoom = z[i] } });
+            line(ui, t, "Matière", if self.c.frost { "Le fond d'écran se devine derrière, flouté et teinté." } else { "Un fond plein, sans flou : le plus lisible et le plus léger." }, |ui| if let Some(i) = choice(ui, t, &[("Unie", !self.c.frost), ("Dépolie", self.c.frost)]) { self.c.frost = i == 1 });
+            if self.c.frost { line(ui, t, "Transparence", "À droite on voit mieux au travers, à gauche on lit mieux.", |ui| { let (r, _) = ui.allocate_exact_size(vec2(170.0, 30.0), Sense::hover()); if let Some(v) = slider(ui, r, 1.0 - self.c.tint, ic::EYE, t, "verre") { self.c.tint = 1.0 - v } }); }
+            else { line(ui, t, "Fond de la barre", "À gauche plus discret, à droite plein. Les panneaux restent pleins.", |ui| { let (r, _) = ui.allocate_exact_size(vec2(170.0, 30.0), Sense::hover()); if let Some(v) = slider(ui, r, (self.c.opacity - 0.3) / 0.7, ic::EYE, t, "opacite") { self.c.opacity = 0.3 + 0.7 * v } }); }
         });
         card(ui, t, "Animations", |ui| {
             let k = self.c.pace(self.s.get().still).kind;
-            let say = match k { Motion::Off if self.c.motion == "auto" => "Coupées, comme dans les réglages du système.", Motion::Off => "Tout apparaît d'un coup.", Motion::Calm => "Mêmes mouvements, sans rebond ni lumière au clic.", _ => "La barre sort depuis la souris, un clic s'éclaire, les icônes rebondissent." };
+            let say = match k { Motion::Off if self.c.motion == "auto" => "Coupées, comme dans ton système.", Motion::Off => "Tout apparaît d'un coup.", Motion::Calm => "Les mêmes mouvements, sans rebond ni lumière au clic.", _ => "La barre sort depuis la souris, un clic s'éclaire, les icônes rebondissent." };
             line(ui, t, "Style", say, |ui| if let Some(i) = choice(ui, t, &[("Vives", k == Motion::Lively), ("Calmes", k == Motion::Calm), ("Aucune", k == Motion::Off)]) { self.c.motion = ["vives", "calmes", "aucune"][i].into() });
-            if k != Motion::Off { let v = [0.7, 1.0, 1.5]; let cur = self.c.pace; let on = |i: usize| (cur - v[i]).abs() < 0.05; line(ui, t, "Vitesse", "", |ui| if let Some(i) = choice(ui, t, &[("Lente", on(0)), ("Normale", on(1)), ("Rapide", on(2))]) { self.c.pace = v[i] }); }
+            if k != Motion::Off { let v = [0.7, 1.0, 1.5]; let cur = self.c.pace; let on = |i: usize| (cur - v[i]).abs() < 0.05; line(ui, t, "Vitesse", "Celle des panneaux et des barres.", |ui| if let Some(i) = choice(ui, t, &[("Lente", on(0)), ("Normale", on(1)), ("Rapide", on(2))]) { self.c.pace = v[i] }); }
         });
         #[cfg(target_os = "linux")]
         self.cycle_card(ui, t);
     }
     fn use_page(&mut self, ui: &mut Ui, t: &Theme) {
-        card(ui, t, "Présence à l'écran", |ui| {
-            line(ui, t, if self.c.split { "Barre des tâches" } else { "Devant une application" }, match self.c.mode.as_str() { "fixe" => "Toujours visible. Les fenêtres s'arrêtent sous la barre.", "cachee" => "Toujours cachée. Le curseur au bord de l'écran la fait venir.", _ => "Visible sur le bureau, elle s'efface dès qu'une fenêtre la touche. Le curseur au bord la fait venir par-dessus." }, |ui| { let o = ["esquive", "cachee", "fixe"]; let m = &mut self.c.mode; if let Some(i) = choice(ui, t, &[("Auto", m == o[0]), ("Cachée", m == o[1]), ("Fixe", m == o[2])]) { *m = o[i].into() } });
-            if self.c.split { line(ui, t, if self.c.info_top() || self.c.status_top() { "Barre du haut" } else { "Encoche" }, match self.c.pill_mode.as_str() { "fixe" => "Toujours visible, posée par-dessus les fenêtres.", "cachee" => "Toujours cachée, sauf alerte. Le milieu du bord haut la fait venir.", _ => "Elle s'efface dès qu'une fenêtre touche le haut." }, |ui| { let o = ["esquive", "cachee", "fixe"]; let m = &mut self.c.pill_mode; if let Some(i) = choice(ui, t, &[("Auto", m == o[0]), ("Cachée", m == o[1]), ("Toujours", m == o[2])]) { *m = o[i].into() } }) }
-            line(ui, t, "Tout cacher", "Meta+Ctrl+B, pour un vrai plein écran. Le bord rappelle les barres un instant.", |ui| { let mut z = self.s.get().zen; if toggle(ui, &mut z, t).changed() { self.s.get().zen = z; ui.ctx().request_repaint() } });
-            if self.c.mode != "fixe" || self.c.split {
-                line(ui, t, "Délai au bord", &format!("{:.0} ms avant l'apparition.", self.c.delay * 1000.0), |ui| { let (r, _) = ui.allocate_exact_size(vec2(170.0, 30.0), Sense::hover()); if let Some(v) = slider(ui, r, self.c.delay / 0.8, ic::HOURGLASS, t, "delai") { self.c.delay = (v * 16.0).round() / 16.0 * 0.8 } });
-                line(ui, t, "Pousser contre le bord", match self.c.edge.as_str() { "large" => "Toute la largeur du bord appelle la barre, même dans un navigateur.", "jamais" => "Le bord n'appelle jamais la barre. Restent le bureau et les raccourcis.", _ => "Dans un navigateur, seul le milieu du bord l'appelle : les onglets restent libres." }, |ui| { let o = ["malin", "large", "jamais"]; if let Some(i) = choice(ui, t, &[("Malin", self.c.edge == o[0]), ("Partout", self.c.edge == o[1]), ("Jamais", self.c.edge == o[2])]) { self.c.edge = o[i].into() } });
-                line(ui, t, "Alertes par-dessus", "La pilule surgit seule pour un code, une notification ou la fin d'un minuteur.", |ui| { toggle(ui, &mut self.c.peek, t); });
-            }
-            if cfg!(target_os = "linux") { line(ui, t, "Une barre sur chaque écran", "Coupé : une seule, sur l'écran actif au lancement.", |ui| { toggle(ui, &mut self.c.screens, t); }) }
-            line(ui, t, "Forme de la pilule", "", |ui| if let Some(i) = choice(ui, t, &[("Encoche", self.c.notch), ("Flottante", !self.c.notch)]) { self.c.notch = i == 0 });
-            line(ui, t, "Déplier la pilule au survol", "", |ui| { toggle(ui, &mut self.c.hub_hover, t); });
-            if cfg!(windows) { line(ui, t, "Masquer la barre des tâches", "Elle revient dès que Lucarne se ferme.", |ui| { toggle(ui, &mut self.c.hide_taskbar, t); }) }
-            if cfg!(target_os = "linux") { line(ui, t, "Remplacer la barre de KDE", "La range hors de l'écran et reprend Meta et Meta+1 à 9. Tout revient en coupant ce réglage, ou quand Lucarne se ferme.", |ui| { toggle(ui, &mut self.c.hide_taskbar, t); }) }
-            line(ui, t, "Lancer au démarrage", "", |ui| if toggle(ui, &mut self.auto, t).changed() && let Err(e) = crate::sys::autostart(Some(self.auto)) { self.msg = Some((e.to_string(), true)); self.auto = false });
+        let split = self.c.split;
+        let show = |ui: &mut Ui, m: &mut String, title: &str, say: [&str; 3]| {
+            let o = ["esquive", "cachee", "fixe"];
+            let i = o.iter().position(|x| x == m).unwrap_or(0);
+            line(ui, t, title, say[i], |ui| if let Some(i) = choice(ui, t, &[("Auto", i == 0), ("Cachée", i == 1), ("Toujours", i == 2)]) { *m = o[i].into() });
+        };
+        card(ui, t, "Quand se montrer", |ui| {
+            show(ui, &mut self.c.mode, if split { "Barre du bas" } else { "La barre" }, ["Là quand rien ne la touche, elle s'efface devant une fenêtre. La souris au bord la ramène.", "Jamais à l'écran. La souris au bord la fait venir.", if split || self.c.bottom { "Toujours là. Les fenêtres s'arrêtent au-dessus." } else { "Toujours là. Les fenêtres s'arrêtent dessous." }]);
+            let above = self.c.side_top() || self.c.status_top();
+            if split { show(ui, &mut self.c.pill_mode, if above { "Barre du haut" } else { "Encoche" }, ["Là quand rien ne la touche, elle s'efface devant une fenêtre.", "Jamais à l'écran, sauf alerte. La souris au milieu du bord haut la fait venir.", "Toujours là, posée par-dessus les fenêtres."]) }
+            line(ui, t, "Tout cacher maintenant", "Pour un vrai plein écran. Meta+Ctrl+B fait pareil ; la souris au bord rappelle les barres un instant.", |ui| { let mut z = self.s.get().zen; if toggle(ui, &mut z, t).changed() { self.s.get().zen = z; ui.ctx().request_repaint() } });
         });
-        if cfg!(target_os = "linux") { card(ui, t, "Bureaux", |ui| {
-            line(ui, t, "Bureaux automatiques", "Un bureau vide t'attend toujours à droite ; ceux que tu vides disparaissent. Meta+Ctrl+→ y va, avec Maj en plus la fenêtre te suit.", |ui| { toggle(ui, &mut self.c.desks_auto, t); });
-        }); }
+        // Toujours visible, une barre n'a pas besoin qu'on l'appelle.
+        if self.c.mode != "fixe" || (split && self.c.pill_mode != "fixe") { card(ui, t, "La rappeler avec la souris", |ui| {
+            line(ui, t, "Bord de l'écran", match self.c.edge.as_str() { "large" => "Toute la largeur du bord répond, même au-dessus des onglets d'un navigateur.", "jamais" => "Le bord ne répond pas. Il reste le bureau vide et les raccourcis.", _ => "Tout le bord répond. Devant un navigateur, seulement le milieu : tes onglets restent libres." }, |ui| { let o = ["malin", "large", "jamais"]; if let Some(i) = choice(ui, t, &[("Malin", self.c.edge == o[0]), ("Partout", self.c.edge == o[1]), ("Jamais", self.c.edge == o[2])]) { self.c.edge = o[i].into() } });
+            if self.c.edge != "jamais" { line(ui, t, "Temps d'attente", &format!("{:.0} ms contre le bord. Plus long, elle vient moins souvent par erreur.", self.c.delay * 1000.0), |ui| { let (r, _) = ui.allocate_exact_size(vec2(170.0, 30.0), Sense::hover()); if let Some(v) = slider(ui, r, self.c.delay / 0.8, ic::HOURGLASS, t, "delai") { self.c.delay = (v * 16.0).round() / 16.0 * 0.8 } }) }
+        }) }
+        card(ui, t, "Avec le système", |ui| {
+            if cfg!(windows) { line(ui, t, "Masquer la barre des tâches", "Celle de Windows. Elle revient dès que Lucarne se ferme.", |ui| { toggle(ui, &mut self.c.hide_taskbar, t); }) }
+            if cfg!(target_os = "linux") {
+                line(ui, t, "Remplacer la barre de KDE", "Elle se range, et Lucarne reprend la touche Meta et Meta+1 à 9. Tout revient si tu coupes ce réglage ou fermes Lucarne.", |ui| { toggle(ui, &mut self.c.hide_taskbar, t); });
+                line(ui, t, "Une barre sur chaque écran", if self.c.screens { "Chacune s'efface selon les fenêtres de son écran." } else { "Une seule, sur l'écran actif au lancement." }, |ui| { toggle(ui, &mut self.c.screens, t); });
+                line(ui, t, "Bureaux automatiques", "Un bureau vide t'attend toujours à droite, ceux que tu vides disparaissent. Meta+Ctrl+→ y va ; avec Maj, la fenêtre te suit.", |ui| { toggle(ui, &mut self.c.desks_auto, t); });
+            }
+            line(ui, t, "Lancer au démarrage", "Lucarne s'ouvre avec ta session.", |ui| if toggle(ui, &mut self.auto, t).changed() && let Err(e) = crate::sys::autostart(Some(self.auto)) { self.msg = Some((e.to_string(), true)); self.auto = false });
+        });
     }
     /// Google Agenda et les autres : une adresse à coller, puis plus rien à faire.
     fn agendas_card(&mut self, ui: &mut Ui, t: &Theme) {
@@ -391,7 +422,7 @@ impl Settings {
             });
         });
         card(ui, t, "Fichiers", |ui| {
-            line(ui, t, "Taille des dossiers", "Calculée en tâche de fond. À couper sur un disque réseau lent.", |ui| { toggle(ui, &mut self.c.files_sizes, t); });
+            line(ui, t, "Taille des dossiers", "Affichée à côté de chacun. À couper si tes fichiers sont sur un disque réseau lent.", |ui| { toggle(ui, &mut self.c.files_sizes, t); });
         });
         card(ui, t, "Version", |ui| {
             let title = format!("Lucarne {}", crate::update::VERSION);
@@ -412,13 +443,13 @@ impl Settings {
             }
         });
         card(ui, t, "Services en ligne", |ui| {
-            line(ui, t, "Météo", "Envoie le nom de la ville à Open-Meteo.", |ui| { toggle(ui, &mut self.c.weather, t); });
+            line(ui, t, "Météo", "Pour l'afficher, Lucarne envoie le nom de ta ville à Open-Meteo.", |ui| { toggle(ui, &mut self.c.weather, t); });
             if self.c.weather { ui.add(TextEdit::singleline(&mut self.c.city).desired_width(300.0).margin(Margin::symmetric(10, 8)).background_color(t.raised).hint_text("Ta ville")); }
-            line(ui, t, "Paroles synchronisées", "Envoie le titre et l'artiste en cours à LRCLIB.", |ui| { toggle(ui, &mut self.c.lyrics, t); });
+            line(ui, t, "Paroles synchronisées", "Pour les trouver, Lucarne envoie le titre et l'artiste à LRCLIB.", |ui| { toggle(ui, &mut self.c.lyrics, t); });
         });
         card(ui, t, "Sur cet ordinateur seulement", |ui| {
-            line(ui, t, "Historique du presse-papiers", "En mémoire vive. Les mots de passe signalés comme tels sont ignorés.", |ui| { toggle(ui, &mut self.c.clipboard, t); });
-            if cfg!(target_os = "linux") { line(ui, t, "Notifications dans la pilule", "Repère aussi les codes de connexion.", |ui| { toggle(ui, &mut self.c.notifications, t); }) }
+            line(ui, t, "Historique du presse-papiers", "Retrouve tes dernières copies. Oublié à l'arrêt ; les gestionnaires de mots de passe sont ignorés.", |ui| { toggle(ui, &mut self.c.clipboard, t); });
+            if cfg!(target_os = "linux") { line(ui, t, "Notifications dans l'encoche", "Elles s'y affichent et s'y rangent. Un code de connexion se copie d'un clic.", |ui| { toggle(ui, &mut self.c.notifications, t); }) }
         });
     }
 }
