@@ -124,6 +124,8 @@ pub fn island(p: &Painter, r: Rect, radius: f32, t: &Theme, lift: f32) {
 }
 /// Tranche d'une plaque dépolie : claire en haut, là où tombe la lumière, presque éteinte en bas. Ni reflet ni relief.
 pub fn rim(p: &Painter, r: Rect, cr: CornerRadius, dark: bool) {
+    // Un îlot qui naît ou s'efface n'a pas encore d'intérieur : son contour n'aurait pas de sens.
+    if !(r.width() > 2.0 && r.height() > 2.0) { return }
     let mut v = vec![];
     epaint::tessellator::path::rounded_rectangle(&mut v, epaint::RoundedRect::new(r.shrink(0.5), cr));
     let (top, low) = if dark { (62.0, 14.0) } else { (190.0, 60.0) };
