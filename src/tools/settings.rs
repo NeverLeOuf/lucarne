@@ -423,6 +423,10 @@ impl Settings {
         });
         card(ui, t, "Fichiers", |ui| {
             line(ui, t, "Taille des dossiers", "Affichée à côté de chacun. À couper si tes fichiers sont sur un disque réseau lent.", |ui| { toggle(ui, &mut self.c.files_sizes, t); });
+            if cfg!(target_os = "linux") { line(ui, t, "Explorateur par défaut", "Les dossiers s'ouvrent dans Lucarne, même depuis un navigateur. Coupé, celui d'avant reprend sa place.", |ui| if toggle(ui, &mut self.c.files_default, t).changed() {
+                self.c.files_asked = true;
+                if let Err(e) = crate::sys::desk::manager(Some(self.c.files_default)) { self.msg = Some((e, true)); self.c.files_default ^= true }
+            }) }
         });
         card(ui, t, "Version", |ui| {
             let title = format!("Lucarne {}", crate::update::VERSION);

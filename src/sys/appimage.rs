@@ -58,9 +58,10 @@ fn place(exe: &Path, bin: &Path, menus: &Path) -> io::Result<()> {
     let icon = dir.join("lucarne.svg");
     fs::write(&icon, include_bytes!("../../assets/lucarne.svg"))?;
     for (id, name, arg) in TOOLS {
+        let mime = if id == "-files" { "MimeType=inode/directory;\n" } else { "" };
         let f = menus.join(file(id));
         if f.exists() && !ours(&f, bin) { continue }
-        fs::write(f, format!("[Desktop Entry]\nType=Application\nName={name}\nExec=\"{}\"{arg}\nIcon={}\nNoDisplay=true\nTerminal=false\nX-KDE-DBUS-Restricted-Interfaces=org.kde.KWin.ScreenShot2\nX-KDE-Wayland-Interfaces=org_kde_plasma_window_management\n", bin.display(), icon.display()))?;
+        fs::write(f, format!("[Desktop Entry]\nType=Application\nName={name}\nExec=\"{}\"{arg}\nIcon={}\nNoDisplay=true\nTerminal=false\n{mime}X-KDE-DBUS-Restricted-Interfaces=org.kde.KWin.ScreenShot2\nX-KDE-Wayland-Interfaces=org_kde_plasma_window_management\n", bin.display(), icon.display()))?;
     }
     Ok(())
 }
@@ -73,6 +74,7 @@ pub fn remove() -> Result<(), String> {
     super::send("quit");
     let _ = super::replace_panel(false);
     let _ = super::alt_space(false);
+    let _ = super::desk::manager(Some(false));
     let bin = home().join("lucarne");
     for (id, ..) in TOOLS { let f = menus().join(file(id)); if ours(&f, &bin) { let _ = fs::remove_file(f); } }
     let _ = super::autostart(Some(false));

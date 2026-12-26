@@ -15,6 +15,8 @@ pub trait Tool {
     fn ui(&mut self, ui: &mut egui::Ui);
     /// Appelé à la fermeture de la fenêtre.
     fn close(&mut self) {}
+    /// Avant chaque image : ce que le clavier et la souris ont fait.
+    fn input(&mut self, _: &egui::Context, _: &mut egui::RawInput) {}
 }
 
 pub fn make(name: &str, arg: &str, ctx: &egui::Context, s: &S) -> Option<Box<dyn Tool>> {
@@ -58,6 +60,7 @@ impl eframe::App for Win {
         crate::ui::draw_glow(ui, &self.t);
     }
     fn clear_color(&self, _: &egui::Visuals) -> [f32; 4] { self.t.bg.to_normalized_gamma_f32() }
+    fn raw_input_hook(&mut self, c: &egui::Context, i: &mut egui::RawInput) { self.tool.input(c, i) }
     fn on_exit(&mut self, _: Option<&eframe::glow::Context>) { self.tool.close() }
 }
 
@@ -74,6 +77,8 @@ pub fn run(name: &str, arg: &str) -> Result<(), String> {
     s.get().still = crate::sys::still();
     let opt = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default().with_title(title).with_inner_size(size).with_min_inner_size([360.0, 420.0]).with_app_id(format!("lucarne-{name}")).with_icon(icon()).with_drag_and_drop(true),
+        // Fichiers traduit lui-même Ctrl+C, X et V : sinon, coller des fichiers venus d'ailleurs ne lui parviendrait pas.
+        clipboard_shortcuts: name != "files",
         ..Default::default()
     };
     let (name, arg) = (name.to_owned(), arg.to_owned());

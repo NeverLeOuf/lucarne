@@ -6,7 +6,7 @@ apps="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
 icons="${XDG_DATA_HOME:-$HOME/.local/share}/icons/hicolor/scalable/apps"
 cfg="${XDG_CONFIG_HOME:-$HOME/.config}"
 if [ "${1:-}" = "--remove" ]; then
-  [ -x "$bin" ] && { "$bin" quit 2>/dev/null || true; sleep 1; "$bin" kde 2>/dev/null || true; "$bin" hotkey restore 2>/dev/null || true; }
+  [ -x "$bin" ] && { "$bin" quit 2>/dev/null || true; sleep 1; "$bin" kde 2>/dev/null || true; "$bin" hotkey restore 2>/dev/null || true; "$bin" files --rendre 2>/dev/null || true; }
   rm -f "$bin" "$icons/lucarne.svg" "$apps"/lucarne.desktop "$apps"/lucarne-files.desktop "$apps"/lucarne-tasks.desktop "$apps"/lucarne-notes.desktop "$apps"/lucarne-calc.desktop "$apps"/lucarne-photos.desktop "$apps"/lucarne-settings.desktop "$cfg/autostart/lucarne.desktop"
   echo "Lucarne est retirée. Tes notes et réglages sont conservés."
   exit 0
@@ -21,6 +21,7 @@ entry() { # fichier nom commentaire arguments catégories
 }
 entry lucarne "Lucarne" "Barre et recherche" "" "Utility;"
 entry lucarne-files "Fichiers (Lucarne)" "Explorateur à onglets" "files %f" "System;FileManager;"
+echo "MimeType=inode/directory;" >> "$apps/lucarne-files.desktop"
 entry lucarne-tasks "Moniteur (Lucarne)" "Processus et performances" "tasks" "System;Monitor;"
 entry lucarne-notes "Notes (Lucarne)" "Bloc-notes à onglets" "notes %f" "Utility;TextEditor;"
 entry lucarne-calc "Calculatrice (Lucarne)" "Calculs et conversions" "calc" "Utility;Calculator;"
