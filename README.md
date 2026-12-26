@@ -382,6 +382,8 @@ dans `~/.local/share/lucarne/store.json` (en clair : n'y garde pas de mot de pas
   fenêtre, le fondu attend qu'on la lâche ou qu'elle touche la barre. Vérifié par tests, rendus hors écran, et pour la place des fenêtres avec KWin 6.8.4 sans
   écran ; pas encore installé ni jugé sur un vrai KDE, consommation comprise.
 - Windows : pas de flou derrière une fenêtre, donc un fond presque plein dès qu'il y en a une dessous ; le verre liquide y est compilé, jamais essayé ; le clic au bord de l'écran n'y atteint pas les icônes.
+- Logo des jeux et des programmes Windows (Steam, Proton, Wine) : pris dans la fenêtre quand le thème d'icônes n'a rien. Vérifié avec de fausses
+  fenêtres de jeu sous KWin 6.3 sans écran, jamais avec un vrai jeu, et pas encore installé. Une fenêtre qui n'a aucun logo garde son initiale.
 - Miniatures, icônes de notification, pastilles et bureaux virtuels : KDE seulement.
 - Bureaux virtuels, panneau « Bureaux » et envoi d'une fenêtre : essayés avec KWin 6.8.4 et 6.3 sans écran, pas encore installés.
   Le panneau montre 12 bureaux au plus, la rangée « Bureau 1 2 3 » les 8 premiers.

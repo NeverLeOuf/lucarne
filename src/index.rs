@@ -329,7 +329,7 @@ impl Index {
 mod tests {
     use super::*;
     fn sample() -> (PathBuf, Index) {
-        let d = std::env::temp_dir().join(format!("lucarne-ix-{:?}", std::thread::current().id()));
+        let d = std::env::temp_dir().join(format!("lucarne-ix-{}-{:?}", std::process::id(), std::thread::current().id()));
         let _ = std::fs::remove_dir_all(&d);
         for f in ["Impôts/2024/Facture Été.pdf", "Impôts/2023/facture.pdf", "photos/été.jpg", "node_modules/x/facture.js", "notes.txt"] {
             let p = d.join(f);

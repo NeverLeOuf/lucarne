@@ -1091,8 +1091,7 @@ impl Shell {
         let Some(it) = self.app_item() else { if self.open == Open::App { self.set_open(Open::None) } return };
         let p = ui.painter().clone();
         let (l, w) = (r.left() + 14.0, r.width() - 28.0);
-        let key = it.app.as_ref().map(|a| format!("icon:{}", a.icon)).unwrap_or_else(|| format!("icon:{}", it.key));
-        app_icon(&p, Rect::from_center_size(r.min + vec2(32.0, 31.0), Vec2::splat(30.0)), &mut self.img, &key, &it.name, &t);
+        app_icon(&p, Rect::from_center_size(r.min + vec2(32.0, 31.0), Vec2::splat(30.0)), &mut self.img, &it.icon_key(), &it.name, &t);
         text_clip(&p, r.min + vec2(56.0, 31.0), Align2::LEFT_CENTER, &it.name, semi(15.0), t.text, w - 50.0);
         let mut y = r.top() + 58.0;
         let (base, mut row) = (ui.opacity(), 0);
@@ -1403,12 +1402,14 @@ impl Shell {
 pub(crate) struct DockItem { app: Option<App>, key: String, name: String, wins: Vec<Win>, titled: bool, w: f32 }
 impl DockItem {
     fn id(&self) -> String { if self.titled { format!("{}#{}", self.key, self.wins.first().map_or("", |w| &w.id)) } else { self.key.clone() } }
-    fn icon_key(&self) -> String { format!("icon:{}", self.app.as_ref().map_or(&self.key, |a| &a.icon)) }
+    fn icon_key(&self) -> String { if let Some(w) = self.wins.first() { w.icon_key(self.app.as_ref()) } else { format!("icon:{}", self.app.as_ref().map_or(&self.key, |a| &a.icon)) } }
 }
 
 pub(crate) fn find_app<'a>(apps: &'a [App], w: &str) -> Option<&'a App> {
     if w.is_empty() { return None }
     let l = w.to_lowercase();
+    // Un jeu Steam : son lanceur porte le même numéro que sa fenêtre.
+    if let Some(n) = l.strip_prefix("steam_app_") && let Some(a) = apps.iter().find(|a| a.exec.split("rungameid/").nth(1).is_some_and(|x| x.split(|c: char| !c.is_ascii_digit()).next() == Some(n))) { return Some(a) }
     // Identifiants Windows du type « {GUID}\\dossier\\app.exe ».
     if let Some(f) = l.rsplit('\\').next().filter(|f| f.ends_with(".exe")) && let Some(a) = apps.iter().find(|a| a.id.to_lowercase().ends_with(f)) { return Some(a) }
     apps.iter().find(|a| a.id.eq_ignore_ascii_case(w) || a.class.eq_ignore_ascii_case(w) || a.exec.eq_ignore_ascii_case(w))
@@ -1419,7 +1420,8 @@ pub(crate) fn find_app<'a>(apps: &'a [App], w: &str) -> Option<&'a App> {
 /// Icône d'application, ou pastille avec l'initiale en attendant.
 pub(crate) fn app_icon(p: &Painter, r: Rect, img: &mut Images, key: &str, name: &str, t: &Theme) {
     // Nos propres outils : le glyphe suffit.
-    let own = key.rsplit("lucarne-").next().filter(|_| key.contains("lucarne-")).and_then(|k| search::TOOLS.iter().find(|t| t.0 == k));
+    let base = key.split('\u{1f}').next().unwrap_or(key);
+    let own = base.rsplit("lucarne-").next().filter(|_| base.contains("lucarne-")).and_then(|k| search::TOOLS.iter().find(|t| t.0 == k));
     if let Some(o) = own {
         rr(p, r, r.width() * 0.3, t.accent);
         text(p, r.center(), Align2::CENTER_CENTER, o.3, icon_fill(r.height() * 0.62), t.on_accent);
@@ -1959,6 +1961,13 @@ mod essais {
         b.s.get().status.cam_by = vec!["pipewire".into()];
         b.images(60, vec![]);
         assert!(w(&b) > rest + 60.0);
+    }
+    #[test]
+    fn jeu_steam_sous_son_lanceur() {
+        let a = crate::sys::parse_desktop("Wuthering Waves", "[Desktop Entry]\nType=Application\nName=Wuthering Waves\nExec=steam steam://rungameid/3513350\nIcon=steam_icon_3513350\n", "fr").unwrap();
+        let v = [a];
+        assert!(find_app(&v, "steam_app_3513350").is_some());
+        for w in ["steam_app_351335", "steam_app_0", "steam_app_default", "steam_app_"] { assert!(find_app(&v, w).is_none(), "{w}") }
     }
     #[test]
     fn apercu_ferme_avec_son_application() {

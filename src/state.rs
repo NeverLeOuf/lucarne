@@ -301,6 +301,10 @@ pub struct Win {
     pub bare: bool, // sans barre de titre : ses onglets ou boutons touchent le bord
     pub area: Option<[i32; 4]>, // sa place sur l'écran (gauche, haut, largeur, hauteur) ; rien si on ne la voit pas
 }
+impl Win {
+    /// Logo à dessiner : celui de l'application, sinon celui que porte la fenêtre.
+    pub fn icon_key(&self, app: Option<&App>) -> String { format!("icon:{}\u{1f}{}\u{1f}{}\u{1f}{}", app.map_or(&self.app, |a| &a.icon), self.id, self.pid, self.app) }
+}
 /// Icône de la zone de notification.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Tray { pub id: String, pub name: String, pub icon: String, pub alert: bool, pub menu: String, pub only_menu: bool }
