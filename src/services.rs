@@ -44,7 +44,7 @@ pub fn start(s: &S) {
     let s2 = s.clone();
     spawn("web", move || web(&s2));
     let s2 = s.clone();
-    spawn("look", move || look(&s2));
+    spawn("look", move || look(&s2, true));
     let s2 = s.clone();
     spawn("agendas", move || crate::agendas::run(&s2));
     sys::start(s);
@@ -221,7 +221,9 @@ fn stats(s: &S) {
 }
 
 /// Fond d'écran, mode sombre et configuration : relus quand ils changent.
-pub fn look(s: &S) {
+/// `bar` : la barre, seule à porter du verre liquide, garde aussi une copie du fond d'écran.
+pub fn look(s: &S, bar: bool) {
+    let mut kept = None;
     let (mut wall, mut stamp) = (None, None);
     let mut cfg_t = config_mtime();
     let mut watch = sys::Watch::new();
@@ -230,6 +232,16 @@ pub fn look(s: &S) {
         let m = w.as_ref().and_then(|w| std::fs::metadata(w).ok()).and_then(|m| m.modified().ok());
         if (w != wall || m != stamp) && let Some(p) = &w && let Some(seed) = Seed::from_image(p) {
             s.update(|d| { d.seed = seed; true });
+        }
+        if bar {
+            // L'image n'est lue que si elle sert, et rendue dès qu'elle ne sert plus.
+            let on = { let d = s.get(); d.cfg.frost && d.cfg.liquid };
+            let key = on.then(|| (w.clone(), m, sys::wall_stamp()));
+            if key != kept {
+                let new = w.as_ref().filter(|_| on && sys::plain_wall()).and_then(|p| crate::glass::Wall::load(p));
+                kept = key;
+                s.update(|d| { let c = d.wall.is_some() || new.is_some(); d.wall = new; c });
+            }
         }
         (wall, stamp) = (w, m);
         let dark = sys::prefers_dark();

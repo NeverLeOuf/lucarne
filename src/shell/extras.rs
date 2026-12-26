@@ -143,7 +143,7 @@ impl Shell {
         // Il s'efface : un clic à cet endroit ne vise plus ses boutons.
         if !on { u.disable() }
         let pn = u.painter().clone();
-        self.plate(&pn, r, if wins.is_empty() { 15.0 } else { 20.0 }, &th, 0.4);
+        self.plate(&pn, 5, r, r, if wins.is_empty() { 15.0 } else { 20.0 }, &th, 0.4);
         u.set_clip_rect(r.shrink(1.0));
         if let Some((ids, vol, muted)) = snd {
             let y = if wins.is_empty() { r.top() + 34.0 + hh } else { r.top() + 34.0 + CARD.y };
@@ -411,12 +411,14 @@ pub(super) fn notch(ui: &Ui) -> i32 {
 }
 
 /// Encoche : soudée au bord, avec deux congés qui la fondent dans l'écran.
+/// Rayon des deux arrondis qui soudent l'encoche au bord.
+pub(crate) const EAR: f32 = 11.0;
 pub(super) fn notch_shape(p: &Painter, r: Rect, radius: f32, c: Color32, shadow: Color32, bottom: bool) {
     let cr = |a: u8| if bottom { CornerRadius { nw: a, ne: a, sw: 0, se: 0 } } else { CornerRadius { nw: 0, ne: 0, sw: a, se: a } };
     let rad = cr(radius.min(r.height() / 2.0) as u8);
     p.add(epaint::Shadow { offset: [0, if bottom { -3 } else { 3 }], blur: (10.0 + r.height() * 0.06).min(34.0) as u8, spread: 0, color: shadow }.as_shape(r, rad));
     p.rect_filled(r, rad, c);
-    const E: f32 = 11.0;
+    const E: f32 = EAR;
     let (edge, s) = if bottom { (r.bottom(), -1.0) } else { (r.top(), 1.0) };
     for (x, d) in [(r.left(), -1.0f32), (r.right(), 1.0)] {
         // Dépolie, elle ne supporte aucun recouvrement : il se verrait comme un trait clair.
@@ -430,4 +432,15 @@ pub(super) fn notch_shape(p: &Painter, r: Rect, radius: f32, c: Color32, shadow:
         p.add(m);
         p.add(Shape::line(arc, Stroke::new(0.8, c)));
     }
+}
+/// Tranche de l'encoche dépolie : un trait clair du bord de l'écran au bord de l'écran, sans toucher le haut.
+pub(super) fn notch_rim(p: &Painter, r: Rect, radius: f32, dark: bool, bottom: bool) {
+    let (edge, end, s) = if bottom { (r.bottom(), r.top(), -1.0) } else { (r.top(), r.bottom(), 1.0) };
+    let q = |c: Pos2, a: f32| c + vec2(a.cos(), s * a.sin()) * (radius - 0.5);
+    let arc = |n: usize| n as f32 / 10.0 * std::f32::consts::FRAC_PI_2;
+    let mut v = vec![pos2(r.left() + 0.5, edge + s * EAR)];
+    v.extend((0..=10).map(|n| q(pos2(r.left() + radius, end - s * radius), std::f32::consts::PI - arc(n))));
+    v.extend((0..=10).map(|n| q(pos2(r.right() - radius, end - s * radius), std::f32::consts::FRAC_PI_2 - arc(n))));
+    v.push(pos2(r.right() - 0.5, edge + s * EAR));
+    p.add(Shape::line(v, Stroke::new(1.0, Color32::from_white_alpha(if dark { 30 } else { 110 }))));
 }

@@ -1,6 +1,6 @@
 [package]
 name = "lucarne"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
 description = "Un bureau vivant : barre, pilule, recherche instantanée et outils natifs, pour Windows et Linux."
 license = "MIT"

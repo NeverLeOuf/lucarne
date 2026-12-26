@@ -182,10 +182,15 @@ Trois comportements devant une application :
 
 ### Matière
 
-Réglages, Apparence : **Dépolie** (par défaut : une teinte égale sur un fond flouté par KWin, une tranche plus claire en haut
-qu'en bas, ni reflet ni relief), avec sa transparence, ou **Unie**. Sans flou disponible, elle devient presque pleine pour rester
-lisible. Elle s'appelait « Verre » : ce n'est pas du verre liquide, qui déforme ce qu'il y a derrière ; KWin ne donne à une
-application que le flou.
+Réglages, Apparence, trois matières :
+
+- **Liquide** (par défaut) : le fond d'écran passe à travers l'îlot comme sous une goutte, courbé et presque net sur les bords, flou et
+  ravivé au milieu, là où l'on lit. Dès qu'une fenêtre est derrière un îlot, celui-ci passe en fondu au flou de KWin.
+- **Dépolie** : le flou de KWin et une teinte égale.
+- **Unie** : un fond plein, le plus léger.
+
+« Transparence » règle les deux premières. Un fond d'écran très clair sous un thème sombre, ou l'inverse, épaissit un peu la teinte pour que
+les mots restent lisibles.
 
 ### Thèmes
 
@@ -215,7 +220,7 @@ d'origine, notés dans `~/.local/share/lucarne/jour-nuit.json` avant le premier 
 
 Rappelée par le bord, la barre sort depuis la souris : l'îlot le plus proche part d'abord et avec le plus d'élan. Un clic
 éclaire le bouton depuis le point touché, une application lancée fait bondir son icône. Réglages, Animations : **Vives**,
-**Calmes** (sans rebond ni lumière) ou **Aucune**, et trois vitesses. Tant qu'on n'a rien choisi, Lucarne suit le système :
+**Calmes** (sans rebond ni lumière, et les îlots ne se penchent plus) ou **Aucune**, et trois vitesses. Tant qu'on n'a rien choisi, Lucarne suit le système :
 animations coupées dans KDE ou Windows, coupées ici aussi.
 
 En bas, icônes et boutons répondent jusqu'au bord de l'écran : il suffit d'y lancer la souris. Pas en haut, où le bord
@@ -371,7 +376,12 @@ dans `~/.local/share/lucarne/store.json` (en clair : n'y garde pas de mot de pas
 - Menus des applications : vérifié avec un faux KWin et un faux menu, jamais sur un vrai KDE, et pas encore installé. Il faut
   relancer Lucarne (et `./install.sh` si tu la compiles), puis les applications déjà ouvertes, à l'allumage comme à la coupure du réglage. Surtout les applications KDE et Qt : beaucoup d'autres
   ne publient pas leurs menus. Les raccourcis clavier ne sont pas écrits à côté des commandes.
-- Windows : pas de flou derrière le verre, donc un fond presque plein ; le clic au bord de l'écran n'y atteint pas les icônes.
+- Verre liquide : seul le fond d'écran est courbé, jamais une fenêtre, car KWin ne donne à une application que le flou de ce qu'elle
+  recouvre. Il demande une même image sur tous les écrans, en « Mise à l'échelle et recadrée » ; sinon (diaporama, fond animé, autre
+  cadrage), la barre reste dépolie. Les icônes posées sur le bureau et les autres panneaux ne se voient pas à travers. Pendant qu'on déplace une
+  fenêtre, le fondu attend qu'on la lâche ou qu'elle touche la barre. Vérifié par tests, rendus hors écran, et pour la place des fenêtres avec KWin 6.8.4 sans
+  écran ; pas encore installé ni jugé sur un vrai KDE, consommation comprise.
+- Windows : pas de flou derrière une fenêtre, donc un fond presque plein dès qu'il y en a une dessous ; le verre liquide y est compilé, jamais essayé ; le clic au bord de l'écran n'y atteint pas les icônes.
 - Miniatures, icônes de notification, pastilles et bureaux virtuels : KDE seulement.
 - Bureaux virtuels, panneau « Bureaux » et envoi d'une fenêtre : essayés avec KWin 6.8.4 et 6.3 sans écran, pas encore installés.
   Le panneau montre 12 bureaux au plus, la rangée « Bureau 1 2 3 » les 8 premiers.
@@ -395,7 +405,7 @@ dans `~/.local/share/lucarne/store.json` (en clair : n'y garde pas de mot de pas
 Publier une version : changer `version` dans `Cargo.toml` et fusionner dans `main`. GitHub teste, fabrique l'AppImage et le
 setup, puis les publie. Sans nouveau numéro, rien n'est publié.
 
-Plusieurs idées (barre qui sort depuis la souris, lumière au clic, matière) viennent de
+Plusieurs idées (barre qui sort depuis la souris, îlots qui se penchent vers elle, lumière au clic, recette du verre) viennent de
 [Smooth](https://github.com/fursonek/smooth) ; aucun code n'en est repris.
 
 L'idée du menu des applications dans la barre vient de [Lickintosh](https://github.com/kelian-4/lickintosh), sans code repris.

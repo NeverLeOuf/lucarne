@@ -1,7 +1,7 @@
 //! Hôte en fenêtre (Windows, et repli Linux sans layer-shell) : une bande transparente
 //! toujours au-dessus, agrandie seulement quand un panneau s'ouvre.
 use crate::{shell::{BAR, HEIGHT, Shell}, state::*};
-use egui::{ViewportCommand as V, pos2, vec2};
+use egui::{Rect, ViewportCommand as V, pos2, vec2};
 
 struct Host { shell: Shell, s: S, tall: bool, kb: bool, bottom: Option<(bool, bool)>, screen: egui::Vec2 }
 impl eframe::App for Host {
@@ -19,6 +19,9 @@ impl eframe::App for Host {
             self.shell.super_held = crate::sys::alt_held();
             if self.shell.open == crate::shell::Open::Switch { ctx.request_repaint_after_secs(0.03) }
         }
+        // La fenêtre n'est qu'une bande de l'écran : le verre a besoin de savoir où est le reste.
+        let h = ctx.viewport_rect().height();
+        self.shell.full = Some(Rect::from_min_size(pos2(0.0, if self.s.get().cfg.low_main() { h - self.screen.y } else { 0.0 }), self.screen));
         self.shell.ui(ui);
         #[cfg(windows)]
         crate::sys::shape(&self.shell.islands(), ctx.pixels_per_point());
