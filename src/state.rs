@@ -33,7 +33,7 @@ pub struct Config {
     pub labels: bool,       // un bouton titré par fenêtre
     pub split: bool,        // encoche en haut, barre des tâches en bas
     pub pill_mode: String,  // esquive | cachee | fixe : l'encoche, quand elle est séparée
-    pub info: String,       // auto | encoche | barre | haut : où lire processeur, mémoire, disque…
+    pub info: String,       // auto (l'encoche, ou le haut avec deux barres) | encoche | barre | haut : où lire processeur, mémoire, disque…
     pub status: String,     // barre | haut | encoche : où vivent réseau, son, notifications…
     pub buttons: Vec<String>, // lesquels
     pub pill_status: bool,  // réseau et son aussi dans l'encoche fermée
@@ -52,6 +52,7 @@ pub struct Config {
     pub live: bool,         // micro et caméra en service signalés dans la pilule
     pub gauges: bool,       // courbe et anneaux à côté des mesures
     pub guide_seen: bool,
+    pub tried: String,      // lettres du guide déjà essayées
     pub screens: bool,      // une barre sur chaque écran (Linux)
     pub notch: bool,        // pilule en forme d'encoche
     pub tray: bool,         // icônes de notification
@@ -75,10 +76,12 @@ impl Config {
     /// Aucun bouton sur les barres : ils ne vivent que dans l'encoche.
     pub fn status_in_pill(&self) -> bool { self.status == "encoche" }
     /// Les mesures du PC vivent dans l'encoche : la barre ne garde que les applications et l'état.
-    pub fn info_in_pill(&self) -> bool { match self.info.as_str() { "encoche" => true, "barre" | "haut" => false, _ => self.split && !self.status_top() } }
+    pub fn info_in_pill(&self) -> bool { match self.info.as_str() { "encoche" => true, "barre" | "haut" => false, _ => !self.status_top() } }
     pub fn info_top(&self) -> bool { self.split && match self.info.as_str() { "haut" => true, "auto" => self.status_top(), _ => false } }
-    /// L'îlot de gauche est en haut : les mesures, ou seulement le nom de l'application quand elles vivent dans l'encoche.
-    pub fn side_top(&self) -> bool { self.info_top() || (self.status_top() && self.app_menu && self.info_in_pill()) }
+    /// L'îlot de gauche est en haut : les mesures, ou seulement le nom de l'application, qui y va toujours comme sur Mac.
+    pub fn side_top(&self) -> bool { self.info_top() || (self.split && self.app_menu && self.info_in_pill()) }
+    /// La barre pleine passe sous l'encoche : celle-ci s'y fond au lieu d'y dessiner un deuxième fond.
+    pub fn fused(&self) -> bool { self.solid && (!self.split || self.status_top() || self.side_top()) }
     /// Côté de chaque îlot : 0 applications, 1 mesures, 2 boutons, 4 pilule. Vrai : en bas.
     pub fn low(&self, i: usize) -> bool { match i { 1 => self.low_main() && !self.side_top(), 2 => self.low_main() && !self.status_top(), 4 => self.low_pill(), _ => self.low_main() } }
     /// Hauteur des îlots de la barre, et de la bande qu'elle occupe.
@@ -91,7 +94,8 @@ impl Config {
         if i == self.layout() { return }
         (self.split, self.bottom) = (i == 1 || i == 3, i == 2);
         // Les mesures suivent la disposition choisie ; les boutons rangés dans l'encoche y restent, sauf en deux barres.
-        self.info = "auto".into();
+        // Un choix fait à la main reste, tant qu'il a un sens dans la nouvelle disposition.
+        if i == 3 || (self.info == "haut" && i != 1) { self.info = "auto".into() }
         if i == 3 { self.status = "haut".into() } else if self.status == "haut" { self.status = "barre".into() }
         if i > 0 && !self.hide_taskbar { (self.hide_taskbar, self.auto_hide) = (true, true) }
         if i == 0 && self.auto_hide { (self.hide_taskbar, self.auto_hide) = (false, false) }
@@ -136,6 +140,8 @@ impl Config {
 }
 /// Tout ce qu'une barre toute prête peut changer.
 const BAR: [&str; 18] = ["split", "bottom", "info", "status", "hide_taskbar", "auto_hide", "mode", "pill_mode", "buttons", "notch", "center", "solid", "labels", "show_apps", "pill_status", "thick", "tray", "app_menu"];
+/// Mesures et rappels qu'une barre peut montrer.
+pub const WIDGETS: [(&str, &str); 10] = [("cpu", "Processeur"), ("ram", "Mémoire"), ("net", "Réception"), ("up", "Envoi"), ("temp", "Température"), ("disk", "Disque libre"), ("weather", "Météo"), ("todo", "À faire"), ("event", "Prochain rendez-vous"), ("uptime", "Durée d'allumage")];
 /// Boutons gardés par défaut, et tous ceux qu'on peut ajouter.
 pub const MINIMAL: [&str; 4] = ["reseau", "son", "batterie", "notifs"];
 pub const BUTTONS: [(&str, &str); 7] = [("reseau", "Réseau"), ("bluetooth", "Bluetooth"), ("son", "Son"), ("batterie", "Batterie"), ("notifs", "Notifications"), ("guide", "Guide"), ("reglages", "Réglages")];
@@ -183,6 +189,7 @@ impl Default for Config {
             live: true,
             gauges: true,
             guide_seen: false,
+            tried: String::new(),
             notch: false,
             tray: true,
             app_menu: false,
@@ -527,6 +534,7 @@ pub struct Data {
     pub awake: bool,
     pub quiet: bool,
     pub toast: Option<(String, Instant)>,
+    pub squeezed: Vec<String>, // demandé dans les réglages, mais sans place à l'écran
     #[cfg_attr(not(windows), allow(dead_code))]
     pub update: crate::update::Update,
 }
@@ -732,7 +740,13 @@ mod tests {
             assert_eq!(c.layout(), i);
             // Applications, mesures, boutons, pilule : en bas ?
             assert_eq!([0, 1, 2, 4].map(|n| c.low(n)), match i { 0 => [false; 4], 1 => [true, true, true, false], 2 => [true; 4], _ => [true, false, false, false] }, "disposition {i}");
-            assert_eq!(c.info_in_pill(), i == 1);
+            assert_eq!(c.info_in_pill(), i != 3, "les chiffres ne s'affichent que là où on les demande");
+            assert_eq!(c.fused(), false);
+        }
+        // Un choix fait à la main survit au changement de disposition, sauf s'il n'y a plus de place pour lui.
+        c.set_layout(1);
+        for (info, after) in [("barre", ["barre"; 3]), ("encoche", ["encoche"; 3]), ("haut", ["auto", "haut", "auto"])] {
+            for (i, want) in after.into_iter().enumerate() { let mut c = Config { info: info.into(), ..c.clone() }; c.set_layout(i); assert_eq!(c.info, want, "{info} vers {i}") }
         }
         // Barre du bas réduite à la recherche et aux applications.
         c.set_layout(1);

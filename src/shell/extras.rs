@@ -364,7 +364,8 @@ pub(super) fn notch_shape(p: &Painter, r: Rect, radius: f32, c: Color32, shadow:
     const E: f32 = 11.0;
     let (edge, s) = if bottom { (r.bottom(), -1.0) } else { (r.top(), 1.0) };
     for (x, d) in [(r.left(), -1.0f32), (r.right(), 1.0)] {
-        let corner = pos2(x - d * 0.5, edge);
+        // Dépolie, elle ne supporte aucun recouvrement : il se verrait comme un trait clair.
+        let corner = pos2(if c.a() > 242 { x - d * 0.5 } else { x }, edge);
         let o = pos2(x + d * E, edge + s * E);
         let arc: Vec<Pos2> = (0..=10).map(|i| { let a = i as f32 / 10.0 * std::f32::consts::FRAC_PI_2; o + vec2(-d * a.cos() * E, -s * a.sin() * E) }).collect();
         let mut m = Mesh::default();

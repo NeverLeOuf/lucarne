@@ -120,7 +120,16 @@ pub fn island(p: &Painter, r: Rect, radius: f32, t: &Theme, lift: f32) {
     };
     p.add(shadow.as_shape(r, cr));
     p.rect_filled(r, cr, t.bg);
-    p.rect_stroke(r, cr, Stroke::new(1.0, if t.bg.a() > 242 { t.line.gamma_multiply(0.7) } else { Color32::from_white_alpha(if t.dark { 34 } else { 130 }) }), StrokeKind::Inside);
+    if t.bg.a() > 242 { p.rect_stroke(r, cr, Stroke::new(1.0, t.line.gamma_multiply(0.7)), StrokeKind::Inside); } else { rim(p, r, cr, t.dark) }
+}
+/// Tranche d'une plaque dépolie : claire en haut, là où tombe la lumière, presque éteinte en bas. Ni reflet ni relief.
+pub fn rim(p: &Painter, r: Rect, cr: CornerRadius, dark: bool) {
+    let mut v = vec![];
+    epaint::tessellator::path::rounded_rectangle(&mut v, epaint::RoundedRect::new(r.shrink(0.5), cr));
+    let (top, low) = if dark { (62.0, 14.0) } else { (190.0, 60.0) };
+    // Sur un grand panneau, la lumière s'arrête vite : le bas ne doit pas dépendre de la hauteur.
+    let fade = r.height().min(120.0);
+    p.add(epaint::PathShape { points: v, closed: true, fill: Color32::TRANSPARENT, stroke: epaint::PathStroke::new_uv(1.0, move |b, q| Color32::from_white_alpha(lerp(top..=low, ((q.y - b.top()) / fade).clamp(0.0, 1.0)) as u8)) });
 }
 
 /// Rayons emboîtés : panneau 28, carte 14 (posée à 14 du bord), commande 10.
