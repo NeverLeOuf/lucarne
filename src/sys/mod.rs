@@ -6,6 +6,9 @@ pub mod appimage;
 #[path = "probe_linux.rs"]
 pub mod probe;
 #[cfg(target_os = "linux")]
+#[path = "desk_linux.rs"]
+pub mod desk;
+#[cfg(target_os = "linux")]
 mod clip_wl;
 #[cfg(target_os = "linux")]
 pub mod damage;
@@ -28,5 +31,8 @@ mod win;
 #[cfg(windows)]
 #[path = "probe_win.rs"]
 pub mod probe;
+#[cfg(windows)]
+#[path = "desk_win.rs"]
+pub mod desk;
 #[cfg(windows)]
 pub use win::*;

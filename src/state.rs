@@ -61,6 +61,11 @@ pub struct Config {
     pub files_preview: bool,
     pub files_sizes: bool,
     pub files_grid: bool,
+    pub files_hidden: bool,
+    pub files_sort: String, // nom | date | taille, précédé de « - » à l'envers
+    pub files_favs: Vec<PathBuf>,
+    pub files_default: bool, // Lucarne ouvre les dossiers à la place de l'explorateur du bureau (Linux)
+    pub files_asked: bool,   // la question a déjà été posée
     pub widgets: Vec<String>,
     pub mine: Option<serde_json::Map<String, serde_json::Value>>, // la barre d'avant une barre toute prête
     pub pinned: Vec<String>,
@@ -191,6 +196,11 @@ impl Default for Config {
             files_preview: false,
             files_sizes: true,
             files_grid: false,
+            files_hidden: false,
+            files_sort: "nom".into(),
+            files_favs: vec![],
+            files_default: false,
+            files_asked: false,
             widgets: ["cpu", "ram", "net"].map(String::from).to_vec(),
             mine: None,
             pinned: vec![],

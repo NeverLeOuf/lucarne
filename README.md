@@ -251,8 +251,15 @@ Le clic sur le haut-parleur ouvre le son par application et, sous Linux, le choi
 
 **Fichiers** : onglets retrouvés à la réouverture, deux volets (Ctrl+D, F6 pour passer de l'un à l'autre),
 aperçu (Espace), taille des dossiers, glisser-déposer entre dossiers, volets, onglets et lieux (Ctrl pour copier),
-renommage en lot (F2), ZIP, copies avec progression et arrêt, Ctrl+Z pour revenir en arrière.
-N'écrase jamais rien et supprime toujours vers la corbeille.
+renommage en lot (F2), ZIP, copies avec progression et arrêt, Ctrl+Z pour revenir en arrière. F1 montre tout ce qui existe.
+- Copier, couper et coller marchent avec Dolphin et les autres applications. Une capture d'écran copiée se colle en fichier.
+- Un nom est déjà pris ? Lucarne demande : garder les deux, remplacer (l'ancien part à la corbeille), fusionner deux dossiers ou ignorer.
+- « Ouvrir avec… », favoris, duplication, propriétés et corbeille à parcourir, restaurer ou vider : au clic droit ou dans la barre latérale.
+- Disques et clés USB à ouvrir et à éjecter (Linux, avec udisks2).
+- À la place de Dolphin, si tu dis oui à la première ouverture ou dans Réglages, Données : tous les dossiers s'ouvrent dans Lucarne,
+  « Afficher dans le dossier » des navigateurs compris. Couper le réglage rend sa place à l'explorateur d'avant.
+
+Rien n'est écrasé. Une suppression va à la corbeille ; seul « Supprimer définitivement » ou « Vider », depuis la corbeille et après confirmation, ne s'annule pas.
 
 **Moniteur** : survole une courbe pour voir qui l'a causée, sur dix minutes. Tape `:8080` pour savoir qui tient un port,
 ou un chemin complet pour savoir qui tient un fichier. Vue par programme, en arbre ou un par un ; mise en pause
@@ -295,7 +302,12 @@ dans `~/.local/share/lucarne/store.json` (en clair : n'y garde pas de mot de pas
 - Recherche : les textes gardés se copient, à toi de coller ; pas de remplacement automatique dans les autres applications.
   Pas d'extensions. Les émojis se dessinent avec la police du système (Noto Color Emoji ou Segoe UI Emoji) ; sans elle, seul
   leur nom s'affiche. Pas d'aperçu des PDF ni des documents de bureautique. Le nouvel Alt+Espace n'a été vérifié que par des tests et des captures, pas encore installé sur le PC.
-- Fichiers : on peut déposer depuis une autre application, mais pas encore glisser vers elle.
+- Fichiers : on peut déposer depuis une autre application, mais pas encore glisser vers elle ; copier et coller, si. Pas d'adresses réseau
+  (smb, sftp) ni de disques chiffrés à déverrouiller, pas de vignettes des vidéos ni des PDF. « Afficher dans le dossier » demande que la barre
+  tourne, et que Dolphin soit fermé. Couper-coller avec les autres applications demande un bureau qui partage son presse-papiers (KDE, Sway).
+  Windows : « Couper » vers l'Explorateur copie, pas d'éjection, et l'Explorateur reste celui par défaut.
+- Nouveautés des Fichiers (presse-papiers partagé, noms déjà pris, corbeille, « Ouvrir avec », explorateur par défaut) : essayées par des tests
+  et sous Sway sans écran, pas encore sur un vrai KDE ni installées. Ouvrir et éjecter une clé USB n'a jamais été essayé avec une vraie clé.
 - Moniteur : l'historique ne court que fenêtre ouverte. Graphique par programme : AMD et Intel sous Linux, toutes cartes sous Windows ; pas de température sous Windows. Les processus d'autres comptes restent invisibles à la recherche de port ou de fichier.
 - Barre en haut ou en bas, pas sur les côtés. En « Encoche + barre » et « Deux barres », seule la barre du bas réserve sa place ; ce qui est en haut se pose par-dessus les fenêtres.
 - Windows, « Encoche + barre » et « Deux barres » : la fenêtre de Lucarne couvre tout l'écran, découpée au contour des îlots.

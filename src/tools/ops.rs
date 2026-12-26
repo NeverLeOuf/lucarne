@@ -79,9 +79,17 @@ fn place(src: &Path, to: &Path, mv: bool, g: &Prog) -> io::Result<()> {
         if x.kind() != io::ErrorKind::AlreadyExists { let _ = remove(to); }
         return Err(x);
     }
-    if mv { remove(src)? }
+    // D'un disque à l'autre : la source ne part qu'une fois la copie vraiment écrite, pas seulement en mémoire.
+    if mv { flush(to)?; remove(src)? }
     Ok(())
 }
+#[cfg(target_os = "linux")]
+fn flush(p: &Path) -> io::Result<()> {
+    let f = fs::File::open(p.parent().unwrap_or(p))?;
+    if unsafe { libc::syncfs(std::os::fd::AsRawFd::as_raw_fd(&f)) } == 0 { Ok(()) } else { Err(io::Error::last_os_error()) }
+}
+#[cfg(not(target_os = "linux"))]
+fn flush(_: &Path) -> io::Result<()> { Ok(()) }
 pub fn transfer(src: &Path, dir: &Path, mv: bool, g: &Prog) -> Result<PathBuf, String> {
     let name = src.file_name().ok_or("nom invalide")?.to_string_lossy();
     let e = |e: io::Error| format!("{name} : {e}");
@@ -91,6 +99,103 @@ pub fn transfer(src: &Path, dir: &Path, mv: bool, g: &Prog) -> Result<PathBuf, S
     let to = free_name(dir, &name);
     place(src, &to, mv, g).map_err(e)?;
     Ok(to)
+}
+
+// ---------- noms déjà pris ----------
+/// Que faire quand le nom existe déjà à l'arrivée. Aucun choix ne détruit quoi que ce soit.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Clash { Both, Replace, Merge, Skip }
+type Bin<'a> = &'a dyn Fn(&Path) -> Result<(), String>;
+pub fn to_bin(p: &Path) -> Result<(), String> { trash::delete(p).map_err(|e| format!("corbeille indisponible ({e})")) }
+
+/// Ceux dont le nom est déjà pris. Copier un fichier dans son propre dossier le double : rien à demander.
+pub fn clashes(src: &[PathBuf], dir: &Path) -> Vec<PathBuf> {
+    let home = dir.canonicalize().ok();
+    src.iter().filter(|p| p.file_name().is_some_and(|n| dir.join(n).symlink_metadata().is_ok()) && p.parent().and_then(|d| d.canonicalize().ok()) != home).cloned().collect()
+}
+/// Vrai dossier, et non lien vers un dossier.
+pub fn real_dir(p: &Path) -> bool { p.symlink_metadata().is_ok_and(|m| m.is_dir()) }
+
+#[derive(Default)]
+struct Log { pairs: Vec<(PathBuf, PathBuf)>, binned: Vec<PathBuf>, errs: Vec<String> }
+/// Copie ou déplace un lot. Rend de quoi l'annuler, même partiel, et ce qui a échoué.
+pub fn bring(src: &[PathBuf], dir: &Path, mv: bool, how: Clash, bin: Bin, g: &Prog) -> (Option<Undo>, Vec<String>) {
+    let (at, mut l) = (chrono::Utc::now().timestamp(), Log::default());
+    let taken: std::collections::HashSet<PathBuf> = clashes(src, dir).into_iter().collect();
+    for p in src {
+        if g.cancel.load(Relaxed) { break }
+        let to = dir.join(p.file_name().unwrap_or_default());
+        let how = if taken.contains(p) { how } else { Clash::Both };
+        let r = match how {
+            Clash::Skip => continue,
+            Clash::Replace => replace(p, &to, mv, bin, g, &mut l),
+            Clash::Merge if real_dir(p) && real_dir(&to) => apart(p, &to).and_then(|_| merge(p, &to, mv, bin, g, &mut l)),
+            _ => transfer(p, dir, mv, g).map(|to| if to != *p { l.pairs.push((p.clone(), to)) }),
+        };
+        if let Err(e) = r { l.errs.push(e) }
+    }
+    let mut u = vec![];
+    if !l.pairs.is_empty() { u.push(if mv { Undo::Moved(l.pairs) } else { Undo::Made(l.pairs.into_iter().map(|p| p.1).collect()) }) }
+    // Après : la place doit d'abord être rendue.
+    if !l.binned.is_empty() { u.push(Undo::Trashed(l.binned, at)) }
+    (if u.len() > 1 { Some(Undo::Many(u)) } else { u.pop() }, l.errs)
+}
+/// Remplacer un dossier par ce qu'il contient, ou un fichier par lui-même, perdrait tout.
+fn apart(src: &Path, to: &Path) -> Result<(), String> {
+    let name = to.file_name().unwrap_or_default().to_string_lossy();
+    let (Ok(a), Ok(b)) = (src.canonicalize(), to.canonicalize()) else { return Ok(()) };
+    if a.starts_with(&b) || b.starts_with(&a) { Err(format!("{name} : l'un contient l'autre")) } else { Ok(()) }
+}
+/// L'ancien part à la corbeille, et seulement quand le nouveau est prêt à prendre sa place.
+fn replace(src: &Path, to: &Path, mv: bool, bin: Bin, g: &Prog, l: &mut Log) -> Result<(), String> {
+    let name = to.file_name().unwrap_or_default().to_string_lossy().into_owned();
+    let e = |e: io::Error| format!("{name} : {e}");
+    apart(src, to)?;
+    let out = |l: &mut Log| bin(to).map_err(|e| format!("{name} : {e}")).map(|_| l.binned.push(to.into()));
+    if mv && to.parent().is_some_and(|d| crate::sys::probe::same_disk(src, d)) {
+        out(l)?;
+        place(src, to, true, g).map_err(e)?;
+    } else {
+        let tmp = free_name(to.parent().ok_or("dossier inconnu")?, &format!(".lucarne-{}-{name}", std::process::id()));
+        place(src, &tmp, false, g).map_err(e)?;
+        if let Err(x) = out(l) { let _ = remove(&tmp); return Err(x) }
+        place(&tmp, to, true, g).map_err(e)?;
+        if mv { flush(to).and_then(|_| remove(src)).map_err(e)? }
+    }
+    l.pairs.push((src.into(), to.into()));
+    Ok(())
+}
+/// Verse un dossier dans un autre. Deux fichiers différents de même nom restent côte à côte ; deux identiques n'en font qu'un.
+fn merge(src: &Path, to: &Path, mv: bool, bin: Bin, g: &Prog, l: &mut Log) -> Result<(), String> {
+    let e = |p: &Path, e: io::Error| format!("{} : {e}", p.display());
+    for c in fs::read_dir(src).map_err(|x| e(src, x))? {
+        let c = c.map_err(|x| e(src, x))?.path();
+        g.stop().map_err(|x| e(&c, x))?;
+        let name = c.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        let t = to.join(c.file_name().unwrap_or_default());
+        if real_dir(&c) && real_dir(&t) { merge(&c, &t, mv, bin, g, l)?; continue }
+        if twins(&c, &t) { if mv { bin(&c)?; l.binned.push(c) } continue }
+        let t = if t.symlink_metadata().is_ok() { free_name(to, &name) } else { t };
+        // Un fichier illisible n'arrête pas les autres.
+        match place(&c, &t, mv, g) { Ok(()) => l.pairs.push((c, t)), Err(x) => l.errs.push(e(&c, x)) }
+    }
+    if mv { let _ = fs::remove_dir(src); } // refusé tant qu'il reste quelque chose
+    Ok(())
+}
+fn twins(a: &Path, b: &Path) -> bool {
+    let (Ok(x), Ok(y)) = (a.symlink_metadata(), b.symlink_metadata()) else { return false };
+    if !x.is_file() || !y.is_file() || x.len() != y.len() { return false }
+    let (Ok(x), Ok(y)) = (fs::File::open(a), fs::File::open(b)) else { return false };
+    let (mut x, mut y) = (io::BufReader::with_capacity(1 << 16, x), io::BufReader::with_capacity(1 << 16, y));
+    use io::BufRead;
+    loop {
+        let (Ok(p), Ok(q)) = (x.fill_buf(), y.fill_buf()) else { return false };
+        let n = p.len().min(q.len());
+        if n == 0 { return p.len() == q.len() }
+        if p[..n] != q[..n] { return false }
+        x.consume(n);
+        y.consume(n);
+    }
 }
 
 // ---------- archives ----------
@@ -136,13 +241,14 @@ pub fn compress(v: &[PathBuf], dir: &Path, g: &Prog) -> Result<PathBuf, String> 
 
 /// Ce qu'il faut pour revenir en arrière.
 #[derive(Clone, Debug)]
-pub enum Undo { Moved(Vec<(PathBuf, PathBuf)>), Made(Vec<PathBuf>), Trashed(Vec<PathBuf>, i64) }
+pub enum Undo { Moved(Vec<(PathBuf, PathBuf)>), Made(Vec<PathBuf>), Trashed(Vec<PathBuf>, i64), Many(Vec<Undo>) }
 impl Undo {
-    pub fn label(&self) -> &'static str { match self { Undo::Moved(_) => "Déplacement ou nom annulé", Undo::Made(_) => "Création annulée (à la corbeille)", Undo::Trashed(..) => "Restauré depuis la corbeille" } }
+    pub fn label(&self) -> &'static str { match self { Undo::Moved(_) => "Déplacement ou nom annulé", Undo::Made(_) => "Création annulée (à la corbeille)", Undo::Trashed(..) => "Restauré depuis la corbeille", Undo::Many(_) => "Tout est remis comme avant" } }
     /// Ne remplace jamais ce qui aurait pris la place entre-temps.
     pub fn run(self, g: &Prog) -> Result<(), String> {
         match self {
             Undo::Moved(v) => unmove(&v, g),
+            Undo::Many(v) => { let e: Vec<String> = v.into_iter().filter_map(|u| u.run(g).err()).collect(); if e.is_empty() { Ok(()) } else { Err(e.join(" ; ")) } }
             Undo::Made(v) => { let v: Vec<_> = v.into_iter().filter(|p| p.symlink_metadata().is_ok()).collect(); trash::delete_all(&v).map_err(|e| e.to_string()) }
             Undo::Trashed(v, at) => {
                 let l = trash::os_limited::list().map_err(|e| e.to_string())?;
@@ -156,7 +262,7 @@ impl Undo {
 fn unmove(v: &[(PathBuf, PathBuf)], g: &Prog) -> Result<(), String> {
     // En deux temps : un renommage en lot peut avoir échangé des noms.
     if v.iter().all(|(a, b)| a.parent() == b.parent()) { return swap(&v.iter().map(|(a, b)| (b.clone(), a.clone())).collect::<Vec<_>>()) }
-    let e: Vec<String> = v.iter().rev().filter_map(|(a, b)| place(b, a, true, g).err().map(|e| format!("{} : {e}", a.display()))).collect();
+    let e: Vec<String> = v.iter().rev().filter_map(|(a, b)| a.parent().map_or(Ok(()), fs::create_dir_all).and_then(|_| place(b, a, true, g)).err().map(|e| format!("{} : {e}", a.display()))).collect();
     if e.is_empty() { Ok(()) } else { Err(e.join(" ; ")) }
 }
 
@@ -257,6 +363,65 @@ mod tests {
         fs::remove_dir_all(&d).unwrap();
     }
     fn dir(n: &str) -> PathBuf { let d = std::env::temp_dir().join(format!("lucarne-{n}-{}", std::process::id())); let _ = fs::remove_dir_all(&d); fs::create_dir_all(&d).unwrap(); d }
+    /// Corbeille d'essai : un dossier à part, pour ne pas toucher à la vraie.
+    fn binned(d: &Path) -> impl Fn(&Path) -> Result<(), String> { let b = d.join("corbeille"); fs::create_dir_all(&b).unwrap(); move |p: &Path| fs::rename(p, free_name(&b, &p.file_name().unwrap().to_string_lossy())).map_err(|e| e.to_string()) }
+    #[test]
+    fn noms_deja_pris() {
+        let d = dir("pris");
+        let bin = binned(&d);
+        let g = Prog::default();
+        let w = |p: &str, t: &str| { fs::create_dir_all(d.join(p).parent().unwrap()).unwrap(); fs::write(d.join(p), t).unwrap() };
+        let r = |p: &str| fs::read_to_string(d.join(p)).unwrap_or_default();
+        for mv in [false, true] {
+            w("a/x", "neuf"); w("b/x", "ancien"); w("a/seul", "1");
+            let src = [d.join("a/x"), d.join("a/seul")];
+            assert_eq!(clashes(&src, &d.join("b")), [d.join("a/x")]);
+            assert!(clashes(&src, &d.join("a")).is_empty());
+            // Ignorer : seul ce qui ne gêne pas passe.
+            let (_, e) = bring(&src, &d.join("b"), false, Clash::Skip, &bin, &g);
+            assert!(e.is_empty() && r("b/x") == "ancien" && r("b/seul") == "1");
+            // Remplacer : l'ancien est à la corbeille, pas perdu.
+            let (u, e) = bring(&src[..1], &d.join("b"), mv, Clash::Replace, &bin, &g);
+            assert!(e.is_empty() && matches!(u, Some(Undo::Many(_))), "{e:?}");
+            assert_eq!((r("b/x"), r("corbeille/x"), d.join("a/x").exists()), ("neuf".into(), "ancien".into(), !mv));
+            assert_eq!(fs::read_dir(d.join("b")).unwrap().count(), 2, "aucun nom provisoire oublié");
+            for x in ["a", "b"] { fs::remove_dir_all(d.join(x)).unwrap() }
+            fs::remove_file(d.join("corbeille/x")).unwrap();
+        }
+        // Corbeille en panne : rien ne bouge.
+        w("a/x", "neuf"); w("b/x", "ancien");
+        for mv in [false, true] {
+            let (u, e) = bring(&[d.join("a/x")], &d.join("b"), mv, Clash::Replace, &|_| Err("panne".into()), &g);
+            assert!(u.is_none() && e.len() == 1 && r("a/x") == "neuf" && r("b/x") == "ancien" && fs::read_dir(d.join("b")).unwrap().count() == 1);
+        }
+        // Remplacer un dossier par ce qu'il contient l'aurait jeté avec.
+        w("p/p/f", "précieux");
+        for how in [Clash::Replace, Clash::Merge] { let (u, e) = bring(&[d.join("p/p")], &d, true, how, &bin, &g); assert!(u.is_none() && e.len() == 1 && r("p/p/f") == "précieux") }
+        fs::remove_dir_all(&d).unwrap();
+    }
+    #[test]
+    fn fusion_et_retour() {
+        let d = dir("fusion");
+        let bin = binned(&d);
+        let g = Prog::default();
+        let w = |p: &str, t: &str| { fs::create_dir_all(d.join(p).parent().unwrap()).unwrap(); fs::write(d.join(p), t).unwrap() };
+        let r = |p: &str| fs::read_to_string(d.join(p)).unwrap_or_default();
+        w("a/f/x.txt", "un"); w("a/f/s/y", "y"); w("a/f/pareil", "="); w("b/f/x.txt", "deux"); w("b/f/pareil", "="); w("b/f/reste", "r");
+        let (_, e) = bring(&[d.join("a/f")], &d.join("b"), false, Clash::Merge, &bin, &g);
+        assert!(e.is_empty(), "{e:?}");
+        assert_eq!((r("b/f/x.txt"), r("b/f/x (2).txt"), r("b/f/s/y"), r("b/f/reste")), ("deux".into(), "un".into(), "y".into(), "r".into()));
+        assert!(!d.join("b/f/pareil (2)").exists() && d.join("a/f/pareil").exists());
+        for f in ["b/f/x (2).txt", "b/f/s/y"] { fs::remove_file(d.join(f)).unwrap() }
+        fs::remove_dir(d.join("b/f/s")).unwrap();
+        // En déplaçant : la source disparaît, et l'annulation la rend.
+        let (u, e) = bring(&[d.join("a/f")], &d.join("b"), true, Clash::Merge, &bin, &g);
+        assert!(e.is_empty() && !d.join("a/f").exists() && r("corbeille/pareil") == "=", "{e:?}");
+        let Some(Undo::Many(mut u)) = u else { panic!() };
+        u.remove(0).run(&g).unwrap();
+        assert_eq!((r("a/f/x.txt"), r("a/f/s/y"), r("b/f/x.txt")), ("un".into(), "y".into(), "deux".into()));
+        assert!(!d.join("b/f/x (2).txt").exists());
+        fs::remove_dir_all(&d).unwrap();
+    }
     #[test]
     fn lot_echange_et_annulation() {
         let d = dir("lot");

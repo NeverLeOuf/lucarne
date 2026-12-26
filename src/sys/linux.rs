@@ -177,6 +177,7 @@ pub fn start(s: &S) {
     super::clip_wl::start(s);
     super::tray::start(s);
     super::appmenu::start(s);
+    super::desk::serve(s);
     let c = s.get().cfg.clone();
     watch(&c, false, &[]);
     let c = s.clone();
@@ -991,7 +992,7 @@ pub fn launch(a: &App) -> Result<(), String> {
     if let Some(h) = dirs::home_dir() { c.current_dir(h); }
     detach(c)
 }
-fn data_dirs() -> Vec<PathBuf> {
+pub(super) fn data_dirs() -> Vec<PathBuf> {
     let mut v: Vec<PathBuf> = dirs::data_dir().into_iter().collect();
     let sys = std::env::var("XDG_DATA_DIRS").ok().filter(|s| !s.is_empty()).unwrap_or_else(|| "/usr/local/share:/usr/share".into());
     v.extend(sys.split(':').map(PathBuf::from));
