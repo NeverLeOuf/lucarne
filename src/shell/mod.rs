@@ -1,5 +1,6 @@
 //! La barre : des îlots, une pilule au centre, et des panneaux qui naissent des îlots.
 mod extras;
+pub(crate) use extras::EAR;
 pub(crate) mod guide;
 mod panels;
 mod pill;
@@ -36,7 +37,7 @@ impl Open {
 pub(crate) struct View {
     cfg: Config,
     st: Status,
-    desktop: bool, windows: Vec<Win>,
+    desktop: bool, blur: bool, windows: Vec<Win>,
     tray: Vec<Tray>,
     menu: Option<(String, Vec<MenuItem>)>,
     badges: std::collections::HashMap<String, Badge>,
@@ -141,6 +142,9 @@ pub struct Shell {
     spin: f32,
     width: f32,
     want: u8,
+    glass: crate::glass::Glass,
+    pub full: Option<Rect>, // l'écran entier, quand la fenêtre n'en couvre qu'une bande
+    lift: [[Spring; 2]; 5], // élan de chaque îlot vers la souris
     pub panes: Vec<(Rect, f32)>, // verres de cette image : le compositeur floute derrière
     tray_max: usize,   // icônes de notification qui tiennent à côté de l'encoche
     sides: [bool; 5],  // bord de chaque îlot à l'image précédente
@@ -168,21 +172,43 @@ impl Shell {
             img: Images::new(ctx), s, t, from: t, to: t, fade: 1.0, v: View::default(), open: Open::None, shown: [Open::None; 5], rects: [z; 5], prog: [0.0; 5],
             first: true, hover_since: None, leave_since: None, pill: Default::default(), search: Default::default(), cal: Default::default(), todo_input: String::new(),
             id: 0, screen: String::new(), lead: true, super_held: false, held_open: false, held_until: 0.0, active: None, focus_seen: false, quit: false, prefs: None, vis: Default::default(), app_key: String::new(), vol_ring: None, outs: false,
-            anim: Default::default(), gen_: 0, glide: None, peek: Default::default(), now: 0.0, menu_id: String::new(), menu_app: None, front: String::new(), menu_path: vec![], shown_w: vec![], sound_sel: 0, hub_tab: 0, back: Open::None, trail: vec![], guide_sel: 0, tour: 0.0, trying: false, squeezed: vec![], lost: vec![], wave: -9.0, wave_from: Vec2::ZERO, day_sel: None, ticked: None, recents: Default::default(), drag_app: None, spin: 0.0, width: 1280.0, want: 0, panes: vec![], tray_max: 10, sides: [false; 5], by_key: false, dial: 0.0, lyric_at: None,
+            anim: Default::default(), gen_: 0, glide: None, peek: Default::default(), now: 0.0, menu_id: String::new(), menu_app: None, front: String::new(), menu_path: vec![], shown_w: vec![], sound_sel: 0, hub_tab: 0, back: Open::None, trail: vec![], guide_sel: 0, tour: 0.0, trying: false, squeezed: vec![], lost: vec![], wave: -9.0, wave_from: Vec2::ZERO, day_sel: None, ticked: None, recents: Default::default(), drag_app: None, spin: 0.0, width: 1280.0, want: 0, panes: vec![], glass: Default::default(), full: None, lift: [[Spring::new(0.0); 2]; 5], tray_max: 10, sides: [false; 5], by_key: false, dial: 0.0, lyric_at: None,
             gone: [false; 5], due: [0.0; 5], near: [None; 5], was: (Open::None, 0), gauged: vec![],
         }
     }
     fn target(s: &S) -> Theme {
         let t = crate::tools::theme(s);
         let d = s.get();
-        if d.cfg.frost { t.frost(Self::density(&d.cfg, d.blur, t.dark)) } else { t }
+        if !d.cfg.frost { return t }
+        // Le verre liquide apporte lui-même son fond : sans flou du bureau aussi, il peut rester clair.
+        let mut k = Self::density(&d.cfg, d.blur || d.wall.is_some(), t.dark);
+        // Un fond d'écran à contre-emploi, clair sous un thème sombre ou l'inverse, demande plus de teinte pour rester lisible.
+        if let Some(w) = &d.wall { k = (k + Self::against(w.luma, t.dark)).min(0.95) }
+        t.frost(k)
     }
+    fn against(luma: f32, dark: bool) -> f32 { if dark { (luma - 0.35).max(0.0) * 0.35 } else { (0.5 - luma).max(0.0) * 0.3 } }
     /// Toujours assez dense pour lire dessus ; sans flou derrière, le fond devient presque plein.
     fn density(c: &Config, blur: bool, dark: bool) -> f32 { let k = if dark { 0.45 } else { 0.54 } + if dark { 0.47 } else { 0.38 } * c.tint.clamp(0.0, 1.0); if blur { k } else { k.max(0.95) } }
     /// Fond d'un îlot ou d'un panneau, dans la matière choisie.
-    fn plate(&mut self, p: &Painter, r: Rect, radius: f32, skin: &Theme, lift: f32) {
-        if self.v.cfg.frost && p.opacity() > 0.3 { self.panes.push((r, radius.min(r.height() / 2.0))) }
-        island(p, r, radius, skin, lift);
+    fn plate(&mut self, p: &Painter, n: usize, r: Rect, to: Rect, radius: f32, skin: &Theme, lift: f32) {
+        if !self.v.cfg.frost { return island(p, r, radius, skin, lift) }
+        let c = self.clear(p.ctx(), n, to);
+        if p.opacity() > 0.3 && c < 1.0 { self.panes.push((r, radius.min(r.height() / 2.0))) }
+        if !self.glass.ready() { return island(p, r, radius, skin, lift) }
+        shade(p, r, radius, skin.dark, lift, c);
+        self.glass.paint(p, r, radius, self.whole(p.ctx()), c);
+        crate::glass::tint(p, r, radius, self.dense(skin.bg, c));
+        rim(p, r, CornerRadius::same(radius.min(r.height() / 2.0) as u8), skin.dark);
+    }
+    fn whole(&self, ctx: &Context) -> Rect { self.full.unwrap_or_else(|| ctx.viewport_rect()) }
+    /// Sans flou du bureau, une fenêtre passée dessous se lirait à travers la teinte.
+    fn dense(&self, bg: Color32, clear: f32) -> Color32 { if self.v.blur { bg } else { bg.lerp_to_gamma(crate::tools::theme(&self.s).bg, 0.85 * (1.0 - clear)) } }
+    /// 1 : rien que le fond d'écran derrière `r`, que le verre peut dessiner ; 0 : une fenêtre, au bureau de la flouter.
+    fn clear(&self, ctx: &Context, n: usize, r: Rect) -> f32 {
+        if !self.glass.ready() { return 0.0 }
+        let (o, z) = (self.whole(ctx).min, self.v.cfg.zoom());
+        let over = self.v.windows.iter().filter(|w| self.here(w)).any(|w| w.area.is_some_and(|[x, y, w, h]| Rect::from_min_size(o + vec2(x as f32, y as f32) / z, vec2(w as f32, h as f32) / z).intersects(r)));
+        ctx.animate_bool_with_time(Id::unique(("verre", n)), !over, 0.25)
     }
     /// Contours visibles : sous Windows, le reste de la fenêtre laisse passer les clics.
     pub fn islands(&self) -> Vec<(Rect, f32)> {
@@ -354,6 +380,7 @@ impl Shell {
         if v.cfg != d.cfg { v.cfg = d.cfg.clone() }
         if v.st != d.status { v.st = d.status.clone() }
         v.desktop = d.desktop;
+        v.blur = d.blur;
         if v.windows != d.windows { v.windows = d.windows.clone() }
         if v.tray != d.tray { v.tray = d.tray.clone() }
         if v.menu != d.menu { v.menu = d.menu.clone() }
@@ -439,6 +466,8 @@ impl Shell {
         self.now = ctx.input(|i| i.time);
         self.img.poll(&ctx);
         self.snapshot();
+        let wall = self.s.get().wall.clone();
+        self.glass.sync(&ctx, &wall);
         self.panes.clear();
         // Sous Wayland, la touche tenue ne nous est connue qu'une fois le clavier reçu, juste après l'ouverture.
         if self.open == Open::Switch && self.super_held && self.now < self.held_until { self.held_open = true }
@@ -588,8 +617,15 @@ impl Shell {
         order.sort_by(|a, b| self.prog[*a].total_cmp(&self.prog[*b]));
         for (r, low) in self.strips() {
             let r = self.fl(&ctx, r, low);
-            if self.v.cfg.frost { self.panes.push((r, 0.0)) }
-            root.painter().rect_filled(r, 0.0, if self.v.cfg.frost { self.t.bg } else { self.t.bg.gamma_multiply(self.v.cfg.opacity.clamp(0.3, 1.0)) });
+            let mut bg = self.t.bg;
+            if self.v.cfg.frost {
+                let c = self.clear(&ctx, 6 + low as usize, r);
+                if c < 1.0 { self.panes.push((r, 0.0)) }
+                // Seul le bord tourné vers l'écran a une tranche : les autres sont dehors.
+                self.glass.paint(&root.painter().with_clip_rect(r), if low { r.with_max_y(r.bottom() + 40.0) } else { r.with_min_y(r.top() - 40.0) }.expand2(vec2(40.0, 0.0)), 0.0, self.whole(&ctx), c);
+                if self.glass.ready() { bg = self.dense(bg, c) }
+            }
+            root.painter().rect_filled(r, 0.0, if self.v.cfg.frost { bg } else { bg.gamma_multiply(self.v.cfg.opacity.clamp(0.3, 1.0)) });
             root.painter().hline(r.x_range(), if low { r.top() } else { r.bottom() }, Stroke::new(1.0, self.t.line));
         }
         for i in order {
@@ -688,9 +724,24 @@ impl Shell {
         }
     }
 
+    /// Un îlot fermé se penche à peine vers la souris, et se repose quand on appuie. Ce qui est soudé au bord ne bouge pas.
+    fn lean(&mut self, ctx: &Context, i: usize, r: Rect) -> Vec2 {
+        let free = i != 3 && !self.v.cfg.solid && !(i == 4 && (self.notched() || self.v.cfg.fused())) && self.open == Open::None && self.rects[i].done() && pace().kind == Motion::Lively;
+        let (at, down) = ctx.input(|i| (i.pointer.latest_pos(), i.pointer.any_down()));
+        // Jugé sur la place de repos, sans quoi l'îlot fuirait la souris posée sur son bord.
+        let to = at.filter(|m| free && !down && r.contains(*m)).map_or(Vec2::ZERO, |m| { let d = (m - r.center()) / r.size() * 2.0; vec2(d.x * 3.0, d.y * 2.0) });
+        let dt = ctx.input(|i| i.stable_dt).min(0.05);
+        let [x, y] = &mut self.lift[i];
+        (x.to, y.to) = (to.x, to.y);
+        let v = vec2(x.step(dt, 18.0, 0.7), y.step(dt, 18.0, 0.7));
+        if !x.done() || !y.done() { ctx.request_repaint() }
+        v
+    }
+
     fn draw_island(&mut self, root: &mut Ui, i: usize, target: Rect, dock: &[DockItem], now: DateTime<Local>) {
         let ctx = root.ctx().clone();
         let (r, k) = (self.fl(&ctx, self.rects[i].rect(), self.low(i)), self.prog[i]);
+        let r = r.translate(self.lean(&ctx, i, r) * (1.0 - k));
         let radius = lerp(24.0..=R_PANEL, k);
         // Le panneau central recouvre un îlot voisin : celui-ci s'arrête à son bord, rien ne transparaît sous le verre.
         let mut shown = Rect::EVERYTHING;
@@ -707,16 +758,29 @@ impl Shell {
         if fused && k < 0.02 {}
         else if i == 4 && self.notched() && self.rects[4].rect().top() < 1.5 {
             // Plus sombre que les îlots : elle prolonge le bord de l'écran.
+            let shadow = Color32::from_black_alpha(if self.t.dark { 110 } else { 50 });
             let c = if self.v.cfg.frost {
                 // Le flou déborde de l'écran : les deux coins du bord restent droits.
-                self.panes.push((if self.low(4) { r.with_max_y(r.bottom() + radius) } else { r.with_min_y(r.top() - radius) }, radius.min(r.height() / 2.0)));
-                skin.bg
+                let (low, out) = (self.low(4), radius.min(r.height() / 2.0));
+                let body = if low { r.with_max_y(r.bottom() + radius) } else { r.with_min_y(r.top() - radius) };
+                let clear = self.clear(&ctx, 4, if self.open.island() == 4 && self.open != Open::None { self.fl(&ctx, target, low) } else { r });
+                if clear < 1.0 { self.panes.push((body, out)) }
+                if self.glass.ready() {
+                    let (p, screen) = (root.painter(), self.whole(&ctx));
+                    extras::notch_shape(p, r, radius, Color32::TRANSPARENT, shadow, low);
+                    self.glass.paint(p, body, out, screen, clear);
+                    self.glass.ears(p, r, screen, clear, low);
+                    extras::notch_rim(p, r, out, self.t.dark, low);
+                }
+                self.dense(skin.bg, clear)
             } else if self.t.dark { self.t.bg.lerp_to_gamma(Color32::BLACK, 0.55 * (1.0 - k)) } else { self.t.bg };
-            extras::notch_shape(root.painter(), r, radius, c, Color32::from_black_alpha(if self.t.dark { 110 } else { 50 }), self.low(4));
+            extras::notch_shape(root.painter(), r, radius, c, if self.v.cfg.frost && self.glass.ready() { Color32::TRANSPARENT } else { shadow }, self.low(4));
         } else if !(self.v.cfg.solid && i < 3) {
             let mut p = root.painter().with_clip_rect(shown);
             if i == 3 || fused { p.set_opacity((k * 5.0).min(1.0)) }
-            self.plate(&p, r, radius, &skin, k)
+            // Un panneau qui s'ouvre regarde déjà ce qu'il recouvrira.
+            let to = if self.open != Open::None && self.open.island() == i { self.fl(&ctx, target, self.low(i)) } else { r };
+            self.plate(&p, i, r, to, radius, &skin, k)
         }
         let clip = r.shrink(1.0).intersect(shown);
         // Contenu fermé : s'efface dès que l'îlot grandit.
@@ -1492,6 +1556,56 @@ mod essais {
         }
         fn icone(&self, key: &str) -> Pos2 { let r = self.shell.fl_h(self.shell.rects[0].rect(), self.shell.low(0)); pos2(r.left() + self.shell.anim[key].x.x + self.shell.unit() / 2.0, r.center().y) }
         fn survole(&mut self, key: &str) { let m = self.icone(key); self.images(40, vec![egui::Event::PointerMoved(m)]); }
+    }
+    /// Le verre dessine le fond d'écran là où rien n'est derrière ; ailleurs, il rend la main au flou du bureau.
+    #[test]
+    fn verre_liquide_et_fenetres() {
+        let mut b = Banc::new();
+        b.s.get().blur = true;
+        b.images(30, vec![]);
+        let centre = b.shell.rects[4].rect();
+        let sous = |b: &Banc| b.shell.panes.iter().any(|p| p.0.intersects(centre));
+        assert!(sous(&b), "sans image de fond, le flou du bureau");
+        b.s.get().wall = Some(crate::glass::Wall::test());
+        b.images(40, vec![]);
+        assert!(b.shell.panes.is_empty(), "rien derrière : aucun flou demandé au bureau");
+        b.s.get().windows[0].area = Some([600, 0, 400, 500]);
+        b.images(40, vec![]);
+        assert!(sous(&b) && !b.shell.panes.iter().any(|p| p.0.right() < 550.0), "flou sous l'îlot couvert seulement : {:?}", b.shell.panes);
+        // Un panneau ouvert sur une fenêtre plus basse la recouvre dès le départ.
+        { let mut d = b.s.get(); d.windows[0].area = Some([600, 120, 400, 500]); d.cfg.hub_hover = false }
+        b.images(40, vec![]);
+        assert!(b.shell.panes.is_empty());
+        b.shell.set_open(Open::Hub);
+        b.images(20, vec![]);
+        assert!(sous(&b));
+    }
+    /// Les mots se lisent à travers le verre, dans chaque thème, sur un fond d'écran tout noir comme tout blanc.
+    #[test]
+    fn verre_lisible() {
+        use crate::theme::{PALETTES, ratio};
+        let c = Config::default();
+        let mut worst = (99.0f32, String::new());
+        for p in &PALETTES { for dark in [true, false] { for grey in [0u8, 60, 128, 190, 255] {
+            let g = Theme::from_palette(p, dark).frost((Shell::density(&c, true, dark) + Shell::against(grey as f32 / 255.0, dark)).min(0.95));
+            // Le haut de l'îlot, là où la teinte est la plus légère sous les mots.
+            let bg = Color32::from_gray(grey).blend(g.bg.gamma_multiply(0.94));
+            for (what, v, min) in [("texte", ratio(g.text, bg), 4.5), ("second", ratio(g.dim, bg), 3.0)] {
+                if v / min < worst.0 { worst = (v / min, format!("{what} {} sombre={dark} fond={grey} : {v:.2}", p.name)) }
+            }
+        } } }
+        assert!(worst.0 >= 1.0, "{}", worst.1);
+        println!("{worst:?}");
+    }
+    /// L'îlot se penche vers la souris, puis revient et se rendort.
+    #[test]
+    fn ilot_se_penche() {
+        let mut b = Banc::new();
+        let r = b.shell.rects[2].rect();
+        b.images(40, vec![egui::Event::PointerMoved(pos2(r.right() - 4.0, r.center().y))]);
+        assert!((1.0..=3.0).contains(&b.shell.lift[2][0].x), "{}", b.shell.lift[2][0].x);
+        b.images(60, vec![egui::Event::PointerGone]);
+        assert!(b.shell.lift.iter().flatten().all(|s| s.x == 0.0) && b.next > 0.5, "la barre se rendort");
     }
     #[test]
     fn apercu_efface_jusqu_au_bout() {

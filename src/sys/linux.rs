@@ -70,9 +70,9 @@ impl Bus {
     /// Appelé par notre script KWin à chaque changement de fenêtre.
     fn windows(&self, json: &str) {
         #[derive(serde::Deserialize)]
-        struct W { id: String, title: String, app: String, active: bool, #[serde(default)] pid: i64, #[serde(default)] top: bool, #[serde(default)] low: bool, #[serde(default)] urgent: bool, #[serde(default)] desks: Vec<String>, #[serde(default)] bare: bool, #[serde(default)] out: String }
+        struct W { id: String, title: String, app: String, active: bool, #[serde(default)] pid: i64, #[serde(default)] top: bool, #[serde(default)] low: bool, #[serde(default)] urgent: bool, #[serde(default)] desks: Vec<String>, #[serde(default)] bare: bool, #[serde(default)] out: String, #[serde(default)] area: Option<[f64; 4]> }
         if let Ok(v) = serde_json::from_str::<Vec<W>>(json) {
-            let v: Vec<Win> = v.into_iter().map(|w| Win { id: w.id, title: w.title, app: w.app, active: w.active, pid: w.pid.max(0) as u32, top: w.top, low: w.low, urgent: w.urgent, desks: w.desks, bare: w.bare, out: w.out }).collect();
+            let v: Vec<Win> = v.into_iter().map(|w| Win { id: w.id, title: w.title, app: w.app, active: w.active, pid: w.pid.max(0) as u32, top: w.top, low: w.low, urgent: w.urgent, desks: w.desks, bare: w.bare, out: w.out, area: w.area.map(|a| a.map(|v| v.round() as i32)) }).collect();
             self.0.update(|d| { let c = d.windows != v; d.windows = v; c });
         }
     }
@@ -302,6 +302,12 @@ function covers(w, top) {
   const g = w.frameGeometry, s = w.output.geometry;
   return top ? g.y < s.y + sides[0].band : g.y + g.height > s.y + s.height - sides[1].band;
 }
+// Sa place sur son écran, si on la voit : le verre liquide a besoin de savoir ce qu'il a derrière lui.
+function area(w) {
+  if (w.minimized || !w.output || (!w.onAllDesktops && w.desktops.length && w.desktops.indexOf(workspace.currentDesktop) < 0)) return null;
+  const g = w.frameGeometry, s = w.output.geometry;
+  return [g.x - s.x, g.y - s.y, g.width, g.height];
+}
 // Navigateurs et applications à onglets : leur contenu touche le bord, sans barre de titre au-dessus.
 function bare(w) { return !!w.noBorder || Math.abs(w.frameGeometry.height - w.clientGeometry.height) < 2; }
 // Le curseur est lu par à-coups, et seulement quand une fenêtre cache la barre : aucune surface
@@ -346,15 +352,16 @@ function dump() {
   const a = [];
   for (const w of workspace.stackingOrder)
     if (w.normalWindow && !w.skipSwitcher)
-      a.unshift({ id: String(w.internalId), title: String(w.caption), app: String(w.desktopFileName || w.resourceClass), active: w === workspace.activeWindow, pid: Number(w.pid) || 0, top: covers(w, true), low: covers(w, false), urgent: !!w.demandsAttention, desks: w.onAllDesktops ? [] : w.desktops.map(d => String(d.id)), bare: bare(w), out: w.output ? String(w.output.name) : "" });
+      a.unshift({ id: String(w.internalId), title: String(w.caption), app: String(w.desktopFileName || w.resourceClass), active: w === workspace.activeWindow, pid: Number(w.pid) || 0, top: covers(w, true), low: covers(w, false), urgent: !!w.demandsAttention, desks: w.onAllDesktops ? [] : w.desktops.map(d => String(d.id)), bare: bare(w), out: w.output ? String(w.output.name) : "", area: area(w) });
   const need = "REGLE" !== "jamais" && sides.some(e => e.on && (e.always || a.some(w => e.top ? w.top : w.low)));
   if (need !== watching) { watching = need; sleepless(true); if (need) beat.start(); else { beat.stop(); sides.forEach(leave); } }
   callDBus("org.lucarne.Shell", "/", "org.lucarne.Shell", "Windows", JSON.stringify(a));
 }
-function check(w) { const k = covers(w, true) + "/" + covers(w, false); if (seen[w.internalId] !== k) { seen[w.internalId] = k; dump(); } }
+// Pendant qu'on la déplace, une fenêtre ne donne sa place qu'en touchant ou en quittant une barre.
+function check(w) { const k = covers(w, true) + "/" + covers(w, false) + (w.move || w.resize ? "" : "/" + area(w)); if (seen[w.internalId] !== k) { seen[w.internalId] = k; dump(); } }
 function hook(w) {
   // Le titre change pendant qu'on est au bord : c'est un onglet qu'on visait, pas la barre.
-  w.captionChanged.connect(() => { if (w === workspace.activeWindow) for (const e of sides) if (e.top && e.since) e.done = true; dump(); }); w.frameGeometryChanged.connect(() => check(w)); w.minimizedChanged.connect(dump); w.desktopsChanged.connect(dump); w.outputChanged.connect(dump); if (w.demandsAttentionChanged) w.demandsAttentionChanged.connect(dump); }
+  w.captionChanged.connect(() => { if (w === workspace.activeWindow) for (const e of sides) if (e.top && e.since) e.done = true; dump(); }); w.frameGeometryChanged.connect(() => check(w)); if (w.interactiveMoveResizeFinished) w.interactiveMoveResizeFinished.connect(() => check(w)); w.minimizedChanged.connect(dump); w.desktopsChanged.connect(dump); w.outputChanged.connect(dump); if (w.demandsAttentionChanged) w.demandsAttentionChanged.connect(dump); }
 workspace.stackingOrder.forEach(hook);
 workspace.windowAdded.connect(w => { hook(w); dump(); });
 workspace.windowRemoved.connect(dump);
@@ -1139,6 +1146,17 @@ pub(super) fn ini(p: &Path, sec: &str, key: &str) -> Option<String> {
     None
 }
 // ---------- apparence ----------
+fn applets() -> Option<PathBuf> { Some(dirs::config_dir()?.join("plasma-org.kde.plasma.desktop-appletsrc")) }
+/// Change quand Plasma enregistre un autre réglage de fond d'écran.
+pub fn wall_stamp() -> Option<std::time::SystemTime> { std::fs::metadata(applets()?).ok()?.modified().ok() }
+/// Vrai si tous les écrans montrent la même image, rognée pour les remplir : le verre liquide sait alors ce qu'il a derrière lui.
+pub fn plain_wall() -> bool {
+    if std::env::var_os("LUCARNE_WALLPAPER").is_some() || !std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default().contains("KDE") { return true }
+    let js = "print(JSON.stringify(desktops().filter(d => d.screen >= 0).map(d => { d.currentConfigGroup = ['Wallpaper', 'org.kde.image', 'General']; return [String(d.wallpaperPlugin), String(d.readConfig('Image')), String(d.readConfig('FillMode'))] })))";
+    // Plasma pas encore prêt : on fait confiance au cas le plus courant, il écrira sa configuration bientôt.
+    super::tray::plasma(js).ok().and_then(|t| serde_json::from_str::<Vec<[String; 3]>>(t.trim()).ok()).is_none_or(|v: Vec<[String; 3]>| plain(&v))
+}
+fn plain(v: &[[String; 3]]) -> bool { v.iter().all(|w| w[0] == "org.kde.image" && w[1] == v[0][1] && matches!(w[2].as_str(), "" | "2" | "undefined" | "null")) }
 pub fn wallpaper() -> Option<PathBuf> {
     if let Some(p) = std::env::var_os("LUCARNE_WALLPAPER") { return Some(p.into()) }
     let desk = std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default();
@@ -1182,6 +1200,13 @@ pub fn prefers_dark() -> Option<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn fond_que_le_verre_peut_dessiner() {
+        let w = |p: &str, i: &str, m: &str| [p, i, m].map(String::from);
+        let k = "org.kde.image";
+        assert!(plain(&[]) && plain(&[w(k, "a", "2"), w(k, "a", "")]));
+        assert!(!plain(&[w(k, "a", "2"), w(k, "b", "2")]) && !plain(&[w(k, "a", "1")]) && !plain(&[w("org.kde.slideshow", "a", "2")]));
+    }
     #[test]
     fn commande_muette_arretee() {
         let t = Instant::now();

@@ -129,7 +129,7 @@ fn lum(c: Color32) -> f32 {
     let f = |x: u8| { let x = x as f32 / 255.0; if x <= 0.03928 { x / 12.92 } else { ((x + 0.055) / 1.055).powf(2.4) } };
     0.2126 * f(c.r()) + 0.7152 * f(c.g()) + 0.0722 * f(c.b())
 }
-fn ratio(a: Color32, b: Color32) -> f32 { let (a, b) = (lum(a), lum(b)); (a.max(b) + 0.05) / (a.min(b) + 0.05) }
+pub(crate) fn ratio(a: Color32, b: Color32) -> f32 { let (a, b) = (lum(a), lum(b)); (a.max(b) + 0.05) / (a.min(b) + 0.05) }
 /// La même teinte, éclaircie ou assombrie juste assez pour se lire sur `on` : bien des palettes sont faites pour du code, pas pour de petits mots.
 fn fit(c: Color32, on: Color32, min: f32) -> Color32 {
     if ratio(c, on) >= min { return c }

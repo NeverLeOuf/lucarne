@@ -39,6 +39,7 @@ pub struct Config {
     pub pill_status: bool,  // réseau et son aussi dans l'encoche fermée
     pub desks_auto: bool,   // un bureau vide toujours prêt, les vides de trop retirés
     pub frost: bool,        // verre au lieu d'un fond uni
+    pub liquid: bool,       // verre liquide : le fond d'écran dévié sur les bords ; sinon, simplement dépoli
     pub tint: f32,          // densité du verre, 0 à 1
     pub solid: bool,        // barre pleine au lieu d'îlots
     pub center: bool,       // icônes au centre (dispositions séparées)
@@ -180,6 +181,7 @@ impl Default for Config {
             pill_status: true,
             desks_auto: false,
             frost: true,
+            liquid: true,
             tint: 0.45,
             solid: false,
             center: true,
@@ -297,6 +299,7 @@ pub struct Win {
     pub desks: Vec<String>, // bureaux virtuels où elle se trouve ; vide : partout
     pub out: String, // écran où elle se trouve ; vide : inconnu
     pub bare: bool, // sans barre de titre : ses onglets ou boutons touchent le bord
+    pub area: Option<[i32; 4]>, // sa place sur l'écran (gauche, haut, largeur, hauteur) ; rien si on ne la voit pas
 }
 impl Win {
     /// Logo à dessiner : celui de l'application, sinon celui que porte la fenêtre.
@@ -503,6 +506,7 @@ pub struct Data {
     pub feed_reads: HashMap<u64, crate::agendas::Read>,
     pub agenda: Arc<Vec<Event>>, // ce qu'ils contiennent, réuni et trié
     pub seed: Seed,
+    pub wall: Option<Arc<crate::glass::Wall>>, // fond d'écran, pour le verre liquide
     pub prefers_dark: Option<bool>,
     pub cycle: Option<Cycle>,
     pub cycle_busy: bool,

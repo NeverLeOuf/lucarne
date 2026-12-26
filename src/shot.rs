@@ -33,7 +33,7 @@ pub fn demo(s: &S, dark: bool) {
 
 /// `scene` : nom de panneau (search, hub…), « search:texte », « media », « files », « tasks:demo »…
 /// Options : `--cfg={"split":true}` (réglages), `--mouse=x,y` (curseur posé dès la trentième image), `--film`,
-/// `--taille=largeur,hauteur`, `--scroll=pixels`, `--agendas` (deux agendas en ligne), `--zone` (icônes de notification), `--bureaux` (quatre bureaux), `--flou` (imite le flou du compositeur).
+/// `--taille=largeur,hauteur`, `--scroll=pixels`, `--agendas` (deux agendas en ligne), `--zone` (icônes de notification), `--bureaux` (quatre bureaux), `--flou` (imite le flou du compositeur), `--fenetre=x,y,largeur,hauteur` (une fenêtre derrière la barre).
 pub fn run(args: &[String]) -> Result<(), String> {
     let scene = args.first().map_or("bar", |s| s.as_str());
     let out = args.get(1).cloned().unwrap_or("lucarne.png".into());
@@ -81,7 +81,13 @@ pub fn run(args: &[String]) -> Result<(), String> {
     let bg = wall.and_then(|w| crate::services::load_file(&w, 1600)).map(|i| ctx.load_texture("fond", i, Default::default()));
     // Le flou du compositeur, imité pour juger le verre.
     let soft = crate::sys::wallpaper().and_then(|w| crate::services::load_file(&w, 48)).filter(|_| args.iter().any(|a| a == "--flou")).map(|i| ctx.load_texture("flou", i, TextureOptions::LINEAR));
-    s.get().blur = soft.is_some();
+    let behind = opt("--fenetre=").map(|o| { let v: Vec<i32> = o.split(',').filter_map(|v| v.parse().ok()).collect(); [0, 1, 2, 3].map(|i| v.get(i).copied().unwrap_or(0)) });
+    {
+        let mut d = s.get();
+        d.blur = soft.is_some();
+        if d.cfg.frost && d.cfg.liquid { d.wall = crate::sys::wallpaper().and_then(|w| crate::glass::Wall::load(&w)) }
+        if let Some(w) = d.windows.first_mut() { w.area = behind }
+    }
     let frames = 90;
     let mut times = vec![];
     for f in 0..frames {
@@ -96,6 +102,11 @@ pub fn run(args: &[String]) -> Result<(), String> {
         let mut o = ctx.run_ui(raw, |ui| {
             if let Some(t) = &mut tool { t.ui(ui) } else {
                 if let Some(b) = &bg { crate::ui::cover(ui.painter(), ui.ctx().viewport_rect(), 0.0, b, 1.0) }
+                if let Some([x, y, w, h]) = behind {
+                    let r = Rect::from_min_size(pos2(x as f32, y as f32) / z, vec2(w as f32, h as f32) / z);
+                    ui.painter().rect_filled(r, 8.0, Color32::from_gray(245));
+                    for i in 0..60 { ui.painter().text(r.min + vec2(20.0, 8.0 + i as f32 * 18.0), Align2::LEFT_TOP, "Du texte dans une fenêtre, derrière la barre. ".repeat(6), FontId::proportional(14.0), Color32::BLACK); }
+                }
                 if let Some(b) = &soft {
                     let v = ui.ctx().viewport_rect();
                     for (r, rad) in &shell.panes { ui.painter().add(epaint::RectShape::filled(*r, CornerRadius::same(*rad as u8), Color32::WHITE).with_texture(b.id(), Rect::from_min_max(pos2(r.min.x / v.width(), r.min.y / v.height()), pos2(r.max.x / v.width(), r.max.y / v.height())))); }

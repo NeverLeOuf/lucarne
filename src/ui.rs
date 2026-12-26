@@ -122,6 +122,14 @@ pub fn island(p: &Painter, r: Rect, radius: f32, t: &Theme, lift: f32) {
     p.rect_filled(r, cr, t.bg);
     if t.bg.a() > 242 { p.rect_stroke(r, cr, Stroke::new(1.0, t.line.gamma_multiply(0.7)), StrokeKind::Inside); } else { rim(p, r, cr, t.dark) }
 }
+/// Ombre du verre liquide : large et douce, puis serrée au contact. Elle s'allège quand le bureau floute derrière, où elle se verrait à travers.
+pub fn shade(p: &Painter, r: Rect, radius: f32, dark: bool, lift: f32, clear: f32) {
+    let cr = CornerRadius::same(radius.min(r.height() / 2.0) as u8);
+    let k = if dark { 1.0 } else { 0.55 } * lerp(0.5..=1.0, clear);
+    for (y, blur, a) in [(4.0 + 6.0 * lift, 18.0 + 22.0 * lift, 84.0), (1.0, 5.0, 60.0)] {
+        p.add(epaint::Shadow { offset: [0, y as i8], blur: blur as u8, spread: 0, color: Color32::from_black_alpha((a * k) as u8) }.as_shape(r, cr));
+    }
+}
 /// Tranche d'une plaque dépolie : claire en haut, là où tombe la lumière, presque éteinte en bas. Ni reflet ni relief.
 pub fn rim(p: &Painter, r: Rect, cr: CornerRadius, dark: bool) {
     // Un îlot qui naît ou s'efface n'a pas encore d'intérieur : son contour n'aurait pas de sens.

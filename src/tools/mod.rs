@@ -87,7 +87,7 @@ pub fn run(name: &str, arg: &str) -> Result<(), String> {
         let ctx = cc.egui_ctx.clone();
         let _ = look.wake.set(Box::new(move || ctx.request_repaint()));
         let l = look.clone();
-        crate::services::spawn("look", move || crate::services::look(&l));
+        crate::services::spawn("look", move || crate::services::look(&l, false));
         let t = theme(&look);
         t.apply(&cc.egui_ctx);
         let tool = make(&name, &arg, &cc.egui_ctx, &look).ok_or("outil inconnu")?;

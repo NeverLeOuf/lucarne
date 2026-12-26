@@ -1,5 +1,6 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 mod agendas;
+mod glass;
 mod host;
 mod icons;
 mod ics;
