@@ -260,6 +260,9 @@ pub struct Store {
     pub picks: HashMap<String, String>,   // début de frappe -> dernier élément choisi
     pub links: Vec<crate::launch::Link>,
     pub texts: Vec<crate::launch::Snip>,
+    pub known: Vec<String>, // possibilités de la recherche déjà essayées
+    pub no_tips: bool,      // ne plus rien proposer d'essayer
+    pub opens: u32,         // ouvertures de la recherche, pour varier les propositions
     pub engine: String,                   // mot-clé du lien qui cherche sur le web par défaut
 }
 impl Store {

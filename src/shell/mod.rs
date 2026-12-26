@@ -277,6 +277,7 @@ impl Shell {
             Open::Search | Open::Switch | Open::Clip => {
                 self.search.reset();
                 if o == Open::Search {
+                    { let mut d = self.s.get(); d.store.opens = d.store.opens.wrapping_add(1); }
                     let s = self.s.clone();
                     spawn("index", move || reindex(&s));
                 }
