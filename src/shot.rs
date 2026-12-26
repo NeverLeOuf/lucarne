@@ -33,7 +33,7 @@ pub fn demo(s: &S, dark: bool) {
 
 /// `scene` : nom de panneau (search, hub…), « search:texte », « media », « files », « tasks »…
 /// Options : `--cfg={"split":true}` (réglages), `--mouse=x,y` (curseur posé dès la trentième image), `--film`,
-/// `--scroll=pixels`, `--agendas` (deux agendas en ligne), `--zone` (icônes de notification), `--flou` (imite le flou du compositeur).
+/// `--scroll=pixels`, `--agendas` (deux agendas en ligne), `--zone` (icônes de notification), `--bureaux` (quatre bureaux), `--flou` (imite le flou du compositeur).
 pub fn run(args: &[String]) -> Result<(), String> {
     let scene = args.first().map_or("bar", |s| s.as_str());
     let out = args.get(1).cloned().unwrap_or("lucarne.png".into());
@@ -71,6 +71,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
             d.feeds.push(f);
         }
     }
+    if args.iter().any(|a| a == "--bureaux") { let mut d = s.get(); d.desks = (0..4).map(|i| (format!("d{i}"), format!("Bureau {}", i + 1), i == 1)).collect(); let n = d.windows.len(); for (i, w) in d.windows.iter_mut().enumerate() { w.desks = vec![format!("d{}", i * 3 / n.max(1))] } }
     if name == "timer" { s.get().store.timer = Some(Timer { end: chrono::Local::now() + chrono::Duration::seconds(754), total: 1500, focus: true }) }
     if name == "micro" { s.get().status.mic_by = vec!["Discord".into()] }
     if name == "code" { let mut d = s.get(); d.notifs.push(Notif { app: "x".into(), title: "Banque".into(), body: "Votre code est 482913".into(), at: chrono::Local::now(), code: Some("482913".into()) }); d.notif_seq = 1 }

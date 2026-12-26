@@ -90,6 +90,9 @@ là, où que soient les boutons des barres. L'encoche fermée peut aussi montrer
 Un bureau par activité, sans rien fermer. **Meta+Ctrl+Q** (Place nette) ouvre un bureau vide et allume les bureaux
 automatiques (KDE) : un vide attend toujours à droite, ceux qu'on vide disparaissent. Meta+Ctrl+← → pour passer de
 l'un à l'autre, Maj en plus pour emporter la fenêtre. Les points de la barre disent ce que chaque bureau contient.
+Clic droit sur ces points, ou « Bureaux virtuels » dans la recherche : aller sur un bureau, en ajouter, en supprimer (ses
+fenêtres passent sur le voisin, rien n'est fermé), ou « Tout réunir ici » pour revenir à un seul bureau, ce qui coupe les bureaux
+automatiques. Clic droit sur une application : « Bureau 1 2 3 » y envoie sa fenêtre.
 Coupé dans les réglages : le nombre de bureaux d'avant revient, aucune fenêtre n'est fermée.
 Sous Windows, Meta+Ctrl+Q envoie seulement Win+Ctrl+D.
 
@@ -318,6 +321,8 @@ dans `~/.local/share/lucarne/store.json` (en clair : n'y garde pas de mot de pas
   ne publient pas leurs menus. Les raccourcis clavier ne sont pas écrits à côté des commandes.
 - Windows : pas de flou derrière le verre, donc un fond presque plein ; le clic au bord de l'écran n'y atteint pas les icônes.
 - Miniatures, icônes de notification, pastilles et bureaux virtuels : KDE seulement.
+- Bureaux virtuels, panneau « Bureaux » et envoi d'une fenêtre : essayés avec KWin 6.8.4 et 6.3 sans écran, pas encore installés.
+  Le panneau montre 12 bureaux au plus, la rangée « Bureau 1 2 3 » les 8 premiers.
 - Pas encore essayé sur un vrai KDE : l'aperçu d'application qui s'efface en entier, Meta+Tab validé en relâchant Meta,
   la hauteur juste avec deux écrans de tailles différentes. Vérifié en revanche dans un compositeur Wayland sans écran (Sway).
 - Champ « Ajouter… » du centre : vide, il rend le clavier trois secondes après le départ de la souris ; avec un texte commencé, il le garde jusqu'à Entrée ou Échap.

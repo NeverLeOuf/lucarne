@@ -23,11 +23,11 @@ const BACK: f32 = 40.0;
 struct Vis { summoned: bool, hidden: bool, edge_since: Option<f64>, away_since: Option<f64>, grace: f64 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Open { None, Search, Switch, Clip, Hub, Quick, Calendar, Monitor, Prefs, App, Tray, Sound, Music, Guide, Layout }
+pub enum Open { None, Search, Switch, Clip, Hub, Quick, Calendar, Monitor, Prefs, App, Tray, Sound, Music, Guide, Layout, Desks }
 impl Open {
     fn island(self) -> usize {
         // 4 : la pilule se transforme. 3 : une bulle sort de la barre, qui reste utilisable.
-        match self { Open::Monitor | Open::Quick | Open::Prefs | Open::Tray | Open::Sound | Open::App => 3, _ => 4 }
+        match self { Open::Monitor | Open::Quick | Open::Prefs | Open::Tray | Open::Sound | Open::App | Open::Desks => 3, _ => 4 }
     }
 }
 
@@ -206,7 +206,7 @@ impl Shell {
     /// En haut, non : ce bord appartient aux onglets des navigateurs.
     fn reach(&self, r: Rect, i: usize) -> Rect { if i != 3 && self.low(i) && self.prog[i] == 0.0 { r.with_max_y(r.bottom().max(self.pill.screen_h)) } else { r } }
     /// Îlot d'où sort la bulle d'un panneau ; la pilule quand les boutons sont rangés dedans.
-    fn anchor(&self, o: Open) -> usize { match o { Open::App => 0, Open::Monitor => 1, Open::Tray if self.menu_app.is_some() => 1, _ if self.v.cfg.status_in_pill() => 4, _ => 2 } }
+    fn anchor(&self, o: Open) -> usize { match o { Open::App | Open::Desks => 0, Open::Monitor => 1, Open::Tray if self.menu_app.is_some() => 1, _ if self.v.cfg.status_in_pill() => 4, _ => 2 } }
     /// Groupe de présence d'un bord : 1 pour le haut quand il vit à part de la barre des tâches.
     fn side(&self, low: bool) -> usize { (self.v.cfg.split && !low) as usize }
     fn vis_of(&self, i: usize) -> &Vis { &self.vis[self.side(self.low(i))] }
@@ -231,6 +231,8 @@ impl Shell {
     fn pop_x(&self, o: Open) -> f32 {
         match o {
             Open::App => self.anim.iter().find(|a| a.0.split('/').next() == Some(self.app_key.as_str()) || a.0.starts_with(&self.app_key)).map_or(self.rects[0].rect().center().x, |a| self.rects[0].rect().left() + a.1.x.x + self.unit() / 2.0),
+            // Au-dessus des points, à droite des icônes.
+            Open::Desks => { let r = self.rects[0].rect(); if self.v.desks.len() > 1 { r.right() - self.desks_width() / 2.0 } else { r.center().x } }
             Open::Tray if self.menu_app.is_some() => self.rects[1].rect().left() + 150.0,
             _ => self.rects[self.anchor(o)].rect().center().x,
         }
@@ -397,6 +399,7 @@ impl Shell {
                 Cmd::Sound => self.toggle(Open::Sound),
                 Cmd::Music => self.toggle(Open::Music),
                 Cmd::Guide => self.toggle(Open::Guide),
+                Cmd::Desks => self.toggle(Open::Desks),
                 Cmd::Do(c) => self.guide_do(c),
                 Cmd::App(n) => if let Some(it) = self.dock(self.v.cfg.labels).get(n - 1).cloned() { self.activate(&it) },
             }
@@ -726,6 +729,7 @@ impl Shell {
                 Open::Monitor => self.monitor_ui(&mut u, full),
                 Open::App => self.app_ui(&mut u, full),
                 Open::Tray => self.tray_ui(&mut u, full),
+                Open::Desks => self.desks_ui(&mut u, full),
                 Open::Sound => self.sound_ui(&mut u, full),
                 Open::Music => self.music_ui(&mut u, full),
                 Open::Guide => self.guide_ui(&mut u, full),
@@ -744,6 +748,7 @@ impl Shell {
             Open::Hub => self.hub_size(),
             Open::App => self.app_size(),
             Open::Tray => self.tray_size(),
+            Open::Desks => self.desks_size(),
             Open::Sound => self.sound_size(),
             Open::Music => self.music_size(),
             Open::Guide => vec2(1040.0, 610.0),
@@ -976,7 +981,7 @@ impl Shell {
     fn app_size(&self) -> Vec2 {
         let i = self.app_item();
         let n = i.as_ref().map_or(0, |i| i.wins.len().min(8)) as f32;
-        let snap = if n > 0.0 && cfg!(target_os = "linux") { 78.0 } else { 0.0 };
+        let snap = if n > 0.0 && cfg!(target_os = "linux") { 78.0 + if self.v.desks.len() > 1 { 44.0 } else { 0.0 } } else { 0.0 };
         let list = |n: usize| if n > 0 { 28.0 + n as f32 * 34.0 } else { 0.0 };
         let acts = i.as_ref().and_then(|i| i.app.as_ref()).map_or(0, |a| a.acts.len().min(5));
         vec2(360.0, 58.0 + n * 40.0 + snap + if i.as_ref().is_some_and(|i| !self.sound(i).is_empty()) { 50.0 } else { 0.0 } + list(acts) + list(self.recents.lock().unwrap().len()) + if i.as_ref().is_some_and(|i| i.app.is_some() || i.wins.len() > 1) { 52.0 } else { 6.0 })
@@ -1004,9 +1009,7 @@ impl Shell {
         }
         // Ranger la fenêtre sans chercher le raccourci.
         if let Some(x) = it.wins.iter().find(|w| w.active).or(it.wins.first()).filter(|_| cfg!(target_os = "linux")) {
-            let mut acts = vec![(ic::ARROW_LEFT, "Gauche", "Window Quick Tile Left"), (ic::CORNERS_OUT, "Agrandir", "Window Maximize"), (ic::ARROW_RIGHT, "Droite", "Window Quick Tile Right"), (ic::ARROW_LINE_UP, "Devant", "Window Above Other Windows")];
-            // La fenêtre part à droite, et on la suit.
-            if self.v.desks.len() > 1 { acts.push((ic::DESKTOP, "Bureau", "Window One Desktop to the Right")) }
+            let acts = [(ic::ARROW_LEFT, "Gauche", "Window Quick Tile Left"), (ic::CORNERS_OUT, "Agrandir", "Window Maximize"), (ic::ARROW_RIGHT, "Droite", "Window Quick Tile Right"), (ic::ARROW_LINE_UP, "Devant", "Window Above Other Windows")];
             let bw = (w + 10.0) / acts.len() as f32 - 10.0;
             for (i, (g, name, act)) in acts.into_iter().enumerate() {
                 let (mut q, p) = self.rise(ui, base, Rect::from_min_size(pos2(l + i as f32 * (bw + 10.0), y + 6.0), vec2(bw, 58.0)), row + i);
@@ -1018,6 +1021,7 @@ impl Shell {
             }
             row += 3;
             y += 78.0;
+            if self.v.desks.len() > 1 { self.send_row(ui, Rect::from_min_size(pos2(l, y), vec2(w, 32.0)), x); y += 44.0 }
         }
         let (ids, vol, muted) = { let v = self.sound(&it); (v.iter().map(|s| s.id.clone()).collect::<Vec<_>>(), v.iter().map(|s| s.vol).fold(0.0, f32::max), v.iter().all(|s| s.muted)) };
         if !ids.is_empty() { self.stream_row(ui, Rect::from_min_size(pos2(l, y), vec2(w, 40.0)), ids, vol, muted, "app"); y += 50.0 }
@@ -1513,6 +1517,26 @@ mod essais {
         assert!(b.shell.open == Open::Hub);
         b.images(200, vec![]);
         assert!(b.shell.open == Open::None && !b.shell.keyboard());
+    }
+    #[test]
+    fn bureaux_a_la_souris() {
+        let mut b = Banc::new();
+        let (tx, rx) = std::sync::mpsc::channel();
+        *b.s.tx.lock().unwrap() = Some(tx);
+        { let mut d = b.s.get(); d.desks = (0..3).map(|i| (format!("d{i}"), format!("Bureau {}", i + 1), i == 0)).collect(); d.windows[0].desks = vec!["d1".into()]; }
+        b.images(60, vec![]);
+        b.shell.set_open(Open::Desks);
+        b.images(60, vec![]);
+        let r = b.shell.fl_h(b.shell.rects[3].rect(), b.shell.low(3));
+        assert!(r.height() > 200.0 && Rect::from_min_size(Pos2::ZERO, vec2(1600.0, 900.0)).contains_rect(r), "{r:?}");
+        let mut clic = |b: &mut Banc, m: Pos2| { for pressed in [true, false] { b.image(vec![egui::Event::PointerMoved(m), egui::Event::PointerButton { pos: m, button: PointerButton::Primary, pressed, modifiers: Default::default() }]); } b.images(5, vec![]); rx.try_iter().filter(|a| !matches!(a, Action::Shots(_))).collect::<Vec<_>>() };
+        let row = |i: f32| r.top() + 68.0 + i * 40.0;
+        assert!(matches!(&clic(&mut b, pos2(r.right() - 50.0, row(1.0)))[..], [Action::DeskDrop(d)] if d == "d1"), "supprimer le deuxième");
+        assert!(matches!(&clic(&mut b, pos2(r.left() + 60.0, row(2.0)))[..], [Action::Desktop(d)] if d == "d2"), "aller sur le troisième");
+        // Automatiques : le vide de droite reviendrait aussitôt, il ne se propose pas à la suppression.
+        b.s.get().cfg.desks_auto = true;
+        b.images(5, vec![]);
+        assert!(matches!(&clic(&mut b, pos2(r.right() - 50.0, row(2.0)))[..], [Action::Desktop(d)] if d == "d2"));
     }
     #[test]
     fn retour_a_l_encoche() {

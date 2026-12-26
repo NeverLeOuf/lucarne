@@ -224,6 +224,39 @@ workspace.windowRemoved.connect(soon);
 workspace.currentDesktopChanged.connect(soon);
 tidy();
 "#;
+/// Fonctions communes aux gestes sur les bureaux. Une fenêtre présente sur plusieurs ne perd que celui qui part.
+const DESK_DO: &str = r#"
+const leave = (d, to) => workspace.stackingOrder.forEach(w => { if (!w.onAllDesktops && w.desktops.some(x => x.id === d.id)) { const v = w.desktops.filter(x => x.id !== d.id); w.desktops = v.length ? v : [to]; } });
+const names = () => workspace.desktops.forEach((d, i) => { if (/^(Bureau|Desktop) \d+$/.test(d.name) && d.name !== "Bureau " + (i + 1)) d.name = "Bureau " + (i + 1); });
+"#;
+fn desk_do(js: &str) -> Result<(), String> { kwin_script(&format!("{DESK_DO}{js}"), "lucarne-do", false).then_some(()).ok_or_else(|| "KWin ne répond pas".into()) }
+fn plain_id(id: &str) -> Result<&str, String> { if !id.is_empty() && id.chars().all(|c| c.is_ascii_hexdigit() || "{}-".contains(c)) { Ok(id) } else { Err("identifiant invalide".into()) } }
+fn drop_desk(id: &str) -> Result<(), String> {
+    desk_do(&format!(r#"{{
+  const v = workspace.desktops.slice(), i = v.findIndex(d => d.id === "{}");
+  if (i >= 0 && v.length > 1) {{
+    const to = v[i > 0 ? i - 1 : 1];
+    leave(v[i], to);
+    if (workspace.currentDesktop.id === v[i].id) workspace.currentDesktop = to;
+    workspace.removeDesktop(v[i]);
+    names();
+  }}
+}}"#, plain_id(id)?))
+}
+/// Tout sur le bureau en cours. Les bureaux automatiques en recréeraient un aussitôt : ils se coupent.
+fn gather(s: &S) -> Result<(), String> {
+    let auto = s.get().cfg.desks_auto;
+    if auto { kwin("unloadScript", "lucarne-bureaux"); }
+    desk_do("{ const here = workspace.currentDesktop; workspace.desktops.slice().forEach(d => { if (d.id !== here.id) { leave(d, here); workspace.removeDesktop(d); } }); names(); }")?;
+    if auto {
+        let _ = std::fs::write(data_dir().join("bureaux.json"), "1");
+        let c = { let mut d = s.get(); d.cfg.desks_auto = false; d.cfg.clone() };
+        save_config(&c);
+        s.poke();
+    }
+    s.toast(if auto { "Un seul bureau, bureaux automatiques coupés" } else { "Toutes les fenêtres sont ici" });
+    Ok(())
+}
 /// Allume ou éteint la gestion. À l'arrêt, on retrouve le nombre de bureaux d'avant ; aucune fenêtre n'est touchée.
 pub(super) fn auto_desks(on: bool) {
     let f = data_dir().join("bureaux.json");
@@ -332,17 +365,38 @@ fn kwin(method: &str, name: &str) -> bool {
     session().is_some_and(|c| c.call_method(Some("org.kde.KWin"), "/Scripting", Some("org.kde.kwin.Scripting"), method, &(name,)).is_ok())
 }
 fn kwin_script(js: &str, name: &str, keep: bool) -> bool {
+    static ONE: std::sync::Mutex<u32> = std::sync::Mutex::new(0);
+    let mut n = ONE.lock().unwrap_or_else(|e| e.into_inner());
     let Some(c) = session() else { return false };
     let dir = dirs::runtime_dir().unwrap_or_else(data_dir).join("lucarne");
     let _ = std::fs::create_dir_all(&dir);
     let f = dir.join(format!("{name}.js"));
     if std::fs::write(&f, js).is_err() { return false }
     kwin("unloadScript", name);
-    let Ok(m) = c.call_method(Some("org.kde.KWin"), "/Scripting", Some("org.kde.kwin.Scripting"), "loadScript", &(f.to_string_lossy().as_ref(), name)) else { return false };
-    let Ok(id) = m.body().deserialize::<i32>() else { return false };
-    let ok = c.call_method(Some("org.kde.KWin"), format!("/Scripting/Script{id}").as_str(), Some("org.kde.kwin.Script"), "run", &()).is_ok();
-    if !keep { kwin("unloadScript", name); }
+    // KWin numérote un script d'après leur nombre. Dès qu'un ancien est parti, le nouveau peut recevoir le numéro d'un
+    // autre, et ne démarre jamais. Des scripts vides, retirés aussitôt, avancent le compte jusqu'à un numéro libre.
+    let taken = script_ids(c);
+    let load = |f: &Path, name: &str| c.call_method(Some("org.kde.KWin"), "/Scripting", Some("org.kde.kwin.Scripting"), "loadScript", &(f.to_string_lossy().as_ref(), name)).ok().and_then(|m| m.body().deserialize::<i32>().ok()).filter(|i| *i >= 0);
+    let (blank, mut pads) = (dir.join("lucarne-vide.js"), vec![]);
+    let mut id = load(&f, name);
+    while let Some(i) = id && taken.contains(&i) && pads.len() < 40 {
+        // Le script vide prend le numéro occupé à la place du nôtre.
+        kwin("unloadScript", name);
+        *n += 1;
+        let pad = format!("lucarne-vide-{n}");
+        if std::fs::write(&blank, "").is_err() || load(&blank, &pad).is_none() { break }
+        pads.push(pad);
+        id = load(&f, name);
+    }
+    let ok = id.is_some_and(|i| !taken.contains(&i) && c.call_method(Some("org.kde.KWin"), format!("/Scripting/Script{i}").as_str(), Some("org.kde.kwin.Script"), "run", &()).is_ok());
+    if !keep || !ok { kwin("unloadScript", name); }
+    for p in pads { kwin("unloadScript", &p); }
     ok
+}
+/// Numéros des scripts déjà chargés dans KWin, les nôtres et ceux des autres.
+fn script_ids(c: &Connection) -> Vec<i32> {
+    let x = c.call_method(Some("org.kde.KWin"), "/Scripting", Some("org.freedesktop.DBus.Introspectable"), "Introspect", &()).ok().and_then(|m| m.body().deserialize::<String>().ok()).unwrap_or_default();
+    x.split("\"Script").skip(1).filter_map(|t| t.split('"').next()?.parse().ok()).collect()
 }
 fn win_script(id: &str, js: &str) -> Result<(), String> {
     if !id.chars().all(|c| c.is_ascii_hexdigit() || "{}-".contains(c)) { return Err("identifiant de fenêtre invalide".into()) }
@@ -830,6 +884,10 @@ pub fn act(s: &S, a: Action) -> Result<(), String> {
         Action::TrayScroll(id, d) => super::tray::tray_scroll(&id, d),
         Action::TrayMenu(id, path) => super::tray::tray_menu(s, &id, &path),
         Action::TrayPick(id, path, n) => super::tray::tray_pick(&id, &path, n),
+        Action::DeskNew => super::tray::add_desktop(),
+        Action::DeskDrop(id) => drop_desk(&id),
+        Action::DeskGather => gather(s),
+        Action::DeskMove(w, d) => { let d = plain_id(&d)?; win_script(&w, &format!("const d = workspace.desktops.find(x => x.id === \"{d}\"); if (d) w.desktops = [d];")) }
         Action::Desktop(id) => super::tray::set_desktop(&id),
         Action::Fresh => kwin_script(&format!("{DESKS} let d = workspace.desktops.slice().reverse().find(d => !used(d)); if (!d) {{ workspace.createDesktop(workspace.desktops.length, \"Bureau \" + (workspace.desktops.length + 1)); d = workspace.desktops[workspace.desktops.length - 1]; }} workspace.currentDesktop = d;"), "lucarne-do", false).then_some(()).ok_or_else(|| "KWin ne répond pas".into()),
         Action::Shots(ids) => {

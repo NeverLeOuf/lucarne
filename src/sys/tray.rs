@@ -234,6 +234,12 @@ fn desktops() -> Vec<(String, String, bool)> {
     p.get_property::<Vec<(u32, String, String)>>("desktops").unwrap_or_default().into_iter().map(|(_, id, n)| { let on = id == cur; (id, n, on) }).collect()
 }
 pub(super) fn desk_count() -> Option<u32> { vdm()?.get_property("count").ok() }
+pub fn add_desktop() -> Result<(), String> {
+    let p = vdm().ok_or("KWin ne répond pas")?;
+    let n: u32 = p.get_property("count").map_err(|e| e.to_string())?;
+    if n >= 20 { return Err("20 bureaux au plus".into()) }
+    p.call_method("createDesktop", &(n, format!("Bureau {}", n + 1))).map(|_| ()).map_err(|e| e.to_string())
+}
 pub fn set_desktop(id: &str) -> Result<(), String> { vdm().ok_or("KWin ne répond pas")?.set_property("current", id).map_err(|e| e.to_string()) }
 
 // ---------- miniatures ----------

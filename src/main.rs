@@ -18,7 +18,7 @@ mod ui;
 mod update;
 
 const HELP: &str = "lucarne                     lance la barre
-lucarne search|switch|clip|hub|quick|calendar|monitor|prefs|close|quit
+lucarne search|switch|clip|hub|quick|calendar|monitor|desks|prefs|close|quit
                             pilote la barre en cours
 lucarne files [dossier]     explorateur
 lucarne tasks               moniteur

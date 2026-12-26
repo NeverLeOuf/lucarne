@@ -403,15 +403,15 @@ pub enum Cmd {
     Prefs,
     Sound,
     Music,
-    Guide,
+    Desks, Guide,
     Do(char), // lettre du guide
     App(usize), // n-ième icône de la barre
 }
 impl Cmd {
-    pub const ALL: [(&'static str, Cmd); 13] = [
+    pub const ALL: [(&'static str, Cmd); 14] = [
         ("search", Cmd::Search), ("switch", Cmd::Switch), ("clip", Cmd::Clip), ("hub", Cmd::Hub), ("quick", Cmd::Quick),
         ("calendar", Cmd::Calendar), ("monitor", Cmd::Monitor), ("close", Cmd::Close), ("quit", Cmd::Quit), ("prefs", Cmd::Prefs),
-        ("sound", Cmd::Sound), ("music", Cmd::Music), ("guide", Cmd::Guide),
+        ("sound", Cmd::Sound), ("music", Cmd::Music), ("guide", Cmd::Guide), ("desks", Cmd::Desks),
     ];
     pub fn parse(s: &str) -> Option<Cmd> {
         if let Some(c) = s.strip_prefix("do-").and_then(|c| c.chars().next()) { return Some(Cmd::Do(c.to_ascii_uppercase())) }
@@ -457,6 +457,10 @@ pub enum Action {
     TrayMenu(String, String),
     TrayPick(String, String, i32),
     Desktop(String),
+    DeskNew,
+    DeskDrop(String), // ses fenêtres passent sur le bureau voisin
+    DeskGather,       // toutes les fenêtres ici, un seul bureau
+    DeskMove(String, String), // fenêtre, bureau
     Fresh, // va sur un bureau vide
     Shots(Vec<String>),
     Kwin(&'static str),  // action de KWin

@@ -123,7 +123,7 @@ impl Shell {
                 ("Éteindre l'ordinateur", "arrêter shutdown", ic::POWER, act(Action::Power("promptShutDown"))), ("Redémarrer", "reboot relancer", ic::ARROW_CLOCKWISE, act(Action::Power("promptReboot"))), ("Fermer la session", "déconnexion logout", ic::SIGN_OUT, act(Action::Power("promptLogout"))),
                 ("Fenêtre à gauche", "ranger moitié", ic::ARROW_LEFT, act(Action::Kwin("Window Quick Tile Left"))), ("Fenêtre à droite", "ranger moitié", ic::ARROW_RIGHT, act(Action::Kwin("Window Quick Tile Right"))), ("Agrandir la fenêtre", "maximiser", ic::CORNERS_OUT, act(Action::Kwin("Window Maximize"))),
                 ("Réduire la fenêtre", "minimiser", ic::ARROW_DOWN, act(Action::Kwin("Window Minimize"))), ("Afficher le bureau", "cacher fenêtres", ic::DESKTOP, act(Action::Kwin("Show Desktop"))), ("Vue d'ensemble", "toutes les fenêtres", ic::SQUARES_FOUR, act(Action::Kwin("Overview"))),
-                ("Garder la fenêtre devant", "dessus épingler", ic::ARROW_LINE_UP, Do::Key('H')), ("Pipette", "couleur écran", ic::EYEDROPPER, Do::Key('G')),
+                ("Garder la fenêtre devant", "dessus épingler", ic::ARROW_LINE_UP, Do::Key('H')), ("Bureaux virtuels", "supprimer bureau gérer espaces nouveau", ic::DESKTOP, Do::Go(Open::Desks)), ("Tout réunir sur ce bureau", "supprimer bureaux virtuels ramener fenêtres", ic::STACK, act(Action::DeskGather)), ("Pipette", "couleur écran", ic::EYEDROPPER, Do::Key('G')),
             ]);
         }
         v
