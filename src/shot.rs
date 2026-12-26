@@ -31,15 +31,15 @@ pub fn demo(s: &S, dark: bool) {
     d.clips = ["https://example.org/article", "fn main() {\n    println!(\"salut\");\n}", "12 rue des Lilas", "Merci, à demain !"].map(String::from).into();
 }
 
-/// `scene` : nom de panneau (search, hub…), « search:texte », « media », « files », « tasks »…
+/// `scene` : nom de panneau (search, hub…), « search:texte », « media », « files », « tasks:demo »…
 /// Options : `--cfg={"split":true}` (réglages), `--mouse=x,y` (curseur posé dès la trentième image), `--film`,
-/// `--scroll=pixels`, `--agendas` (deux agendas en ligne), `--zone` (icônes de notification), `--flou` (imite le flou du compositeur).
+/// `--taille=largeur,hauteur`, `--scroll=pixels`, `--agendas` (deux agendas en ligne), `--zone` (icônes de notification), `--flou` (imite le flou du compositeur).
 pub fn run(args: &[String]) -> Result<(), String> {
     let scene = args.first().map_or("bar", |s| s.as_str());
     let out = args.get(1).cloned().unwrap_or("lucarne.png".into());
     let dark = args.get(2).is_none_or(|a| a != "clair");
     let (name, arg) = scene.split_once(':').unwrap_or((scene, ""));
-    let (w, h) = (1600u32, 900u32);
+    let (w, h) = args.iter().find_map(|a| a.strip_prefix("--taille=")?.split_once(',')).and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?))).unwrap_or((1600u32, 900u32));
     let g = Gfx::new(None)?;
     let e = |e: khronos_egl::Error| e.to_string();
     let sf = g.egl.create_pbuffer_surface(g.dpy, g.cfg, &[khronos_egl::WIDTH, w as i32, khronos_egl::HEIGHT, h as i32, khronos_egl::NONE]).map_err(e)?;

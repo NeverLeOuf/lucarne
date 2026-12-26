@@ -324,11 +324,15 @@ pub fn sparkline(p: &Painter, r: Rect, v: &[f32], c: Color32) {
             egui::lerp(r.bottom()..=r.top(), v[i].clamp(0.0, 1.0)),
         )
     };
+    curve(p, &(0..v.len()).map(pt).collect::<Vec<_>>(), r.bottom(), c);
+}
+/// La même courbe, à partir de points déjà placés : les mesures n'y sont pas forcément régulières.
+pub fn curve(p: &Painter, pts: &[Pos2], bottom: f32, c: Color32) {
+    if pts.len() < 2 { return }
     let mut m = Mesh::default();
-    for i in 0..v.len() {
-        let q = pt(i);
-        m.colored_vertex(q, c.gamma_multiply(0.32));
-        m.colored_vertex(pos2(q.x, r.bottom()), c.gamma_multiply(0.02));
+    for (i, q) in pts.iter().enumerate() {
+        m.colored_vertex(*q, c.gamma_multiply(0.32));
+        m.colored_vertex(pos2(q.x, bottom), c.gamma_multiply(0.02));
         if i > 0 {
             let k = i as u32 * 2;
             m.add_triangle(k - 2, k - 1, k);
@@ -336,7 +340,7 @@ pub fn sparkline(p: &Painter, r: Rect, v: &[f32], c: Color32) {
         }
     }
     p.add(m);
-    p.line((0..v.len()).map(pt).collect(), Stroke::new(1.8, c));
+    p.line(pts.to_vec(), Stroke::new(1.8, c));
 }
 
 pub fn ring(p: &Painter, c: Pos2, radius: f32, frac: f32, w: f32, fg: Color32, bg: Color32) {

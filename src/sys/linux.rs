@@ -988,6 +988,8 @@ pub fn launch(a: &App) -> Result<(), String> {
     let (cmd, args) = v.split_first().ok_or("Exec vide")?;
     let mut c = Command::new(cmd);
     c.args(args);
+    // Le moniteur retrouve ainsi l'application derrière chaque processus.
+    if !a.id.is_empty() { c.env(super::probe::TAG, &a.id); } else { c.env_remove(super::probe::TAG); }
     if let Some(h) = dirs::home_dir() { c.current_dir(h); }
     detach(c)
 }
