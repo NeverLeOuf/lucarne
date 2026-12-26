@@ -23,6 +23,10 @@ pub mod cycle;
 #[cfg(target_os = "linux")]
 pub mod appmenu;
 #[cfg(target_os = "linux")]
+mod icons;
+#[cfg(target_os = "linux")]
+pub use icons::{icon, window_icon};
+#[cfg(target_os = "linux")]
 mod tray;
 #[cfg(target_os = "linux")]
 pub use tray::{replace_panel, tray_icon};

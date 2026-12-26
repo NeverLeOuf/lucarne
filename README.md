@@ -372,6 +372,8 @@ dans `~/.local/share/lucarne/store.json` (en clair : n'y garde pas de mot de pas
   relancer Lucarne (et `./install.sh` si tu la compiles), puis les applications déjà ouvertes, à l'allumage comme à la coupure du réglage. Surtout les applications KDE et Qt : beaucoup d'autres
   ne publient pas leurs menus. Les raccourcis clavier ne sont pas écrits à côté des commandes.
 - Windows : pas de flou derrière le verre, donc un fond presque plein ; le clic au bord de l'écran n'y atteint pas les icônes.
+- Logo des jeux et des programmes Windows (Steam, Proton, Wine) : pris dans la fenêtre quand le thème d'icônes n'a rien. Vérifié avec de fausses
+  fenêtres de jeu sous KWin 6.3 sans écran, jamais avec un vrai jeu, et pas encore installé. Une fenêtre qui n'a aucun logo garde son initiale.
 - Miniatures, icônes de notification, pastilles et bureaux virtuels : KDE seulement.
 - Bureaux virtuels, panneau « Bureaux » et envoi d'une fenêtre : essayés avec KWin 6.8.4 et 6.3 sans écran, pas encore installés.
   Le panneau montre 12 bureaux au plus, la rangée « Bureau 1 2 3 » les 8 premiers.
