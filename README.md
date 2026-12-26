@@ -276,9 +276,21 @@ aperçu (Espace), taille des dossiers, glisser-déposer entre dossiers, volets, 
 renommage en lot (F2), ZIP, copies avec progression et arrêt, Ctrl+Z pour revenir en arrière.
 N'écrase jamais rien et supprime toujours vers la corbeille.
 
-**Moniteur** : survole une courbe pour voir qui l'a causée, sur dix minutes. Tape `:8080` pour savoir qui tient un port,
-ou un chemin complet pour savoir qui tient un fichier. Vue par programme, en arbre ou un par un ; mise en pause
-d'un programme ; liste de ce qui se lance au démarrage.
+**Moniteur** : de quoi se passer du moniteur du système.
+
+- Une phrase dit ce qui ralentit le PC et à cause de qui (mémoire pleine, processeur à fond ou trop chaud, disque plein ou qui fait
+  attendre, programme qui tourne sans arrêt), ou que tout va bien. « Montrer » mène au coupable.
+- **Applications** : une ligne par vraie application, avec son nom et son icône. La flèche déplie ses processus. Un jeu Steam a sa propre ligne.
+  Les programmes de fond disent à quoi ils servent ; ceux qui ne font rien tiennent sur une seule ligne. **Processus** montre tout,
+  en liste ou en arbre.
+- Clic sur Processeur, Mémoire, Graphique, Disque ou Réseau : grande courbe sur une ou dix minutes, chiffres, et qui s'en sert à l'instant survolé.
+- Terminer demande à l'application de se fermer ; si elle ne répond pas, Lucarne propose de la forcer. Mettre en pause garde sa mémoire mais lui
+  retire le processeur. Clic droit pour le reste. Au clavier : flèches, Entrée pour déplier, Suppr pour terminer.
+- Tape `:8080` pour savoir qui tient un port, ou un chemin complet pour savoir qui tient un fichier.
+- **Démarrage** : ce qui se lance avec la session, à couper ou à remettre.
+
+Rien ne tourne quand il est fermé ; caché derrière d'autres fenêtres, il mesure cinq fois moins souvent. La mémoire que les processus d'une
+application se partagent n'est comptée qu'une fois.
 
 **Notes** : brouillons gardés tout seuls. Deux fenêtres ouvertes en même temps réunissent leurs onglets au lieu de
 s'écraser ; si le même onglet est modifié des deux côtés, la dernière version enregistrée l'emporte. Une session
@@ -318,7 +330,12 @@ dans `~/.local/share/lucarne/store.json` (en clair : n'y garde pas de mot de pas
   Pas d'extensions. Les émojis se dessinent avec la police du système (Noto Color Emoji ou Segoe UI Emoji) ; sans elle, seul
   leur nom s'affiche. Pas d'aperçu des PDF ni des documents de bureautique. Le nouvel accueil et ses propositions : vérifiés par tests et captures, pas encore installés.
 - Fichiers : on peut déposer depuis une autre application, mais pas encore glisser vers elle.
-- Moniteur : l'historique ne court que fenêtre ouverte. Graphique par programme : AMD et Intel sous Linux, toutes cartes sous Windows ; pas de température sous Windows. Les processus d'autres comptes restent invisibles à la recherche de port ou de fichier.
+- Moniteur : l'historique ne court que fenêtre ouverte. Pas de réseau par application, pas de ventilateurs ni de services systemd. Pas de température
+  ni de phrase sur l'attente du disque sous Windows. Les processus d'autres comptes ne se terminent pas et restent invisibles à la recherche de
+  port ou de fichier. Une application lancée hors du bureau (script, terminal) compte pour ce terminal, ou apparaît sous le nom de son programme.
+- Moniteur, carte graphique sous Linux : AMD par le noyau, NVIDIA par son pilote (essayé avec un faux pilote seulement), Intel par la somme de ce que tes
+  programmes utilisent, sans mémoire ni température. Une carte endormie n'est pas réveillée.
+- Le nouveau moniteur a été vérifié par tests, captures et une vraie fenêtre sous Sway sans écran, jamais sur un vrai KDE, et n'est pas encore installé.
 - Barre en haut ou en bas, pas sur les côtés. En « Encoche + barre » et « Deux barres », seule la barre du bas réserve sa place ; ce qui est en haut se pose par-dessus les fenêtres.
 - Windows, « Encoche + barre » et « Deux barres » : la fenêtre de Lucarne couvre tout l'écran, découpée au contour des îlots.
 - Les barres de musique de la pilule sont une animation, pas une mesure du son.

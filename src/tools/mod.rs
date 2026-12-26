@@ -1,6 +1,7 @@
 //! Les outils : une fenêtre chacun, même binaire, même thème que la barre.
 mod calc;
 mod files;
+mod mesures;
 mod notes;
 mod ops;
 mod photos;
