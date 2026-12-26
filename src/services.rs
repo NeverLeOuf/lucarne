@@ -45,6 +45,8 @@ pub fn start(s: &S) {
     spawn("web", move || web(&s2));
     let s2 = s.clone();
     spawn("look", move || look(&s2));
+    let s2 = s.clone();
+    spawn("agendas", move || crate::agendas::run(&s2));
     sys::start(s);
 }
 
@@ -247,7 +249,7 @@ fn agent() -> ureq::Agent {
     ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(12))).user_agent(concat!("lucarne/", env!("CARGO_PKG_VERSION"))).build().into()
 }
 
-/// Les requêtes réseau de Lucarne, toutes deux désactivées par défaut. Sous Windows, voir aussi `update`.
+/// Météo et paroles, désactivées par défaut. Les autres lectures en ligne : agendas (agendas.rs) et, sous Windows, `update`.
 fn web(s: &S) {
     let ag = agent();
     let (mut song, mut wkey, mut wat) = (String::new(), String::new(), None::<Instant>);

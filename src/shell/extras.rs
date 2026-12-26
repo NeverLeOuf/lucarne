@@ -224,10 +224,65 @@ impl Shell {
             let (resp, h) = hot(ui, self.reach(q, 0), ("bureau", i));
             rr(ui.painter(), Rect::from_center_size(q.center(), vec2(7.0 + 10.0 * k + 1.5 * h, 7.0 + 1.5 * h)), 5.0, self.t.dim.gamma_multiply(0.5 + 0.5 * h).lerp_to_gamma(self.t.accent, k));
             if resp.clicked() { go = Some(i) }
-            if resp.hovered() { self.peek.hover = Some((format!("bureau {i}"), format!("{}\n{}", self.desk_label(i), if *on { "Tu es ici" } else { "Clic : y aller" }), q.center().x)); if let d @ (1 | -1) = notch(ui) { go = Some((self.v.desks.iter().position(|d| d.2).unwrap_or(0) as i32 - d).clamp(0, n as i32 - 1) as usize) } }
+            if resp.secondary_clicked() { self.peek.dismiss(); self.toggle(Open::Desks) }
+            if resp.hovered() { self.peek.hover = Some((format!("bureau {i}"), format!("{}\n{}", self.desk_label(i), if *on { "Tu es ici" } else { "Clic : y aller" }) + " · Clic droit : gérer les bureaux", q.center().x)); if let d @ (1 | -1) = notch(ui) { go = Some((self.v.desks.iter().position(|d| d.2).unwrap_or(0) as i32 - d).clamp(0, n as i32 - 1) as usize) } }
             x += cw;
         }
         if let Some(i) = go && !self.v.desks[i].2 { self.s.act(Action::Desktop(self.v.desks[i].0.clone())) }
+    }
+
+    /// Le dernier bureau vide, que les bureaux automatiques recréent dès qu'il manque.
+    fn spare(&self, i: usize) -> bool { self.v.cfg.desks_auto && i + 1 == self.v.desks.len() && !self.v.windows.iter().any(|w| w.desks.contains(&self.v.desks[i].0)) }
+    pub(super) fn desks_size(&self) -> Vec2 { vec2(380.0, 50.0 + self.v.desks.len().min(12) as f32 * 40.0 + 54.0) }
+    /// Aller sur un bureau, en retirer un, tout réunir : les fenêtres ne sont jamais fermées.
+    pub(super) fn desks_ui(&mut self, ui: &mut Ui, r: Rect) {
+        let t = self.t;
+        let (l, w, base) = (r.left() + 14.0, r.width() - 28.0, ui.opacity());
+        text(ui.painter(), pos2(l + 4.0, r.top() + 27.0), Align2::LEFT_CENTER, "Bureaux", semi(15.0), t.text);
+        let desks = self.v.desks.clone();
+        if desks.is_empty() { text(ui.painter(), pos2(r.right() - 18.0, r.top() + 27.0), Align2::RIGHT_CENTER, "KDE ne répond pas", regular(12.0), t.dim); return }
+        let mut y = r.top() + 50.0;
+        for (i, (id, _, on)) in desks.iter().enumerate().take(12) {
+            let (q, p) = self.rise(ui, base, Rect::from_min_size(pos2(l, y), vec2(w, 36.0)), i);
+            let (spare, only) = (self.spare(i), desks.len() < 2);
+            let bin = Rect::from_min_max(pos2(q.right() - 92.0, q.top()), q.max);
+            let (resp, h) = hot(ui, if spare || only { q } else { q.with_max_x(bin.left()) }, ("aller", id));
+            rr(&p, q, 10.0, t.surface.lerp_to_gamma(t.raised, h));
+            if *on { rr(&p, Rect::from_min_size(q.min + vec2(5.0, 10.0), vec2(3.0, 16.0)), 2.0, t.accent) }
+            text_clip(&p, pos2(q.left() + 16.0, q.center().y), Align2::LEFT_CENTER, &self.desk_label(i), if *on { semi(13.0) } else { regular(13.0) }, t.text, bin.left() - q.left() - 22.0);
+            if resp.clicked() && !on { self.s.act(Action::Desktop(id.clone())) }
+            if spare { text(&p, pos2(q.right() - 12.0, q.center().y), Align2::RIGHT_CENTER, "toujours prêt", regular(12.0), t.dim); }
+            else if !only {
+                let (resp, h) = hot(ui, bin, ("retirer", id));
+                text(&p, bin.center(), Align2::CENTER_CENTER, "Supprimer", semi(12.0), t.dim.lerp_to_gamma(t.warn, h));
+                if resp.clicked() {
+                    let busy = self.v.windows.iter().any(|w| w.desks.contains(id));
+                    if busy { self.s.toast(format!("Ses fenêtres sont sur le bureau {}", if i > 0 { i } else { 1 })) }
+                    self.s.act(Action::DeskDrop(id.clone()));
+                }
+            }
+            y += 40.0;
+        }
+        ui.set_opacity(base);
+        let mut u = ui.new_child(UiBuilder::new().max_rect(Rect::from_min_size(pos2(l, y + 6.0), vec2(w, 34.0))).layout(Layout::left_to_right(Align::Center)));
+        u.spacing_mut().item_spacing.x = 6.0;
+        if !self.v.cfg.desks_auto && button(&mut u, ic::PLUS, "Nouveau", false, &t).clicked() { self.s.act(Action::DeskNew) }
+        if desks.len() > 1 && button(&mut u, ic::STACK, "Tout réunir ici", false, &t).clicked() { self.s.act(Action::DeskGather); self.set_open(Open::None) }
+    }
+    /// « Bureau 1 2 3 » : y envoyer la fenêtre, sans la suivre.
+    pub(super) fn send_row(&mut self, ui: &mut Ui, r: Rect, win: &Win) {
+        let t = self.t;
+        let n = self.v.desks.len().min(8);
+        text(ui.painter(), pos2(r.left() + 6.0, r.center().y), Align2::LEFT_CENTER, "Bureau", semi(12.0), t.dim);
+        let bw = ((r.width() - 64.0) / n as f32).min(48.0);
+        for (i, (id, ..)) in self.v.desks.clone().iter().enumerate().take(n) {
+            let on = win.desks.contains(id);
+            let q = Rect::from_min_size(pos2(r.left() + 64.0 + i as f32 * bw, r.top()), vec2(bw - 6.0, r.height()));
+            let (resp, h) = hot(ui, q, ("envoyer", id));
+            rr(ui.painter(), q, 10.0, if on { t.accent } else { t.surface.lerp_to_gamma(t.raised, h) });
+            text(ui.painter(), q.center(), Align2::CENTER_CENTER, format!("{}", i + 1), semi(13.0), if on { t.on_accent } else { t.text });
+            if resp.clicked() && !on { self.s.act(Action::DeskMove(win.id.clone(), id.clone())); self.s.toast(format!("Fenêtre envoyée sur le bureau {}", i + 1)) }
+        }
     }
 
     // ---------- icônes de notification ----------
@@ -364,7 +419,8 @@ pub(super) fn notch_shape(p: &Painter, r: Rect, radius: f32, c: Color32, shadow:
     const E: f32 = 11.0;
     let (edge, s) = if bottom { (r.bottom(), -1.0) } else { (r.top(), 1.0) };
     for (x, d) in [(r.left(), -1.0f32), (r.right(), 1.0)] {
-        let corner = pos2(x - d * 0.5, edge);
+        // Dépolie, elle ne supporte aucun recouvrement : il se verrait comme un trait clair.
+        let corner = pos2(if c.a() > 242 { x - d * 0.5 } else { x }, edge);
         let o = pos2(x + d * E, edge + s * E);
         let arc: Vec<Pos2> = (0..=10).map(|i| { let a = i as f32 / 10.0 * std::f32::consts::FRAC_PI_2; o + vec2(-d * a.cos() * E, -s * a.sin() * E) }).collect();
         let mut m = Mesh::default();

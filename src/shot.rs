@@ -1,5 +1,5 @@
 //! Rendu hors écran (EGL sans surface) : aperçus et mesures, sans toucher au bureau.
-use crate::{shell::Shell, state::*, state::Event, sys::layer::Gfx};
+use crate::{shell::Shell, state::{self, *}, state::Event, sys::layer::Gfx};
 use egui::*;
 use std::time::Instant;
 
@@ -24,22 +24,22 @@ pub fn demo(s: &S, dark: bool) {
     d.stats.top = vec![("firefox".into(), 6.2, 1_900_000_000), ("rustc".into(), 4.1, 820_000_000), ("kwin_wayland".into(), 1.3, 310_000_000)];
     d.weather = Some(Weather { place: "Exemple".into(), temp: 9.0, code: 2, day: true, wind: 12.0, days: [("jeu.", 2, 9.), ("ven.", 61, 8.), ("sam.", 3, 7.), ("dim.", 0, 10.), ("lun.", 71, 2.)].map(|(a, b, c)| (a.into(), b, 1.0, c)).to_vec() });
     d.store.todos = ["Relire le devis", "Acheter du café"].map(|t| Todo { text: t.into(), done: false }).to_vec();
-    d.store.events = vec![Event { title: "Sport".into(), at: now + chrono::Duration::hours(22) }, Event { title: "Dîner".into(), at: now + chrono::Duration::days(3) }];
+    d.store.events = vec![Event { title: "Sport".into(), at: now + chrono::Duration::hours(22), ..Default::default() }, Event { title: "Dîner".into(), at: now + chrono::Duration::days(3), ..Default::default() }];
     d.store.stash = vec!["/tmp/maquette.png".into(), "/tmp/contrat.pdf".into()];
     d.streams = vec![Stream { id: "1".into(), name: "Musique".into(), vol: 0.7, live: true, ..Default::default() }, Stream { id: "2".into(), name: d.apps.iter().find(|a| Some(&a.id) == d.windows.first().map(|w| &w.app)).map_or(String::new(), |a| a.name.clone()), vol: 0.4, live: true, ..Default::default() }];
     d.outputs = vec![("a".into(), "Casque".into(), true), ("b".into(), "Enceintes".into(), false)];
     d.clips = ["https://example.org/article", "fn main() {\n    println!(\"salut\");\n}", "12 rue des Lilas", "Merci, à demain !"].map(String::from).into();
 }
 
-/// `scene` : nom de panneau (search, hub…), « search:texte », « media », « files », « tasks »…
+/// `scene` : nom de panneau (search, hub…), « search:texte », « media », « files », « tasks:demo »…
 /// Options : `--cfg={"split":true}` (réglages), `--mouse=x,y` (curseur posé dès la trentième image), `--film`,
-/// `--scroll=pixels`, `--zone` (icônes de notification), `--flou` (imite le flou du compositeur).
+/// `--taille=largeur,hauteur`, `--scroll=pixels`, `--agendas` (deux agendas en ligne), `--zone` (icônes de notification), `--bureaux` (quatre bureaux), `--flou` (imite le flou du compositeur).
 pub fn run(args: &[String]) -> Result<(), String> {
     let scene = args.first().map_or("bar", |s| s.as_str());
     let out = args.get(1).cloned().unwrap_or("lucarne.png".into());
     let dark = args.get(2).is_none_or(|a| a != "clair");
     let (name, arg) = scene.split_once(':').unwrap_or((scene, ""));
-    let (w, h) = (1600u32, 900u32);
+    let (w, h) = args.iter().find_map(|a| a.strip_prefix("--taille=")?.split_once(',')).and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?))).unwrap_or((1600u32, 900u32));
     let g = Gfx::new(None)?;
     let e = |e: khronos_egl::Error| e.to_string();
     let sf = g.egl.create_pbuffer_surface(g.dpy, g.cfg, &[khronos_egl::WIDTH, w as i32, khronos_egl::HEIGHT, h as i32, khronos_egl::NONE]).map_err(e)?;
@@ -60,6 +60,18 @@ pub fn run(args: &[String]) -> Result<(), String> {
         d.media = Some(Media { player: "x".into(), title: "Clair de lune".into(), artist: "Claude Debussy".into(), playing: true, len: 300.0, art: String::new() });
         d.media_pos = (120.0, Some(Instant::now()));
     }
+    if args.iter().any(|a| a == "--agendas") {
+        let (mut d, now) = (s.get(), chrono::Local::now());
+        let day = now.date_naive().and_hms_opt(0, 0, 0).and_then(|n| n.and_local_timezone(chrono::Local).earliest()).unwrap_or(now);
+        let e = |title: &str, h: i64, len: i64, hue: u16| state::Event { title: title.into(), at: day + chrono::Duration::hours(h), end: Some(day + chrono::Duration::hours(h + len)), all_day: len >= 24, hue: Some(hue) };
+        d.agenda = std::sync::Arc::new(vec![e("Vacances", 0, 96, 150), e("Point d'équipe", 9, 1, 250), e("Déjeuner avec Paul", 12, 2, 250), e("Dentiste", 16, 1, 250), e("Cinéma", 23, 1, 150), e("Marché", 58, 2, 150), e("Réunion", 130, 1, 250)]);
+        for (n, h) in [("Perso", 250), ("Famille", 150)] {
+            let f = crate::agendas::Feed { name: n.into(), url: format!("https://exemple.org/{n}.ics"), on: true, hue: h };
+            d.feed_reads.insert(f.key(), crate::agendas::Read { at: Some(now), ..Default::default() });
+            d.feeds.push(f);
+        }
+    }
+    if args.iter().any(|a| a == "--bureaux") { let mut d = s.get(); d.desks = (0..4).map(|i| (format!("d{i}"), format!("Bureau {}", i + 1), i == 1)).collect(); let n = d.windows.len(); for (i, w) in d.windows.iter_mut().enumerate() { w.desks = vec![format!("d{}", i * 3 / n.max(1))] } }
     if name == "timer" { s.get().store.timer = Some(Timer { end: chrono::Local::now() + chrono::Duration::seconds(754), total: 1500, focus: true }) }
     if name == "micro" { s.get().status.mic_by = vec!["Discord".into()] }
     if name == "code" { let mut d = s.get(); d.notifs.push(Notif { app: "x".into(), title: "Banque".into(), body: "Votre code est 482913".into(), at: chrono::Local::now(), code: Some("482913".into()) }); d.notif_seq = 1 }

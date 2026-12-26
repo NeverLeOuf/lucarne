@@ -120,7 +120,18 @@ pub fn island(p: &Painter, r: Rect, radius: f32, t: &Theme, lift: f32) {
     };
     p.add(shadow.as_shape(r, cr));
     p.rect_filled(r, cr, t.bg);
-    p.rect_stroke(r, cr, Stroke::new(1.0, if t.bg.a() > 242 { t.line.gamma_multiply(0.7) } else { Color32::from_white_alpha(if t.dark { 34 } else { 130 }) }), StrokeKind::Inside);
+    if t.bg.a() > 242 { p.rect_stroke(r, cr, Stroke::new(1.0, t.line.gamma_multiply(0.7)), StrokeKind::Inside); } else { rim(p, r, cr, t.dark) }
+}
+/// Tranche d'une plaque dépolie : claire en haut, là où tombe la lumière, presque éteinte en bas. Ni reflet ni relief.
+pub fn rim(p: &Painter, r: Rect, cr: CornerRadius, dark: bool) {
+    // Un îlot qui naît ou s'efface n'a pas encore d'intérieur : son contour n'aurait pas de sens.
+    if !(r.width() > 2.0 && r.height() > 2.0) { return }
+    let mut v = vec![];
+    epaint::tessellator::path::rounded_rectangle(&mut v, epaint::RoundedRect::new(r.shrink(0.5), cr));
+    let (top, low) = if dark { (62.0, 14.0) } else { (190.0, 60.0) };
+    // Sur un grand panneau, la lumière s'arrête vite : le bas ne doit pas dépendre de la hauteur.
+    let fade = r.height().min(120.0);
+    p.add(epaint::PathShape { points: v, closed: true, fill: Color32::TRANSPARENT, stroke: epaint::PathStroke::new_uv(1.0, move |b, q| Color32::from_white_alpha(lerp(top..=low, ((q.y - b.top()) / fade).clamp(0.0, 1.0)) as u8)) });
 }
 
 /// Rayons emboîtés : panneau 28, carte 14 (posée à 14 du bord), commande 10.
@@ -247,13 +258,39 @@ pub fn button(ui: &mut Ui, glyph: &str, label: &str, primary: bool, t: &Theme) -
     resp
 }
 
+/// Un choix parmi quelques mots, dans une seule piste où la sélection glisse. Renvoie celui qu'on vient de cliquer.
+pub fn segments(ui: &mut Ui, t: &Theme, opts: &[(&str, bool)], full: bool) -> Option<usize> {
+    let ws: Vec<f32> = opts.iter().map(|o| width(ui.painter(), o.0, semi(13.0)) + 22.0).collect();
+    let sum: f32 = ws.iter().sum();
+    let more = if full { ((ui.available_width() - sum - 6.0) / ws.len() as f32).max(0.0) } else { 0.0 };
+    let (r, resp) = ui.allocate_exact_size(vec2(sum + more * ws.len() as f32 + 6.0, 34.0), Sense::hover());
+    let mut x = r.left() + 3.0;
+    let cells: Vec<Rect> = ws.iter().map(|w| { let c = Rect::from_min_size(pos2(x, r.top() + 3.0), vec2(w + more, 28.0)); x += w + more; c }).collect();
+    let p = ui.painter().clone();
+    rr(&p, r, 12.0, t.raised.gamma_multiply(0.55));
+    if let Some(i) = opts.iter().position(|o| o.1) {
+        let time = if pace().kind == Motion::Off { 0.0 } else { 0.18 };
+        let (l, w) = (ui.ctx().animate_value_with_time(resp.id.with("x"), cells[i].left() - r.left(), time), ui.ctx().animate_value_with_time(resp.id.with("w"), cells[i].width(), time));
+        rr(&p, Rect::from_min_size(pos2(r.left() + l, r.top() + 3.0), vec2(w, 28.0)), 10.0, t.accent);
+    }
+    let mut hit = None;
+    for (i, (c, o)) in cells.iter().zip(opts).enumerate() {
+        let (b, h) = hot(ui, *c, (resp.id, i));
+        let k = ui.ctx().animate_bool_with_time(b.id.with("on"), o.1, 0.18);
+        rr(&p, *c, 10.0, t.raised.gamma_multiply(0.7 * h * (1.0 - k)));
+        text(&p, c.center(), Align2::CENTER_CENTER, o.0, semi(13.0), t.text.lerp_to_gamma(t.on_accent, k));
+        if b.clicked() && !o.1 { hit = Some(i) }
+    }
+    hit
+}
+
 /// Curseur épais, façon îlot. Renvoie la nouvelle valeur si elle change.
 pub fn slider(ui: &Ui, r: Rect, v: f32, glyph: &str, t: &Theme, id: &str) -> Option<f32> {
     let id = ui.scope_id().with(id);
     let resp = ui.interact(r, id, Sense::click_and_drag());
     let shown = ui.ctx().animate_value_with_time(id.with("v"), v, if resp.dragged() { 0.0 } else { 0.12 });
     let p = ui.painter();
-    rr(p, r, 14.0, t.surface);
+    rr(p, r, 14.0, t.raised.gamma_multiply(0.7));
     let mut fill = r;
     fill.set_width((r.width() * shown.clamp(0.0, 1.0)).max(r.height()));
     rr(p, fill, 14.0, t.accent);
@@ -282,8 +319,8 @@ pub fn toggle(ui: &mut Ui, on: &mut bool, t: &Theme) -> Response {
     }
     let k = ui.ctx().animate_bool_with_time(resp.id, *on, 0.16);
     let p = ui.painter();
-    rr(p, r, 10.0, t.raised.lerp_to_gamma(t.accent, k));
-    p.circle_filled(pos2(egui::lerp(r.left() + 12.0..=r.right() - 12.0, k), r.center().y), 8.5, t.text.lerp_to_gamma(t.on_accent, k));
+    rr(p, r, 12.0, t.raised.lerp_to_gamma(t.dim, 0.35).lerp_to_gamma(t.accent, k));
+    p.circle_filled(pos2(egui::lerp(r.left() + 12.0..=r.right() - 12.0, k), r.center().y), 9.0, (if t.dark { t.text } else { Color32::WHITE }).lerp_to_gamma(t.on_accent, k));
     resp
 }
 
@@ -298,11 +335,15 @@ pub fn sparkline(p: &Painter, r: Rect, v: &[f32], c: Color32) {
             egui::lerp(r.bottom()..=r.top(), v[i].clamp(0.0, 1.0)),
         )
     };
+    curve(p, &(0..v.len()).map(pt).collect::<Vec<_>>(), r.bottom(), c);
+}
+/// La même courbe, à partir de points déjà placés : les mesures n'y sont pas forcément régulières.
+pub fn curve(p: &Painter, pts: &[Pos2], bottom: f32, c: Color32) {
+    if pts.len() < 2 { return }
     let mut m = Mesh::default();
-    for i in 0..v.len() {
-        let q = pt(i);
-        m.colored_vertex(q, c.gamma_multiply(0.32));
-        m.colored_vertex(pos2(q.x, r.bottom()), c.gamma_multiply(0.02));
+    for (i, q) in pts.iter().enumerate() {
+        m.colored_vertex(*q, c.gamma_multiply(0.32));
+        m.colored_vertex(pos2(q.x, bottom), c.gamma_multiply(0.02));
         if i > 0 {
             let k = i as u32 * 2;
             m.add_triangle(k - 2, k - 1, k);
@@ -310,7 +351,7 @@ pub fn sparkline(p: &Painter, r: Rect, v: &[f32], c: Color32) {
         }
     }
     p.add(m);
-    p.line((0..v.len()).map(pt).collect(), Stroke::new(1.8, c));
+    p.line(pts.to_vec(), Stroke::new(1.8, c));
 }
 
 pub fn ring(p: &Painter, c: Pos2, radius: f32, frac: f32, w: f32, fg: Color32, bg: Color32) {
@@ -431,3 +472,6 @@ mod tests {
         assert_eq!(human(5 << 30), "5,0 Go");
     }
 }
+
+/// Couleur d'un agenda en ligne, lisible sur fond clair comme sur fond sombre.
+pub fn feed_color(hue: u16, t: &Theme) -> Color32 { if t.dark { oklch(0.78, 0.13, hue as f32) } else { oklch(0.56, 0.15, hue as f32) } }

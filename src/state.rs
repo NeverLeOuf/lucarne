@@ -1,6 +1,6 @@
 //! État partagé entre les services (threads) et l'interface.
 use crate::{index::Index, theme::Seed, ui::{Motion, Pace}};
-use chrono::{DateTime, Local};
+use chrono::{DateTime, Local, NaiveDate};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{HashMap, VecDeque},
@@ -13,6 +13,7 @@ use std::{
 #[serde(default)]
 pub struct Config {
     pub theme: String, // auto | sombre | clair
+    pub palette: String, // fond (couleurs du fond d'écran) ou un des thèmes de theme::PALETTES
     pub accent: String, // auto | teinte en degrés
     pub opacity: f32,
     pub bottom: bool,
@@ -32,7 +33,7 @@ pub struct Config {
     pub labels: bool,       // un bouton titré par fenêtre
     pub split: bool,        // encoche en haut, barre des tâches en bas
     pub pill_mode: String,  // esquive | cachee | fixe : l'encoche, quand elle est séparée
-    pub info: String,       // auto | encoche | barre | haut : où lire processeur, mémoire, disque…
+    pub info: String,       // auto (l'encoche, ou le haut avec deux barres) | encoche | barre | haut : où lire processeur, mémoire, disque…
     pub status: String,     // barre | haut | encoche : où vivent réseau, son, notifications…
     pub buttons: Vec<String>, // lesquels
     pub pill_status: bool,  // réseau et son aussi dans l'encoche fermée
@@ -51,6 +52,7 @@ pub struct Config {
     pub live: bool,         // micro et caméra en service signalés dans la pilule
     pub gauges: bool,       // courbe et anneaux à côté des mesures
     pub guide_seen: bool,
+    pub tried: String,      // lettres du guide déjà essayées
     pub screens: bool,      // une barre sur chaque écran (Linux)
     pub notch: bool,        // pilule en forme d'encoche
     pub tray: bool,         // icônes de notification
@@ -60,6 +62,11 @@ pub struct Config {
     pub files_preview: bool,
     pub files_sizes: bool,
     pub files_grid: bool,
+    pub files_hidden: bool,
+    pub files_sort: String, // nom | date | taille, précédé de « - » à l'envers
+    pub files_favs: Vec<PathBuf>,
+    pub files_default: bool, // Lucarne ouvre les dossiers à la place de l'explorateur du bureau (Linux)
+    pub files_asked: bool,   // la question a déjà été posée
     pub widgets: Vec<String>,
     pub mine: Option<serde_json::Map<String, serde_json::Value>>, // la barre d'avant une barre toute prête
     pub pinned: Vec<String>,
@@ -74,10 +81,12 @@ impl Config {
     /// Aucun bouton sur les barres : ils ne vivent que dans l'encoche.
     pub fn status_in_pill(&self) -> bool { self.status == "encoche" }
     /// Les mesures du PC vivent dans l'encoche : la barre ne garde que les applications et l'état.
-    pub fn info_in_pill(&self) -> bool { match self.info.as_str() { "encoche" => true, "barre" | "haut" => false, _ => self.split && !self.status_top() } }
+    pub fn info_in_pill(&self) -> bool { match self.info.as_str() { "encoche" => true, "barre" | "haut" => false, _ => !self.status_top() } }
     pub fn info_top(&self) -> bool { self.split && match self.info.as_str() { "haut" => true, "auto" => self.status_top(), _ => false } }
-    /// L'îlot de gauche est en haut : les mesures, ou seulement le nom de l'application quand elles vivent dans l'encoche.
-    pub fn side_top(&self) -> bool { self.info_top() || (self.status_top() && self.app_menu && self.info_in_pill()) }
+    /// L'îlot de gauche est en haut : les mesures, ou seulement le nom de l'application, qui y va toujours comme sur Mac.
+    pub fn side_top(&self) -> bool { self.info_top() || (self.split && self.app_menu && self.info_in_pill()) }
+    /// La barre pleine passe sous l'encoche : celle-ci s'y fond au lieu d'y dessiner un deuxième fond.
+    pub fn fused(&self) -> bool { self.solid && (!self.split || self.status_top() || self.side_top()) }
     /// Côté de chaque îlot : 0 applications, 1 mesures, 2 boutons, 4 pilule. Vrai : en bas.
     pub fn low(&self, i: usize) -> bool { match i { 1 => self.low_main() && !self.side_top(), 2 => self.low_main() && !self.status_top(), 4 => self.low_pill(), _ => self.low_main() } }
     /// Hauteur des îlots de la barre, et de la bande qu'elle occupe.
@@ -90,7 +99,8 @@ impl Config {
         if i == self.layout() { return }
         (self.split, self.bottom) = (i == 1 || i == 3, i == 2);
         // Les mesures suivent la disposition choisie ; les boutons rangés dans l'encoche y restent, sauf en deux barres.
-        self.info = "auto".into();
+        // Un choix fait à la main reste, tant qu'il a un sens dans la nouvelle disposition.
+        if i == 3 || (self.info == "haut" && i != 1) { self.info = "auto".into() }
         if i == 3 { self.status = "haut".into() } else if self.status == "haut" { self.status = "barre".into() }
         if i > 0 && !self.hide_taskbar { (self.hide_taskbar, self.auto_hide) = (true, true) }
         if i == 0 && self.auto_hide { (self.hide_taskbar, self.auto_hide) = (false, false) }
@@ -135,6 +145,8 @@ impl Config {
 }
 /// Tout ce qu'une barre toute prête peut changer.
 const BAR: [&str; 18] = ["split", "bottom", "info", "status", "hide_taskbar", "auto_hide", "mode", "pill_mode", "buttons", "notch", "center", "solid", "labels", "show_apps", "pill_status", "thick", "tray", "app_menu"];
+/// Mesures et rappels qu'une barre peut montrer.
+pub const WIDGETS: [(&str, &str); 10] = [("cpu", "Processeur"), ("ram", "Mémoire"), ("net", "Réception"), ("up", "Envoi"), ("temp", "Température"), ("disk", "Disque libre"), ("weather", "Météo"), ("todo", "À faire"), ("event", "Prochain rendez-vous"), ("uptime", "Durée d'allumage")];
 /// Boutons gardés par défaut, et tous ceux qu'on peut ajouter.
 pub const MINIMAL: [&str; 4] = ["reseau", "son", "batterie", "notifs"];
 pub const BUTTONS: [(&str, &str); 7] = [("reseau", "Réseau"), ("bluetooth", "Bluetooth"), ("son", "Son"), ("batterie", "Batterie"), ("notifs", "Notifications"), ("guide", "Guide"), ("reglages", "Réglages")];
@@ -142,6 +154,7 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             theme: "auto".into(),
+            palette: "fond".into(),
             accent: "auto".into(),
             opacity: 1.0,
             bottom: false,
@@ -181,6 +194,7 @@ impl Default for Config {
             live: true,
             gauges: true,
             guide_seen: false,
+            tried: String::new(),
             notch: false,
             tray: true,
             app_menu: false,
@@ -189,6 +203,11 @@ impl Default for Config {
             files_preview: false,
             files_sizes: true,
             files_grid: false,
+            files_hidden: false,
+            files_sort: "nom".into(),
+            files_favs: vec![],
+            files_default: false,
+            files_asked: false,
             widgets: ["cpu", "ram", "net"].map(String::from).to_vec(),
             mine: None,
             pinned: vec![],
@@ -207,10 +226,28 @@ pub struct Todo {
     pub text: String,
     pub done: bool,
 }
-#[derive(Serialize, Deserialize, Clone, Debug)]
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
 pub struct Event {
     pub title: String,
     pub at: DateTime<Local>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub end: Option<DateTime<Local>>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub all_day: bool,
+    #[serde(skip)]
+    pub hue: Option<u16>, // teinte de l'agenda en ligne d'où il vient ; rien : écrit dans Lucarne
+}
+impl Event {
+    /// Premier et dernier jour. Une fin à minuit pile ne déborde pas sur le lendemain.
+    pub fn span(&self) -> (NaiveDate, NaiveDate) {
+        let a = self.at.date_naive();
+        (a, self.end.map_or(a, |e| (e - chrono::Duration::seconds(1)).date_naive()).max(a))
+    }
+    pub fn on(&self, d: NaiveDate) -> bool { let (a, b) = self.span(); a <= d && d <= b }
+    /// Encore d'actualité : pas fini, ou commencé depuis moins de cinq minutes.
+    pub fn ahead(&self, now: DateTime<Local>) -> bool { self.end.is_some_and(|e| e > now) || self.at > now - chrono::Duration::minutes(5) }
+    /// Heure de début, vue d'un jour donné.
+    pub fn hour(&self, d: NaiveDate) -> String { if self.all_day { "journée".into() } else if self.at.date_naive() < d { "suite".into() } else { self.at.format("%H:%M").to_string() } }
 }
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct Timer {
@@ -233,6 +270,9 @@ pub struct Store {
     pub picks: HashMap<String, String>,   // début de frappe -> dernier élément choisi
     pub links: Vec<crate::launch::Link>,
     pub texts: Vec<crate::launch::Snip>,
+    pub known: Vec<String>, // possibilités de la recherche déjà essayées
+    pub no_tips: bool,      // ne plus rien proposer d'essayer
+    pub opens: u32,         // ouvertures de la recherche, pour varier les propositions
     pub engine: String,                   // mot-clé du lien qui cherche sur le web par défaut
 }
 impl Store {
@@ -383,15 +423,15 @@ pub enum Cmd {
     Prefs,
     Sound,
     Music,
-    Guide,
+    Desks, Guide,
     Do(char), // lettre du guide
     App(usize), // n-ième icône de la barre
 }
 impl Cmd {
-    pub const ALL: [(&'static str, Cmd); 13] = [
+    pub const ALL: [(&'static str, Cmd); 14] = [
         ("search", Cmd::Search), ("switch", Cmd::Switch), ("clip", Cmd::Clip), ("hub", Cmd::Hub), ("quick", Cmd::Quick),
         ("calendar", Cmd::Calendar), ("monitor", Cmd::Monitor), ("close", Cmd::Close), ("quit", Cmd::Quit), ("prefs", Cmd::Prefs),
-        ("sound", Cmd::Sound), ("music", Cmd::Music), ("guide", Cmd::Guide),
+        ("sound", Cmd::Sound), ("music", Cmd::Music), ("guide", Cmd::Guide), ("desks", Cmd::Desks),
     ];
     pub fn parse(s: &str) -> Option<Cmd> {
         if let Some(c) = s.strip_prefix("do-").and_then(|c| c.chars().next()) { return Some(Cmd::Do(c.to_ascii_uppercase())) }
@@ -437,6 +477,10 @@ pub enum Action {
     TrayMenu(String, String),
     TrayPick(String, String, i32),
     Desktop(String),
+    DeskNew,
+    DeskDrop(String), // ses fenêtres passent sur le bureau voisin
+    DeskGather,       // toutes les fenêtres ici, un seul bureau
+    DeskMove(String, String), // fenêtre, bureau
     Fresh, // va sur un bureau vide
     Shots(Vec<String>),
     Kwin(&'static str),  // action de KWin
@@ -449,6 +493,11 @@ pub enum Action {
 pub struct Data {
     pub cfg: Config,
     pub store: Store,
+    pub feeds: Vec<crate::agendas::Feed>, // agendas en ligne
+    pub feeds_rev: u64, // change avec la liste
+    pub feeds_look: Option<Instant>, // dernière ouverture du calendrier
+    pub feed_reads: HashMap<u64, crate::agendas::Read>,
+    pub agenda: Arc<Vec<Event>>, // ce qu'ils contiennent, réuni et trié
     pub seed: Seed,
     pub prefers_dark: Option<bool>,
     pub cycle: Option<Cycle>,
@@ -502,6 +551,7 @@ pub struct Data {
     pub awake: bool,
     pub quiet: bool,
     pub toast: Option<(String, Instant)>,
+    pub squeezed: Vec<String>, // demandé dans les réglages, mais sans place à l'écran
     #[cfg_attr(not(windows), allow(dead_code))]
     pub update: crate::update::Update,
 }
@@ -526,7 +576,7 @@ pub type S = Arc<Shared>;
 
 impl Shared {
     pub fn new() -> S {
-        let d = Data { cfg: load(&cfg_path()), store: load(&store_path()), prefers_dark: None, ..Default::default() };
+        let d = Data { cfg: load(&cfg_path()), store: load(&store_path()), feeds: crate::agendas::load_feeds(), prefers_dark: None, ..Default::default() };
         Arc::new(Shared { data: Mutex::new(d), wake: OnceLock::new(), tx: Mutex::new(None), cv: Default::default() })
     }
     pub fn demo() -> S {
@@ -595,6 +645,17 @@ pub fn save<T: Serialize>(p: &Path, v: &T) {
     if ok.is_none() {
         eprintln!("lucarne : écriture impossible de {}", p.display());
     }
+}
+/// Comme `save`, pour ce que les autres comptes de l'ordinateur ne doivent pas lire.
+pub fn save_private<T: Serialize>(p: &Path, v: &T) {
+    // Créé d'abord vide et fermé aux autres : le secret n'est jamais lisible, même un instant.
+    let tmp = p.with_extension(format!("tmp{}", std::process::id()));
+    let mut o = std::fs::OpenOptions::new();
+    o.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o600);
+    let _ = (p.parent().map(std::fs::create_dir_all), std::fs::remove_file(&tmp));
+    if o.open(&tmp).is_ok() { save(p, v) } else { eprintln!("lucarne : écriture impossible de {}", p.display()) }
 }
 pub fn load_config() -> Config {
     load(&cfg_path())
@@ -696,7 +757,13 @@ mod tests {
             assert_eq!(c.layout(), i);
             // Applications, mesures, boutons, pilule : en bas ?
             assert_eq!([0, 1, 2, 4].map(|n| c.low(n)), match i { 0 => [false; 4], 1 => [true, true, true, false], 2 => [true; 4], _ => [true, false, false, false] }, "disposition {i}");
-            assert_eq!(c.info_in_pill(), i == 1);
+            assert_eq!(c.info_in_pill(), i != 3, "les chiffres ne s'affichent que là où on les demande");
+            assert_eq!(c.fused(), false);
+        }
+        // Un choix fait à la main survit au changement de disposition, sauf s'il n'y a plus de place pour lui.
+        c.set_layout(1);
+        for (info, after) in [("barre", ["barre"; 3]), ("encoche", ["encoche"; 3]), ("haut", ["auto", "haut", "auto"])] {
+            for (i, want) in after.into_iter().enumerate() { let mut c = Config { info: info.into(), ..c.clone() }; c.set_layout(i); assert_eq!(c.info, want, "{info} vers {i}") }
         }
         // Barre du bas réduite à la recherche et aux applications.
         c.set_layout(1);

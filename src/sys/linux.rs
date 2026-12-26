@@ -112,7 +112,53 @@ pub fn single(s: &S) -> bool {
     let Some(c) = session() else { return true };
     let _ = c.object_server().at("/", Bus(s.clone()));
     use zbus::fdo::{RequestNameFlags, RequestNameReply};
-    matches!(c.request_name_with_flags(NAME, RequestNameFlags::DoNotQueue.into()), Ok(RequestNameReply::PrimaryOwner | RequestNameReply::AlreadyOwner))
+    let ask = || matches!(c.request_name_with_flags(NAME, RequestNameFlags::DoNotQueue.into()), Ok(RequestNameReply::PrimaryOwner | RequestNameReply::AlreadyOwner));
+    // Repartie après une erreur : l'ancien nom met un instant à se libérer.
+    ask() || (again() > 0 && (0..100).any(|_| { std::thread::sleep(Duration::from_millis(20)); ask() }))
+}
+
+// ---------- repartir après une erreur ----------
+const AGAIN: &str = "LUCARNE_REPRISE";
+fn again() -> u32 { std::env::var(AGAIN).ok().and_then(|v| v.parse().ok()).unwrap_or(0) }
+/// Combien de reprises de suite, ou None s'il vaut mieux s'arrêter : une erreur dès le départ se répéterait sans fin.
+fn next_try(done: u32, up: Duration) -> Option<u32> {
+    if up > Duration::from_secs(60) { Some(1) } else { (done < 3).then_some(done + 1) }
+}
+/// Relance Lucarne dans le même processus. Ne revient que si les erreurs s'enchaînent : la barre de KDE est alors rendue.
+fn relaunch() {
+    use std::os::unix::process::CommandExt;
+    let (n, born) = BORN.get().copied().unwrap_or((0, Instant::now()));
+    // Mise à jour entre-temps : le noyau ajoute « (deleted) » au nom de l'ancien fichier.
+    let Ok(exe) = std::env::current_exe().map(|e| PathBuf::from(e.to_string_lossy().trim_end_matches(" (deleted)"))) else { return };
+    let mut c = Command::new(exe);
+    match next_try(n, born.elapsed()) {
+        Some(k) => { eprintln!("lucarne : reprise {k}"); let _ = c.env(AGAIN, k.to_string()).exec(); }
+        None => { eprintln!("lucarne : trop d'erreurs de suite, arrêt"); let _ = c.arg("kde").status(); }
+    }
+}
+static BORN: OnceLock<(u32, Instant)> = OnceLock::new();
+/// Une erreur dans le programme ne laisse pas sans barre : elle est notée, puis Lucarne repart à la même place.
+pub fn revive(s: &S) {
+    let once = std::sync::atomic::AtomicBool::new(false);
+    let _ = BORN.set((again(), Instant::now()));
+    if again() > 0 { s.toast("Lucarne est repartie après une erreur") }
+    let old = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |i| {
+        // Une seule reprise, même si deux fils tombent ensemble : l'autre attend d'être remplacé.
+        if once.swap(true, std::sync::atomic::Ordering::SeqCst) { loop { std::thread::park() } }
+        old(i);
+        let t = format!("{} · Lucarne {} · {}\n{i}\n", chrono::Local::now().format("%d/%m/%Y %H:%M:%S"), env!("CARGO_PKG_VERSION"), std::thread::current().name().unwrap_or("?"));
+        let _ = std::fs::create_dir_all(data_dir());
+        let _ = std::fs::write(data_dir().join("plantage.txt"), t);
+        relaunch();
+    }));
+}
+/// Le bureau a coupé la liaison : s'il revient (KWin redémarré), Lucarne aussi. Sinon la session se ferme.
+pub(super) fn rejoin(why: &str) -> ! {
+    eprintln!("lucarne : liaison avec le bureau perdue ({why})");
+    if (0..100).any(|_| { std::thread::sleep(Duration::from_millis(100)); smithay_client_toolkit::reexports::client::Connection::connect_to_env().is_ok() }) { relaunch() }
+    stop();
+    std::process::exit(1)
 }
 
 pub fn start(s: &S) {
@@ -131,6 +177,7 @@ pub fn start(s: &S) {
     super::clip_wl::start(s);
     super::tray::start(s);
     super::appmenu::start(s);
+    super::desk::serve(s);
     let c = s.get().cfg.clone();
     watch(&c, false, &[]);
     let c = s.clone();
@@ -178,6 +225,39 @@ workspace.windowRemoved.connect(soon);
 workspace.currentDesktopChanged.connect(soon);
 tidy();
 "#;
+/// Fonctions communes aux gestes sur les bureaux. Une fenêtre présente sur plusieurs ne perd que celui qui part.
+const DESK_DO: &str = r#"
+const leave = (d, to) => workspace.stackingOrder.forEach(w => { if (!w.onAllDesktops && w.desktops.some(x => x.id === d.id)) { const v = w.desktops.filter(x => x.id !== d.id); w.desktops = v.length ? v : [to]; } });
+const names = () => workspace.desktops.forEach((d, i) => { if (/^(Bureau|Desktop) \d+$/.test(d.name) && d.name !== "Bureau " + (i + 1)) d.name = "Bureau " + (i + 1); });
+"#;
+fn desk_do(js: &str) -> Result<(), String> { kwin_script(&format!("{DESK_DO}{js}"), "lucarne-do", false).then_some(()).ok_or_else(|| "KWin ne répond pas".into()) }
+fn plain_id(id: &str) -> Result<&str, String> { if !id.is_empty() && id.chars().all(|c| c.is_ascii_hexdigit() || "{}-".contains(c)) { Ok(id) } else { Err("identifiant invalide".into()) } }
+fn drop_desk(id: &str) -> Result<(), String> {
+    desk_do(&format!(r#"{{
+  const v = workspace.desktops.slice(), i = v.findIndex(d => d.id === "{}");
+  if (i >= 0 && v.length > 1) {{
+    const to = v[i > 0 ? i - 1 : 1];
+    leave(v[i], to);
+    if (workspace.currentDesktop.id === v[i].id) workspace.currentDesktop = to;
+    workspace.removeDesktop(v[i]);
+    names();
+  }}
+}}"#, plain_id(id)?))
+}
+/// Tout sur le bureau en cours. Les bureaux automatiques en recréeraient un aussitôt : ils se coupent.
+fn gather(s: &S) -> Result<(), String> {
+    let auto = s.get().cfg.desks_auto;
+    if auto { kwin("unloadScript", "lucarne-bureaux"); }
+    desk_do("{ const here = workspace.currentDesktop; workspace.desktops.slice().forEach(d => { if (d.id !== here.id) { leave(d, here); workspace.removeDesktop(d); } }); names(); }")?;
+    if auto {
+        let _ = std::fs::write(data_dir().join("bureaux.json"), "1");
+        let c = { let mut d = s.get(); d.cfg.desks_auto = false; d.cfg.clone() };
+        save_config(&c);
+        s.poke();
+    }
+    s.toast(if auto { "Un seul bureau, bureaux automatiques coupés" } else { "Toutes les fenêtres sont ici" });
+    Ok(())
+}
 /// Allume ou éteint la gestion. À l'arrêt, on retrouve le nombre de bureaux d'avant ; aucune fenêtre n'est touchée.
 pub(super) fn auto_desks(on: bool) {
     let f = data_dir().join("bureaux.json");
@@ -286,17 +366,38 @@ fn kwin(method: &str, name: &str) -> bool {
     session().is_some_and(|c| c.call_method(Some("org.kde.KWin"), "/Scripting", Some("org.kde.kwin.Scripting"), method, &(name,)).is_ok())
 }
 fn kwin_script(js: &str, name: &str, keep: bool) -> bool {
+    static ONE: std::sync::Mutex<u32> = std::sync::Mutex::new(0);
+    let mut n = ONE.lock().unwrap_or_else(|e| e.into_inner());
     let Some(c) = session() else { return false };
     let dir = dirs::runtime_dir().unwrap_or_else(data_dir).join("lucarne");
     let _ = std::fs::create_dir_all(&dir);
     let f = dir.join(format!("{name}.js"));
     if std::fs::write(&f, js).is_err() { return false }
     kwin("unloadScript", name);
-    let Ok(m) = c.call_method(Some("org.kde.KWin"), "/Scripting", Some("org.kde.kwin.Scripting"), "loadScript", &(f.to_string_lossy().as_ref(), name)) else { return false };
-    let Ok(id) = m.body().deserialize::<i32>() else { return false };
-    let ok = c.call_method(Some("org.kde.KWin"), format!("/Scripting/Script{id}").as_str(), Some("org.kde.kwin.Script"), "run", &()).is_ok();
-    if !keep { kwin("unloadScript", name); }
+    // KWin numérote un script d'après leur nombre. Dès qu'un ancien est parti, le nouveau peut recevoir le numéro d'un
+    // autre, et ne démarre jamais. Des scripts vides, retirés aussitôt, avancent le compte jusqu'à un numéro libre.
+    let taken = script_ids(c);
+    let load = |f: &Path, name: &str| c.call_method(Some("org.kde.KWin"), "/Scripting", Some("org.kde.kwin.Scripting"), "loadScript", &(f.to_string_lossy().as_ref(), name)).ok().and_then(|m| m.body().deserialize::<i32>().ok()).filter(|i| *i >= 0);
+    let (blank, mut pads) = (dir.join("lucarne-vide.js"), vec![]);
+    let mut id = load(&f, name);
+    while let Some(i) = id && taken.contains(&i) && pads.len() < 40 {
+        // Le script vide prend le numéro occupé à la place du nôtre.
+        kwin("unloadScript", name);
+        *n += 1;
+        let pad = format!("lucarne-vide-{n}");
+        if std::fs::write(&blank, "").is_err() || load(&blank, &pad).is_none() { break }
+        pads.push(pad);
+        id = load(&f, name);
+    }
+    let ok = id.is_some_and(|i| !taken.contains(&i) && c.call_method(Some("org.kde.KWin"), format!("/Scripting/Script{i}").as_str(), Some("org.kde.kwin.Script"), "run", &()).is_ok());
+    if !keep || !ok { kwin("unloadScript", name); }
+    for p in pads { kwin("unloadScript", &p); }
     ok
+}
+/// Numéros des scripts déjà chargés dans KWin, les nôtres et ceux des autres.
+fn script_ids(c: &Connection) -> Vec<i32> {
+    let x = c.call_method(Some("org.kde.KWin"), "/Scripting", Some("org.freedesktop.DBus.Introspectable"), "Introspect", &()).ok().and_then(|m| m.body().deserialize::<String>().ok()).unwrap_or_default();
+    x.split("\"Script").skip(1).filter_map(|t| t.split('"').next()?.parse().ok()).collect()
 }
 fn win_script(id: &str, js: &str) -> Result<(), String> {
     if !id.chars().all(|c| c.is_ascii_hexdigit() || "{}-".contains(c)) { return Err("identifiant de fenêtre invalide".into()) }
@@ -402,8 +503,8 @@ fn sysfs(class: &str) -> Vec<PathBuf> {
 }
 fn backlight() -> Option<(PathBuf, f32)> {
     let p = sysfs("backlight").into_iter().next()?;
-    let max = read(p.join("max_brightness"))?.parse().ok()?;
-    Some((p, max))
+    let max: f32 = read(p.join("max_brightness"))?.parse().ok()?;
+    (max > 0.0).then_some((p, max))
 }
 fn nm() -> Option<Proxy<'static>> {
     proxy(system()?, "org.freedesktop.NetworkManager", "/org/freedesktop/NetworkManager", "org.freedesktop.NetworkManager")
@@ -451,14 +552,32 @@ fn status_loop(s: &S) {
     }
 }
 
+/// Comme `output()`, mais une commande qui ne répond plus est arrêtée : un son en panne ne bloque pas les boutons suivants.
+fn bounded(c: &mut Command, max: Duration) -> std::io::Result<std::process::Output> {
+    let ch = c.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).spawn()?;
+    let pid = ch.id() as i32;
+    let (tx, rx) = std::sync::mpsc::channel::<()>();
+    // Le veilleur s'en va dès que la réponse arrive.
+    let w = std::thread::Builder::new().stack_size(1 << 16).spawn(move || {
+        let late = rx.recv_timeout(max) == Err(std::sync::mpsc::RecvTimeoutError::Timeout);
+        if late { unsafe { libc::kill(pid, libc::SIGKILL); } }
+        late
+    })?;
+    let o = ch.wait_with_output();
+    drop(tx);
+    if w.join().unwrap_or(false) { return Err(std::io::Error::new(std::io::ErrorKind::TimedOut, "pas de réponse")) }
+    o
+}
+/// Changer tout le thème de Plasma peut être long ; le reste répond en un instant.
+fn patience(cmd: &str) -> Duration { Duration::from_secs(if cmd.starts_with("plasma-") { 90 } else { 8 }) }
 pub(super) fn out(cmd: &str, args: &[&str]) -> Option<String> {
-    let o = Command::new(cmd).args(args).output().ok()?;
+    let o = bounded(Command::new(cmd).args(args), patience(cmd)).ok()?;
     o.status.success().then(|| String::from_utf8_lossy(&o.stdout).into_owned())
 }
 fn read_audio(s: &S) {
     let f = |t: &str| -> Option<(f32, bool)> {
         let o = out("wpctl", &["get-volume", t])?;
-        Some((o.split_whitespace().nth(1)?.parse().ok()?, o.contains("MUTED")))
+        Some((o.split_whitespace().nth(1)?.parse().ok().filter(|v: &f32| v.is_finite())?, o.contains("MUTED")))
     };
     let (Some((v, m)), mic) = (f("@DEFAULT_AUDIO_SINK@"), f("@DEFAULT_AUDIO_SOURCE@")) else { return };
     s.update(|d| {
@@ -679,7 +798,7 @@ pub(super) fn strip_tags(s: &str) -> String {
 
 // ---------- actions ----------
 pub(super) fn sh(cmd: &str, args: &[&str]) -> Result<(), String> {
-    let o = Command::new(cmd).args(args).output().map_err(|e| format!("{cmd} : {e}"))?;
+    let o = bounded(Command::new(cmd).args(args), patience(cmd)).map_err(|e| format!("{cmd} : {e}"))?;
     if o.status.success() { Ok(()) } else { Err(format!("{cmd} : {}", String::from_utf8_lossy(&o.stderr).trim())) }
 }
 pub fn act(s: &S, a: Action) -> Result<(), String> {
@@ -766,6 +885,10 @@ pub fn act(s: &S, a: Action) -> Result<(), String> {
         Action::TrayScroll(id, d) => super::tray::tray_scroll(&id, d),
         Action::TrayMenu(id, path) => super::tray::tray_menu(s, &id, &path),
         Action::TrayPick(id, path, n) => super::tray::tray_pick(&id, &path, n),
+        Action::DeskNew => super::tray::add_desktop(),
+        Action::DeskDrop(id) => drop_desk(&id),
+        Action::DeskGather => gather(s),
+        Action::DeskMove(w, d) => { let d = plain_id(&d)?; win_script(&w, &format!("const d = workspace.desktops.find(x => x.id === \"{d}\"); if (d) w.desktops = [d];")) }
         Action::Desktop(id) => super::tray::set_desktop(&id),
         Action::Fresh => kwin_script(&format!("{DESKS} let d = workspace.desktops.slice().reverse().find(d => !used(d)); if (!d) {{ workspace.createDesktop(workspace.desktops.length, \"Bureau \" + (workspace.desktops.length + 1)); d = workspace.desktops[workspace.desktops.length - 1]; }} workspace.currentDesktop = d;"), "lucarne-do", false).then_some(()).ok_or_else(|| "KWin ne répond pas".into()),
         Action::Shots(ids) => {
@@ -924,10 +1047,12 @@ pub fn launch(a: &App) -> Result<(), String> {
     let (cmd, args) = v.split_first().ok_or("Exec vide")?;
     let mut c = Command::new(cmd);
     c.args(args);
+    // Le moniteur retrouve ainsi l'application derrière chaque processus.
+    if !a.id.is_empty() { c.env(super::probe::TAG, &a.id); } else { c.env_remove(super::probe::TAG); }
     if let Some(h) = dirs::home_dir() { c.current_dir(h); }
     detach(c)
 }
-fn data_dirs() -> Vec<PathBuf> {
+pub(super) fn data_dirs() -> Vec<PathBuf> {
     let mut v: Vec<PathBuf> = dirs::data_dir().into_iter().collect();
     let sys = std::env::var("XDG_DATA_DIRS").ok().filter(|s| !s.is_empty()).unwrap_or_else(|| "/usr/local/share:/usr/share".into());
     v.extend(sys.split(':').map(PathBuf::from));
@@ -1076,6 +1201,23 @@ pub fn prefers_dark() -> Option<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn commande_muette_arretee() {
+        let t = Instant::now();
+        assert!(bounded(Command::new("sleep").arg("20"), Duration::from_millis(200)).is_err());
+        assert!(t.elapsed() < Duration::from_secs(5));
+        assert_eq!(bounded(Command::new("echo").arg("oui"), Duration::from_secs(8)).unwrap().stdout, b"oui\n");
+    }
+    #[test]
+    fn reprises_sans_boucle() {
+        let s = Duration::from_secs;
+        assert_eq!((next_try(0, s(5)), next_try(2, s(5)), next_try(3, s(5))), (Some(1), Some(3), None));
+        assert_eq!(next_try(3, s(600)), Some(1), "une erreur isolée repart toujours");
+    }
+    #[test]
+    fn decoupe_d_un_panneau_minuscule() {
+        for h in [0.0, 1.0, 2.0, 3.0] { let r = egui::Rect::from_min_size(egui::pos2(5.0, 5.0), egui::vec2(9.0, h)).shrink(2.0); crate::sys::layer::bands(r, 12.0); }
+    }
     #[test]
     fn micro_ecoute_par_qui() {
         let j = |s: &str| serde_json::from_str::<Vec<serde_json::Value>>(s).unwrap();

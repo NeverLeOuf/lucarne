@@ -49,8 +49,17 @@ pub fn port_users(port: u16) -> Vec<u32> {
     v
 }
 
+/// Sous Windows, le programme et son parent suffisent à trouver l'application.
+#[derive(Default, Clone, Debug)]
+pub struct Origin { pub unit: Option<String>, pub tag: Option<String>, pub mine: bool }
+pub fn origin(pid: u32) -> Origin { Origin { mine: exe(pid).is_some_and(|p| !p.to_string_lossy().to_lowercase().contains("\\windows\\")), ..Default::default() } }
+pub fn shared(_: u32) -> u64 { 0 }
+pub fn pressure() -> Option<[f32; 3]> { None }
+pub fn zram() -> bool { false }
+pub fn real_net(_: &str) -> bool { true }
+
 #[derive(Default, Clone)]
-pub struct GpuUse { pub busy: f32, pub mem: u64, pub total: u64, pub per: HashMap<u32, f32> }
+pub struct GpuUse { pub busy: f32, pub mem: u64, pub total: u64, pub temp: Option<f32>, pub per: HashMap<u32, f32> }
 /// Compteurs de performance « GPU Engine », les mêmes que ceux du Gestionnaire des tâches.
 #[derive(Default)]
 pub struct Gpu { q: Option<(PDH_HQUERY, PDH_HCOUNTER, PDH_HCOUNTER)>, tried: bool }

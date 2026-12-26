@@ -38,14 +38,17 @@ Sur un autre bureau, associe un raccourci à `lucarne search`.
 
 ## La recherche
 
-Un seul champ. Tape un nom, ou demande ; `?` montre tout ce qu'elle comprend, et chaque exemple se place dans le champ.
+À l'ouverture, avant toute frappe : ce qui te sert le plus, ce qui se passe en ce moment (minuteur, rendez-vous proche, lien
+copié, musique) et quelques possibilités à essayer. En choisir une place son exemple dans le champ, sans rien lancer ; elle
+laisse ensuite sa place à une autre. Ctrl+K sur l'une d'elles permet de tout masquer. `?` ou « Tout ce que je sais faire » ouvre le
+catalogue complet, et `?son` le filtre. Un mot courant suffit souvent : « pomodoro » ou « traduire » mènent au bon outil.
 
 | Tape | Effet |
 |---|---|
 | `18% de 240`, `10 km en miles` | calcul, conversion |
 | `dans 45 jours`, `jours avant 14/07` | dates |
 | `minuteur 10 min`, `focus 25`, `Gym ven 7h`, `todo Pain` | minuteur, rendez-vous, tâche |
-| `g recette crêpes` | recherche web. Aussi `yt`, `w`, `maps`, `tr`, `gh`, `d`, `lbc`, `amz` |
+| `g recette crêpes` | recherche web, ou `google recette crêpes`. Aussi `yt`, `w`, `maps`, `tr`, `gh`, `d`, `lbc`, `amz` |
 | `lien mdn developer.mozilla.org` | crée un raccourci web ; avec `{q}` dans l'adresse, il cherche |
 | `texte adr 12 rue des Lilas` | garde un texte, que `adr` recopie. Sans texte, garde la dernière copie. `{date}`, `{jour}`, `{heure}`, `{copie}` se remplissent seuls |
 | `:coeur`, `:fleche`, `:e aigu maj` | émojis, symboles et majuscules accentuées ; les plus utilisés passent devant |
@@ -63,6 +66,16 @@ L'onglet Contrôles de l'encoche (ou le « ? », si tu l'ajoutes à la barre), o
 marchent directement avec Meta+Ctrl : S le son, M la musique, F les fichiers, X coupe l'application active…
 Il s'ouvre seul au tout premier lancement.
 
+On y lit et on essaie dans la foulée. Survole une fonction, ou va dessus avec les flèches : ce qu'elle fait s'écrit en bas, avec
+son raccourci direct. Clic, lettre, Entrée ou « Essayer » la lance. Ensuite :
+
+- un panneau (son, musique, réglages…) porte un bouton « Guide » ; Échap ramène aussi au guide, sur la même fonction ;
+- un interrupteur (éveil, silence, son de l'application, minuteur) agit sur place, sans fermer le guide ;
+- une fenêtre, une capture ou le bureau prennent l'écran : l'encoche garde un bouton « Guide » trois minutes, même barre cachée
+  (sauf après « Tout cacher », où Meta+Ctrl+B rend les barres).
+
+Une coche marque ce qui a été essayé. Sur un petit écran, les gestes du bas laissent la place aux fonctions.
+
 **Son** : une ligne par application, flèches pour choisir et régler, M pour couper.
 **Musique** : lecture et paroles synchronisées. **Taille** de toute l'interface : réglages, Apparence.
 
@@ -77,9 +90,10 @@ Une seule échelle de tailles pour toute l'interface, vérifiée par un test (`e
 
 **Micro et caméra** (Linux) : l'encoche dit quelle application écoute ou filme, tant que ça dure. Réglable.
 
-**Système** : processeur, mémoire, disque, réseau, et ce qui travaille le plus. En « Encoche + barre », ces chiffres
-quittent la barre du bas et ne vivent plus que là ; l'encoche ne les signale que si un problème dure. Réglage
-« Infos système » : Encoche ou Barre, pour toutes les dispositions ; En haut ou En bas quand il y a deux bords.
+**Système** : processeur, mémoire, disque, réseau, et ce qui travaille le plus. Sauf en « Deux barres », ces chiffres ne
+vivent que là tant qu'on ne demande rien d'autre ; l'encoche ne les signale que si un problème dure. Réglage
+« Infos système » : Encoche ou Barre, pour toutes les dispositions ; En haut ou En bas quand il y a deux bords. Ce choix reste
+quand on change de disposition, s'il y garde un sens.
 Sur une barre, une petite courbe (processeur) et des anneaux (mémoire, disque) les accompagnent s'il reste de la place.
 
 **Contrôles** : Wi-Fi, Bluetooth, micro, nuit, éveil, silence, volume, luminosité, capture, verrouillage, réglages. Toujours
@@ -90,6 +104,9 @@ là, où que soient les boutons des barres. L'encoche fermée peut aussi montrer
 Un bureau par activité, sans rien fermer. **Meta+Ctrl+Q** (Place nette) ouvre un bureau vide et allume les bureaux
 automatiques (KDE) : un vide attend toujours à droite, ceux qu'on vide disparaissent. Meta+Ctrl+← → pour passer de
 l'un à l'autre, Maj en plus pour emporter la fenêtre. Les points de la barre disent ce que chaque bureau contient.
+Clic droit sur ces points, ou « Bureaux virtuels » dans la recherche : aller sur un bureau, en ajouter, en supprimer (ses
+fenêtres passent sur le voisin, rien n'est fermé), ou « Tout réunir ici » pour revenir à un seul bureau, ce qui coupe les bureaux
+automatiques. Clic droit sur une application : « Bureau 1 2 3 » y envoie sa fenêtre.
 Coupé dans les réglages : le nombre de bureaux d'avant revient, aucune fenêtre n'est fermée.
 Sous Windows, Meta+Ctrl+Q envoie seulement Win+Ctrl+D.
 
@@ -112,10 +129,14 @@ Lucarne propose le choix une fois, puis Meta+Ctrl+J ou les réglages en changent
 
 - **Tout en haut** : applications, pilule et état sur une ligne. La barre du système reste en bas.
 - **Encoche + barre** : la pilule seule en haut ; en bas, une vraie barre des tâches (icônes au centre ou à gauche,
-  fine ou confort). Chaque bord a sa propre présence : Auto, Cachée ou Fixe.
+  fine ou confort). Chaque bord a sa propre présence : Auto, Cachée ou Toujours.
 - **Deux barres** : en haut, les infos système à gauche, l'encoche au centre, réseau, son et notifications à droite ; en
   bas, seulement la recherche et les applications. Le haut et le bas ont chacun leur présence.
 - **Tout en bas**.
+
+Les réglages suivent la disposition : ce qui n'aurait aucun effet n'est pas proposé. Une option allumée mais sans place à l'écran
+(titres, mesures, nom de l'application) est annoncée en tête des réglages, avec quoi faire. Sur une barre pleine, l'encoche fermée
+se fond dans la barre.
 
 Réglages, « Tout prêt », pour ne rien régler soi-même :
 
@@ -136,6 +157,18 @@ Fond en îlots séparés, ou en barre pleine d'un bord à l'autre. Choisir une d
 barre du système ; revenir en haut la remet. **Meta+Ctrl+B** cache tout, jusqu'au prochain Meta+Ctrl+B ; le bord
 rappelle alors les barres un instant.
 
+## Google Agenda et autres agendas
+
+Réglages, Données, « Agendas en ligne », ou le bouton du calendrier quand rien n'est branché :
+
+1. « Ouvrir la page » mène aux paramètres de Google Agenda. Choisis ton agenda dans la colonne de gauche, puis « Intégrer l'agenda ».
+2. Copie l'« Adresse secrète au format iCal ».
+3. Colle-la dans Lucarne, « Ajouter ».
+
+iCloud, Outlook, Nextcloud et les autres : pareil avec leur lien iCal (`webcal://` ou `.ics`). Chaque agenda a sa couleur, se masque
+ou se retire. Les rendez-vous apparaissent dans le calendrier, l'encoche et la pilule une demi-heure avant, même sans connexion.
+Sans agenda, rien ne tourne ; avec, une lecture tous les quarts d'heure, sans travail si rien n'a changé.
+
 ## Barre et réglages
 
 Clic droit sur la pilule, onglet Contrôles ou `lucarne settings` : les réglages. L'engrenage peut revenir dans la barre.
@@ -143,15 +176,25 @@ Trois comportements devant une application :
 
 - **Auto** (par défaut) : visible sur le bureau (Meta+D ou clic sur le fond d'écran compris), elle s'efface dès qu'une fenêtre la touche et revient par-dessus quand le curseur va au bord. Elle y reste tant que la souris n'en repart pas.
 - Devant un navigateur, dont les onglets touchent le bord, seul le milieu du bord appelle la barre, en poussant
-  environ une demi-seconde. Aucun clic n'est pris aux onglets. Les alertes s'affichent plus bas. Réglage : « Pousser contre le bord ».
+  environ une demi-seconde. Aucun clic n'est pris aux onglets. Les alertes s'affichent plus bas. Réglage : « Bord de l'écran ».
 - **Cachée** : seulement au bord de l'écran.
-- **Fixe** : toujours visible, les fenêtres s'arrêtent dessous.
+- **Toujours** : toujours visible, les fenêtres s'arrêtent dessous.
 
 ### Matière
 
-Réglages, Apparence : **Verre** (par défaut : une teinte égale sur un fond flouté par KWin, un fin liseré clair, ni
-reflet ni relief), avec sa densité, ou **Unie**. Sans flou disponible, le verre devient presque plein pour rester lisible.
-L'ancien verre liquide a été retiré ; ce nouveau verre le remplace.
+Réglages, Apparence : **Dépolie** (par défaut : une teinte égale sur un fond flouté par KWin, une tranche plus claire en haut
+qu'en bas, ni reflet ni relief), avec sa transparence, ou **Unie**. Sans flou disponible, elle devient presque pleine pour rester
+lisible. Elle s'appelait « Verre » : ce n'est pas du verre liquide, qui déforme ce qu'il y a derrière ; KWin ne donne à une
+application que le flou.
+
+### Thèmes
+
+Réglages, Apparence : douze thèmes, chacun en clair et en sombre, montrés tels quels. **Fond d'écran** (par défaut) tire ses couleurs
+de ton image. **Graphite** et **Encre** sont sobres. **Catppuccin**, **Rosé Pine**, **Tokyo Night**, **Nord**, **Gruvbox**, **Everforest**,
+**Kanagawa**, **Dracula** et **Ayu** viennent de palettes libres, ajustées pour que chaque mot reste lisible (crédits dans
+`assets/PALETTES.md`). Le passage clair ou sombre garde le thème choisi, et un accent se choisit par-dessus.
+
+Les réglages tiennent en quatre pages : Barre, Apparence, Comportement, Données. `lucarne settings apparence` ouvre la bonne.
 
 ### Jour et nuit (KDE)
 
@@ -182,7 +225,7 @@ appartient aux onglets des navigateurs.
 
 Sous Linux, chaque écran a sa barre, qui s'efface selon ses propres fenêtres et suit les branchements à chaud. Un
 raccourci s'ouvre sur l'écran où se trouve la souris si elle est sur une barre, sinon sur celui de la fenêtre active ; un seul
-panneau est ouvert à la fois. Réglages, Présence à l'écran, « Une barre sur chaque écran » pour n'en garder qu'une.
+panneau est ouvert à la fois. Réglages, Comportement, « Une barre sur chaque écran » pour n'en garder qu'une.
 
 ### Menus des applications (KDE)
 
@@ -196,6 +239,12 @@ Réglages, « Remplacer la barre de KDE » : elle se range hors de l'écran et
 Lucarne reprend Meta et Meta+1 à 9. L'état d'origine est noté dans `~/.local/share/lucarne/barre-kde.json` avant tout
 changement ; il est remis quand on coupe le réglage, avec `lucarne quit`, ou au lancement suivant après un arrêt brutal.
 Si Lucarne ne démarre plus : `lucarne kde`.
+
+### Après une erreur (Linux)
+
+Si le programme tombe sur une erreur, ou si KWin redémarre, Lucarne repart toute seule. Au-delà de trois reprises de suite,
+elle s'arrête et rend la barre de KDE. La dernière erreur est notée dans `~/.local/share/lucarne/plantage.txt` : c'est le
+fichier à envoyer pour la faire corriger.
 
 ### La pilule
 
@@ -224,12 +273,31 @@ Le clic sur le haut-parleur ouvre le son par application et, sous Linux, le choi
 
 **Fichiers** : onglets retrouvés à la réouverture, deux volets (Ctrl+D, F6 pour passer de l'un à l'autre),
 aperçu (Espace), taille des dossiers, glisser-déposer entre dossiers, volets, onglets et lieux (Ctrl pour copier),
-renommage en lot (F2), ZIP, copies avec progression et arrêt, Ctrl+Z pour revenir en arrière.
-N'écrase jamais rien et supprime toujours vers la corbeille.
+renommage en lot (F2), ZIP, copies avec progression et arrêt, Ctrl+Z pour revenir en arrière. F1 montre tout ce qui existe.
+- Copier, couper et coller marchent avec Dolphin et les autres applications. Une capture d'écran copiée se colle en fichier.
+- Un nom est déjà pris ? Lucarne demande : garder les deux, remplacer (l'ancien part à la corbeille), fusionner deux dossiers ou ignorer.
+- « Ouvrir avec… », favoris, duplication, propriétés et corbeille à parcourir, restaurer ou vider : au clic droit ou dans la barre latérale.
+- Disques et clés USB à ouvrir et à éjecter (Linux, avec udisks2).
+- À la place de Dolphin, si tu dis oui à la première ouverture ou dans Réglages, Données : tous les dossiers s'ouvrent dans Lucarne,
+  « Afficher dans le dossier » des navigateurs compris. Couper le réglage rend sa place à l'explorateur d'avant.
 
-**Moniteur** : survole une courbe pour voir qui l'a causée, sur dix minutes. Tape `:8080` pour savoir qui tient un port,
-ou un chemin complet pour savoir qui tient un fichier. Vue par programme, en arbre ou un par un ; mise en pause
-d'un programme ; liste de ce qui se lance au démarrage.
+Rien n'est écrasé. Une suppression va à la corbeille ; seul « Supprimer définitivement » ou « Vider », depuis la corbeille et après confirmation, ne s'annule pas.
+
+**Moniteur** : de quoi se passer du moniteur du système.
+
+- Une phrase dit ce qui ralentit le PC et à cause de qui (mémoire pleine, processeur à fond ou trop chaud, disque plein ou qui fait
+  attendre, programme qui tourne sans arrêt), ou que tout va bien. « Montrer » mène au coupable.
+- **Applications** : une ligne par vraie application, avec son nom et son icône. La flèche déplie ses processus. Un jeu Steam a sa propre ligne.
+  Les programmes de fond disent à quoi ils servent ; ceux qui ne font rien tiennent sur une seule ligne. **Processus** montre tout,
+  en liste ou en arbre.
+- Clic sur Processeur, Mémoire, Graphique, Disque ou Réseau : grande courbe sur une ou dix minutes, chiffres, et qui s'en sert à l'instant survolé.
+- Terminer demande à l'application de se fermer ; si elle ne répond pas, Lucarne propose de la forcer. Mettre en pause garde sa mémoire mais lui
+  retire le processeur. Clic droit pour le reste. Au clavier : flèches, Entrée pour déplier, Suppr pour terminer.
+- Tape `:8080` pour savoir qui tient un port, ou un chemin complet pour savoir qui tient un fichier.
+- **Démarrage** : ce qui se lance avec la session, à couper ou à remettre.
+
+Rien ne tourne quand il est fermé ; caché derrière d'autres fenêtres, il mesure cinq fois moins souvent. La mémoire que les processus d'une
+application se partagent n'est comptée qu'une fois.
 
 **Notes** : brouillons gardés tout seuls. Deux fenêtres ouvertes en même temps réunissent leurs onglets au lieu de
 s'écraser ; si le même onglet est modifié des deux côtés, la dernière version enregistrée l'emporte. Une session
@@ -238,7 +306,10 @@ illisible est gardée à côté, en `notes.json.bak`.
 ## Vie privée
 
 Sous Linux, aucune connexion par défaut. Sous Windows, la version installée demande à GitHub une fois par jour s'il y a une mise à jour
-(réglable), sans rien envoyer sur toi. La météo (Open-Meteo) et les paroles (LRCLIB) s'activent dans les réglages.
+(réglable), sans rien envoyer sur toi. La météo (Open-Meteo),
+les paroles (LRCLIB) et les agendas en ligne s'activent dans les réglages.
+Les adresses d'agenda valent un mot de passe : elles restent dans `~/.config/lucarne/agendas.json`, lisible par toi seul comme la copie
+des rendez-vous (`~/.local/share/lucarne/agendas-lus.json`). Lucarne ne parle qu'au serveur de l'agenda, toujours en https.
 L'historique du presse-papiers reste en mémoire vive.
 Une recherche web ouvre ton navigateur, rien ne part avant Entrée. Favoris, alias, textes gardés et choix appris restent
 dans `~/.local/share/lucarne/store.json` (en clair : n'y garde pas de mot de passe) ; « Oublier les choix appris » efface l'apprentissage.
@@ -259,12 +330,24 @@ dans `~/.local/share/lucarne/store.json` (en clair : n'y garde pas de mot de pas
   fixe, et une seule barre. `lucarne` lancé dans un terminal dit « mode fenêtre » dans ce cas. Le `.exe` n'est pas fait pour Wine.
 - Barre appelée au bord, retour à l'encoche, réglages au centre et arrêt attendu par `lucarne quit` : vérifiés avec KWin 6.8.4
   et 6.3 sans écran, pas encore sur un vrai PC.
+- Reprise après une erreur : vérifiée sous Sway sans écran, pas encore installée. Elle ne couvre pas un arrêt forcé par le système
+  (mémoire épuisée, pilote graphique en faute), ni la fenêtre X11 quand le bureau redémarre, ni Windows.
 - Devant une application en plein écran, le curseur au bord ne fait pas venir la barre ; le raccourci de recherche, si.
 - Recherche : les textes gardés se copient, à toi de coller ; pas de remplacement automatique dans les autres applications.
   Pas d'extensions. Les émojis se dessinent avec la police du système (Noto Color Emoji ou Segoe UI Emoji) ; sans elle, seul
-  leur nom s'affiche. Pas d'aperçu des PDF ni des documents de bureautique. Le nouvel Alt+Espace n'a été vérifié que par des tests et des captures, pas encore installé sur le PC.
-- Fichiers : on peut déposer depuis une autre application, mais pas encore glisser vers elle.
-- Moniteur : l'historique ne court que fenêtre ouverte. Graphique par programme : AMD et Intel sous Linux, toutes cartes sous Windows ; pas de température sous Windows. Les processus d'autres comptes restent invisibles à la recherche de port ou de fichier.
+  leur nom s'affiche. Pas d'aperçu des PDF ni des documents de bureautique. Le nouvel accueil et ses propositions : vérifiés par tests et captures, pas encore installés.
+- Fichiers : on peut déposer depuis une autre application, mais pas encore glisser vers elle ; copier et coller, si. Pas d'adresses réseau
+  (smb, sftp) ni de disques chiffrés à déverrouiller, pas de vignettes des vidéos ni des PDF. « Afficher dans le dossier » demande que la barre
+  tourne, et que Dolphin soit fermé. Couper-coller avec les autres applications demande un bureau qui partage son presse-papiers (KDE, Sway).
+  Windows : « Couper » vers l'Explorateur copie, pas d'éjection, et l'Explorateur reste celui par défaut.
+- Nouveautés des Fichiers (presse-papiers partagé, noms déjà pris, corbeille, « Ouvrir avec », explorateur par défaut) : essayées par des tests
+  et sous Sway sans écran, pas encore sur un vrai KDE ni installées. Ouvrir et éjecter une clé USB n'a jamais été essayé avec une vraie clé.
+- Moniteur : l'historique ne court que fenêtre ouverte. Pas de réseau par application, pas de ventilateurs ni de services systemd. Pas de température
+  ni de phrase sur l'attente du disque sous Windows. Les processus d'autres comptes ne se terminent pas et restent invisibles à la recherche de
+  port ou de fichier. Une application lancée hors du bureau (script, terminal) compte pour ce terminal, ou apparaît sous le nom de son programme.
+- Moniteur, carte graphique sous Linux : AMD par le noyau, NVIDIA par son pilote (essayé avec un faux pilote seulement), Intel par la somme de ce que tes
+  programmes utilisent, sans mémoire ni température. Une carte endormie n'est pas réveillée.
+- Le nouveau moniteur a été vérifié par tests, captures et une vraie fenêtre sous Sway sans écran, jamais sur un vrai KDE, et n'est pas encore installé.
 - Barre en haut ou en bas, pas sur les côtés. En « Encoche + barre » et « Deux barres », seule la barre du bas réserve sa place ; ce qui est en haut se pose par-dessus les fenêtres.
 - Windows, « Encoche + barre » et « Deux barres » : la fenêtre de Lucarne couvre tout l'écran, découpée au contour des îlots.
 - Les barres de musique de la pilule sont une animation, pas une mesure du son.
@@ -277,6 +360,12 @@ dans `~/.local/share/lucarne/store.json` (en clair : n'y garde pas de mot de pas
   vrai KDE, et pas encore installé. Avant Plasma 6.5, pas de passage automatique du thème ; le fond suit alors le thème. Un fond en diaporama
   ou animé n'a pas de versions jour et nuit. Quand KDE change de thème, il remplace icônes et couleurs réglées à part.
   Windows : la barre suit le thème clair ou sombre, mais ne le change pas.
+- Guide qu'on essaie en lisant, réglages réécrits, titres et mesures qui se partagent mieux la place, encoche fondue dans la barre
+  pleine et matière dépolie : vérifiés par tests et rendus hors écran, pas encore installés ni essayés sur un vrai KDE.
+  « Couper le son » depuis le guide dépend de la fenêtre que KDE dit active à ce moment-là.
+- « Tout en haut » et « Tout en bas » partagent leur ligne avec l'encoche : au-delà de quelques fenêtres, pas de place pour les titres.
+- Thèmes et nouvelles pages de réglages : vérifiés par tests et rendus hors écran, pas encore installés. Un thème change Lucarne et
+  ses outils, pas les autres applications ni les icônes.
 - Barres toutes prêtes, « macOS » comprise, et « Ma barre » : vérifiées par tests et rendus hors écran, pas encore installées. Sous Windows, « macOS »
   montre le nom de l'application, sans ses menus.
 - Menus des applications : vérifié avec un faux KWin et un faux menu, jamais sur un vrai KDE, et pas encore installé. Il faut
@@ -284,12 +373,18 @@ dans `~/.local/share/lucarne/store.json` (en clair : n'y garde pas de mot de pas
   ne publient pas leurs menus. Les raccourcis clavier ne sont pas écrits à côté des commandes.
 - Windows : pas de flou derrière le verre, donc un fond presque plein ; le clic au bord de l'écran n'y atteint pas les icônes.
 - Miniatures, icônes de notification, pastilles et bureaux virtuels : KDE seulement.
+- Bureaux virtuels, panneau « Bureaux » et envoi d'une fenêtre : essayés avec KWin 6.8.4 et 6.3 sans écran, pas encore installés.
+  Le panneau montre 12 bureaux au plus, la rangée « Bureau 1 2 3 » les 8 premiers.
 - Pas encore essayé sur un vrai KDE : l'aperçu d'application qui s'efface en entier, Meta+Tab validé en relâchant Meta,
   la hauteur juste avec deux écrans de tailles différentes. Vérifié en revanche dans un compositeur Wayland sans écran (Sway).
 - Champ « Ajouter… » du centre : vide, il rend le clavier trois secondes après le départ de la souris ; avec un texte commencé, il le garde jusqu'à Entrée ou Échap.
 - Une barre par écran : Linux seulement, et pas encore essayé sur un vrai KDE à deux écrans, seulement sous Sway. Chaque barre montre
   toutes les fenêtres, y compris celles des autres écrans. Alertes et notifications s'affichent sur chacune. Sous Windows, une seule barre.
-- Pas de synchronisation Google ou Outlook.
+- Agendas en ligne : lecture seule, un rendez-vous s'ajoute ou se change chez Google, pas dans Lucarne. Un changement met jusqu'à un quart
+  d'heure à arriver (cinq minutes en ouvrant le calendrier), plus le délai du fournisseur. Certains comptes professionnels ou scolaires cachent
+  l'adresse secrète. Répétitions par numéro de semaine ou de jour dans l'année : seule la première date s'affiche. Période lue : deux mois
+  en arrière, treize en avant. Essayé dans le cloud avec un agenda public de Google, pas encore avec un compte personnel ni sur un vrai PC ;
+  cette version n'est pas encore installée.
 
 ## Compiler
 

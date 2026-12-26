@@ -1,6 +1,8 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
+mod agendas;
 mod host;
 mod icons;
+mod ics;
 mod index;
 mod launch;
 mod query;
@@ -16,9 +18,9 @@ mod ui;
 mod update;
 
 const HELP: &str = "lucarne                     lance la barre
-lucarne search|switch|clip|hub|quick|calendar|monitor|prefs|close|quit
+lucarne search|switch|clip|hub|quick|calendar|monitor|desks|prefs|close|quit
                             pilote la barre en cours
-lucarne files [dossier]     explorateur
+lucarne files [dossier]     explorateur (« files --rendre » rend sa place à celui d'avant)
 lucarne tasks               moniteur
 lucarne notes [fichier]     bloc-notes
 lucarne calc                calculatrice
@@ -44,6 +46,8 @@ fn main() {
         Some("--version" | "-V") => { println!("lucarne {}", update::VERSION); Ok(()) }
         #[cfg(target_os = "linux")]
         Some("remove") => sys::appimage::remove(),
+        #[cfg(target_os = "linux")]
+        Some("files") if a.get(1).is_some_and(|x| x == "--rendre") => sys::desk::manager(Some(false)).map(|_| ()),
         Some("settings") if sys::send("prefs") => Ok(()),
         Some(t @ ("files" | "tasks" | "notes" | "calc" | "photos" | "settings")) => tools::run(t, a.get(1).map_or("", String::as_str)),
         #[cfg(target_os = "linux")]
@@ -59,6 +63,8 @@ fn main() {
 fn bar() -> Result<(), String> {
     let s = state::Shared::new();
     if !sys::single(&s) { return Err("déjà lancée".into()) }
+    #[cfg(target_os = "linux")]
+    sys::revive(&s);
     let _ = rayon::ThreadPoolBuilder::new().num_threads(4).thread_name(|_| "index".into()).build_global();
     services::start(&s);
     #[cfg(target_os = "linux")]

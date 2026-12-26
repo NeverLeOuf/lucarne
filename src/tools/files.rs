@@ -1,6 +1,8 @@
-//! Fichiers : deux volets, onglets, aperçu, tailles de dossiers, annulation. Rien de bloquant.
-use super::{Job, JobRef, Tool, ops::{self, Prog, Undo}, theme};
-use crate::{icons as ic, index::{Index, Kind}, services::*, state::*, theme::{Theme, *}, ui::*};
+//! Fichiers : deux volets, onglets, aperçu, tailles de dossiers, corbeille, annulation. Rien de bloquant.
+mod sheets;
+use super::{Job, JobRef, Tool, ops::{self, Clash, Prog, Undo}, theme};
+use crate::{icons as ic, index::{Index, Kind}, services::*, state::*, sys::desk::{self, Clip}, theme::{Theme, *}, ui::*};
+use sheets::{Bin, Item, Sheet};
 use egui::*;
 use std::{collections::{BTreeSet, HashMap, HashSet}, path::{Path, PathBuf}, sync::{Arc, Mutex, atomic::{AtomicBool, AtomicU64, Ordering::Relaxed}}, time::{Instant, SystemTime}};
 
@@ -15,7 +17,12 @@ impl Tab { fn new(d: PathBuf) -> Tab { Tab { dir: d, back: vec![], fwd: vec![], 
 type Listing = Arc<Mutex<Option<(PathBuf, Result<Vec<Arc<Entry>>, String>)>>>;
 /// Ce que les deux volets partagent.
 #[derive(Default)]
-struct Common { clip: Mutex<(Vec<PathBuf>, bool)>, undo: Mutex<Vec<Undo>>, sizes: Mutex<HashMap<PathBuf, (u64, Instant)>>, index: Mutex<Arc<Index>> }
+struct Common { clip: Mutex<(Vec<PathBuf>, bool)>, undo: Mutex<Vec<Undo>>, sizes: Mutex<HashMap<PathBuf, (u64, Instant)>>, index: Mutex<Arc<Index>>, drives: Mutex<Vec<Drive>>, stale: AtomicBool }
+/// Un disque de la barre latérale. Sans `at`, il est branché mais pas encore ouvert.
+#[derive(Clone)]
+struct Drive { name: String, at: Option<PathBuf>, used: u64, total: u64, dev: String, out: bool }
+/// Ce qu'une tâche de fond rapporte au volet qui l'a lancée.
+enum News { Paste(Clip, PathBuf), Made(PathBuf), Say(String, bool), Go(PathBuf), Bin(Result<Vec<Item>, String>), With(PathBuf, String, Vec<App>, Vec<App>) }
 /// Fichiers en cours de glisser-déposer.
 struct Drag(Vec<PathBuf>);
 struct Bulk { src: Vec<PathBuf>, find: String, rep: String, tpl: String, start: usize, out: Vec<(PathBuf, String)>, bad: Option<(usize, &'static str)>, fresh: bool }
@@ -31,9 +38,10 @@ struct Pane {
     n: usize, active: bool, pair: bool, sh: Arc<Common>, nav: Arc<AtomicU64>, resort: Arc<AtomicBool>, bulk: Option<Bulk>, want: Option<&'static str>,
     s: S, ctx: Context, img: Images, tabs: Vec<Tab>, cur: usize,
     list: Vec<Arc<Entry>>, raw: Vec<Arc<Entry>>, err: Option<String>, loaded: Option<PathBuf>, stamp: Option<SystemTime>, checked: Instant, incoming: Listing,
+    news: Arc<Mutex<Vec<News>>>, sheet: Option<Sheet>, bin: Option<Bin>, band: Option<(Pos2, BTreeSet<usize>)>, scroll: Option<f32>, eject: Option<Drive>,
     select: Option<PathBuf>, grid: bool, hidden: bool, sort: Sort, desc: bool,
     rename: Option<(PathBuf, String, bool)>, edit_path: Option<String>,
-    jobs: Vec<JobRef>, msg: Option<(String, Instant, bool)>, last_q: String, focus_q: bool, drives: Vec<(String, PathBuf, u64, u64)>,
+    jobs: Vec<JobRef>, msg: Option<(String, Instant, bool)>, last_q: String, focus_q: bool,
 }
 
 fn entry(path: PathBuf, name: String) -> Arc<Entry> {
@@ -79,13 +87,20 @@ impl Pane {
         let p = if arg.is_empty() { dirs::home_dir().unwrap_or_default() } else { PathBuf::from(arg) };
         let p = std::path::absolute(&p).unwrap_or(p);
         let (dir, select) = if p.is_dir() { (p, None) } else { (p.parent().map(Path::to_owned).unwrap_or_else(|| "/".into()), Some(p)) };
-        let grid = s.get().cfg.files_grid;
-        let mut f = Pane { n, active: true, pair: false, sh: sh.clone(), nav: Default::default(), resort: Default::default(), bulk: None, want: None, s: s.clone(), ctx: ctx.clone(), img: Images::new(ctx), tabs: vec![Tab::new(dir)], cur: 0, list: vec![], raw: vec![], err: None, loaded: None, stamp: None, checked: Instant::now(), incoming: Default::default(), select, grid, hidden: false, sort: Sort::Name, desc: false, rename: None, edit_path: None, jobs: vec![], msg: None, last_q: String::new(), focus_q: false, drives: drives() };
+        let (grid, hidden, by) = { let c = &s.get().cfg; (c.files_grid, c.files_hidden, c.files_sort.clone()) };
+        let sort = match by.trim_start_matches('-') { "date" => Sort::Date, "taille" => Sort::Size, _ => Sort::Name };
+        let mut f = Pane { n, active: true, pair: false, sh: sh.clone(), nav: Default::default(), resort: Default::default(), bulk: None, want: None, s: s.clone(), ctx: ctx.clone(), img: Images::new(ctx), tabs: vec![Tab::new(dir)], cur: 0, list: vec![], raw: vec![], err: None, loaded: None, stamp: None, checked: Instant::now(), incoming: Default::default(), news: Default::default(), sheet: None, bin: None, band: None, scroll: None, eject: None, select, grid, hidden, sort, desc: by.starts_with('-'), rename: None, edit_path: None, jobs: vec![], msg: None, last_q: String::new(), focus_q: false };
         f.load();
         f
     }
     fn dir(&self) -> PathBuf { self.tabs[self.cur].dir.clone() }
+    /// Fait un travail à côté, puis en rend compte au volet.
+    fn later(&self, name: &str, f: impl FnOnce() -> Option<News> + Send + 'static) {
+        let (n, c) = (self.news.clone(), self.ctx.clone());
+        spawn(name, move || if let Some(x) = f() { n.lock().unwrap().push(x); c.request_repaint() });
+    }
     fn load(&mut self) {
+        self.band = None;
         self.nav.fetch_add(1, Relaxed); // arrête le calcul des tailles du dossier précédent
         let (d, slot, c) = (self.dir(), self.incoming.clone(), self.ctx.clone());
         self.stamp = std::fs::metadata(&d).and_then(|m| m.modified()).ok();
@@ -93,6 +108,7 @@ impl Pane {
         spawn("lecture", move || { let r = read(&d); *slot.lock().unwrap() = Some((d, r)); c.request_repaint(); });
     }
     fn go(&mut self, d: PathBuf) {
+        self.bin = None;
         let t = &mut self.tabs[self.cur];
         if t.dir == d { return }
         let old = std::mem::replace(&mut t.dir, d);
@@ -116,7 +132,8 @@ impl Pane {
         if e.dir {
             if tab { self.tabs.insert(self.cur + 1, Tab::new(e.path.clone())); self.cur += 1; self.load() } else { self.go(e.path.clone()) }
         } else {
-            let r = if is_image(&e.path) { tool(&["photos".into(), e.path.to_string_lossy().into_owned()]) } else { crate::sys::open(&e.path) };
+            // Nos Photos, sauf si une autre application a été choisie pour ce type d'image.
+            let r = if is_image(&e.path) && !desk::chose(&e.path) { tool(&["photos".into(), e.path.to_string_lossy().into_owned()]) } else { crate::sys::open(&e.path) };
             if let Err(e) = r { self.say(e, true) }
         }
     }
@@ -166,22 +183,33 @@ impl Pane {
             c.request_repaint();
         });
     }
+    /// Ce que le bureau a copié passe d'abord : il peut venir de Dolphin ou d'un navigateur.
     fn paste(&mut self) {
-        let (src, mv) = { let mut c = self.sh.clip.lock().unwrap(); if c.1 { std::mem::take(&mut *c) } else { c.clone() } };
-        self.bring(src, mv, self.dir());
+        let (own, d) = (self.sh.clip.lock().unwrap().clone(), self.dir());
+        self.later("coller", move || {
+            let c = match desk::clip_get() {
+                Clip::Files(v, cut) => { let cut = cut || (own.1 && v == own.0); Clip::Files(v, cut) }
+                Clip::Unknown => Clip::Files(own.0, own.1),
+                c => c,
+            };
+            if let Clip::Image(b) = &c { return Some(match keep_image(&d, b) { Ok(p) => News::Made(p), Err(e) => News::Say(e, true) }) }
+            Some(News::Paste(c, d))
+        });
     }
+    /// Demande quoi faire si des noms sont déjà pris ; sinon commence tout de suite.
     fn bring(&mut self, src: Vec<PathBuf>, mv: bool, d: PathBuf) {
-        if src.is_empty() { return }
+        let n = src.len();
+        let src: Vec<PathBuf> = src.into_iter().filter(|p| p.symlink_metadata().is_ok()).collect();
+        if src.is_empty() { if n > 0 { self.say("Ces fichiers ne sont plus là où ils étaient", true) } return }
+        let taken = ops::clashes(&src, &d);
+        if taken.is_empty() { self.start(src, mv, d, Clash::Both) } else { self.sheet = Some(Sheet::Clash { src, mv, d, taken }) }
+    }
+    fn start(&mut self, src: Vec<PathBuf>, mv: bool, d: PathBuf, how: Clash) {
+        if mv { let mut c = self.sh.clip.lock().unwrap(); if c.0 == src { *c = Default::default() } }
         self.job(format!("{} de {} élément(s)", if mv { "Déplacement" } else { "Copie" }, src.len()), move |g| {
             // Un déplacement sur le même disque est instantané : rien à mesurer.
             if !mv || src.iter().any(|p| !crate::sys::probe::same_disk(p, &d)) { g.total.store(src.iter().map(|p| ops::weight(p, &|| g.cancel.load(Relaxed))).sum(), Relaxed) }
-            let (mut made, mut errs) = (vec![], vec![]);
-            for p in &src {
-                if g.cancel.load(Relaxed) { break }
-                match ops::transfer(p, &d, mv, g) { Ok(to) => if to != *p { made.push((p.clone(), to)) }, Err(e) => errs.push(e) }
-            }
-            let u = (!made.is_empty()).then(|| if mv { Undo::Moved(made) } else { Undo::Made(made.into_iter().map(|m| m.1).collect()) });
-            (u, errs)
+            ops::bring(&src, &d, mv, how, &ops::to_bin, g)
         });
     }
     /// Dépose ce qui a été glissé. Même disque : déplace ; autre disque ou Ctrl : copie, comme l'Explorateur.
@@ -191,8 +219,8 @@ impl Pane {
         let mv = !copy && v.iter().all(|p| crate::sys::probe::same_disk(p, &to));
         self.bring(v, mv, to);
     }
-    fn trash(&mut self) {
-        let v = self.chosen();
+    fn trash(&mut self) { self.discard(self.chosen()) }
+    fn discard(&mut self, v: Vec<PathBuf>) {
         if v.is_empty() { return }
         self.job(format!("{} élément(s) vers la corbeille", v.len()), move |_| {
             let at = chrono::Utc::now().timestamp();
@@ -243,32 +271,48 @@ impl Pane {
     fn new_dir(&mut self) {
         let p = ops::free_name(&self.dir(), "Nouveau dossier");
         match std::fs::create_dir(&p) {
-            Ok(()) => { self.sh.undo.lock().unwrap().push(Undo::Made(vec![p.clone()])); self.select = Some(p.clone()); self.rename = Some((p, "Nouveau dossier".into(), true)); self.load() }
+            Ok(()) => self.made(p, true),
             Err(e) => self.say(e.to_string(), true),
         }
     }
+    fn new_file(&mut self) {
+        let p = ops::free_name(&self.dir(), "Nouveau fichier.txt");
+        match std::fs::File::create_new(&p) { Ok(_) => self.made(p, true), Err(e) => self.say(e.to_string(), true) }
+    }
+    /// Un élément vient d'être créé : on peut l'annuler, il est choisi, et son nom prêt à changer.
+    fn made(&mut self, p: PathBuf, rename: bool) {
+        self.sh.undo.lock().unwrap().push(Undo::Made(vec![p.clone()]));
+        if rename { self.rename = Some((p.clone(), p.file_name().unwrap_or_default().to_string_lossy().into_owned(), true)) }
+        self.tabs[self.cur].sel.clear();
+        self.select = Some(p);
+        self.load();
+    }
 
     fn keys(&mut self, ui: &Ui, cols: usize) {
-        if self.bulk.is_some() { return }
+        if self.bulk.is_some() || self.sheet.is_some() || Popup::is_any_open(ui.ctx()) { return }
         if self.rename.is_some() || ui.ctx().egui_wants_keyboard_input() {
             if ui.input(|i| i.key_pressed(Key::Escape)) && self.rename.is_none() { self.tabs[self.cur].q.clear(); ui.memory_mut(|m| if let Some(f) = m.focused() { m.surrender_focus(f) }) }
             return;
         }
+        if self.bin.is_some() { return self.bin_keys(ui) }
         let (n, c) = (self.list.len(), cols as i32);
         let (mut mv, mut act) = (0i32, None);
         ui.input(|i| {
-            let k = |k| i.key_pressed(k);
-            let (ctrl, alt, shift) = (i.modifiers.command, i.modifiers.alt, i.modifiers.shift);
-            if alt { if k(Key::ArrowLeft) { act = Some("back") } if k(Key::ArrowRight) { act = Some("fwd") } if k(Key::ArrowUp) { act = Some("up") } return }
-            if k(Key::ArrowDown) { mv = c } if k(Key::ArrowUp) { mv = -c }
-            if cols > 1 { if k(Key::ArrowRight) { mv = 1 } if k(Key::ArrowLeft) { mv = -1 } }
-            if k(Key::PageDown) { mv = 12 * c } if k(Key::PageUp) { mv = -12 * c }
-            if k(Key::Home) { mv = -(n as i32) } if k(Key::End) { mv = n as i32 }
-            if k(Key::Enter) { act = Some("open") } if k(Key::Backspace) { act = Some("up") } if k(Key::F2) { act = Some("rename") } if k(Key::Delete) { act = Some("trash") } if k(Key::F5) { act = Some("reload") } if k(Key::Space) && !ctrl { act = Some("preview") }
-            if ctrl { if k(Key::Z) { act = Some("undo") } if k(Key::D) { act = Some("dual") } if k(Key::Tab) { act = Some(if shift { "prev-tab" } else { "next-tab" }) } if k(Key::A) { act = Some("all") } if k(Key::T) { act = Some("tab") } if k(Key::W) { act = Some("close") } if k(Key::F) { act = Some("find") } if k(Key::L) { act = Some("path") } if k(Key::H) { act = Some("hidden") } if shift && k(Key::N) { act = Some("mkdir") } }
+            // Les touches une par une, avec leurs propres modificateurs : Ctrl peut être relâché avant que l'image soit dessinée.
+            for e in &i.events {
+                let egui::Event::Key { key, pressed: true, modifiers: m, .. } = e else { continue };
+                let (ctrl, shift, l) = (m.command, m.shift, n as i32);
+                if m.alt { act = match key { Key::ArrowLeft => Some("back"), Key::ArrowRight => Some("fwd"), Key::ArrowUp => Some("up"), Key::Enter => Some("props"), _ => act }; continue }
+                if ctrl {
+                    act = match key { Key::Z => Some("undo"), Key::D => Some("dual"), Key::Tab => Some(if shift { "prev-tab" } else { "next-tab" }), Key::A => Some("all"), Key::T => Some("tab"), Key::W => Some("close"), Key::F => Some("find"), Key::L => Some("path"), Key::H => Some("hidden"), Key::N if shift => Some("mkdir"), _ => act };
+                    if act.is_some() { continue }
+                }
+                mv += match key { Key::ArrowDown => c, Key::ArrowUp => -c, Key::ArrowRight if cols > 1 => 1, Key::ArrowLeft if cols > 1 => -1, Key::PageDown => 12 * c, Key::PageUp => -12 * c, Key::Home => -l, Key::End => l, _ => 0 };
+                act = match key { Key::Enter => Some("open"), Key::Backspace => Some("up"), Key::F2 => Some("rename"), Key::Delete => Some("trash"), Key::F5 => Some("reload"), Key::F1 => Some("help"), Key::F4 => Some("term"), Key::Escape => Some("none"), Key::Space if !ctrl => Some("preview"), _ => act };
+            }
+            let (ctrl, alt) = (i.modifiers.command, i.modifiers.alt);
+            if alt { return }
             for e in &i.events { match e { egui::Event::Copy => act = Some("copy"), egui::Event::Cut => act = Some("cut"), egui::Event::Paste(_) => act = Some("paste"), egui::Event::Text(t) if !ctrl && t.trim().len() == t.len() => { act = Some("type") } _ => {} } }
-            // Le collage de fichiers ne passe pas par le texte du presse-papiers.
-            if ctrl && k(Key::V) { act = Some("paste") }
         });
         if mv != 0 && n > 0 {
             let shift = ui.input(|i| i.modifiers.shift);
@@ -287,7 +331,23 @@ impl Pane {
         }
     }
     fn act(&mut self, a: &str, ctx: &Context) {
+        // Depuis la corbeille, revenir en arrière rend le dossier qu'on regardait.
+        if self.bin.is_some() && matches!(a, "back" | "up") { self.bin = None; return }
         match a {
+            "none" => self.tabs[self.cur].sel.clear(),
+            "help" => self.sheet = Some(Sheet::Help),
+            "props" => { let v = self.chosen(); self.props(if v.is_empty() { vec![self.dir()] } else { v }) }
+            "with" => if let [p] = &self.chosen()[..] { self.with(p.clone()) },
+            "bin" => self.open_bin(),
+            "mkfile" => self.new_file(),
+            "new-tab" => if let Some(p) = self.chosen().into_iter().find(|p| p.is_dir()) { self.tabs.insert(self.cur + 1, Tab::new(p)); self.cur += 1; self.load() },
+            "double" => { let v = self.chosen(); if let Some(d) = v.first().and_then(|p| p.parent()).map(Path::to_owned) { self.start(v, false, d, Clash::Both) } }
+            #[cfg(unix)]
+            "link" => if let [p] = &self.chosen()[..] {
+                let to = ops::free_name(&self.dir(), &format!("Lien vers {}", p.file_name().unwrap_or_default().to_string_lossy()));
+                match std::os::unix::fs::symlink(p, &to) { Ok(()) => self.made(to, true), Err(e) => self.say(e.to_string(), true) }
+            },
+            "fav" => if let [p] = &self.chosen()[..] { let p = p.clone(); pref(&self.s, |c| if c.files_favs.contains(&p) { c.files_favs.retain(|f| *f != p) } else { c.files_favs.push(p) }) },
             "back" => self.hist(true),
             "fwd" => self.hist(false),
             "up" => if let Some(p) = self.dir().parent() { self.go(p.into()) },
@@ -307,12 +367,15 @@ impl Pane {
             "close" => self.close_tab(self.cur, ctx),
             "find" => self.focus_q = true,
             "path" => self.edit_path = Some(self.dir().to_string_lossy().into_owned()),
-            "hidden" => { self.hidden ^= true; self.refresh() }
+            "hidden" => { self.hidden ^= true; let h = self.hidden; pref(&self.s, |c| c.files_hidden = h); self.refresh() }
             "mkdir" => self.new_dir(),
             "copy" | "cut" => { let v = self.chosen(); if !v.is_empty() {
-                // Les chemins vont aussi dans le presse-papiers : collables ailleurs, et « Coller » arrive jusqu'à nous.
-                ctx.copy_text(v.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join("\n"));
-                self.say(format!("{} élément(s) prêt(s) à coller", v.len()), false); *self.sh.clip.lock().unwrap() = (v, a == "cut") } }
+                self.say(format!("{} élément(s) prêt(s) à coller, ici ou ailleurs", v.len()), false);
+                *self.sh.clip.lock().unwrap() = (v.clone(), a == "cut");
+                let (cut, c) = (a == "cut", ctx.clone());
+                // Sans le presse-papiers du bureau, les chemins au moins restent collables ailleurs.
+                self.later("copier", move || { if !desk::clip_set(&v, cut) { c.copy_text(v.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join("\n")) } None });
+            } }
             "paste" => self.paste(),
             "path-copy" => { let v: Vec<String> = self.chosen().iter().map(|p| p.display().to_string()).collect(); ctx.copy_text(v.join("\n")) }
             "term" => if let Err(e) = crate::sys::terminal(&self.dir()) { self.say(e, true) },
@@ -328,62 +391,84 @@ impl Pane {
     fn menu(&mut self, resp: &Response, on_item: bool) {
         let mut a = None;
         resp.context_menu(|ui| {
-            ui.set_min_width(200.0);
-            let mut it = |ui: &mut Ui, g: &str, s: &str, id: &'static str, on: bool| { if ui.add_enabled(on, Button::new(format!("{g}   {s}")).frame(false)).clicked() { a = Some(id); ui.close() } };
+            ui.set_min_width(270.0);
+            let mut it = |ui: &mut Ui, g: &str, s: &str, k: &str, id: &'static str, on: bool| { if ui.add_enabled(on, Button::new(format!("{g}   {s}")).shortcut_text(k).frame(false).min_size(vec2(ui.available_width(), 26.0))).clicked() { a = Some(id); ui.close() } };
             if on_item {
-                it(ui, ic::ARROW_SQUARE_OUT, "Ouvrir", "open", true);
+                let v: Vec<Arc<Entry>> = self.tabs[self.cur].sel.iter().filter_map(|i| self.list.get(*i)).cloned().collect();
+                let (one, dir) = (v.len() == 1, v.iter().any(|e| e.dir));
+                it(ui, ic::ARROW_SQUARE_OUT, "Ouvrir", "Entrée", "open", true);
+                if one && dir { it(ui, ic::PLUS, "Ouvrir dans un onglet", "Clic du milieu", "new-tab", true) }
+                if one { it(ui, ic::APP_WINDOW, "Ouvrir avec…", "", "with", true) }
                 ui.separator();
-                it(ui, ic::SCISSORS, "Couper", "cut", true);
-                it(ui, ic::COPY, "Copier", "copy", true);
-                it(ui, ic::PENCIL_SIMPLE, if self.tabs[self.cur].sel.len() > 1 { "Renommer en lot…" } else { "Renommer" }, "rename", true);
-                it(ui, ic::LINK, "Copier le chemin", "path-copy", true);
+                it(ui, ic::SCISSORS, "Couper", "Ctrl+X", "cut", true);
+                it(ui, ic::COPY, "Copier", "Ctrl+C", "copy", true);
+                it(ui, ic::STACK, "Dupliquer", "", "double", true);
+                it(ui, ic::PENCIL_SIMPLE, if one { "Renommer" } else { "Renommer en lot…" }, "F2", "rename", true);
+                it(ui, ic::CLIPBOARD_TEXT, "Copier le chemin", "", "path-copy", true);
+                if cfg!(unix) && one { it(ui, ic::LINK, "Créer un lien", "", "link", true) }
+                if one && dir { let on = self.s.get().cfg.files_favs.contains(&v[0].path); it(ui, if on { ic::PUSH_PIN_SLASH } else { ic::PUSH_PIN }, if on { "Retirer des favoris" } else { "Ajouter aux favoris" }, "", "fav", true) }
                 ui.separator();
-                let zip = self.tabs[self.cur].sel.iter().filter_map(|i| self.list.get(*i)).all(|e| !e.dir && kind_icon(&e.path, false) == ic::FILE_ZIP);
-                if zip { it(ui, ic::FILE_ZIP, "Extraire ici", "extract", true) } else { it(ui, ic::FILE_ZIP, "Compresser en ZIP", "zip", true) }
-                it(ui, ic::LOCK, "Qui l'utilise ?", "users", self.tabs[self.cur].sel.len() == 1);
+                if v.iter().all(|e| !e.dir && kind_icon(&e.path, false) == ic::FILE_ZIP) { it(ui, ic::FILE_ZIP, "Extraire ici", "", "extract", true) } else { it(ui, ic::FILE_ZIP, "Compresser en ZIP", "", "zip", true) }
+                if one { it(ui, ic::LOCK, "Qui l'utilise ?", "", "users", true) }
                 ui.separator();
-                it(ui, ic::TRASH, "Mettre à la corbeille", "trash", true);
+                it(ui, ic::TRASH, "Mettre à la corbeille", "Suppr", "trash", true);
+                it(ui, ic::LIST_BULLETS, "Propriétés", "Alt+Entrée", "props", true);
             } else {
-                it(ui, ic::FOLDER_PLUS, "Nouveau dossier", "mkdir", true);
-                it(ui, ic::CLIPBOARD, "Coller", "paste", !self.sh.clip.lock().unwrap().0.is_empty());
-                it(ui, ic::ARROW_COUNTER_CLOCKWISE, "Annuler", "undo", !self.sh.undo.lock().unwrap().is_empty());
-                it(ui, ic::TERMINAL_WINDOW, "Ouvrir un terminal ici", "term", true);
-                it(ui, ic::EYE, if self.hidden { "Masquer les fichiers cachés" } else { "Afficher les fichiers cachés" }, "hidden", true);
+                it(ui, ic::FOLDER_PLUS, "Nouveau dossier", "Ctrl+Maj+N", "mkdir", true);
+                it(ui, ic::FILE_PLUS, "Nouveau fichier texte", "", "mkfile", true);
+                it(ui, ic::CLIPBOARD, "Coller", "Ctrl+V", "paste", true);
+                it(ui, ic::ARROW_COUNTER_CLOCKWISE, "Annuler", "Ctrl+Z", "undo", !self.sh.undo.lock().unwrap().is_empty());
+                ui.separator();
+                it(ui, ic::TERMINAL_WINDOW, "Ouvrir un terminal ici", "F4", "term", true);
+                it(ui, ic::EYE, if self.hidden { "Masquer les fichiers cachés" } else { "Afficher les fichiers cachés" }, "Ctrl+H", "hidden", true);
+                it(ui, ic::LIST_BULLETS, "Propriétés", "Alt+Entrée", "props", true);
             }
         });
         if let Some(a) = a { self.act(a, &resp.ctx.clone()) }
     }
 
     fn sidebar(&mut self, ui: &mut Ui, t: &Theme) {
-        let cur = self.dir();
-        let mut go = None;
-        let mut dropped = None;
+        let (cur, bin) = (self.dir(), self.bin.is_some());
+        let (mut go, mut dropped) = (None, None);
         ui.spacing_mut().item_spacing.y = 2.0;
-        let mut row = |ui: &mut Ui, g: &str, name: &str, p: &Path, bar: Option<f32>| {
-            let h = if bar.is_some() { 42.0 } else { 32.0 };
-            let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), h), Sense::click());
-            let on = ui.ctx().animate_bool_with_time(resp.id.with("on"), cur == p, 0.15);
-            let hv = ui.ctx().animate_bool_with_time(resp.id.with("h"), resp.hovered(), 0.1);
-            rr(ui.painter(), r, 10.0, if resp.dnd_hover_payload::<Drag>().is_some() { t.accent.gamma_multiply(0.35) } else { t.raised.gamma_multiply(on.max(hv * 0.6)) });
+        let title = |ui: &mut Ui, s: &str| { ui.add_space(12.0); ui.label(RichText::new(format!("  {s}")).font(semi(12.0)).color(t.dim)); };
+        let mut place = |ui: &mut Ui, g: &str, name: &str, p: &Path, bar: Option<f32>, end: f32| {
+            let resp = side_row(ui, t, g, name, p, !bin && cur == p, bar, end);
             if let Some(d) = resp.dnd_release_payload::<Drag>() { dropped = Some((d, p.to_owned())) }
-            let y = if bar.is_some() { r.top() + 15.0 } else { r.center().y };
-            text(ui.painter(), pos2(r.left() + 18.0, y), Align2::CENTER_CENTER, g, if on > 0.5 { icon_fill(18.0) } else { icon(18.0) }, t.accent);
-            text_clip(ui.painter(), pos2(r.left() + 36.0, y), Align2::LEFT_CENTER, name, if on > 0.5 { semi(13.0) } else { regular(13.0) }, t.text, r.width() - 44.0);
-            if let Some(f) = bar {
-                let b = Rect::from_min_size(pos2(r.left() + 36.0, r.top() + 30.0), vec2(r.width() - 48.0, 4.0));
-                rr(ui.painter(), b, 2.0, t.raised);
-                rr(ui.painter(), b.with_max_x(lerp(b.left()..=b.right(), f)), 2.0, if f > 0.92 { t.warn } else { t.accent });
-            }
             if resp.clicked() { go = Some((p.to_owned(), false)) }
             if resp.middle_clicked() { go = Some((p.to_owned(), true)) }
+            resp
         };
         let places = [(ic::HOUSE, "Dossier personnel", dirs::home_dir()), (ic::DESKTOP, "Bureau", dirs::desktop_dir()), (ic::DOWNLOAD_SIMPLE, "Téléchargements", dirs::download_dir()), (ic::FILE_TEXT, "Documents", dirs::document_dir()), (ic::IMAGES, "Images", dirs::picture_dir()), (ic::MUSIC_NOTES, "Musique", dirs::audio_dir()), (ic::VIDEO_CAMERA, "Vidéos", dirs::video_dir())];
-        for (g, n, p) in &places { if let Some(p) = p && p.is_dir() { row(ui, g, n, p, None) } }
-        ui.add_space(12.0);
-        if !self.drives.is_empty() { ui.label(RichText::new("  Disques").font(semi(12.0)).color(t.dim)); }
-        for (n, p, u, tot) in &self.drives { row(ui, ic::HARD_DRIVE, n, p, Some(*u as f32 / (*tot).max(1) as f32)) }
+        for (g, n, p) in &places { if let Some(p) = p && p.is_dir() { place(ui, g, n, p, None, 0.0); } }
+        let trash = side_row(ui, t, ic::TRASH, "Corbeille", Path::new("corbeille"), bin, None, 0.0);
+        let favs = self.s.get().cfg.files_favs.clone();
+        let mut unfav = None;
+        if !favs.is_empty() { title(ui, "Favoris") }
+        for p in &favs {
+            let n = p.file_name().map_or(p.display().to_string(), |n| n.to_string_lossy().into_owned());
+            place(ui, ic::PUSH_PIN, &n, p, None, 0.0).on_hover_text(p.display().to_string()).context_menu(|ui| if ui.button(format!("{}   Retirer des favoris", ic::PUSH_PIN_SLASH)).clicked() { unfav = Some(p.clone()); ui.close() });
+        }
+        let drives = self.sh.drives.lock().unwrap().clone();
+        let mut mount = None;
+        if !drives.is_empty() { title(ui, "Disques") }
+        for d in &drives {
+            let Some(at) = &d.at else {
+                if side_row(ui, t, ic::HARD_DRIVE, &d.name, Path::new(&d.dev), false, None, 0.0).on_hover_text("Branché, pas encore ouvert. Clique pour l'ouvrir.").clicked() { mount = Some(d.dev.clone()) }
+                continue
+            };
+            let r = place(ui, ic::HARD_DRIVE, &d.name, at, Some(d.used as f32 / d.total.max(1) as f32), if d.out { 26.0 } else { 0.0 }).on_hover_text(format!("{} libres sur {}", human(d.total.saturating_sub(d.used)), human(d.total)));
+            if d.out && icon_btn(ui, pos2(r.rect.right() - 16.0, r.rect.top() + 15.0), 12.0, ic::EJECT, t, ("ejecter", &d.dev)).on_hover_text("Éjecter").clicked() { self.eject = Some(d.clone()) }
+        }
         if let Some((d, p)) = dropped { self.drop_on(&d, p) }
-        if let Some((p, tab)) = go { if tab { self.tabs.push(Tab::new(p)); self.cur = self.tabs.len() - 1; self.load() } else { self.go(p) } }
+        if let Some(d) = trash.dnd_release_payload::<Drag>() { self.discard(d.0.clone()) }
+        if trash.clicked() { self.open_bin() }
+        if let Some(p) = unfav { pref(&self.s, |c| c.files_favs.retain(|f| *f != p)) }
+        if let Some(d) = mount {
+            self.say("Ouverture du disque…", false);
+            self.later("disque", move || Some(match desk::mount(&d) { Ok(p) => News::Go(p), Err(e) => News::Say(e, true) }));
+        }
+        if let Some((p, tab)) = go && self.eject.is_none() { if tab { self.tabs.push(Tab::new(p)); self.cur = self.tabs.len() - 1; self.bin = None; self.load() } else { self.go(p) } }
     }
 
     fn header(&mut self, ui: &mut Ui, t: &Theme) {
@@ -416,7 +501,7 @@ impl Pane {
         let c = ui.ctx().clone();
         if b.clicked() { self.act("back", &c) } if f.clicked() { self.act("fwd", &c) } if up.clicked() { self.act("up", &c) }
         let small = r.width() < 700.0;
-        let tools = r.right() - if small { 106.0 } else { 178.0 };
+        let tools = r.right() - if small { 142.0 } else { 178.0 };
         let sr = Rect::from_min_max(pos2(tools - if small { 130.0 } else { 230.0 }, r.top()), pos2(tools - 8.0, r.bottom()));
         let pr = Rect::from_min_max(pos2(r.left() + 108.0, r.top()), pos2(sr.left() - 8.0, r.bottom()));
         rr(ui.painter(), pr, 10.0, t.surface);
@@ -424,7 +509,8 @@ impl Pane {
         if self.pair { let k = ui.ctx().animate_bool_with_time(Id::unique(("actif", self.n)), self.active, 0.15); rr(ui.painter(), Rect::from_center_size(pr.center_bottom() + vec2(0.0, 3.0), vec2(pr.width() * k, 2.0)), 1.0, t.accent.gamma_multiply(k)) }
         rr(ui.painter(), sr, 10.0, t.surface);
         // Chemin : fil d'Ariane, ou saisie après clic (Ctrl+L)
-        if let Some(mut p) = self.edit_path.take() {
+        if self.bin.is_some() { text(ui.painter(), pos2(pr.left() + 14.0, y), Align2::LEFT_CENTER, "Corbeille", semi(13.0), t.text); }
+        else if let Some(mut p) = self.edit_path.take() {
             let id = Id::unique(("chemin", self.n));
             let first = !ui.memory(|m| m.has_focus(id));
             let e = ui.put(pr.shrink2(vec2(12.0, 4.0)), TextEdit::singleline(&mut p).id(id).frame(Frame::NONE).font(regular(13.0)).align(Align2::LEFT_CENTER));
@@ -470,10 +556,10 @@ impl Pane {
             st.cursor.set_char_range(Some(text::CCursorRange::one(text::CCursor::new(self.tabs[self.cur].q.chars().count()))));
             TextEdit::store_state(ui.ctx(), id, st);
         }
-        let mut acts = vec![(if self.grid { ic::LIST } else { ic::SQUARES_FOUR }, "grid"), (ic::COLUMNS, "dual"), (ic::SIDEBAR_SIMPLE, "preview")];
-        if !small { acts.splice(1..1, [(ic::FOLDER_PLUS, "mkdir"), (ic::TERMINAL_WINDOW, "term")]); }
+        let mut acts = vec![(if self.grid { ic::LIST } else { ic::SQUARES_FOUR }, "grid"), (ic::COLUMNS, "dual"), (ic::SIDEBAR_SIMPLE, "preview"), (ic::QUESTION, "help")];
+        if !small { acts.insert(1, (ic::FOLDER_PLUS, "mkdir")) }
         for (i, (g, a)) in acts.into_iter().enumerate() {
-            let x = icon_btn(ui, pos2(tools + 16.0 + 36.0 * i as f32, y), 18.0, g, t, a).on_hover_text(match a { "grid" => "Liste ou grille", "mkdir" => "Nouveau dossier (Ctrl+Maj+N)", "term" => "Terminal ici", "dual" => "Deux volets (Ctrl+D)", _ => "Aperçu (Espace)" });
+            let x = icon_btn(ui, pos2(tools + 16.0 + 36.0 * i as f32, y), 18.0, g, t, a).on_hover_text(match a { "grid" => "Liste ou grille", "mkdir" => "Nouveau dossier (Ctrl+Maj+N)", "help" => "Tout ce qu'on peut faire ici (F1)", "dual" => "Deux volets (Ctrl+D)", _ => "Aperçu (Espace)" });
             if x.clicked() { if a == "grid" { self.grid ^= true; self.want = Some("grid") } else { self.act(a, &c) } }
         }
     }
@@ -492,7 +578,7 @@ impl Pane {
     fn label(&mut self, ui: &mut Ui, r: Rect, e: &Entry, t: &Theme, center: bool, sub: bool) {
         if let Some((p, name, fresh)) = &mut self.rename && *p == e.path {
             let id = Id::unique(("renommer", self.n));
-            let resp = ui.put(r, TextEdit::singleline(name).id(id).font(regular(13.0)).margin(Margin::symmetric(4, 2)));
+            let resp = ui.put(r, TextEdit::singleline(name).id(id).font(regular(13.0)).margin(Margin::symmetric(4, 2)).align(Align2::LEFT_CENTER));
             if *fresh {
                 *fresh = false;
                 resp.request_focus();
@@ -516,9 +602,10 @@ impl Pane {
         } else { text_clip(ui.painter(), r.left_center(), Align2::LEFT_CENTER, &e.name, regular(13.0), t.text, r.width()); }
     }
     fn body(&mut self, ui: &mut Ui, t: &Theme) {
+        if self.bin.is_some() { return self.bin_ui(ui, t) }
         let full = ui.available_rect_before_wrap();
         let area = full.with_max_y(full.bottom() - 30.0);
-        let bg = ui.interact(area, ui.scope_id().with("fond"), Sense::click());
+        let bg = ui.interact(area, ui.scope_id().with("fond"), Sense::click_and_drag());
         if bg.clicked() { self.tabs[self.cur].sel.clear() }
         self.menu(&bg, false);
         let wide = area.width() > 560.0;
@@ -534,7 +621,7 @@ impl Pane {
                 let (resp, h) = hot(ui, r, n);
                 let a = text(ui.painter(), pos2(x, r.center().y), Align2::LEFT_CENTER, n, semi(12.0), t.dim.lerp_to_gamma(t.text, h.max((self.sort == k) as u8 as f32)));
                 if self.sort == k { text(ui.painter(), pos2(a.right() + 10.0, r.center().y), Align2::CENTER_CENTER, if self.desc { ic::CARET_DOWN } else { ic::CARET_UP }, icon(12.0), t.accent); }
-                if resp.clicked() { if self.sort == k { self.desc ^= true } else { self.sort = k; self.desc = k != Sort::Name } self.refresh() }
+                if resp.clicked() { if self.sort == k { self.desc ^= true } else { self.sort = k; self.desc = k != Sort::Name } let by = format!("{}{}", if self.desc { "-" } else { "" }, match k { Sort::Name => "nom", Sort::Size => "taille", Sort::Date => "date" }); pref(&self.s, |c| c.files_sort = by); self.refresh() }
             }
             area.top() + 28.0
         };
@@ -553,6 +640,7 @@ impl Pane {
             let off = u.ctx().data(|d| d.get_temp::<f32>(Id::unique(("defil", self.n)))).unwrap_or(0.0);
             if y < off { sa = sa.vertical_scroll_offset(y) } else if y + rh > off + view.height() { sa = sa.vertical_scroll_offset(y + rh - view.height()) }
         }
+        if let Some(y) = self.scroll.take() { sa = sa.vertical_scroll_offset(y) }
         let cut = { let c = self.sh.clip.lock().unwrap(); if c.1 { c.0.iter().cloned().collect() } else { HashSet::new() } };
         let sizes = self.sh.clone();
         let mut dropped = None;
@@ -571,7 +659,7 @@ impl Pane {
                     let r = Rect::from_min_size(o + vec2((i % cols) as f32 * cw + 3.0, (i / cols) as f32 * rh + 3.0), vec2(cw - 6.0, rh - 6.0));
                     let resp = ui.interact(r, ui.scope_id().with(&e.path), Sense::click_and_drag());
                     let h = ui.ctx().animate_bool_with_time(resp.id, resp.hovered(), 0.1);
-                    let on = on || self.drag_row(&resp, i, &e, &mut dropped);
+                    let on = on || self.drag_row(&resp, i, &e, r, &mut dropped);
                     rr(ui.painter(), r, 14.0, if on { t.accent.gamma_multiply(0.22) } else { t.surface.gamma_multiply(h) });
                     let c = pos2(r.center().x, r.top() + 48.0);
                     let tex = (!e.dir && is_image(&e.path)).then(|| self.img.get(&format!("file:{}", e.path.display()), 192)).flatten();
@@ -584,7 +672,9 @@ impl Pane {
                     let r = Rect::from_min_size(o + vec2(0.0, i as f32 * rh), vec2(view.width() - 4.0, rh - 2.0));
                     let resp = ui.interact(r, ui.scope_id().with(&e.path), Sense::click_and_drag());
                     let h = ui.ctx().animate_bool_with_time(resp.id, resp.hovered(), 0.08);
-                    let on = on || self.drag_row(&resp, i, &e, &mut dropped);
+                    // La ligne se prend par son nom ; à côté, on trace un cadre de sélection.
+                    let grip = r.with_max_x((r.left() + 56.0 + width(ui.painter(), &e.name, regular(13.0))).min(area.right() - cd - 16.0));
+                    let on = on || self.drag_row(&resp, i, &e, grip, &mut dropped);
                     rr(ui.painter(), r, 10.0, if on { t.accent.gamma_multiply(0.22) } else { t.surface.gamma_multiply(h) });
                     text(ui.painter(), pos2(r.left() + 22.0, r.center().y), Align2::CENTER_CENTER, kind_icon(&e.path, e.dir), if e.dir { icon_fill(18.0) } else { icon(18.0) }, if e.dir { t.accent } else { t.dim }.gamma_multiply(if cut { 0.4 } else { 1.0 }));
                     self.label(ui, Rect::from_min_max(pos2(r.left() + 44.0, r.top()), pos2(area.right() - cd - 16.0, r.bottom())), &e, t, false, searching);
@@ -596,7 +686,10 @@ impl Pane {
                 }
             }
         });
-        ui.ctx().data_mut(|d| d.insert_temp(Id::unique(("defil", self.n)), out.state.clamped_offset().y));
+        let off = out.state.clamped_offset().y;
+        ui.ctx().data_mut(|d| d.insert_temp(Id::unique(("defil", self.n)), off));
+        if bg.drag_started_by(PointerButton::Primary) { self.start_band(ui) }
+        self.draw_band(ui, t, view, off, cols, rh);
         // Déposé sur un dossier, ou dans le vide : le dossier affiché.
         let over = ui.input(|i| i.pointer.interact_pos()).is_some_and(|m| view.contains(m)) && DragAndDrop::has_payload_of_type::<Drag>(ui.ctx());
         if let Some((d, p)) = dropped { self.drop_on(&d, p) }
@@ -609,6 +702,11 @@ impl Pane {
         let mut s = format!("{} élément{}", self.list.len(), if self.list.len() > 1 { "s" } else { "" });
         if !sel.is_empty() { s += &format!("   ·   {} sélectionné{}{}", sel.len(), if sel.len() > 1 { "s" } else { "" }, if size > 0 { format!(" ({})", human(size)) } else { String::new() }) }
         text(ui.painter(), pos2(full.left() + 8.0, y), Align2::LEFT_CENTER, s, regular(12.0), t.dim);
+        self.status(ui, t, full);
+    }
+    /// À droite en bas : ce qui tourne, sinon le dernier message.
+    fn status(&mut self, ui: &mut Ui, t: &Theme, full: Rect) {
+        let y = full.bottom() - 13.0;
         let run = self.jobs.iter().find_map(|j| { let j = j.lock().unwrap(); (!j.done).then(|| (j.label.clone(), j.prog.clone(), j.at)) });
         if let Some((l, g, at)) = run {
             // Les opérations brèves ne font pas clignoter une barre.
@@ -633,8 +731,10 @@ impl Pane {
 
 impl Pane {
     /// Départ et arrivée d'un glisser. Vrai si la ligne est une cible survolée.
-    fn drag_row(&mut self, resp: &Response, i: usize, e: &Entry, out: &mut Option<(Arc<Drag>, PathBuf)>) -> bool {
+    fn drag_row(&mut self, resp: &Response, i: usize, e: &Entry, grip: Rect, out: &mut Option<(Arc<Drag>, PathBuf)>) -> bool {
         if resp.drag_started_by(PointerButton::Primary) {
+            let from = resp.ctx.input(|i| i.pointer.press_origin()).unwrap_or(grip.center());
+            if !grip.contains(from) && !self.tabs[self.cur].sel.contains(&i) { self.band = Some((from, self.base(&resp.ctx))); return false }
             if !self.tabs[self.cur].sel.contains(&i) { self.tabs[self.cur].sel = [i].into(); self.tabs[self.cur].anchor = i }
             resp.dnd_set_drag_payload(Drag(self.chosen()));
         }
@@ -642,9 +742,33 @@ impl Pane {
         if let Some(d) = resp.dnd_release_payload::<Drag>() { *out = Some((d, e.path.clone())) }
         resp.dnd_hover_payload::<Drag>().is_some_and(|d| !d.0.contains(&e.path))
     }
+    /// Ctrl ajoute à ce qui est déjà choisi.
+    fn base(&self, c: &Context) -> BTreeSet<usize> { if c.input(|i| i.modifiers.command) { self.tabs[self.cur].sel.clone() } else { BTreeSet::new() } }
+    fn start_band(&mut self, ui: &Ui) { if let Some(p) = ui.input(|i| i.pointer.press_origin()) { self.band = Some((p, self.base(ui.ctx()))) } }
+    /// Cadre de sélection. Son départ suit le contenu quand la liste défile.
+    fn draw_band(&mut self, ui: &Ui, t: &Theme, view: Rect, off: f32, cols: usize, rh: f32) {
+        let key = Id::unique(("cadre", self.n));
+        let Some((from, base)) = self.band.clone() else { ui.data_mut(|d| d.remove::<f32>(key)); return };
+        let (down, at) = ui.input(|i| (i.pointer.primary_down(), i.pointer.interact_pos()));
+        let (true, Some(at)) = (down, at) else { self.band = None; ui.data_mut(|d| d.remove::<f32>(key)); return };
+        let top = ui.data_mut(|d| *d.get_temp_mut_or(key, off));
+        let r = Rect::from_two_pos(from - vec2(0.0, off - top), at);
+        let (a, b) = (((r.top() - view.top() + off) / rh).floor().max(0.0) as usize, ((r.bottom() - view.top() + off) / rh).ceil().max(0.0) as usize);
+        let cw = view.width() / cols as f32;
+        let (l, m) = if cols == 1 { (0, 1) } else { (((r.left() - view.left()) / cw).floor().max(0.0) as usize, (((r.right() - view.left()) / cw).ceil().max(0.0) as usize).min(cols)) };
+        let sel = (a..b.min(self.list.len().div_ceil(cols))).flat_map(|y| (l..m).map(move |x| y * cols + x)).filter(|i| *i < self.list.len());
+        let tab = &mut self.tabs[self.cur];
+        tab.sel = base.into_iter().chain(sel).collect();
+        if let Some(i) = tab.sel.last() { tab.anchor = *i }
+        let p = ui.painter().with_clip_rect(view);
+        p.rect(r, 6.0, t.accent.gamma_multiply(0.12), Stroke::new(1.0, t.accent.gamma_multiply(0.7)), StrokeKind::Inside);
+        // Au-delà du bord, la liste défile, d'autant plus vite qu'on s'éloigne.
+        let push = (at.y - view.bottom()).max(0.0) + (at.y - view.top()).min(0.0);
+        if push != 0.0 { self.scroll = Some((off + push * 12.0 * ui.input(|i| i.stable_dt).min(0.05)).max(0.0)); ui.ctx().request_repaint() }
+    }
     fn bulk_ui(&mut self, ui: &Ui, t: &Theme) {
         let Some(b) = &mut self.bulk else { return };
-        let m = Modal::new(Id::unique("lot")).show(ui, |ui| {
+        let m = sheets::boxed("lot", t).show(ui, |ui| {
             ui.set_width(620.0);
             ui.label(RichText::new(format!("Renommer {} éléments", b.src.len())).font(semi(15.0)));
             ui.add_space(6.0);
@@ -686,17 +810,50 @@ impl Pane {
     }
 }
 
-fn drives() -> Vec<(String, PathBuf, u64, u64)> {
+/// Image copiée, gardée sous un nom daté.
+fn keep_image(d: &Path, b: &[u8]) -> Result<PathBuf, String> {
+    let p = ops::free_name(d, &format!("Image {}.png", chrono::Local::now().format("%Y-%m-%d %H.%M.%S")));
+    std::fs::File::create_new(&p).and_then(|mut f| std::io::Write::write_all(&mut f, b)).map_err(|e| e.to_string())?;
+    Ok(p)
+}
+/// Change un réglage et l'enregistre.
+fn pref(s: &S, f: impl FnOnce(&mut Config)) { let c = { let mut d = s.get(); f(&mut d.cfg); d.cfg.clone() }; save_config(&c) }
+/// Une ligne de la barre latérale. `end` : place laissée à droite pour un bouton.
+#[allow(clippy::too_many_arguments)]
+fn side_row(ui: &mut Ui, t: &Theme, g: &str, name: &str, p: &Path, on: bool, bar: Option<f32>, end: f32) -> Response {
+    let h = if bar.is_some() { 42.0 } else { 32.0 };
+    let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), h), Sense::hover());
+    let resp = ui.interact(r, ui.scope_id().with(("lieu", g, p)), Sense::click());
+    let on = ui.ctx().animate_bool_with_time(resp.id.with("on"), on, 0.15);
+    let hv = ui.ctx().animate_bool_with_time(resp.id.with("h"), resp.hovered(), 0.1);
+    rr(ui.painter(), r, 10.0, if resp.dnd_hover_payload::<Drag>().is_some() { t.accent.gamma_multiply(0.35) } else { t.raised.gamma_multiply(on.max(hv * 0.6)) });
+    let y = if bar.is_some() { r.top() + 15.0 } else { r.center().y };
+    text(ui.painter(), pos2(r.left() + 18.0, y), Align2::CENTER_CENTER, g, if on > 0.5 { icon_fill(18.0) } else { icon(18.0) }, t.accent);
+    text_clip(ui.painter(), pos2(r.left() + 36.0, y), Align2::LEFT_CENTER, name, if on > 0.5 { semi(13.0) } else { regular(13.0) }, t.text, r.width() - 44.0 - end);
+    if let Some(f) = bar {
+        let b = Rect::from_min_size(pos2(r.left() + 36.0, r.top() + 30.0), vec2(r.width() - 48.0, 4.0));
+        rr(ui.painter(), b, 2.0, t.raised);
+        rr(ui.painter(), b.with_max_x(lerp(b.left()..=b.right(), f)), 2.0, if f > 0.92 { t.warn } else { t.accent });
+    }
+    resp
+}
+
+fn drives() -> Vec<Drive> {
     let mut seen = BTreeSet::new();
-    let Ok(d) = sysinfo::Disks::new_with_refreshed_list() else { return vec![] };
-    let mut v: Vec<_> = d.iter().filter(|d| d.total_space() > 2_000_000_000 && !d.mount_point().starts_with("/boot")).map(|d| {
-        let m = d.mount_point().to_owned();
-        let n = if m == Path::new("/") { "Système".into() } else { m.file_name().map_or(m.display().to_string(), |n| n.to_string_lossy().into_owned()) };
-        (d.name().to_owned(), n, m, d.total_space() - d.available_space(), d.total_space())
-    }).collect();
+    let vol = desk::volumes();
+    let out = |dev: &str| vol.iter().any(|v| v.dev == dev && v.out);
+    let d = sysinfo::Disks::new_with_refreshed_list();
+    let d = d.iter().flat_map(|d| d.iter());
+    let mut v: Vec<Drive> = d.filter(|d| !d.mount_point().starts_with("/boot")).map(|d| {
+        let (m, dev) = (d.mount_point().to_owned(), d.name().to_string_lossy().into_owned());
+        let name = if m == Path::new("/") { "Système".into() } else { m.file_name().map_or(m.display().to_string(), |n| n.to_string_lossy().into_owned()) };
+        Drive { name, used: d.total_space() - d.available_space(), total: d.total_space(), out: out(&dev), dev, at: Some(m) }
+    }).filter(|d| d.total > 2_000_000_000 || d.out).collect();
     // Un même volume monté plusieurs fois (sous-volumes btrfs) n'apparaît qu'une fois.
-    v.sort_by_key(|d| d.2.as_os_str().len());
-    v.into_iter().filter(|d| cfg!(windows) || seen.insert(d.0.clone())).map(|d| (d.1, d.2, d.3, d.4)).collect()
+    v.sort_by_key(|d| d.at.as_ref().map(|p| p.as_os_str().len()));
+    v.retain(|d| cfg!(windows) || seen.insert(d.dev.clone()));
+    v.extend(vol.into_iter().filter(|x| x.at.is_none() && !seen.contains(&x.dev)).map(|x| Drive { name: x.name, at: None, used: 0, total: 0, dev: x.dev, out: x.out }));
+    v
 }
 
 impl Pane {
@@ -711,12 +868,14 @@ impl Pane {
             self.refresh();
             self.measure();
         }
+        let news = std::mem::take(&mut *self.news.lock().unwrap());
+        for n in news { self.hear(n) }
         if self.resort.swap(false, Relaxed) && self.sort == Sort::Size { self.refresh() }
         if self.tabs[self.cur].q.trim() != self.last_q { self.tabs[self.cur].sel.clear(); self.refresh() }
         let mut fin = false;
         let mut errs = vec![];
         self.jobs.retain(|j| { let j = j.lock().unwrap(); fin |= j.done; errs.extend(j.error.clone()); !j.done });
-        if fin { self.load() }
+        if fin { self.load(); self.sh.stale.store(true, Relaxed); if self.bin.is_some() { self.open_bin() } }
         for e in errs { self.say(e, true) }
         // Surveillance légère du dossier affiché.
         if self.checked.elapsed().as_secs_f32() > 1.0 {
@@ -724,6 +883,17 @@ impl Pane {
             if std::fs::metadata(self.dir()).and_then(|m| m.modified()).ok() != self.stamp { self.load() }
         }
         c.request_repaint_after_secs(1.1);
+    }
+    fn hear(&mut self, n: News) {
+        match n {
+            News::Paste(Clip::Files(v, cut), d) if !v.is_empty() => self.bring(v, cut, d),
+            News::Paste(..) => self.say("Aucun fichier à coller", false),
+            News::Made(p) => self.made(p, false),
+            News::Say(m, bad) => self.say(m, bad),
+            News::Go(p) => self.go(p),
+            News::Bin(r) => if let Some(b) = &mut self.bin { b.got(r) },
+            News::With(p, m, fit, rest) => if let Some(Sheet::With(w)) = &mut self.sheet && w.path == p { w.data = Some((m, fit, rest)) },
+        }
     }
 }
 
@@ -750,7 +920,7 @@ fn look(p: &Path) -> Look {
     l
 }
 
-pub struct Files { s: S, sh: Arc<Common>, panes: Vec<Pane>, cur: usize, keep: bool, look: Look, asked: PathBuf, got: Arc<Mutex<Option<Look>>> }
+pub struct Files { s: S, sh: Arc<Common>, panes: Vec<Pane>, cur: usize, keep: bool, look: Look, asked: PathBuf, got: Arc<Mutex<Option<Look>>>, disks: (u64, Instant), hint: bool }
 #[derive(serde::Serialize, serde::Deserialize, Default)]
 #[serde(default)]
 struct Session { panes: Vec<(Vec<PathBuf>, usize)>, cur: usize }
@@ -758,6 +928,8 @@ fn session() -> PathBuf { data_dir().join("onglets.json") }
 
 impl Files {
     pub fn new(ctx: &Context, s: &S, arg: &str) -> Files {
+        let from = desk::from_uri(arg).map(|p| p.to_string_lossy().into_owned());
+        let arg = from.as_deref().unwrap_or(arg);
         let sh: Arc<Common> = Default::default();
         let (ix, roots, c) = (sh.clone(), s.get().cfg.roots(), ctx.clone());
         spawn("index", move || { let i = Index::build(&roots); *ix.index.lock().unwrap() = Arc::new(i); c.request_repaint(); });
@@ -776,9 +948,51 @@ impl Files {
             cur = l.cur.min(panes.len().saturating_sub(1));
         }
         if panes.is_empty() { panes.push(Pane::new(ctx, s, arg, 0, &sh)) }
-        Files { s: s.clone(), sh, panes, cur, keep: arg.is_empty(), look: Look::default(), asked: PathBuf::new(), got: Default::default() }
+        let hint = cfg!(target_os = "linux") && { let c = &s.get().cfg; !c.files_asked && !c.files_default };
+        let f = Files { s: s.clone(), sh, panes, cur, keep: arg.is_empty(), look: Look::default(), asked: PathBuf::new(), got: Default::default(), disks: (desk::volumes_stamp(), Instant::now()), hint };
+        f.read_drives(ctx);
+        f
     }
-    fn pref(&self, f: impl FnOnce(&mut Config)) { let c = { let mut d = self.s.get(); f(&mut d.cfg); d.cfg.clone() }; save_config(&c) }
+    fn read_drives(&self, c: &Context) { let (sh, c) = (self.sh.clone(), c.clone()); spawn("disques", move || { let v = drives(); *sh.drives.lock().unwrap() = v; c.request_repaint() }); }
+    /// Clé branchée, disque ouvert ou retiré : la liste suit toute seule.
+    fn watch_drives(&mut self, c: &Context) {
+        if self.disks.1.elapsed().as_secs_f32() < 1.0 { return }
+        let n = desk::volumes_stamp();
+        if n != self.disks.0 || self.sh.stale.swap(false, Relaxed) { self.read_drives(c) }
+        self.disks = (n, Instant::now());
+    }
+    /// Les volets quittent le disque avant qu'on le retire : ouverts dessus, ils l'en empêcheraient.
+    fn eject(&mut self, d: Drive) {
+        let (Some(at), home) = (d.at, dirs::home_dir().unwrap_or_default()) else { return };
+        for p in &mut self.panes {
+            let here = p.dir().starts_with(&at);
+            for t in &mut p.tabs { if t.dir.starts_with(&at) { *t = Tab::new(home.clone()) } }
+            if here { p.load() }
+        }
+        self.asked = PathBuf::new();
+        let p = &mut self.panes[self.cur];
+        p.say(format!("Éjection de {}…", d.name), false);
+        p.later("ejection", move || {
+            std::thread::sleep(std::time::Duration::from_millis(300)); // le temps que les lectures en cours s'arrêtent
+            Some(match desk::eject(&d.dev) { Ok(()) => News::Say(format!("{} peut être débranché", d.name), false), Err(e) => News::Say(e, true) })
+        });
+    }
+    /// Posée une seule fois : sans cela, les dossiers continuent de s'ouvrir ailleurs et Lucarne reste oubliée.
+    fn offer(&mut self, ui: &mut Ui, t: &Theme) {
+        let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 46.0), Sense::hover());
+        rr(ui.painter(), r, 14.0, t.surface);
+        text(ui.painter(), pos2(r.left() + 22.0, r.center().y), Align2::CENTER_CENTER, ic::FOLDER_OPEN, icon(18.0), t.accent);
+        text_clip(ui.painter(), pos2(r.left() + 42.0, r.center().y), Align2::LEFT_CENTER, "Ouvrir tous les dossiers de l'ordinateur ici ?", semi(13.0), t.text, r.width() - 260.0);
+        let mut u = ui.new_child(UiBuilder::new().max_rect(r.shrink2(vec2(8.0, 7.0))).layout(Layout::right_to_left(Align::Center)));
+        let yes = button(&mut u, "", "Oui", true, t).on_hover_text("Réversible : Réglages, Données, Explorateur par défaut").clicked();
+        if yes || button(&mut u, "", "Non merci", false, t).clicked() {
+            self.hint = false;
+            let r = if yes { desk::manager(Some(true)) } else { Ok(false) };
+            pref(&self.s, |c| (c.files_asked, c.files_default) = (true, r == Ok(true)));
+            let p = &mut self.panes[self.cur];
+            match r { Ok(true) => p.say("C'est fait : les dossiers s'ouvriront ici", false), Err(e) => p.say(e, true), _ => {} }
+        }
+    }
     fn preview(&mut self, ui: &mut Ui, t: &Theme) {
         let p = &mut self.panes[self.cur];
         let sel = &p.tabs[p.cur].sel;
@@ -824,10 +1038,28 @@ impl Tool for Files {
         if self.keep { save(&session(), &Session { panes: self.panes.iter().map(|p| (p.tabs.iter().map(|t| t.dir.clone()).collect(), p.cur)).collect(), cur: self.cur }) }
         for p in &self.panes { p.nav.fetch_add(1, Relaxed); }
     }
+    fn input(&mut self, c: &Context, raw: &mut RawInput) {
+        let text = c.egui_wants_keyboard_input();
+        for e in &mut raw.events {
+            let egui::Event::Key { key, pressed: true, modifiers: m, .. } = e else { continue };
+            let ctrl = m.command && !m.alt && !m.shift;
+            match key {
+                Key::C if ctrl => *e = egui::Event::Copy,
+                Key::X if ctrl => *e = egui::Event::Cut,
+                Key::Copy => *e = egui::Event::Copy,
+                Key::Cut => *e = egui::Event::Cut,
+                Key::Insert if ctrl => *e = egui::Event::Copy,
+                // Dans un champ, le texte copié ; ailleurs, des fichiers, que le volet lira lui-même.
+                _ if (*key == Key::V && ctrl) || *key == Key::Paste || (*key == Key::Insert && m.shift) => if text { c.send_viewport_cmd(ViewportCommand::RequestPaste) } else { *e = egui::Event::Paste(String::new()) },
+                _ => {}
+            }
+        }
+    }
     fn ui(&mut self, ui: &mut Ui) {
         let t = theme(&self.s);
         let c = ui.ctx().clone();
         for p in &mut self.panes { p.sync() }
+        self.watch_drives(&c);
         self.cur = self.cur.min(self.panes.len() - 1);
         let drop: Vec<PathBuf> = c.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_owned()).collect());
         if c.input(|i| i.key_pressed(Key::F6)) { self.cur = (self.cur + 1) % self.panes.len() }
@@ -838,6 +1070,7 @@ impl Tool for Files {
         Panel::left("lieux").exact_size(212.0).resizable(false).show_separator_line(false).frame(Frame::NONE.fill(t.bg).inner_margin(Margin::same(10))).show(ui, |ui| { ScrollArea::vertical().show(ui, |ui| act.sidebar(ui, &t)); });
         if self.s.get().cfg.files_preview { Panel::right("apercu").exact_size(300.0).resizable(false).show_separator_line(false).frame(Frame::NONE.fill(t.bg).inner_margin(Margin { left: 0, right: 12, top: 10, bottom: 10 })).show(ui, |ui| self.preview(ui, &t)); }
         CentralPanel::default().frame(Frame::NONE.fill(t.bg).inner_margin(Margin { left: 4, right: 12, top: 10, bottom: 6 })).show(ui, |ui| {
+            if self.hint { self.offer(ui, &t); ui.add_space(4.0) }
             let full = ui.available_rect_before_wrap();
             let n = self.panes.len();
             let w = (full.width() - 16.0 * (n - 1) as f32) / n as f32;
@@ -851,6 +1084,7 @@ impl Tool for Files {
                 u.add_space(6.0);
                 self.panes[i].body(&mut u, &t);
                 self.panes[i].bulk_ui(ui, &t);
+                self.panes[i].sheet_ui(ui, &t);
             }
         });
         // Étiquette qui suit le curseur pendant un glisser.
@@ -863,13 +1097,14 @@ impl Tool for Files {
             text(&p, r.center(), Align2::CENTER_CENTER, l, semi(12.0), t.on_accent);
             c.request_repaint();
         }
+        if let Some(d) = self.panes[self.cur].eject.take() { self.eject(d) }
         match self.panes[self.cur].want.take() {
             Some("dual") => {
                 if self.panes.len() > 1 { let p = &self.panes[1 - self.cur]; if p.jobs.is_empty() { self.panes.remove(1 - self.cur); self.panes[0].n = 0; self.cur = 0 } else { self.panes[self.cur].say("L'autre volet travaille encore", true) } }
                 else { let d = self.panes[0].dir(); let mut p = Pane::new(&c, &self.s, &d.to_string_lossy(), 1, &self.sh); p.grid = self.panes[0].grid; self.panes.push(p); self.cur = 1 }
             }
-            Some("preview") => self.pref(|c| c.files_preview ^= true),
-            Some("grid") => { let g = self.panes[self.cur].grid; self.pref(|c| c.files_grid = g) }
+            Some("preview") => pref(&self.s, |c| c.files_preview ^= true),
+            Some("grid") => { let g = self.panes[self.cur].grid; pref(&self.s, |c| c.files_grid = g) }
             _ => {}
         }
     }
@@ -883,5 +1118,69 @@ mod tests {
         let mut v = ["img10", "Img2", "été", "eta", "img1", "img01"];
         v.sort_by(|a, b| natural(&crate::index::fold(a), &crate::index::fold(b)));
         assert_eq!(v, ["eta", "été", "img01", "img1", "Img2", "img10"]);
+    }
+    /// Une vraie souris et un vrai clavier sur un vrai dossier, sans écran.
+    struct Essai { f: Files, c: Context, d: PathBuf, n: f64 }
+    impl Essai {
+        fn new(name: &str) -> Essai {
+            let d = std::env::temp_dir().join(format!("lucarne-fichiers-{name}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&d);
+            std::fs::create_dir_all(d.join("a")).unwrap();
+            for n in ["b.txt", "c.txt", "d.txt", "e.txt"] { std::fs::write(d.join(n), n).unwrap() }
+            let (c, s) = (Context::default(), Shared::demo());
+            crate::theme::install_fonts(&c);
+            { let g = &mut s.get().cfg; g.files_asked = true; g.files_sizes = false; }
+            let mut e = Essai { f: Files::new(&c, &s, &d.to_string_lossy()), c, d, n: 0.0 };
+            e.until(|f| f.panes[0].loaded.is_some());
+            e
+        }
+        fn pas(&mut self, events: Vec<egui::Event>) {
+            self.n += 1.0;
+            let raw = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1000.0, 600.0))), time: Some(self.n / 60.0), focused: true, events, ..Default::default() };
+            let mut o = self.c.clone().run_ui(raw, |ui| self.f.ui(ui));
+            o.textures_delta.clear();
+        }
+        fn until(&mut self, ok: impl Fn(&Files) -> bool) { for _ in 0..400 { self.pas(vec![]); if ok(&self.f) { return } std::thread::sleep(std::time::Duration::from_millis(5)) } panic!("rien ne vient") }
+        fn drag(&mut self, a: Pos2, b: Pos2) {
+            let press = |pos, pressed| egui::Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers: Default::default() };
+            self.pas(vec![egui::Event::PointerMoved(a)]);
+            self.pas(vec![press(a, true)]);
+            for i in 1..=6 { self.pas(vec![egui::Event::PointerMoved(a.lerp(b, i as f32 / 6.0))]) }
+            self.pas(vec![press(b, false)]);
+            self.pas(vec![]);
+        }
+        fn names(&self) -> Vec<String> { self.f.panes[0].chosen().iter().map(|p| p.file_name().unwrap().to_string_lossy().into_owned()).collect() }
+        /// Milieu vertical de la ligne `i`.
+        fn row(&self, i: usize) -> f32 { 10.0 + 38.0 + 6.0 + 28.0 + 34.0 * i as f32 + 17.0 + 6.0 }
+    }
+    impl Drop for Essai { fn drop(&mut self) { let _ = std::fs::remove_dir_all(&self.d); } }
+    #[test]
+    fn cadre_et_glisser() {
+        let mut e = Essai::new("cadre");
+        let (y1, y3) = (e.row(1), e.row(3));
+        // À côté du nom : un cadre, qui choisit ce qu'il touche.
+        e.drag(pos2(700.0, y1), pos2(900.0, y3));
+        assert_eq!(e.names(), ["b.txt", "c.txt", "d.txt"]);
+        // Par le nom : le fichier part dans le dossier.
+        let y0 = e.row(0);
+        e.drag(pos2(275.0, e.row(4)), pos2(275.0, y0));
+        let to = e.d.join("a/e.txt");
+        e.until(|_| to.exists());
+        assert!(!e.d.join("e.txt").exists());
+    }
+    #[test]
+    fn nom_deja_pris_demande() {
+        let mut e = Essai::new("demande");
+        std::fs::write(e.d.join("a/b.txt"), "ancien").unwrap();
+        let (src, to) = (vec![e.d.join("b.txt")], e.d.join("a"));
+        e.f.panes[0].bring(src, true, to);
+        for _ in 0..5 { e.pas(vec![]) }
+        // Rien ne bouge tant qu'on n'a pas répondu, et Échap renonce.
+        assert!(matches!(e.f.panes[0].sheet, Some(Sheet::Clash { .. })) && e.f.panes[0].jobs.is_empty());
+        let key = |key| egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() };
+        e.pas(vec![key(Key::Escape)]);
+        e.pas(vec![]);
+        assert!(e.f.panes[0].sheet.is_none() && e.d.join("b.txt").exists());
+        assert_eq!(std::fs::read_to_string(e.d.join("a/b.txt")).unwrap(), "ancien");
     }
 }
