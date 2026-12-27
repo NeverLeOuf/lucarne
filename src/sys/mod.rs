@@ -11,6 +11,11 @@ pub mod desk;
 #[cfg(target_os = "linux")]
 mod clip_wl;
 #[cfg(target_os = "linux")]
+#[path = "drag_linux.rs"]
+pub mod drag;
+#[cfg(target_os = "linux")]
+pub use drag::{copy_files, read_text};
+#[cfg(target_os = "linux")]
 pub mod damage;
 #[cfg(target_os = "linux")]
 pub mod layer;

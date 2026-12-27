@@ -6,9 +6,9 @@ use std::sync::{Arc, Mutex};
 
 /// Le raccourci en place, et ce que le changement demandé a donné.
 type Told = (String, Option<(String, bool)>);
-pub struct Settings { s: S, c: Config, auto: bool, key: String, wait: Option<Arc<Mutex<Option<Told>>>>, msg: Option<(String, bool)>, root: String, feed: String, page: usize, deep: bool, #[cfg_attr(windows, allow(dead_code))] asked: bool }
+pub struct Settings { s: S, c: Config, auto: bool, key: String, wait: Option<Arc<Mutex<Option<Told>>>>, msg: Option<(String, bool)>, root: String, feed: String, brain: super::brain::Brain, page: usize, deep: bool, #[cfg_attr(windows, allow(dead_code))] asked: bool }
 impl Settings {
-    pub fn new(s: &S) -> Settings { let c = s.get().cfg.clone(); Settings { s: s.clone(), c, auto: crate::sys::autostart(None).unwrap_or(false), key: String::new(), wait: None, msg: None, root: String::new(), feed: String::new(), page: 0, deep: false, asked: false }.ask_key(None) }
+    pub fn new(s: &S) -> Settings { let c = s.get().cfg.clone(); Settings { s: s.clone(), c, auto: crate::sys::autostart(None).unwrap_or(false), key: String::new(), wait: None, msg: None, root: String::new(), feed: String::new(), brain: Default::default(), page: 0, deep: false, asked: false }.ask_key(None) }
     /// KDE peut mettre plusieurs secondes à répondre : la question part à part, la fenêtre reste vive.
     fn ask_key(mut self, take: Option<bool>) -> Settings { self.key_job(take); self }
     fn key_job(&mut self, take: Option<bool>) {
@@ -24,7 +24,7 @@ impl Settings {
     /// Ouvert sur une page : « lucarne settings apparence ».
     pub fn at(s: &S, page: &str) -> Settings { let mut o = Settings::new(s); if let Some(i) = PAGES.iter().position(|p| p.to_lowercase() == page.to_lowercase()) { (o.page, o.deep) = (i, true) } o }
 }
-fn card(ui: &mut Ui, t: &Theme, title: &str, f: impl FnOnce(&mut Ui)) {
+pub(super) fn card(ui: &mut Ui, t: &Theme, title: &str, f: impl FnOnce(&mut Ui)) {
     // Un titre, ses réglages, un filet : la page se lit d'un trait, sans boîtes empilées.
     ui.label(RichText::new(title).font(semi(15.0)).color(t.text));
     ui.add_space(8.0);
@@ -34,7 +34,7 @@ fn card(ui: &mut Ui, t: &Theme, title: &str, f: impl FnOnce(&mut Ui)) {
     hrule(ui.painter(), r.x_range(), r.center().y, t);
     ui.add_space(16.0);
 }
-fn line(ui: &mut Ui, t: &Theme, title: &str, sub: &str, f: impl FnOnce(&mut Ui)) {
+pub(super) fn line(ui: &mut Ui, t: &Theme, title: &str, sub: &str, f: impl FnOnce(&mut Ui)) {
     ui.horizontal(|ui| {
         // Le texte prend tout ce que la commande laisse ; sa largeur vient de l'image d'avant.
         let (w, id) = (ui.available_width(), ui.scope_id().with(("commande", title)));
@@ -50,7 +50,7 @@ fn line(ui: &mut Ui, t: &Theme, title: &str, sub: &str, f: impl FnOnce(&mut Ui))
         if taken.is_none_or(|c| (c - used).abs() > 0.5) { ui.data_mut(|d| d.insert_temp(id, used)); ui.ctx().request_discard("largeur d'une commande") }
     });
 }
-fn choice(ui: &mut Ui, t: &Theme, opts: &[(&str, bool)]) -> Option<usize> { segments(ui, t, opts, false) }
+pub(super) fn choice(ui: &mut Ui, t: &Theme, opts: &[(&str, bool)]) -> Option<usize> { segments(ui, t, opts, false) }
 const PAGES: [&str; 4] = ["Barre", "Apparence", "Comportement", "Données"];
 /// Ce qu'une vignette montre au bord de l'écran.
 #[derive(Clone, Copy)]
@@ -396,6 +396,7 @@ impl Settings {
             line(ui, t, "Date", "À côté de l'heure.", |ui| { toggle(ui, &mut self.c.show_date, t); });
             if self.c.status_in_pill() || (self.c.split && !self.c.status_top()) { line(ui, t, "Réseau et son à côté de l'heure", if self.c.status_in_pill() { "Un clic ouvre les contrôles, la molette règle le volume." } else { "Les mêmes que dans la barre du bas, toujours sous les yeux." }, |ui| { toggle(ui, &mut self.c.pill_status, t); }) }
             line(ui, t, "S'ouvre au survol", if self.c.hub_hover { "La souris dessus suffit à déplier le panneau." } else { "Il faut cliquer pour l'ouvrir." }, |ui| { toggle(ui, &mut self.c.hub_hover, t); });
+            line(ui, t, "Attire ce que tu glisses", if self.c.magnet { "Dès que tu glisses un fichier, une image ou du texte, elle s'ouvre pour le recevoir. Pas pour un onglet de navigateur." } else { "Il faut amener le fichier jusqu'à la barre." }, |ui| { toggle(ui, &mut self.c.magnet, t); });
             line(ui, t, "Surgit pour une alerte", "Même cachée, elle vient montrer un code, une notification ou la fin d'un minuteur.", |ui| { toggle(ui, &mut self.c.peek, t); });
             if cfg!(target_os = "linux") { line(ui, t, "Micro et caméra", "Dit quelle application t'écoute ou te filme, tant que ça dure.", |ui| { toggle(ui, &mut self.c.live, t); }) }
         });
@@ -527,6 +528,7 @@ impl Settings {
     }
     fn data_page(&mut self, ui: &mut Ui, t: &Theme) {
         self.agendas_card(ui, t);
+        self.brain.card(&self.s, ui, t);
         card(ui, t, "Recherche", |ui| {
             let told = self.wait.as_ref().and_then(|w| w.lock().unwrap_or_else(|e| e.into_inner()).take());
             if let Some((k, m)) = told { (self.key, self.wait) = (k, None); if m.is_some() { self.msg = m } }

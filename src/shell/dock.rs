@@ -97,7 +97,7 @@ impl Dock {
             place.push((a.x.x, a.w.x, (a.s.x / 100.0).max(0.0), a.near, dy, squash));
         }
         // Un fichier tenu sur une icône fait venir sa fenêtre, pour l'y déposer.
-        let over = cx.v.drag_pos.filter(|_| cx.v.drag).and_then(|m| self.item_at(m, cx.reach(r, Slot::Dock), cx.v));
+        let over = cx.v.drag.pos.filter(|_| cx.v.drag.over).and_then(|m| self.item_at(m, cx.reach(r, Slot::Dock), cx.v));
         match over {
             Some(i) => {
                 if self.drag_app.as_ref().is_none_or(|d| d.0 != i.id()) { self.drag_app = Some((i.id(), now)) }

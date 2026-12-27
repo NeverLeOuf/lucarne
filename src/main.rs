@@ -1,5 +1,6 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 mod agendas;
+mod ai;
 mod config;
 mod glass;
 mod guard;
@@ -11,6 +12,7 @@ mod knobs;
 mod launch;
 mod query;
 mod services;
+mod shelf;
 mod shell;
 #[cfg(target_os = "linux")]
 mod shot;

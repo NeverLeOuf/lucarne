@@ -82,6 +82,11 @@ pub struct Store {
     pub engine: String,                   // mot-clé du lien qui cherche sur le web par défaut
 }
 impl Store {
+    /// Garde un fichier dans la réserve, le plus récent devant.
+    pub fn keep(&mut self, f: PathBuf) {
+        if !self.stash.contains(&f) { self.stash.insert(0, f) }
+        self.stash.truncate(24);
+    }
     pub fn used(&mut self, key: &str) {
         *self.usage.entry(key.into()).or_default() += 1;
         if self.usage.len() > 2000 {
@@ -281,6 +286,7 @@ pub enum Action {
     Save,              // écrit les données personnelles
     Tool(Vec<String>),
     Copy(String),
+    CopyFiles(Vec<PathBuf>),
     Lock,
     Suspend,
     Screenshot,
@@ -359,10 +365,9 @@ pub struct Data {
     pub index_at: Option<Instant>,
     pub known: Arc<HashMap<PathBuf, Option<bool>>>, // fichiers familiers : dossier ou non, None s'il a disparu
     pub cmds: Vec<Cmd>,
-    pub drops: Vec<PathBuf>,
-    pub drag_over: bool,
-    pub drag_pos: Option<egui::Pos2>, // fichier survolant la barre
-    pub drop_pos: Option<egui::Pos2>,
+    pub drag: crate::shelf::Drag,
+    pub shelf: Arc<crate::shelf::Shelf>, // le dernier dépôt, et ce qu'on en fait
+    pub ai: Arc<crate::ai::Ai>,
     pub awake: bool,
     pub quiet: bool,
     pub toast: Option<(String, Instant)>,
@@ -393,7 +398,7 @@ pub type S = Arc<Shared>;
 impl Shared {
     pub fn new() -> S {
         let file = File::open(crate::config::path());
-        let d = Data { cfg: file.first(), store: load(&store_path()), feeds: crate::agendas::load_feeds(), prefers_dark: None, ..Default::default() };
+        let d = Data { cfg: file.first(), store: load(&store_path()), feeds: crate::agendas::load_feeds(), ai: crate::ai::load_ai(), prefers_dark: None, ..Default::default() };
         Arc::new(Shared { data: Mutex::new(d), wake: OnceLock::new(), tx: Mutex::new(None), cv: Default::default(), file: Some(file) })
     }
     pub fn demo() -> S {

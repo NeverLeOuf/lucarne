@@ -105,6 +105,7 @@ fn run(s: &S, a: Action) {
             s.get().own_copy = Some(t.clone());
             sys::copy(&t)
         }
+        Action::CopyFiles(v) => sys::copy_files(&v).map(|_| s.toast(if v.len() > 1 { "Fichiers copiés, prêts à coller" } else { "Fichier copié, prêt à coller" })),
         // Sans identifiant : une commande tapée, qu'on ne retient pas.
         Action::Launch(app) if app.id.is_empty() => sys::launch(&app),
         Action::Launch(app) => { s.get().store.used(&app.id); s.save_store(); sys::launch(&app) }

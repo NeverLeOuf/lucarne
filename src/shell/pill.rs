@@ -4,7 +4,6 @@ use super::*;
 #[derive(Clone, Debug, PartialEq)]
 enum Mode {
     Time,
-    Drop,
     Notif,
     Toast(String),
     Volume,
@@ -56,10 +55,10 @@ impl Default for Pill {
 }
 impl Pill {
     /// Mérite d'apparaître même quand la barre est cachée.
-    pub fn alert(&self) -> bool { matches!(self.mode, Mode::Notif | Mode::Done(_) | Mode::Drop | Mode::Toast(_) | Mode::Headset(..)) }
+    pub fn alert(&self) -> bool { matches!(self.mode, Mode::Notif | Mode::Done(_) | Mode::Toast(_) | Mode::Headset(..)) }
     /// L'heure est là, et rien ne la remplace.
     pub fn idle(&self) -> bool { self.mode == Mode::Time && self.prev.is_none() }
-    pub fn hoverable(&self) -> bool { !matches!(self.mode, Mode::Notif | Mode::Done(_) | Mode::Drop) }
+    pub fn hoverable(&self) -> bool { !matches!(self.mode, Mode::Notif | Mode::Done(_)) }
 
     pub fn update(&mut self, v: &View, now: DateTime<Local>, ctx: &Context, busy: bool, seen: bool) {
         let fresh = |t: Option<Instant>, s: f32| t.filter(|t| t.elapsed().as_secs_f32() < s);
@@ -81,8 +80,7 @@ impl Pill {
         self.dev = Some(dev);
         let code = v.notifs.first().is_some_and(|n| n.code.is_some());
         let soon = v.events.iter().filter(|e| !e.all_day).any(|e| { let m = (e.at - now).num_seconds(); (-300..=1800).contains(&m) });
-        let m = if v.drag { Mode::Drop }
-            else if fresh(self.notif_at, if code { 30.0 } else { 6.0 }).is_some() { Mode::Notif }
+        let m = if fresh(self.notif_at, if code { 30.0 } else { 6.0 }).is_some() { Mode::Notif }
             else if let Some((s, _)) = v.toast.as_ref().filter(|t| t.1.elapsed().as_secs_f32() < 4.0) { Mode::Toast(s.clone()) }
             else if let Some((_, f)) = self.done.filter(|d| d.0.elapsed().as_secs_f32() < 60.0) { Mode::Done(f) }
             else if fresh(self.vol_at, 1.4).is_some() { Mode::Volume }
@@ -105,7 +103,7 @@ impl Pill {
             Mode::Time if v.timer.is_some() && !seen => v.timer.as_ref().map(|t| ((t.end - now).num_milliseconds() as f32 / 1000.0).max(0.05)),
             Mode::Time if v.timer.is_some() => Some(1.0 - now.timestamp_subsec_millis() as f32 / 1000.0 + 0.01),
             Mode::Time if soon => Some(20.0),
-            Mode::Time | Mode::Drop => None,
+            Mode::Time => None,
             _ => Some(0.25),
         };
         if let Some(n) = next { ctx.request_repaint_after_secs(n) }
@@ -125,7 +123,6 @@ impl Pill {
         let w = |s: &str| width(p, s, semi(13.0));
         (match &self.mode {
             Mode::Time => cells(p, cx).iter().map(|c| c.1).sum(),
-            Mode::Drop => 260.0,
             Mode::Notif => { let n = cx.v.notifs.first(); if n.is_some_and(|n| n.code.is_some()) { 300.0 } else { n.map_or(0.0, |n| w(&n.title) + 12.0 + width(p, &n.body.chars().take(60).collect::<String>(), regular(13.0))) + 60.0 } }
             Mode::Toast(s) => w(s) + 58.0,
             Mode::Volume | Mode::Light => 220.0,
@@ -202,10 +199,6 @@ impl Pill {
         let room = r.right() - 16.0 - tx;
         match m {
             Mode::Time => self.draw_cells(ui, r, cx),
-            Mode::Drop => {
-                ico(ic::TRAY, t.accent);
-                text(&p, pos2(tx, y), Align2::LEFT_CENTER, "Déposer pour garder sous la main", semi(12.0), t.text);
-            }
             Mode::Notif => {
                 let Some(n) = cx.v.notifs.first() else { return };
                 if let Some(c) = &n.code {

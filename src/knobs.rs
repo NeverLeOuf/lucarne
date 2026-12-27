@@ -50,6 +50,7 @@ pub fn all(c: &Config) -> Vec<Knob> {
     add(!c.fused(), One, B, "notch", "Forme de l'encoche", "pilule flottante macbook", ic::MINUS, vec![way("Encoche", c.notch, &|c| c.notch = true), way("Flottante", !c.notch, &|c| c.notch = false)]);
     add(true, Flip, B, "date", "Date à côté de l'heure", "jour horloge", ic::CALENDAR_BLANK, flip(|c| &mut c.show_date));
     add(true, Flip, B, "hover", "Ouvrir l'encoche au survol", "souris panneau", ic::TARGET, flip(|c| &mut c.hub_hover));
+    add(true, Flip, B, "magnet", "L'encoche attire ce que tu glisses", "aimant glisser déposer fichier image texte", ic::TRAY, flip(|c| &mut c.magnet));
 
     const A: &str = "Apparence";
     add(true, One, A, "shade", "Clair ou sombre", "mode nuit jour dark light", ic::MOON, [("Auto", Shade::Auto), ("Sombre", Shade::Dark), ("Clair", Shade::Light)].map(|(n, s)| way(n, c.theme == s, &|c| c.theme = s)).into());

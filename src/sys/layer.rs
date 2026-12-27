@@ -312,7 +312,7 @@ impl Host {
     /// Barre à qui s'adressent un raccourci, un fichier déposé, une annonce : une seule à la fois.
     fn lead(&self) -> usize {
         let d = self.s.get();
-        if (d.drag_over || !d.drops.is_empty()) && let Some(i) = self.bars.iter().position(|b| b.id == self.drag) { return i }
+        if (d.drag.over || d.drag.due.is_some() || !d.drag.files.is_empty() || d.drag.text.is_some()) && let Some(i) = self.bars.iter().position(|b| b.id == self.drag) { return i }
         let act = d.windows.iter().find(|w| w.active).map(|w| &w.out);
         self.bars.iter().position(|b| b.kb).or_else(|| self.bars.iter().position(|b| b.over)).or_else(|| self.bars.iter().position(|b| !b.shell.screen.is_empty() && Some(&b.shell.screen) == act)).unwrap_or(0)
     }
@@ -620,45 +620,41 @@ impl PointerHandler for Host {
     }
 }
 
-const URIS: &str = "text/uri-list";
 impl DataDeviceHandler for Host {
     fn enter(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &WlDataDevice, x: f64, y: f64, s: &WlSurface) {
         let Some((id, zoom)) = self.of(s).map(|b| (b.id, b.zoom)) else { return };
         self.drag = id;
         let Some(o) = self.data_dev.as_ref().and_then(|d| d.data().drag_offer()) else { return };
-        if o.with_mime_types(|m| m.iter().any(|m| m == URIS)) {
-            o.accept_mime_type(o.serial, Some(URIS.into()));
+        if let Some((kind, mime)) = o.with_mime_types(|m| Some((super::drag::kind(m)?, super::drag::best(m)?.to_owned()))) {
+            o.accept_mime_type(o.serial, Some(mime));
             o.set_actions(DndAction::Copy, DndAction::Copy);
-            { let mut d = self.s.get(); d.drag_over = true; d.drag_pos = Some(pos2(x as f32, y as f32) / zoom); }
+            { let mut d = self.s.get(); (d.drag.over, d.drag.kind, d.drag.pos) = (true, kind, Some(pos2(x as f32, y as f32) / zoom)); }
             self.wake();
         }
     }
     fn leave(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &WlDataDevice) {
-        { let mut d = self.s.get(); d.drag_over = false; d.drag_pos = None; }
+        { let mut d = self.s.get(); (d.drag.over, d.drag.pos) = (false, None); }
         self.wake();
     }
     fn motion(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &WlDataDevice, x: f64, y: f64) {
         let Some(b) = self.bars.iter_mut().find(|b| b.id == self.drag) else { return };
-        self.s.get().drag_pos = Some(pos2(x as f32, y as f32) / b.zoom);
+        { let mut d = self.s.get(); if d.drag.over { d.drag.pos = Some(pos2(x as f32, y as f32) / b.zoom) } }
         b.dirty = true;
     }
     fn selection(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &WlDataDevice) {}
     fn drop_performed(&mut self, c: &Connection, _: &QueueHandle<Self>, _: &WlDataDevice) {
-        { let mut d = self.s.get(); d.drag_over = false; d.drop_pos = d.drag_pos.take(); }
-        self.wake();
         let Some(o) = self.data_dev.as_ref().and_then(|d| d.data().drag_offer()) else { return };
-        let Ok(mut pipe) = o.receive(URIS.into()) else { return };
-        let _ = c.flush();
+        let mimes = o.with_mime_types(|m| m.to_vec());
+        { let mut d = self.s.get(); let g = &mut d.drag; if !std::mem::take(&mut g.over) { return } (g.drop, g.due, g.away) = (g.pos.take(), Some(Instant::now()), None); }
+        self.wake();
         let (s, c) = (self.s.clone(), c.clone());
         crate::services::spawn("drop", move || {
-            use std::io::Read;
-            let mut t = String::new();
-            let _ = (&mut pipe).take(1 << 20).read_to_string(&mut t);
+            // Celui qui donne peut être figé : on n'attend pas sans fin.
+            let got = super::drag::take(&mimes, |m, max| { let pipe = o.receive(m.into()).ok()?; let _ = c.flush(); super::read_by(pipe, max, Duration::from_secs(8)) });
             o.finish();
             o.destroy();
             let _ = c.flush();
-            let v: Vec<_> = t.lines().filter_map(|l| l.trim().strip_prefix("file://")).map(|l| std::path::PathBuf::from(crate::services::unescape(l))).collect();
-            s.update(|d| { d.drops.extend(v); true });
+            s.update(|d| { d.drag.land(got.0, got.1); true });
         });
     }
 }

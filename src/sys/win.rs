@@ -603,7 +603,7 @@ pub fn act(s: &S, a: Action) -> Result<(), String> {
         Action::Shots(_) => Err("Pas d'aperçu des fenêtres sous Windows pour l'instant".into()),
         Action::TrayScroll(..) | Action::TrayMenu(..) | Action::TrayPick(..) => Err("Sous Windows, ces icônes n'ont que des clics".into()),
         // Faites plus haut, dans `services::act`. Sans « _ », une action nouvelle ne peut plus être oubliée ici.
-        Action::Launch(_) | Action::Open(_) | Action::Reveal(_) | Action::Url(_) | Action::Trash(_) | Action::Terminal(_) | Action::Save | Action::Tool(_) | Action::Copy(_) => Err("Action mal aiguillée".into()),
+        Action::Launch(_) | Action::Open(_) | Action::Reveal(_) | Action::Url(_) | Action::Trash(_) | Action::Terminal(_) | Action::Save | Action::Tool(_) | Action::Copy(_) | Action::CopyFiles(_) => Err("Action mal aiguillée".into()),
     }
 }
 pub fn open(p: &Path) -> Result<(), String> { shell_open(&p.to_string_lossy(), None) }

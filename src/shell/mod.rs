@@ -24,6 +24,7 @@ mod picker;
 mod prefs;
 mod quick;
 pub(crate) mod search;
+mod shelf;
 mod sound;
 mod switch;
 mod tray;
@@ -115,8 +116,8 @@ pub(crate) struct View {
     stash: Vec<std::path::PathBuf>,
     timer: Option<Timer>,
     toast: Option<(String, Instant)>,
-    drag: bool,
-    drag_pos: Option<Pos2>,
+    drag: crate::shelf::Drag,
+    shelf: Arc<crate::shelf::Shelf>,
     awake: bool,
     quiet: bool,
     edge: [bool; 2],
@@ -286,7 +287,7 @@ impl Shell {
             _ => self.body[self.anchor(o)].rect.rect().center().x,
         }
     }
-    fn modal(&self) -> bool { !matches!(self.open, Open::None | Open::Hub | Open::Welcome) || self.by_key }
+    fn modal(&self) -> bool { !matches!(self.open, Open::None | Open::Hub | Open::Welcome | Open::Shelf) || self.by_key }
     /// Vrai tant qu'un panneau est ouvert ou se referme (hôte Windows : fenêtre agrandie).
     pub fn expanded(&self) -> bool { self.open != Open::None || self.body.0.iter().any(|b| !b.rect.done()) || self.pieces.pill.tall || self.peek.visible() }
     /// Barre toujours visible : elle réserve sa place, les fenêtres s'arrêtent dessous.
@@ -398,8 +399,9 @@ impl Shell {
     fn snapshot(&mut self) {
         let mut d = self.s.get();
         // Déposé sur une icône : ouvrir avec cette application.
-        if self.lead && !d.drops.is_empty() && let Some(m) = d.drop_pos.take() && let Some(a) = self.item_at(m).and_then(|i| i.app) {
-            self.s.act(Action::Launch(Box::new(a.with_files(&std::mem::take(&mut d.drops)))));
+        let open = self.open == Open::Shelf && d.drag.drop.is_some_and(|m| self.seen(Slot::Pill).contains(m));
+        if self.lead && !open && !d.drag.files.is_empty() && let Some(m) = d.drag.drop.take() && let Some(a) = self.item_at(m).and_then(|i| i.app) {
+            self.s.act(Action::Launch(Box::new(a.with_files(&std::mem::take(&mut d.drag.files)))));
         }
         let v = &mut self.v;
         v.alert = d.stats.alert;
@@ -442,19 +444,22 @@ impl Shell {
         v.stash = d.store.stash.clone();
         v.timer = d.store.timer.clone();
         v.toast = d.toast.clone();
-        (v.drag, v.drag_pos, v.awake, v.quiet) = (d.drag_over && self.lead, d.drag_pos.filter(|_| self.lead), d.awake, d.quiet);
+        (v.awake, v.quiet) = (d.awake, d.quiet);
         v.edge = d.edge;
         v.edge_held = [0, 1].map(|i| d.edge_held[i].as_ref().is_some_and(|n| self.screen.is_empty() || *n == self.screen));
         (v.edge_hit, v.edge_kwin, v.zen) = ([0, 1].map(|i| d.edge_hit[i].take_if(|n| self.screen.is_empty() || *n == self.screen).is_some()), d.edge_kwin, d.zen);
         let f = |q: &std::collections::VecDeque<f32>| q.iter().copied().collect::<Vec<_>>();
         (v.cpu, v.ram, v.down, v.up) = (f(&d.stats.cpu), f(&d.stats.ram), f(&d.stats.down), f(&d.stats.up));
         // Un raccourci ou un fichier déposé ne concerne qu'une barre.
-        let (drops, cmds, ask) = if self.lead { (std::mem::take(&mut d.drops), std::mem::take(&mut d.cmds), d.ask_menu.take()) } else { Default::default() };
-        if !drops.is_empty() {
-            for p in drops { if !d.store.stash.contains(&p) { d.store.stash.insert(0, p) } }
-            d.store.stash.truncate(24);
+        let (files, words, cmds, ask) = if self.lead { (std::mem::take(&mut d.drag.files), d.drag.text.take(), std::mem::take(&mut d.cmds), d.ask_menu.take()) } else { Default::default() };
+        if !files.is_empty() || words.is_some() {
+            for p in files.iter().rev() { d.store.keep(p.clone()) }
             v.stash = d.store.stash.clone();
+            crate::shelf::put(&self.s, &mut d, files, words);
+            self.pieces.shelf.landed = true;
         }
+        v.drag = if self.lead { d.drag.clone() } else { Default::default() };
+        v.shelf = d.shelf.clone();
         let saved = v.stash.len();
         drop(d);
         if turned { self.s.poke() }
@@ -512,8 +517,8 @@ impl Shell {
         let screen = ctx.viewport_rect();
         let dropped: Vec<_> = ctx.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).collect());
         let hovering = ctx.input(|i| !i.raw.hovered_files.is_empty());
-        if !dropped.is_empty() { self.s.get().drops.extend(dropped); ctx.request_repaint() }
-        self.v.drag |= hovering;
+        if !dropped.is_empty() { let g = &mut self.s.get().drag; g.away = None; g.land(dropped, None); ctx.request_repaint() }
+        self.v.drag.over |= hovering;
 
         // Fermetures : Échap, perte de focus, clic à côté, autre fenêtre activée.
         let act = self.v.windows.iter().find(|w| w.active).map(|w| w.id.clone());
@@ -607,6 +612,7 @@ impl Shell {
         self.first = false;
 
         self.welcome_tick();
+        self.shelf_tick(&ctx);
         self.hover_logic(&ctx, now);
         // L'îlot ouvert passe au-dessus des autres.
         let mut order = Slot::ALL;
@@ -703,7 +709,7 @@ impl Shell {
         let over = ctx.input(|i| i.pointer.hover_pos()).is_some_and(|m| self.see().reach(self.seen(Slot::Pill).expand(4.0), Slot::Pill).contains(m));
         if over { self.by_key = false }
         match self.open {
-            Open::None | Open::Welcome if self.v.cfg.hub_hover && over && !self.v.drag && self.pieces.pill.hoverable() && self.pieces.pill.cell != Some(pill::Cell::Guide) => {
+            Open::None | Open::Welcome if self.v.cfg.hub_hover && over && !self.v.drag.over && self.pieces.pill.hoverable() && self.pieces.pill.cell != Some(pill::Cell::Guide) => {
                 let st = *self.hover_since.get_or_insert(t);
                 if t - st > 0.32 { if let Some(c) = self.pieces.pill.cell { self.pieces.hub.tab = c.tab() } self.set_open(Open::Hub); ctx.request_repaint() }
                 else { ctx.request_repaint_after_secs((0.33 - (t - st) as f32).max(0.0)) }
@@ -1412,6 +1418,65 @@ mod essais {
         o.textures_delta.clear();
         let laid = o.shapes.iter().find_map(|x| if let Shape::Text(t) = &x.shape { Some(t.galley.clone()) } else { None }).unwrap();
         assert!(laid.text().len() < 300 && laid.elided && laid.size().x <= 200.0);
+    }
+    /// Un glisser commence loin de la barre : l'encoche s'ouvre sans rien prendre au reste du bureau, puis s'efface s'il finit ailleurs.
+    #[test]
+    fn aimant_s_ouvre_et_s_efface() {
+        let mut b = Banc::au_calme();
+        let begin = |b: &Banc, ago: u64| b.s.get().drag.away = Instant::now().checked_sub(Duration::from_millis(ago));
+        begin(&b, 0);
+        b.image(vec![]);
+        assert!(b.shell.open == Open::None && b.next < 0.2, "un clic tremblé n'ouvre rien, mais on y revient");
+        begin(&b, 200);
+        b.images(40, vec![]);
+        assert_eq!(b.shell.open, Open::Shelf);
+        assert!(!b.shell.modal() && !b.shell.keyboard(), "le glisser en cours continue");
+        assert!(b.next > 0.5, "immobile, il ne redessine rien : {}", b.next);
+        b.s.get().drag.away = None;
+        b.images(60, vec![]);
+        assert!(b.shell.open == Open::None && b.shell.body[Slot::Pill].prog == 0.0);
+        // On écrit dans la recherche : elle reste.
+        b.shell.set_open(Open::Search);
+        begin(&b, 200);
+        b.images(20, vec![]);
+        assert_eq!(b.shell.open, Open::Search);
+    }
+    /// Lâché dans l'encoche : le texte y reste, avec de quoi en faire quelque chose, puis s'efface quand on n'y touche plus.
+    #[test]
+    fn aimant_recoit_un_depot() {
+        let mut b = Banc::new();
+        { let mut d = b.s.get(); (d.drag.over, d.drag.pos) = (true, Some(pos2(800.0, 20.0))); }
+        b.images(40, vec![]);
+        assert_eq!(b.shell.open, Open::Shelf);
+        { let mut d = b.s.get(); let g = &mut d.drag; (g.over, g.drop, g.due) = (false, g.pos.take(), Some(Instant::now())); }
+        b.images(5, vec![]);
+        assert_eq!(b.shell.open, Open::Shelf, "le contenu est en route");
+        b.s.get().drag.land(vec![], Some("Un texte à garder".into()));
+        b.images(60, vec![egui::Event::PointerMoved(pos2(800.0, 60.0))]);
+        assert!(b.shell.open == Open::Shelf && b.s.get().shelf.about == "4 mots" && b.s.get().store.stash.is_empty());
+        b.images(200, vec![egui::Event::PointerMoved(pos2(800.0, 60.0))]);
+        assert_eq!(b.shell.open, Open::Shelf, "la souris dessus le retient");
+        b.images(300, vec![egui::Event::PointerMoved(pos2(5.0, 700.0))]);
+        assert_eq!(b.shell.open, Open::None);
+    }
+    /// Sur l'icône d'une application, un fichier s'ouvre avec elle ; ailleurs sur la barre, il va dans l'encoche et la réserve.
+    #[test]
+    fn aimant_laisse_les_icones() {
+        let mut b = Banc::new();
+        let (tx, rx) = std::sync::mpsc::channel();
+        *b.s.tx.lock().unwrap() = Some(tx);
+        b.s.get().apps = Arc::new(vec![App { id: "a".into(), name: "A".into(), hint: String::new(), exec: "a".into(), icon: String::new(), class: "a".into(), terminal: false, acts: vec![] }]);
+        b.images(30, vec![]);
+        let m = b.icone("a");
+        { let mut d = b.s.get(); (d.drag.over, d.drag.pos) = (true, Some(m)); }
+        b.images(20, vec![]);
+        assert_eq!(b.shell.open, Open::None);
+        { let mut d = b.s.get(); (d.drag.over, d.drag.pos, d.drag.drop) = (false, None, Some(m)); d.drag.land(vec!["/tmp/a.pdf".into()], None); }
+        b.images(5, vec![]);
+        assert!(rx.try_iter().any(|a| matches!(a, Action::Launch(x) if x.exec.contains("/tmp/a.pdf"))) && b.shell.open == Open::None);
+        { let mut d = b.s.get(); d.drag.drop = Some(pos2(800.0, 20.0)); d.drag.land(vec!["/tmp/b.pdf".into()], None); }
+        b.images(30, vec![]);
+        assert!(b.shell.open == Open::Shelf && b.s.get().store.stash == [std::path::PathBuf::from("/tmp/b.pdf")]);
     }
     #[test]
     fn au_repos_rien_ne_bouge() {

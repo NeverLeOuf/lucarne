@@ -58,6 +58,27 @@ pub(super) fn order(o: Value) -> Result<(), String> {
     if !line().as_ref().unwrap().on { return Err("Le bureau ne répond pas".into()) }
     if give(&o) || (load() && give(&o)) { Ok(()) } else { Err("Le bureau ne répond pas".into()) }
 }
+/// Le curseur tient-il un onglet, tout en haut d'une fenêtre sans barre de titre ? Sans réponse vite reçue, non.
+pub(super) fn grips_tab() -> bool {
+    let n = {
+        let mut g = line();
+        let l = g.as_mut().unwrap();
+        if !l.on { return false }
+        l.next += 1;
+        let n = l.next;
+        l.orders.push(Order { n, v: json!(["grip", n]), gone: false });
+        if let Some(w) = l.waker.take() { w.wake() }
+        n
+    };
+    let (g, _) = GRIP.1.wait_timeout_while(GRIP.0.lock().unwrap_or_else(|e| e.into_inner()), Duration::from_millis(200), |g| g.0 != n).unwrap_or_else(|e| e.into_inner());
+    let yes = g.0 == n && g.1;
+    drop(g);
+    line().as_mut().unwrap().orders.retain(|o| o.n != n);
+    yes
+}
+/// La réponse du script, et à quelle question.
+static GRIP: (Mutex<(u64, bool)>, Condvar) = (Mutex::new((0, false)), Condvar::new());
+pub(super) fn grip(n: u64, tab: bool) { *GRIP.0.lock().unwrap_or_else(|e| e.into_inner()) = (n, tab); GRIP.1.notify_all(); }
 fn give(o: &Value) -> bool {
     let (n, w) = { let mut g = line(); let l = g.as_mut().unwrap(); l.next += 1; let n = l.next; l.orders.push(Order { n, v: o.clone(), gone: false }); (n, l.waker.take()) };
     if let Some(w) = w { w.wake() }

@@ -72,6 +72,8 @@ impl Bus {
     fn windows(&self, json: &str) { super::kwin::windows(&self.0, json) }
     /// Le script demande ce qu'il a à faire ; la réponse attend qu'il y ait quelque chose.
     async fn orders(&self, turn: &str) -> String { super::kwin::Orders { turn: turn.parse().unwrap_or(0), since: None }.await }
+    /// Ce que tient le curseur au début d'un glisser.
+    fn grip(&self, n: &str, tab: bool) { super::kwin::grip(n.parse().unwrap_or(0), tab) }
     /// Le script KWin annonce qu'on pousse contre le bord.
     fn edge(&self, low: bool, screen: &str, held: bool) {
         self.0.update(|d| { d.edge_hit[low as usize] = Some(screen.into()); d.edge_held[low as usize] = held.then(|| screen.into()); true })
@@ -156,6 +158,7 @@ pub fn start(s: &S) {
     spawn("keys", move || { let _ = hotkeys(&c); });
     super::clip_wl::start(s);
     super::appmenu::start(s);
+    super::drag::watch(s);
     super::desk::serve(s);
     let c = s.get().cfg.clone();
     super::kwin::watch(&c, false, &[]);
@@ -733,7 +736,7 @@ pub fn copy(t: &str) -> Result<(), String> {
     x_clip(|c| c.set_text(t))
 }
 /// Sous X11, ou quand le bureau ne partage pas son presse-papiers Wayland. Gardé ouvert : le fermer viderait ce qu'on vient d'y poser.
-fn x_clip<T>(f: impl FnOnce(&mut arboard::Clipboard) -> Result<T, arboard::Error>) -> Result<T, String> {
+pub(super) fn x_clip<T>(f: impl FnOnce(&mut arboard::Clipboard) -> Result<T, arboard::Error>) -> Result<T, String> {
     static C: std::sync::Mutex<Option<arboard::Clipboard>> = std::sync::Mutex::new(None);
     let mut c = C.lock().unwrap_or_else(|e| e.into_inner());
     if c.is_none() { *c = Some(arboard::Clipboard::new().map_err(|e| e.to_string())?) }
