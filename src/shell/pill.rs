@@ -253,8 +253,6 @@ impl Pill {
         self.tall = false;
         // Réveils : au plus une image par seconde quand un contenu avance.
         let next = match &self.mode {
-            // Les barres de musique bougent à 30 images par seconde, et seulement si on les voit.
-            Mode::Time if seen && v.media.as_ref().is_some_and(|m| m.playing) => Some(0.033),
             // Hors de l'écran, seul l'instant où il se termine compte.
             Mode::Time if v.timer.is_some() && !seen => v
                 .timer
@@ -777,25 +775,28 @@ impl Pill {
                 Cell::Quota => {
                     let high = cx.v.agents.high(now);
                     let Some(worst) = high.first() else { continue };
-                    for (i, q) in high.iter().take(3).enumerate() {
+                    for (i, one) in high.iter().take(3).enumerate() {
                         ring(
                             &p,
                             lead + vec2(i as f32 * 24.0, 0.0),
                             8.0,
-                            q.used / 100.0,
+                            one.used / 100.0,
                             2.5,
-                            agents::heat(q, &t),
+                            agents::heat(one, &t),
                             t.raised,
                         )
                     }
-                    text(
-                        &p,
-                        pos2(right, y),
-                        Align2::RIGHT_CENTER,
-                        quota_text(worst),
-                        semi(13.0),
-                        t.text,
-                    );
+                    // Serrés, les anneaux restent seuls : le détail est au clic.
+                    if q.width() > rings(high.len()) + 8.0 {
+                        text(
+                            &p,
+                            pos2(right, y),
+                            Align2::RIGHT_CENTER,
+                            quota_text(worst),
+                            semi(13.0),
+                            t.text,
+                        );
+                    }
                 }
                 Cell::Alert => {
                     let Some(a) = cx.v.alert else { continue };
@@ -857,6 +858,17 @@ impl Pill {
                     // Couleur tirée de la pochette.
                     let hue = cx.img.tint(&art).map_or(t.accent, |c| vivid(c, t.dark));
                     let lead = pos2(q.left() + 23.0, y);
+                    // Trop petite pour deux couleurs, et elle s'arrête au filet : l'heure reste sur un fond neuf.
+                    if let Some([h, _]) = cx.img.hues(&art) {
+                        let h = vivid(h, t.dark);
+                        glow(
+                            &p,
+                            lead + vec2(8.0, 0.0),
+                            vec2(31.0, 28.0),
+                            h,
+                            (0.55 + 0.45 * cx.beat.glow) * soft(h, &t),
+                        )
+                    }
                     if let Some(x) = cx.img.get(&art, 256) {
                         cover(
                             &p,
@@ -878,7 +890,7 @@ impl Pill {
                     if len > 0.0 {
                         ring(&p, lead, 11.0, (pos / len) as f32, 2.0, hue, t.raised)
                     }
-                    music_bars(&p, pos2(right - 9.0, y), 5, 14.0, cx.now, hue);
+                    cx.music_bars(&p, pos2(right - 9.0, y), 14.0, hue);
                     let (tx, room) = (q.left() + 42.0, right - 18.0 - 12.0 - q.left() - 42.0);
                     if room > 20.0 {
                         let w = text_clip(
@@ -930,7 +942,25 @@ fn alert_text(a: (&str, f32)) -> String {
 }
 fn quota_text(q: &crate::agents::Quota) -> String {
     let who = q.who.split(' ').next().unwrap_or_default();
-    format!("{who} {:.0} %", q.used)
+    format!("{who}, reste {:.0} %", (100.0 - q.used).max(0.0))
+}
+/// Largeur des anneaux seuls, sans les mots.
+fn rings(n: usize) -> f32 {
+    12.0 + 18.0 + n.clamp(1, 3).saturating_sub(1) as f32 * 24.0 + 16.0
+}
+/// Trop de choses pour l'encoche : les quotas perdent leurs mots, puis ce qui se retrouve ailleurs s'en va.
+fn squeeze(v: &mut Vec<(Cell, f32)>, rings: f32, room: f32) {
+    let sum = |v: &[(Cell, f32)]| v.iter().map(|c| c.1).sum::<f32>();
+    if sum(v) > room
+        && let Some(q) = v.iter_mut().find(|c| c.0 == Cell::Quota)
+    {
+        q.1 = rings
+    }
+    for c in [Cell::Controls, Cell::Quota] {
+        if sum(v) > room {
+            v.retain(|x| x.0 != c)
+        }
+    }
 }
 /// Compartiments présents et leur largeur ; le plus long se serre pour que tout tienne.
 fn cells(p: &Painter, cx: &Look, seen: &agents::Seen) -> Vec<(Cell, f32)> {
@@ -991,10 +1021,9 @@ fn cells(p: &Painter, cx: &Look, seen: &agents::Seen) -> Vec<(Cell, f32)> {
     }
     let high = cx.v.agents.high(now);
     if let Some(q) = high.first() {
-        let rings = 18.0 + (high.len().min(3) - 1) as f32 * 24.0;
         v.push((
             Cell::Quota,
-            12.0 + rings + 8.0 + width(p, &quota_text(q), semi(13.0)) + 16.0,
+            rings(high.len()) + 8.0 + width(p, &quota_text(q), semi(13.0)),
         ))
     }
     // Réseau et son, sauf quand leurs boutons sont déjà juste à côté.
@@ -1002,7 +1031,13 @@ fn cells(p: &Painter, cx: &Look, seen: &agents::Seen) -> Vec<(Cell, f32)> {
     if c.pill_status && (c.status_in_pill() || (c.split && !c.status_top())) {
         v.push((Cell::Controls, 72.0))
     }
-    if cx.v.media.as_ref().is_some_and(|m| m.playing) {
+    let playing = cx.v.media.as_ref().is_some_and(|m| m.playing);
+    squeeze(
+        &mut v,
+        rings(high.len()),
+        if playing { WIDE - 78.0 } else { WIDE },
+    );
+    if playing {
         let (a, b) = cx.v.media_line();
         let want = 12.0
             + 22.0
@@ -1029,23 +1064,149 @@ fn cells(p: &Painter, cx: &Look, seen: &agents::Seen) -> Vec<(Cell, f32)> {
     v
 }
 
-/// Barres de musique : un mouvement qui vit, pas une mesure du son.
-pub(super) fn music_bars(p: &Painter, c: Pos2, n: usize, h: f32, t: f64, col: Color32) {
-    for i in 0..n {
-        let (t, f) = (t as f32, i as f32);
-        let k = 0.5
-            + 0.28 * (t * (5.1 + f * 0.9) + f * 1.7).sin()
-            + 0.22 * (t * (8.3 - f * 1.1) + f * 2.9).sin();
-        rr(
-            p,
-            Rect::from_center_size(
-                pos2(c.x + (f - (n - 1) as f32 / 2.0) * 4.0, c.y),
-                vec2(2.4, (h * k).clamp(3.0, h)),
-            ),
-            FULL,
-            col,
-        );
+/// Hauteur des barres quand rien ne les mesure : un dessin immobile, qui se lit encore comme de la musique.
+const POSED: crate::spectrum::Levels = [0.45, 0.8, 0.6, 0.95, 0.5];
+/// Les barres telles qu'on les voit : elles montent d'un coup et retombent doucement, d'une mesure à l'autre.
+pub(super) struct Beat {
+    pub x: crate::spectrum::Levels,
+    glow: f32,
+    frame: u64,
+    pub heard: bool,
+}
+impl Default for Beat {
+    fn default() -> Self {
+        Beat {
+            x: POSED,
+            glow: 0.5,
+            frame: u64::MAX,
+            heard: false,
+        }
     }
+}
+impl Beat {
+    /// Une image de plus. Les barres et la lueur peuvent se dessiner plusieurs fois : elles n'avancent qu'une.
+    fn step(&mut self, ctx: &Context, cx: &Look) {
+        let on = cx.v.cfg.rhythm
+            && pace().kind != Motion::Off
+            && cx.v.media.as_ref().is_some_and(|m| m.playing);
+        self.heard |= on;
+        if std::mem::replace(&mut self.frame, ctx.cumulative_frame_nr())
+            == ctx.cumulative_frame_nr()
+        {
+            return;
+        }
+        let live = cx.s.meter.levels().filter(|_| on);
+        let to = live.unwrap_or(POSED);
+        // La lueur suit surtout les graves, plus lentement : elle respire, elle ne clignote pas.
+        let glow = live.map_or(0.5, |l| {
+            0.6 * l[0] + 0.4 * l.iter().sum::<f32>() / l.len() as f32
+        });
+        if pace().kind == Motion::Off {
+            (self.x, self.glow) = (to, glow);
+            return;
+        }
+        let (dt, slow) = (
+            ctx.input(|i| i.stable_dt).min(0.05),
+            if pace().kind == Motion::Calm {
+                2.0
+            } else {
+                1.0
+            },
+        );
+        let near = |x: &mut f32, to: f32, secs: f32| {
+            *x += (to - *x) * (1.0 - (-dt / (secs * slow)).exp());
+            if (to - *x).abs() < 0.005 {
+                *x = to
+            }
+            *x != to
+        };
+        let mut moves = false;
+        for (x, to) in self.x.iter_mut().zip(to) {
+            moves |= near(x, to, if to > *x { 0.03 } else { 0.14 })
+        }
+        let secs = if glow > self.glow { 0.10 } else { 0.35 };
+        moves |= near(&mut self.glow, glow, secs);
+        // Trente images par seconde tant que ça bouge. Dans le silence, c'est l'écoute qui réveillera la barre.
+        if moves || live.is_some_and(|l| l.iter().any(|x| *x > 0.0)) {
+            ctx.request_repaint_after_secs(0.033)
+        }
+    }
+}
+impl Cx<'_> {
+    /// Barres de musique : ce qu'on entend, des graves aux aigus.
+    pub fn music_bars(&mut self, p: &Painter, c: Pos2, h: f32, col: Color32) {
+        self.beat.step(p.ctx(), &self.look);
+        for (i, k) in self.beat.x.iter().enumerate() {
+            rr(
+                p,
+                Rect::from_center_size(
+                    pos2(c.x + (i as f32 - 2.0) * 4.0, c.y),
+                    vec2(2.4, (h * k).clamp(3.0, h)),
+                ),
+                FULL,
+                col,
+            )
+        }
+    }
+    /// Lueur autour d'une pochette, à ses couleurs : la dominante en haut à gauche, la seconde en bas à droite. Elle respire avec
+    /// le son. `half` : jusqu'où elle porte. Une pochette grise n'en a pas.
+    pub fn aura(&mut self, p: &Painter, c: Pos2, half: Vec2, art: &str) {
+        let Some([one, two]) = self.img.hues(art) else {
+            return;
+        };
+        self.beat.step(p.ctx(), &self.look);
+        let (dark, k) = (self.t.dark, 0.45 + 0.55 * self.beat.glow);
+        // Deux taches séparées : fondues l'une dans l'autre, deux couleurs opposées donnent du gris.
+        let two = if two == one { None } else { Some(two) };
+        for (hue, side) in [(Some(one), -1.0), (two, 1.0)] {
+            if let Some(h) = hue {
+                let h = vivid(h, dark);
+                glow(
+                    p,
+                    c + half * vec2(0.34, 0.24) * side,
+                    half * 0.8,
+                    h,
+                    k * soft(h, &self.t),
+                )
+            }
+        }
+    }
+}
+/// La force d'une lueur : assez pour se voir, pas au point de gêner la lecture des mots posés dessus, même les plus discrets.
+pub(super) fn soft(h: Color32, t: &Theme) -> f32 {
+    let on = |a: f32| t.bg.to_opaque().blend(h.gamma_multiply(a));
+    let mut a = if t.dark { 0.42 } else { 0.32 };
+    while a > 0.02 && (ratio(t.text, on(a)) < 5.0 || ratio(t.dim, on(a)) < 3.4) {
+        a -= 0.02
+    }
+    a
+}
+/// Une tache de lumière sans bord : pleine au centre, éteinte au contour.
+pub(super) fn glow(p: &Painter, c: Pos2, half: Vec2, col: Color32, a: f32) {
+    const SIDES: u32 = 40;
+    const RINGS: u32 = 6;
+    let mut m = Mesh::default();
+    m.colored_vertex(c, col.gamma_multiply(a));
+    for r in 1..=RINGS {
+        let d = r as f32 / RINGS as f32;
+        for s in 0..SIDES {
+            m.colored_vertex(
+                c + Vec2::angled(s as f32 / SIDES as f32 * std::f32::consts::TAU) * half * d,
+                col.gamma_multiply(a * (1.0 - d * d).powi(2)),
+            );
+            let (i, j) = (
+                1 + (r - 1) * SIDES + s,
+                1 + (r - 1) * SIDES + (s + 1) % SIDES,
+            );
+            if r == 1 {
+                m.add_triangle(0, i, j)
+            } else {
+                m.add_triangle(i - SIDES, i, j);
+                m.add_triangle(i - SIDES, j, j - SIDES)
+            }
+        }
+    }
+    p.add(m);
 }
 /// Assez clair sur fond sombre, assez foncé sur fond clair.
 pub(super) fn vivid(c: Color32, dark: bool) -> Color32 {
@@ -1067,5 +1228,37 @@ pub(super) fn vivid(c: Color32, dark: bool) -> Color32 {
         c.lerp_to_gamma(Color32::BLACK, (y - 110.0) / y)
     } else {
         c
+    }
+}
+
+#[cfg(test)]
+mod serre {
+    use super::*;
+    #[test]
+    fn l_encoche_ne_deborde_pas() {
+        let all = [
+            (Cell::Clock, 120.0),
+            (Cell::Agent, 170.0),
+            (Cell::Quota, 190.0),
+            (Cell::Controls, 72.0),
+        ];
+        let what = |room| {
+            let mut v = all.to_vec();
+            squeeze(&mut v, 70.0, room);
+            assert!(v.iter().map(|c| c.1).sum::<f32>() <= room);
+            v
+        };
+        assert_eq!(what(600.0).len(), 4, "tout tient : rien ne bouge");
+        let v = what(WIDE);
+        assert!(
+            v.contains(&(Cell::Quota, 70.0)),
+            "les anneaux restent, sans leurs mots"
+        );
+        assert_eq!(
+            what(WIDE - 78.0).len(),
+            3,
+            "avec la musique, réseau et son laissent la place"
+        );
+        assert_eq!(what(300.0).len(), 2, "l'agent passe avant les quotas");
     }
 }

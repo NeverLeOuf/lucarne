@@ -241,6 +241,8 @@ pub struct Shell {
     pub full: Option<Rect>, // l'écran entier, quand la fenêtre n'en couvre qu'une bande
     pub panes: Vec<(Rect, f32)>, // verres de cette image : le compositeur floute derrière
     by_key: bool,           // panneau central ouvert au clavier : il attend la souris ou Échap
+    beat: pill::Beat,       // les barres de musique, à la hauteur où on les voit
+    heard: bool,            // elles se montrent : le son est écouté
     was: (Open, usize),     // panneau et onglet de l'image précédente
     fallen: Open,           // panneau tombé sur une erreur : il se referme sans être redessiné
 }
@@ -248,7 +250,8 @@ pub struct Shell {
 impl Drop for Shell {
     /// Son écran a été débranché : plus personne n'y regarde les mesures.
     fn drop(&mut self) {
-        self.s.get().look(self.id, |l| *l = Default::default())
+        self.s.get().look(self.id, |l| *l = Default::default());
+        self.s.meter.look(self.id, false)
     }
 }
 impl Shell {
@@ -300,6 +303,8 @@ impl Shell {
             glass: Default::default(),
             full: None,
             by_key: false,
+            beat: Default::default(),
+            heard: false,
             was: (Open::None, 0),
             fallen: Open::None,
         }
@@ -697,6 +702,7 @@ impl Shell {
             look,
             img: &mut self.img,
             peek: &mut self.peek,
+            beat: &mut self.beat,
             wave: self.wave,
             typing: self.typing,
             asks: vec![],
@@ -776,8 +782,10 @@ impl Shell {
         if v.windows != d.windows {
             v.windows = d.windows.clone()
         }
-        if v.tray != d.tray {
-            v.tray = d.tray.clone()
+        // KDE prend toute écoute pour celle d'un micro. Quand c'est la nôtre, et que personne n'ouvre le micro, son icône mentirait.
+        let ours = |t: &Tray| t.mic && d.status.mic_by.is_empty() && self.s.meter.busy();
+        if !v.tray.iter().eq(d.tray.iter().filter(|t| !ours(t))) {
+            v.tray = d.tray.iter().filter(|t| !ours(t)).cloned().collect()
         }
         if v.menu != d.menu {
             v.menu = d.menu.clone()
@@ -1289,6 +1297,12 @@ impl Shell {
             self.want = want;
             self.s.get().look(self.id, |l| l.0 = want);
             self.s.poke()
+        }
+        // Le son non plus n'est écouté que si des barres de musique se voient.
+        let heard = std::mem::take(&mut self.beat.heard);
+        if heard != self.heard {
+            self.heard = heard;
+            self.s.meter.look(self.id, heard)
         }
         // Clic à côté d'un panneau.
         if self.modal()
@@ -2930,6 +2944,31 @@ mod essais {
         }
         assert!(worst.values().all(|w| w.0 >= 1.0), "{worst:#?}");
     }
+    /// Une pochette jaune vif ou bleu nuit : la lueur se voit, et les mots posés dessus se lisent.
+    #[test]
+    fn lueur_lisible() {
+        use crate::theme::{PALETTES, ratio};
+        for p in &PALETTES {
+            for dark in [true, false] {
+                for h in 0..12 {
+                    let t = Theme::from_palette(p, dark);
+                    let hue = pill::vivid(
+                        epaint::Hsva::new(h as f32 / 12.0, 0.9, 0.9, 1.0).into(),
+                        dark,
+                    );
+                    let a = pill::soft(hue, &t);
+                    let bg = t.bg.to_opaque().blend(hue.gamma_multiply(a));
+                    assert!(
+                        a >= 0.05 && ratio(t.text, bg) >= 5.0 && ratio(t.dim, bg) >= 3.4,
+                        "{} sombre={dark} teinte {h} : force {a:.2}, texte {:.1}, second {:.1}",
+                        p.name,
+                        ratio(t.text, bg),
+                        ratio(t.dim, bg)
+                    );
+                }
+            }
+        }
+    }
     /// L'îlot se penche vers la souris, puis revient et se rendort.
     #[test]
     fn ilot_se_penche() {
@@ -3039,6 +3078,83 @@ mod essais {
             assert!(b.image(vec![]).is_empty());
         }
         assert!(b.next > 0.5, "la barre se réveille dans {} s", b.next);
+    }
+    /// Les barres suivent le son mesuré, dorment dans le silence, et l'écoute s'arrête dès qu'on ne les voit plus.
+    #[test]
+    fn musique_mesuree_puis_repos() {
+        let mut b = Banc::au_calme();
+        assert!(!b.s.meter.wanted(), "rien ne joue");
+        b.s.get().media = Some(Media {
+            title: "Titre".into(),
+            playing: true,
+            ..Default::default()
+        });
+        b.images(60, vec![]);
+        assert!(
+            b.s.meter.wanted() && b.next > 0.5,
+            "sans mesure, un dessin immobile"
+        );
+        b.s.meter.put([1.0, 0.2, 0.5, 0.0, 0.8]);
+        b.images(40, vec![]);
+        assert!(
+            b.next < 0.05 && b.shell.beat.x[0] > 0.95 && b.shell.beat.x[3] < 0.05,
+            "{:?}",
+            b.shell.beat.x
+        );
+        b.s.meter.put(Default::default());
+        b.images(200, vec![]);
+        for _ in 0..20 {
+            assert!(b.image(vec![]).is_empty(), "silence : rien ne bouge")
+        }
+        assert!(b.next > 0.5 && b.s.meter.wanted());
+        // Coupées dans les réglages, animations coupées, en pause : plus d'écoute.
+        b.s.set(|c| c.rhythm = false);
+        b.images(3, vec![]);
+        assert!(!b.s.meter.wanted());
+        b.s.set(|c| (c.rhythm, c.motion) = (true, Moves::Off));
+        b.images(3, vec![]);
+        assert!(!b.s.meter.wanted());
+        b.s.set(|c| c.motion = Moves::Lively);
+        b.images(3, vec![]);
+        assert!(b.s.meter.wanted());
+        if let Some(m) = &mut b.s.get().media {
+            m.playing = false
+        }
+        b.images(3, vec![]);
+        assert!(!b.s.meter.wanted());
+        // Barre cachée : on ne les voit pas, on n'écoute pas.
+        if let Some(m) = &mut b.s.get().media {
+            m.playing = true
+        }
+        b.images(3, vec![]);
+        assert!(b.s.meter.wanted());
+        b.s.get().zen = true;
+        b.images(200, vec![]);
+        assert!(!b.s.meter.wanted());
+    }
+    /// Notre écoute n'est pas un micro : l'icône de KDE ne se montre que si quelqu'un d'autre enregistre.
+    #[test]
+    fn icone_de_micro_honnete() {
+        let mut b = Banc::new();
+        b.s.get().tray = vec![
+            Tray {
+                id: "a".into(),
+                ..Default::default()
+            },
+            Tray {
+                id: "m".into(),
+                mic: true,
+                ..Default::default()
+            },
+        ];
+        b.images(2, vec![]);
+        assert_eq!(b.shell.v.tray.len(), 2);
+        b.s.meter.put(Default::default());
+        b.images(2, vec![]);
+        assert_eq!(b.shell.v.tray.len(), 1);
+        b.s.get().status.mic_by = vec!["Discord".into()];
+        b.images(2, vec![]);
+        assert_eq!(b.shell.v.tray.len(), 2);
     }
     #[test]
     fn le_centre_s_ouvre_et_se_referme_seul() {

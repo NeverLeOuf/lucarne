@@ -361,7 +361,9 @@ fn shell(name: &str) -> bool {
 pub const HELP: &str = "lucarne agent claude|codex|agy   reçoit un hook, en JSON sur l'entrée
 lucarne agent start|wait|done|end <nom> [note]
                                  suit n'importe quel autre programme
-lucarne agent unlink             retire Lucarne des réglages des agents";
+lucarne agent link claude|codex|agy
+                                 branche un agent, comme dans Réglages, Données
+lucarne agent unlink             les débranche tous";
 
 /// Un hook ne doit jamais gêner l'agent : quoi qu'il arrive, il réussit et se tait.
 pub fn command(a: &[String]) -> Result<(), String> {
@@ -387,6 +389,10 @@ pub fn command(a: &[String]) -> Result<(), String> {
                 line(k)
             }
             return Ok(());
+        }
+        "link" => {
+            let k = Kind::of(arg(1)).ok_or("à préciser : claude, codex ou agy")?;
+            return link::set(k, true);
         }
         "unlink" => {
             for k in Kind::ALL {
