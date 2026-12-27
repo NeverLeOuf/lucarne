@@ -405,6 +405,11 @@ dans `~/.local/share/lucarne/store.json` (en clair : n'y garde pas de mot de pas
 - Windows, plusieurs écrans : Lucarne sait sur quel écran est chaque fenêtre, mais n'affiche encore qu'une barre, sur l'écran principal.
 - Son sous Linux (0.4.3) : liaison directe avec PipeWire (par sa porte PulseAudio, `pipewire-pulse`) ou PulseAudio, sans `wpctl` ni `pactl`. Sans cette
   porte, pas de volume ni de son par application. Essayé avec un vrai PipeWire dans le cloud, pas encore installé ni sur ta carte son.
+- Casque Bluetooth (0.10.1) : reconnu dès qu'il se connecte, le son y passe puis revient où il était quand il s'en va (réglage « Le son suit le casque
+  Bluetooth »). Linux : essayé avec un faux BlueZ et un vrai PipeWire (`packaging/essai-casque.sh`), jamais avec un vrai casque, pas encore installé. Le niveau de
+  batterie est celui que BlueZ annonce ; gauche, droite et boîtier séparés demandent un BlueZ récent et un appareil qui les donne. Windows : le changement de
+  sortie passe par une porte que Microsoft ne documente pas ; si elle est refusée, les réglages de son de Windows s'ouvrent. Appels essayés sur le Windows de GitHub seulement,
+  sans casque ; un casque Bluetooth LE Audio sans mode classique n'y est pas reconnu.
 - Script KWin unique (0.4.3) : fenêtres, bord et bureaux essayés avec KWin 6.3 et 6.8.4 sans écran, pas encore installé. Si KWin l'arrête, il est rechargé en 25 secondes au plus,
   ou au premier clic qui en a besoin.
 - Linux : la liste des fenêtres demande KDE. Sans layer-shell (GNOME), la barre devient une simple fenêtre X11

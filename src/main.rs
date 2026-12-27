@@ -3,6 +3,7 @@ mod agendas;
 mod config;
 mod glass;
 mod guard;
+mod headset;
 mod host;
 mod icons;
 mod ics;

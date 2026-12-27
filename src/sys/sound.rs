@@ -51,9 +51,11 @@ impl Link {
             seq: 0,
             news: vec![],
         };
+        // Un compte tout neuf n'a pas encore ce fichier. PipeWire refuse alors une réponse vide, mais pas une fausse.
         let cookie = pulseaudio::cookie_path_from_env()
             .and_then(|p| std::fs::read(p).ok())
-            .unwrap_or_default();
+            .filter(|c| c.len() == 256)
+            .unwrap_or(vec![0; 256]);
         let a: AuthReply = l.ask(Command::Auth(AuthParams {
             version: MAX_VERSION,
             supports_shm: false,
@@ -211,12 +213,18 @@ fn read_streams(s: &S, l: &mut Link) -> Res<()> {
         vec![]
     };
     let v: Vec<Stream> = inputs.iter().filter_map(|x| stream(x, &clients)).collect();
+    let mut moved = false;
     s.update(|d| {
-        let c = d.streams != v || d.outputs != sinks;
+        moved = d.outputs != sinks;
+        let c = d.streams != v || moved;
         d.streams = v;
         d.outputs = sinks;
         c
     });
+    // Le son suit le casque qui arrive ou s'en va (src/headset.rs).
+    if moved {
+        s.poke()
+    }
     Ok(())
 }
 /// Les filtres internes (égaliseur, son surround) ne sont pas des applications.

@@ -118,6 +118,8 @@ pub fn copied(c: &egui::Context) {
 pub fn start(s: &S) {
     let (tx, rx) = std::sync::mpsc::channel::<Action>();
     *s.tx.lock().unwrap_or_else(|e| e.into_inner()) = Some(tx);
+    let c = s.clone();
+    crate::guard::service("casque", move || crate::headset::follow(&c));
     let s2 = s.clone();
     spawn("actions", move || {
         let mut next: Option<Action> = None;

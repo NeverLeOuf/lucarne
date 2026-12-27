@@ -2015,6 +2015,15 @@ impl Settings {
             line(
                 ui,
                 t,
+                "Le son suit le casque Bluetooth",
+                "Il y passe quand le casque se connecte, et revient où il était quand il s'en va. Un choix fait à la main reste.",
+                |ui| {
+                    toggle(ui, &mut self.c.headset, t);
+                },
+            );
+            line(
+                ui,
+                t,
                 "Notifications dans l'encoche",
                 if cfg!(windows) {
                     "Elles s'y affichent et s'y rangent, si Windows l'autorise (Confidentialité, Notifications)."

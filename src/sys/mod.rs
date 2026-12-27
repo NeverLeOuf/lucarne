@@ -8,6 +8,9 @@ pub mod damage;
 #[path = "desk_linux.rs"]
 pub mod desk;
 #[cfg(target_os = "linux")]
+#[path = "headset_linux.rs"]
+mod headset;
+#[cfg(target_os = "linux")]
 pub mod layer;
 #[cfg(target_os = "linux")]
 mod linux;
@@ -37,6 +40,9 @@ pub use tray::{replace_panel, tray_icon};
 #[cfg(windows)]
 #[path = "desk_win.rs"]
 pub mod desk;
+#[cfg(windows)]
+#[path = "headset_win.rs"]
+mod headset;
 #[cfg(windows)]
 mod notif_win;
 #[cfg(windows)]
