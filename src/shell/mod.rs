@@ -472,7 +472,7 @@ impl Shell {
         if let Some(id) = ask { self.open_menu(&id) }
         for c in cmds {
             match c {
-                Cmd::Search => self.toggle(Open::Search),
+                Cmd::Search => if !self.first_power() { self.toggle(Open::Search) },
                 Cmd::Clip => self.toggle(Open::Clip),
                 Cmd::Hub => { self.toggle(Open::Hub); self.by_key = self.open == Open::Hub }
                 Cmd::Quick => self.toggle(Open::Quick),
@@ -563,6 +563,8 @@ impl Shell {
         // Devant un navigateur, l'alerte flotte sous les onglets et l'adresse au lieu de les couvrir.
         if self.vis_of(Slot::Pill).hidden && keep && self.over_tabs(self.low(Slot::Pill)) { closed[Slot::Pill] = mk((screen.width() - pw) / 2.0, pw, H).translate(vec2(0.0, 96.0 / self.v.cfg.zoom())) }
         let mut targets = Slots(closed.0);
+        // Dès que la souris arrive, l'encoche s'étire vers elle : on sent qu'elle va s'ouvrir.
+        if self.hover_since.is_some() && self.open == Open::None && pace().kind != Motion::Off { let r = &mut targets[Slot::Pill]; *r = Rect::from_min_max(r.min - vec2(9.0, 0.0), r.max + vec2(9.0, 5.0)) }
         if let Some(i) = self.opened() {
             let bubble = i == Slot::Bubble;
             let sz = self.panel_size(self.open);
@@ -1357,6 +1359,8 @@ impl Shell {
         let s = &self.v.st;
         let on = |n: Btn| self.v.cfg.buttons.iter().any(|b| *b == n);
         let mut v = vec![];
+        if on(Btn::Files) { v.push(("fichiers", ic::FOLDER, String::new(), "Fichiers\nClic : ouvrir l'explorateur".into(), 30.0)) }
+        if on(Btn::Tools) { v.push(("outils", ic::SQUARES_FOUR, String::new(), "Outils\nMinuteur, fichiers gardés, capture, copies".into(), 30.0)) }
         if on(Btn::Net) { let (g, net) = self.net(); v.push(("rapide", g, String::new(), format!("{net}\nClic : réseau, Bluetooth, éteindre"), 30.0)) }
         if on(Btn::Bluetooth) { if let Some((n, _)) = &s.bt_dev { v.push(("rapide", ic::HEADPHONES, String::new(), format!("{n}\nClic : panneau rapide"), 28.0)) } else if s.bt == Some(true) { v.push(("rapide", ic::BLUETOOTH, String::new(), "Bluetooth activé\nClic : panneau rapide".into(), 28.0)) } }
         if self.v.awake { v.push(("rapide", ic::COFFEE, String::new(), "Le PC reste éveillé\nClic : panneau rapide".into(), 28.0)) }
@@ -1368,7 +1372,7 @@ impl Shell {
             let say = if self.v.quiet { "Silence : notifications en attente".into() } else if n > 1 { format!("{n} notifications") } else if n == 1 { "1 notification".into() } else { "Aucune notification".to_owned() };
             v.push(("notifs", if self.v.quiet { ic::BELL_SLASH } else { ic::BELL }, if n > 0 { n.min(99).to_string() } else { String::new() }, format!("{say}\nClic : les voir"), if n > 9 { 50.0 } else if n > 0 { 43.0 } else { 30.0 }));
         }
-        if on(Btn::Guide) { v.push(("guide", "?", String::new(), format!("Guide des raccourcis\n{}", self.s.get().guide_key), 30.0)) }
+        if on(Btn::Guide) { v.push(("guide", "?", String::new(), format!("Tous les raccourcis\n{}", self.s.get().guide_key), 30.0)) }
         if on(Btn::Prefs) { v.push(("reglages", ic::GEAR_SIX, String::new(), "Réglages\nTaille, couleurs, contenu de la barre".into(), 30.0)) }
         v
     }
@@ -1388,7 +1392,7 @@ impl Shell {
             else { text(ui.painter(), pos2(cx, q.center().y), Align2::CENTER_CENTER, g, icon(18.0), c); }
             if !s.is_empty() { text(ui.painter(), pos2(x + 28.0, q.center().y), Align2::LEFT_CENTER, s, semi(12.0), c); }
             if resp.hovered() { self.peek.hover = Some((format!("etat {i}"), tip, q.center().x)) }
-            if resp.clicked() { self.peek.dismiss(); match what { "notifs" => self.hub_at(4), "son" => self.toggle(Open::Sound), "guide" => self.toggle(Open::Guide), "reglages" => self.toggle(Open::Prefs), _ => self.toggle(Open::Quick) } }
+            if resp.clicked() { self.peek.dismiss(); match what { "fichiers" => self.s.act(Action::Tool(vec!["files".into()])), "outils" => self.hub_at(2), "notifs" => self.hub_at(4), "son" => self.toggle(Open::Sound), "guide" => self.toggle(Open::Guide), "reglages" => self.toggle(Open::Prefs), _ => self.toggle(Open::Quick) } }
             // Molette : volume.
             let d = ui.input(|i| i.smooth_scroll_delta().y);
             if what == "son" && resp.hovered() && d != 0.0 {
@@ -1601,18 +1605,31 @@ mod essais {
         assert!(b.s.get().cfg.is_preset(crate::config::PRO) && b.shell.open == Open::Welcome);
         let suite = |b: &mut Banc| { let r = b.shell.seen(Slot::Bubble); clic(b, pos2(r.right() - 60.0, r.bottom() - 38.0)); b.images(60, vec![]) };
         suite(&mut b);
-        // Cachée le temps de l'essai, elle vient quand on pousse contre le bord.
-        assert!(b.shell.seen(Slot::Dock).top() >= 895.0, "{:?}", b.shell.seen(Slot::Dock));
-        b.images(60, vec![egui::Event::PointerMoved(pos2(800.0, 899.5))]);
-        assert!(b.shell.seen(Slot::Dock).bottom() <= 900.0);
-        // La recherche prend la place, puis l'accueil revient.
+        // Le raccourci pressé se fête sur place ; la deuxième fois, il ouvre la recherche, puis l'accueil revient.
         b.s.get().cmds.push(Cmd::Search);
-        b.images(30, vec![egui::Event::PointerMoved(pos2(800.0, 700.0))]);
+        b.images(90, vec![]);
+        assert!(b.shell.open == Open::Welcome && b.shell.hello.won.is_some());
+        b.s.get().cmds.push(Cmd::Search);
+        b.images(30, vec![]);
         assert_eq!(b.shell.open, Open::Search);
         b.s.get().cmds.push(Cmd::Close);
         b.images(60, vec![]);
         assert_eq!(b.shell.open, Open::Welcome);
-        suite(&mut b);
+        // Trois idées, qui font ce qu'elles disent.
+        let idee = |b: &mut Banc, i: f32| { let r = b.shell.seen(Slot::Bubble); clic(b, pos2(r.left() + 28.0 + (i + 0.5) * r.width() / 3.4, r.top() + 260.0)) };
+        idee(&mut b, 0.0);
+        assert!(b.s.get().store.timer.as_ref().is_some_and(|t| t.total == 300 && !t.focus));
+        idee(&mut b, 1.0);
+        b.images(30, vec![]);
+        assert_eq!(b.shell.open, Open::Search);
+        b.s.get().cmds.push(Cmd::Close);
+        b.images(60, vec![]);
+        // La fenêtre ouverte a le temps d'être vue.
+        idee(&mut b, 2.0);
+        b.images(300, vec![]);
+        assert_eq!(b.shell.open, Open::None);
+        b.images(700, vec![]);
+        assert!(b.shell.open == Open::Welcome && b.shell.hello.tried == [true; 3]);
         // « Passer », en haut à droite, le ferme pour de bon.
         let r = b.shell.seen(Slot::Bubble);
         clic(&mut b, pos2(r.right() - 54.0, r.top() + 36.0));
@@ -1787,6 +1804,24 @@ mod essais {
         assert!(b.shell.open == Open::Hub && b.shell.body[Slot::Pill].rect.done());
         b.laisse(60, vec![egui::Event::PointerGone]);
         assert!(b.shell.open == Open::None && b.shell.body[Slot::Pill].prog == 0.0, "le centre reste à l'écran");
+    }
+    /// La souris arrive : l'encoche répond tout de suite, puis un seul clic lance un minuteur.
+    #[test]
+    fn encoche_au_survol() {
+        let mut b = Banc::new();
+        { let mut d = b.s.get(); d.cfg = Config { welcomed: true, hints: false, ..Config::default() }; d.windows.clear(); }
+        b.images(60, vec![]);
+        let calme = b.shell.seen(Slot::Pill);
+        b.images(12, vec![egui::Event::PointerMoved(calme.center())]);
+        assert!(b.shell.open == Open::None && b.shell.seen(Slot::Pill).width() > calme.width() + 4.0);
+        b.images(60, vec![]);
+        assert!(b.shell.open == Open::Hub && b.shell.hub_tab == 0);
+        let r = b.shell.seen(Slot::Pill);
+        let m = pos2(r.right() - 14.0 - 4.0 * 94.0 + 50.0, r.bottom() - 33.0);
+        for pressed in [true, false] { b.image(vec![egui::Event::PointerMoved(m), egui::Event::PointerButton { pos: m, button: PointerButton::Primary, pressed, modifiers: Default::default() }]) ; }
+        assert!(b.s.get().store.timer.as_ref().is_some_and(|t| t.total == 300));
+        b.images(90, vec![egui::Event::PointerMoved(pos2(5.0, 700.0))]);
+        assert!(b.shell.open == Open::None);
     }
     #[test]
     fn champ_vide_rend_le_clavier() {

@@ -188,6 +188,8 @@ impl Shell {
         self.draw_mode(ui, r.translate(vec2(0.0, 12.0 * (1.0 - e))), &self.pill.mode.clone(), now);
         ui.set_opacity(base);
         if resp.hovered() { ui.ctx().set_cursor_icon(CursorIcon::PointingHand) }
+        let lit = ui.ctx().animate_bool_with_time(id.with("lueur"), resp.hovered() && self.open == Open::None, 0.14);
+        if lit > 0.0 { let low = self.low(Slot::Pill); gleam(ui.painter(), pos2(r.center().x, if low { r.top() + 2.5 } else { r.bottom() - 2.5 }), 26.0 + 14.0 * lit, if low { -16.0 } else { 16.0 }, &self.t, lit) }
         if resp.clicked() {
             match self.pill.mode.clone() {
                 Mode::Notif => {
