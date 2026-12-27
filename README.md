@@ -323,6 +323,7 @@ les paroles (LRCLIB) et les agendas en ligne s'activent dans les réglages.
 Les adresses d'agenda valent un mot de passe : elles restent dans `~/.config/lucarne/agendas.json`, lisible par toi seul comme la copie
 des rendez-vous (`~/.local/share/lucarne/agendas-lus.json`). Lucarne ne parle qu'au serveur de l'agenda, toujours en https.
 L'historique du presse-papiers reste en mémoire vive.
+Les vignettes des photos sont gardées dans `~/.cache/lucarne/vignettes` (100 Mo au plus) et partent avec `lucarne remove`.
 Une recherche web ouvre ton navigateur, rien ne part avant Entrée. Favoris, alias, textes gardés et choix appris restent
 dans `~/.local/share/lucarne/store.json` (en clair : n'y garde pas de mot de passe) ; « Oublier les choix appris » efface l'apprentissage.
 
@@ -343,7 +344,12 @@ dans `~/.local/share/lucarne/store.json` (en clair : n'y garde pas de mot de pas
 - Barre appelée au bord, retour à l'encoche, réglages au centre et arrêt attendu par `lucarne quit` : vérifiés avec KWin 6.8.4
   et 6.3 sans écran, pas encore sur un vrai PC.
 - Reprise après une erreur : vérifiée sous Sway sans écran, pas encore installée. Elle ne couvre pas un arrêt forcé par le système
-  (mémoire épuisée, pilote graphique en faute), ni la fenêtre X11 quand le bureau redémarre, ni Windows.
+  (mémoire épuisée, pilote graphique en faute), ni la fenêtre X11 quand le bureau redémarre. Sous Windows, elle est compilée mais jamais essayée.
+- Échelle 125 et 150 % (0.4.1) : la barre se dessine à la taille exacte de l'écran, donc nette. Vérifié avec KWin 6.3 et Sway sans écran, pas
+  encore installé. Un bureau qui ne donne pas l'échelle exacte garde l'ancien rendu, un peu flou.
+- Coller : si l'application qui a copié ne répond pas en 0,8 s, rien n'est collé. Sous Linux, le clic du milieu dans un outil n'a pas ce délai.
+- Windows, 0.4.1 : la barre est prévenue des changements de fenêtre au lieu de les relire sans cesse. Compilé, jamais essayé sur un vrai PC.
+- Fluidité (0.4.1) : mesurée dans le cloud, sans carte graphique, avec 400 000 fichiers ; pas encore installée ni ressentie sur un vrai PC.
 - Devant une application en plein écran, le curseur au bord ne fait pas venir la barre ; le raccourci de recherche, si.
 - Recherche : les textes gardés se copient, à toi de coller ; pas de remplacement automatique dans les autres applications.
   Pas d'extensions. Les émojis se dessinent avec la police du système (Noto Color Emoji ou Segoe UI Emoji) ; sans elle, seul

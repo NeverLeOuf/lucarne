@@ -103,6 +103,7 @@ struct Bar {
     out: Option<WlOutput>, // écran où elle se trouve
     fx: Option<ExtBackgroundEffectSurfaceV1>,
     fine: Option<Fine>,
+    paste: crate::services::Paste,
     panes: Vec<(egui::Rect, f32)>,
     last: Vec<egui::ClippedPrimitive>, // image précédente
     full: u8, // images à envoyer en entier
@@ -139,7 +140,6 @@ struct Host {
     drag: usize,  // barre que survole ou a reçu un fichier
     fx: Option<ExtBackgroundEffectManagerV1>,
     fine: Option<(WpFractionalScaleManagerV1, WpViewporter)>,
-    pasted: Arc<std::sync::Mutex<Vec<(usize, String)>>>, // textes à coller, lus à part
     swap: Option<SwapDamage>,
     registry: RegistryState,
     seats: SeatState,
@@ -185,7 +185,7 @@ pub fn run(s: S) -> Result<(), String> {
     let multi = s.get().cfg.screens;
     let mut h = Host {
         bars: vec![], count: 0, multi, sync: Some(Instant::now()), drag: 0,
-        fx: globals.bind::<ExtBackgroundEffectManagerV1, _, _>(&qh, 1..=1, ()).ok(), swap, pasted: Default::default(),
+        fx: globals.bind::<ExtBackgroundEffectManagerV1, _, _>(&qh, 1..=1, ()).ok(), swap,
         fine: globals.bind::<WpFractionalScaleManagerV1, _, _>(&qh, 1..=1, ()).ok().zip(globals.bind::<WpViewporter, _, _>(&qh, 1..=1, ()).ok()),
         registry: RegistryState::new(&globals),
         seats: SeatState::new(&globals, &qh),
@@ -239,8 +239,7 @@ fn place(l: &LayerSurface, bottom: bool, fixed: bool, band: i32) {
 
 impl Host {
     fn wake(&mut self) {
-        for (id, t) in self.pasted.lock().unwrap().drain(..) { if let Some(b) = self.bars.iter_mut().find(|b| b.id == id) { b.events.push(Event::Paste(t)) } }
-        for b in &mut self.bars { b.dirty = true }
+        for b in &mut self.bars { b.events.extend(b.paste.take().into_iter().map(Event::Paste)); b.dirty = true }
     }
     fn rescale(&mut self, s: &WlSurface, f: f32) {
         let Some(b) = self.of(s).filter(|b| f != b.scale && f > 0.0) else { return };
@@ -286,7 +285,7 @@ impl Host {
         let mut shell = Shell::new(&ctx, self.s.clone());
         shell.id = self.count;
         self.bars.push(Bar {
-            id: self.count, out: on.clone(), on, fx, fine, panes: vec![], last: vec![], full: FRESH, window: None, painter: None, layer, ctx, shell,
+            id: self.count, out: on.clone(), on, fx, fine, paste: Default::default(), panes: vec![], last: vec![], full: FRESH, window: None, painter: None, layer, ctx, shell,
             events: vec![], mouse: pos2(-1.0, -1.0), over: false, size: (0, 0), fresh: false, scale: 1.0, dirty: true, waiting: false, drawn: Instant::now(), hurry: Instant::now(), next: None,
             kb: false, focused: false, region: vec![], cursor: Default::default(), bottom, fixed, zoom, band,
         });
@@ -466,19 +465,7 @@ impl Host {
             match k {
                 Some(Key::C) => b.events.push(Event::Copy),
                 Some(Key::X) => b.events.push(Event::Cut),
-                Some(Key::V) => {
-                    // À part : l'application qui a copié peut être lente, ou figée, et la barre le serait avec elle.
-                    let (out, id, ping) = (self.pasted.clone(), b.id, self.ping.clone());
-                    crate::services::spawn("coller", move || {
-                        use std::io::Read;
-                        use wl_clipboard_rs::paste::{ClipboardType, MimeType, Seat, get_contents};
-                        let Ok((r, _)) = get_contents(ClipboardType::Regular, Seat::Unspecified, MimeType::Text) else { return };
-                        let mut t = vec![];
-                        let _ = r.take(1 << 20).read_to_end(&mut t);
-                        out.lock().unwrap().push((id, String::from_utf8_lossy(&t).into_owned()));
-                        ping.ping();
-                    });
-                }
+                Some(Key::V) => { let ping = self.ping.clone(); b.paste.ask(move || ping.ping()) }
                 _ => {}
             }
         }

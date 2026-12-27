@@ -1002,7 +1002,38 @@ pub fn have(cmd: &str) -> bool {
 }
 pub fn copy(t: &str) -> Result<(), String> {
     use wl_clipboard_rs::copy::{MimeType, Options, Source};
-    Options::new().copy(Source::Bytes(t.as_bytes().into()), MimeType::Text).map_err(|e| e.to_string())
+    if Options::new().copy(Source::Bytes(t.as_bytes().into()), MimeType::Text).is_ok() { return Ok(()) }
+    x_clip(|c| c.set_text(t))
+}
+/// Sous X11, ou quand le bureau ne partage pas son presse-papiers Wayland. Gardé ouvert : le fermer viderait ce qu'on vient d'y poser.
+fn x_clip<T>(f: impl FnOnce(&mut arboard::Clipboard) -> Result<T, arboard::Error>) -> Result<T, String> {
+    static C: std::sync::Mutex<Option<arboard::Clipboard>> = std::sync::Mutex::new(None);
+    let mut c = C.lock().unwrap();
+    if c.is_none() { *c = Some(arboard::Clipboard::new().map_err(|e| e.to_string())?) }
+    f(c.as_mut().unwrap()).map_err(|e| e.to_string())
+}
+pub fn paste(limit: Duration) -> Option<String> {
+    use wl_clipboard_rs::paste::{ClipboardType, Error, MimeType, Seat, get_contents};
+    match get_contents(ClipboardType::Regular, Seat::Unspecified, MimeType::Text) {
+        Ok((r, _)) => read_by(r, 1 << 20, limit).map(|b| String::from_utf8_lossy(&b).into_owned()),
+        Err(Error::ClipboardEmpty | Error::NoMimeType | Error::NoSeats) => None,
+        Err(_) => x_clip(|c| c.get_text()).ok(),
+    }
+}
+/// Lit un tube jusqu'au bout, ou renonce au bout de `limit` : celui qui écrit en face peut être figé.
+pub fn read_by(mut r: impl std::io::Read + std::os::fd::AsRawFd, max: usize, limit: Duration) -> Option<Vec<u8>> {
+    let (end, mut b, mut buf) = (std::time::Instant::now() + limit, vec![], [0u8; 16384]);
+    loop {
+        let left = end.checked_duration_since(std::time::Instant::now())?.as_millis() as i32 + 1;
+        let mut p = libc::pollfd { fd: r.as_raw_fd(), events: libc::POLLIN, revents: 0 };
+        if unsafe { libc::poll(&mut p, 1, left) } <= 0 { continue }
+        match r.read(&mut buf) {
+            Ok(0) => return Some(b),
+            Ok(n) => { b.extend_from_slice(&buf[..n]); if b.len() >= max { b.truncate(max); return Some(b) } }
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(_) => return None,
+        }
+    }
 }
 pub fn open(p: &Path) -> Result<(), String> {
     let mut c = Command::new("xdg-open");

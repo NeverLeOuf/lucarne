@@ -2,7 +2,7 @@
 //! Conservé en mémoire uniquement ; ce que marquent les gestionnaires de mots de passe est ignoré.
 use crate::{services::spawn, state::*};
 use smithay_client_toolkit::reexports::client::{Connection, Dispatch, Proxy, QueueHandle, event_created_child, globals::{GlobalListContents, registry_queue_init}, protocol::{wl_registry::WlRegistry, wl_seat::WlSeat}};
-use std::{collections::HashMap, io::Read, os::fd::AsFd};
+use std::{collections::HashMap, os::fd::AsFd};
 use smithay_client_toolkit::reexports::client::backend::ObjectId;
 
 pub fn start(s: &S) {
@@ -40,15 +40,13 @@ macro_rules! protocol { ($m:ident, $v:literal, { $($u:tt)* }) => { mod $m {
                     let on = st.s.get().cfg.clipboard;
                     let secret = m.iter().any(|m| m == "x-kde-passwordManagerHint");
                     if let Some(t) = m.iter().find(|m| ["text/plain;charset=utf-8", "UTF8_STRING", "text/plain"].contains(&m.as_str())).filter(|_| on && !secret)
-                        && let Ok((mut r, w)) = std::io::pipe() {
+                        && let Ok((r, w)) = std::io::pipe() {
                         o.receive(t.clone(), w.as_fd());
                         drop(w);
                         let _ = c.flush();
                         let s = st.s.clone();
                         spawn("clip-read", move || {
-                            let mut b = vec![];
-                            let _ = (&mut r).take(1 << 20).read_to_end(&mut b);
-                            push(&s, String::from_utf8_lossy(&b).into_owned());
+                            if let Some(b) = super::super::read_by(r, 1 << 20, std::time::Duration::from_secs(5)) { push(&s, String::from_utf8_lossy(&b).into_owned()) }
                         });
                     }
                     o.destroy();
