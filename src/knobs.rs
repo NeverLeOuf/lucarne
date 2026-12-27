@@ -557,6 +557,16 @@ pub fn all(c: &Config) -> Vec<Knob> {
         flip(|c| &mut c.peek),
     );
     add(
+        true,
+        Flip,
+        U,
+        "headset",
+        "Le son suit le casque Bluetooth",
+        "écouteurs enceinte sortie audio airpods bascule",
+        ic::HEADPHONES,
+        flip(|c| &mut c.headset),
+    );
+    add(
         linux,
         Flip,
         U,

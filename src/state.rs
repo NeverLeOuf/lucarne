@@ -454,6 +454,7 @@ pub struct Data {
     pub status: Status,
     pub streams: Vec<Stream>,
     pub outputs: Vec<(String, String, bool)>, // identifiant, nom, en cours
+    pub headsets: Arc<Vec<crate::headset::Headset>>, // casques et écouteurs Bluetooth connectés
     pub stats: Stats,
     pub want: u8, // qui regarde les mesures : 0 personne, 1 la barre, 2 un panneau détaillé
     pub blur: bool, // le compositeur sait flouter ce qu'il y a derrière

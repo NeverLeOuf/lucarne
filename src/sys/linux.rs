@@ -19,7 +19,7 @@ use zbus::{
 
 const NAME: &str = "org.lucarne.Shell";
 pub(super) type Props = HashMap<String, OwnedValue>;
-type Objects = HashMap<OwnedObjectPath, HashMap<String, Props>>;
+pub(super) type Objects = HashMap<OwnedObjectPath, HashMap<String, Props>>;
 
 pub(super) fn session() -> Option<&'static Connection> {
     static C: OnceLock<Option<Connection>> = OnceLock::new();
@@ -242,6 +242,8 @@ pub fn start(s: &S) {
     crate::guard::service("status", move || status_loop(&c));
     let c = s.clone();
     crate::guard::service("audio", move || super::sound::follow(&c));
+    let c = s.clone();
+    crate::guard::service("bluetooth", move || super::headset::follow(&c));
     let c = s.clone();
     crate::guard::service("spectre", move || {
         crate::spectrum::run(&c, super::sound::Listen::open)
@@ -510,7 +512,7 @@ fn nm() -> Option<Proxy<'static>> {
         "org.freedesktop.NetworkManager",
     )
 }
-fn bluez() -> Objects {
+pub(super) fn bluez() -> Objects {
     system()
         .and_then(|c| proxy(c, "org.bluez", "/", "org.freedesktop.DBus.ObjectManager"))
         .and_then(|p| p.call("GetManagedObjects", &()).ok())
@@ -520,9 +522,8 @@ fn status_loop(s: &S) {
     let has_wifi = sysfs("net")
         .iter()
         .any(|p| p.join("wireless").exists() || p.join("phy80211").exists());
-    // Le réseau et le Bluetooth passent par D-Bus : lus souvent seulement si le panneau rapide est ouvert.
-    let (mut wifi, mut name, mut bt, mut dev, mut at) =
-        (None, String::new(), None, None, None::<Instant>);
+    // Le réseau passe par D-Bus : lu souvent seulement si le panneau rapide est ouvert.
+    let (mut wifi, mut name, mut at) = (None, String::new(), None::<Instant>);
     loop {
         let open = s.get().want_net;
         if open || at.is_none_or(|t| t.elapsed() > Duration::from_secs(14)) {
@@ -548,37 +549,6 @@ fn status_loop(s: &S) {
                         .unwrap_or_default();
                 }
             }
-            let o = bluez();
-            bt = o
-                .values()
-                .find_map(|i| i.get("org.bluez.Adapter1"))
-                .map(|p| p.get("Powered").is_some_and(|v| b_of(v)));
-            dev = o
-                .values()
-                .filter(|i| {
-                    i.get("org.bluez.Device1")
-                        .and_then(|p| p.get("Connected"))
-                        .is_some_and(|v| b_of(v))
-                })
-                .max_by_key(|i| {
-                    i["org.bluez.Device1"]
-                        .get("Icon")
-                        .and_then(|v| s_of(v))
-                        .is_some_and(|i| i.starts_with("audio"))
-                })
-                .map(|i| {
-                    let n = i["org.bluez.Device1"]
-                        .get("Alias")
-                        .and_then(|v| s_of(v))
-                        .unwrap_or_default();
-                    (
-                        n,
-                        i.get("org.bluez.Battery1")
-                            .and_then(|p| p.get("Percentage"))
-                            .and_then(|v| n_of(v))
-                            .map(|x| x as u8),
-                    )
-                });
         }
         let bat = sysfs("power_supply")
             .into_iter()
@@ -597,15 +567,8 @@ fn status_loop(s: &S) {
             .and_then(|(p, m)| Some(read(p.join("brightness"))?.parse::<f32>().ok()? / m));
         s.update(|d| {
             let mut n = d.status.clone();
-            (
-                n.wifi,
-                n.net_name,
-                n.bt,
-                n.bt_dev,
-                n.battery,
-                n.brightness,
-                n.night,
-            ) = (wifi, name.clone(), bt, dev.clone(), bat, br, night);
+            (n.wifi, n.net_name, n.battery, n.brightness, n.night) =
+                (wifi, name.clone(), bat, br, night);
             let c = n != d.status;
             d.status = n;
             c

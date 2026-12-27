@@ -452,6 +452,7 @@ pub fn start(s: &S) {
     for (n, f) in [
         ("windows", win_loop as fn(&S)),
         ("status", super::sound_win::status_loop),
+        ("bluetooth", super::headset::follow),
         ("spectre", |s| {
             crate::spectrum::run(s, super::sound_win::Listen::open)
         }),
@@ -1342,7 +1343,10 @@ pub fn act(s: &S, a: Action) -> Result<(), String> {
         Action::Desktop(_) | Action::DeskDrop(_) | Action::DeskGather | Action::DeskMove(..) => {
             Err("Windows ne laisse pas gérer ses bureaux ; Win+Tab les montre".into())
         }
-        Action::Output(_) => shell_open("ms-settings:sound", None),
+        // Windows a refusé : ses propres réglages restent à un clic.
+        Action::Output(id) => {
+            super::headset::output(&id).or_else(|_| shell_open("ms-settings:sound", None))
+        }
         Action::Pick => Err("Pas de pipette sous Windows pour l'instant".into()),
         Action::Shots(_) => Err("Pas d'aperçu des fenêtres sous Windows pour l'instant".into()),
         Action::TrayScroll(..) | Action::TrayMenu(..) | Action::TrayPick(..) => {
