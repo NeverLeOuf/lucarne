@@ -20,6 +20,7 @@ pub(crate) mod guide;
 mod hub;
 mod monitor;
 mod music;
+mod phone;
 mod picker;
 mod prefs;
 mod quick;
@@ -174,6 +175,7 @@ pub(crate) struct View {
     agenda: Arc<Vec<Event>>,
     busy_days: HashSet<NaiveDate>,
     stash: Vec<std::path::PathBuf>,
+    share: Arc<crate::share::Share>,
     timer: Option<Timer>,
     toast: Option<(String, Instant)>,
     drag: bool,
@@ -542,7 +544,12 @@ impl Shell {
         }
     }
     fn modal(&self) -> bool {
-        !matches!(self.open, Open::None | Open::Hub | Open::Welcome) || self.by_key
+        let free = match self.open {
+            Open::None | Open::Hub | Open::Welcome => true,
+            Open::Phone => self.pieces.phone.auto,
+            _ => false,
+        };
+        !free || self.by_key
     }
     /// Vrai tant qu'un panneau est ouvert ou se referme (hôte Windows : fenêtre agrandie).
     pub fn expanded(&self) -> bool {
@@ -843,6 +850,7 @@ impl Shell {
                 .collect();
         }
         v.stash = d.store.stash.clone();
+        v.share = d.share.clone();
         v.timer = d.store.timer.clone();
         v.toast = d.toast.clone();
         (v.drag, v.drag_pos, v.awake, v.quiet) = (
@@ -939,6 +947,11 @@ impl Shell {
                 Cmd::Music => self.toggle(Open::Music),
                 Cmd::Guide => self.toggle(Open::Guide),
                 Cmd::Desks => self.toggle(Open::Desks),
+                // Descendu tout seul, il prend le clavier au lieu de se refermer.
+                Cmd::Phone if self.open == Open::Phone && self.pieces.phone.auto => {
+                    self.pieces.phone.auto = false
+                }
+                Cmd::Phone => self.toggle(Open::Phone),
                 Cmd::Do(c) => self.guide_do(c),
                 Cmd::App(n) => {
                     if let Some(it) = self.v.dock(self.v.cfg.labels).get(n - 1).cloned() {
@@ -949,12 +962,27 @@ impl Shell {
         }
     }
 
+    /// Le téléphone envoie quelque chose : l'encoche descend le dire, dès que rien d'autre n'est ouvert.
+    fn phone_calls(&mut self) {
+        let Some(id) = self.v.share.offer.as_ref().map(|o| o.id) else {
+            return;
+        };
+        if self.lead && !self.v.zen && self.open == Open::None && self.pieces.phone.seen != id {
+            self.set_open(Open::Phone);
+            self.pieces.phone.auto = true
+        }
+        if self.open == Open::Phone {
+            self.pieces.phone.seen = id
+        }
+    }
+
     pub fn ui(&mut self, root: &mut Ui) {
         let ctx = root.ctx().clone();
         let dt = ctx.input(|i| i.stable_dt).min(0.05);
         self.now = ctx.input(|i| i.time);
         self.img.poll(&ctx);
         self.snapshot();
+        self.phone_calls();
         let wall = self.s.get().wall.clone();
         self.glass.sync(&ctx, &wall);
         self.panes.clear();

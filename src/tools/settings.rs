@@ -2015,6 +2015,15 @@ impl Settings {
             line(
                 ui,
                 t,
+                "Partage avec le téléphone",
+                "Fichiers et liens par LocalSend ou KDE Connect, sur ton réseau seulement. Éteint, Lucarne y est invisible.",
+                |ui| {
+                    toggle(ui, &mut self.c.share, t);
+                },
+            );
+            line(
+                ui,
+                t,
                 "Barres de musique en rythme",
                 if cfg!(windows) {
                     "Elles suivent le son qui sort du PC, jamais le micro. Rien n'est gardé."

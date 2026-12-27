@@ -331,6 +331,7 @@ pub struct Config {
     pub rhythm: bool,  // les barres de musique suivent le son
     pub updates: bool, // cherche une nouvelle version une fois par jour (Windows)
     pub clipboard: bool,
+    pub share: bool, // échanges avec le téléphone ; éteint, rien n'écoute sur le réseau
     pub notifications: bool,
     pub labels: bool,    // un bouton titré par fenêtre
     pub split: bool,     // encoche en haut, barre des tâches en bas
@@ -822,6 +823,7 @@ impl Config {
             rhythm: true,
             updates: true,
             clipboard: true,
+            share: false,
             notifications: true,
             labels: false,
             split: false,

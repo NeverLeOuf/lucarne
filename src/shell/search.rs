@@ -2483,6 +2483,12 @@ fn commands() -> Vec<(&'static str, &'static str, &'static str, Do)> {
             act(Action::SystemSettings("wifi")),
         ),
         (
+            "Téléphone",
+            "partage envoyer recevoir fichier photo iphone android airdrop localsend kde connect",
+            ic::DEVICE_MOBILE,
+            Do::Go(Open::Phone),
+        ),
+        (
             "Réglages Bluetooth",
             "casque appareil",
             ic::BLUETOOTH,

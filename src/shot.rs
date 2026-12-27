@@ -260,6 +260,10 @@ pub fn run(args: &[String]) -> Result<(), String> {
             w.desks = vec![format!("d{}", i * 3 / n.max(1))]
         }
     }
+    if name == "phone" {
+        s.get().cfg.share = arg != "eteint";
+        s.get().share = std::sync::Arc::new(crate::share::demo(arg))
+    }
     if name == "timer" {
         s.get().store.timer = Some(Timer {
             end: chrono::Local::now() + chrono::Duration::seconds(754),

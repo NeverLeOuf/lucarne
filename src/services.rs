@@ -180,6 +180,10 @@ pub fn start(s: &S) {
     crate::guard::service("look", move || look(&s2, true));
     let s2 = s.clone();
     crate::guard::service("agendas", move || crate::agendas::run(&s2));
+    let s2 = s.clone();
+    crate::guard::service("partage", move || crate::share::run(&s2));
+    let s2 = s.clone();
+    crate::guard::service("kdeconnect", move || sys::phone::run(&s2));
     sys::start(s);
 }
 

@@ -75,6 +75,7 @@ panels! {
     Monitor monitor: monitor::Monitor, Under(Slot::Meters);
     App app: app::AppMenu, Under(Slot::Dock);
     Desks desks: desks::Desks, Under(Slot::Dock);
+    Phone phone: phone::Phone, Pill;
     Prefs prefs: prefs::Prefs, Center;
     Welcome welcome: welcome::Welcome, Center;
 }
