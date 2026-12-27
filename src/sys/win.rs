@@ -1201,6 +1201,22 @@ pub fn paste(_: Duration) -> Option<String> {
         .and_then(|mut c| c.get_text())
         .ok()
 }
+/// Une copie que ni l'historique de Windows, ni son nuage, ni Lucarne ne retiennent.
+pub fn copy_secret(t: &str) -> Result<(), String> {
+    use arboard::SetExtWindows;
+    arboard::Clipboard::new()
+        .and_then(|mut c| {
+            c.set()
+                .exclude_from_monitoring()
+                .exclude_from_cloud()
+                .exclude_from_history()
+                .text(t)
+        })
+        .map_err(|e| e.to_string())
+}
+pub fn copy_nothing() {
+    let _ = arboard::Clipboard::new().and_then(|mut c| c.clear());
+}
 pub fn copy(t: &str) -> Result<(), String> {
     arboard::Clipboard::new()
         .and_then(|mut c| c.set_text(t))
@@ -1432,6 +1448,7 @@ pub fn act(s: &S, a: Action) -> Result<(), String> {
         | Action::Tool(_)
         | Action::Copy(_)
         | Action::CopyImage(_)
+        | Action::Secret(_)
         | Action::CopyFiles(_) => Err("Action mal aiguillée".into()),
     }
 }

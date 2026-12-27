@@ -1690,6 +1690,33 @@ pub fn copy_image(p: &Path) -> Result<(), String> {
     }
     super::drag::copy_files(&[p.to_path_buf()])
 }
+/// Une copie que Klipper et l'historique de Lucarne ignorent, marquée comme le font les gestionnaires de mots de passe.
+pub fn copy_secret(t: &str) -> Result<(), String> {
+    use wl_clipboard_rs::copy::{MimeSource, MimeType, Options, Source};
+    let one = |b: &[u8], mime_type| MimeSource {
+        source: Source::Bytes(b.into()),
+        mime_type,
+    };
+    if Options::new()
+        .copy_multi(vec![
+            one(t.as_bytes(), MimeType::Text),
+            one(
+                b"secret",
+                MimeType::Specific("x-kde-passwordManagerHint".into()),
+            ),
+        ])
+        .is_ok()
+    {
+        return Ok(());
+    }
+    x_clip(|c| c.set_text(t))
+}
+pub fn copy_nothing() {
+    use wl_clipboard_rs::copy::{ClipboardType, Seat, clear};
+    if clear(ClipboardType::Regular, Seat::All).is_err() {
+        let _ = x_clip(|c| c.clear());
+    }
+}
 /// Sous X11, ou quand le bureau ne partage pas son presse-papiers Wayland. Gardé ouvert : le fermer viderait ce qu'on vient d'y poser.
 pub(super) fn x_clip<T>(
     f: impl FnOnce(&mut arboard::Clipboard) -> Result<T, arboard::Error>,

@@ -186,6 +186,13 @@ pub fn start(s: &S) {
     crate::guard::service("agents", move || crate::agents::run(&s2));
     let s2 = s.clone();
     crate::guard::service("github", move || crate::agents::github::run(&s2));
+    if s.get().cfg.vault {
+        crate::vault::open(s, false)
+    }
+    let s2 = s.clone();
+    crate::guard::service("partage", move || crate::share::run(&s2));
+    let s2 = s.clone();
+    crate::guard::service("kdeconnect", move || sys::phone::run(&s2));
     sys::start(s);
 }
 
@@ -196,6 +203,7 @@ fn run(s: &S, a: Action) {
             sys::copy(&t)
         }
         Action::CopyImage(p) => sys::copy_image(&p),
+        Action::Secret(t) => crate::vault::copy(t),
         Action::CopyFiles(v) => sys::copy_files(&v).map(|_| {
             s.toast(if v.len() > 1 {
                 "Fichiers copiés, prêts à coller"

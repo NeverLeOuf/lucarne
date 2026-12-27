@@ -387,6 +387,8 @@ pub enum Cmd {
     Sound,
     Music,
     Desks,
+    Codes,
+    Phone,
     Guide,
     Agents,
     Stir, // un agent IA a changé d'état : ne concerne que son service
@@ -395,7 +397,7 @@ pub enum Cmd {
     App(usize), // n-ième icône de la barre
 }
 impl Cmd {
-    pub const ALL: [(&'static str, Cmd); 17] = [
+    pub const ALL: [(&'static str, Cmd); 19] = [
         ("search", Cmd::Search),
         ("switch", Cmd::Switch),
         ("clip", Cmd::Clip),
@@ -412,6 +414,8 @@ impl Cmd {
         ("desks", Cmd::Desks),
         ("agents", Cmd::Agents),
         ("stir", Cmd::Stir),
+        ("codes", Cmd::Codes),
+        ("phone", Cmd::Phone),
         ("studio", Cmd::Studio),
     ];
     pub fn parse(s: &str) -> Option<Cmd> {
@@ -463,6 +467,7 @@ pub enum Action {
     Tool(Vec<String>),
     Copy(String),
     CopyImage(PathBuf),
+    Secret(crate::vault::Hush), // copie qui ne laisse pas de trace
     CopyFiles(Vec<PathBuf>),
     Lock,
     Suspend,
@@ -525,7 +530,7 @@ pub struct Data {
     pub status: Status,
     pub streams: Vec<Stream>,
     pub outputs: Vec<(String, String, bool)>, // identifiant, nom, en cours
-    pub headsets: Arc<Vec<crate::headset::Headset>>, // casques et écouteurs Bluetooth connectés
+    pub headsets: Option<Arc<Vec<crate::headset::Headset>>>, // casques Bluetooth connectés ; rien tant que le système n'a pas répondu
     pub stats: Stats,
     pub want: u8, // qui regarde les mesures : 0 personne, 1 la barre, 2 un panneau détaillé
     pub blur: bool, // le compositeur sait flouter ce qu'il y a derrière
@@ -536,7 +541,9 @@ pub struct Data {
     pub rates: Rates,
     pub notifs: Vec<Notif>,
     pub notif_seq: u64,
+    pub vault: Arc<crate::vault::Vault>, // codes à 6 chiffres
     pub clips: VecDeque<ClipEntry>,
+    pub share: Arc<crate::share::Share>, // échanges avec le téléphone
     pub own_copy: Option<String>,
     pub apps: Arc<Vec<App>>,
     pub index: Arc<Index>,
@@ -666,6 +673,8 @@ impl Shared {
             x.push(&d.cfg, &c)
         }
         d.cfg = c;
+        // Un service peut attendre ce réglage pour commencer ou s'arrêter.
+        self.poke()
     }
     /// Reprend ce qu'un autre programme de Lucarne a écrit. Faux : le fichier a bougé entre-temps, à relire.
     pub fn reread(&self) -> bool {
@@ -684,6 +693,7 @@ impl Shared {
                 d.index_at = None
             }
             d.cfg = c;
+            self.poke();
             true
         });
         done

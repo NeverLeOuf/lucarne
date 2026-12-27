@@ -15,6 +15,7 @@ mod launch;
 mod mcp;
 mod query;
 mod services;
+mod share;
 mod shelf;
 mod shell;
 #[cfg(target_os = "linux")]
@@ -26,9 +27,10 @@ mod theme;
 mod tools;
 mod ui;
 mod update;
+mod vault;
 
 const HELP: &str = "lucarne                     lance la barre
-lucarne search|switch|clip|hub|quick|calendar|monitor|desks|agents|prefs|close|quit
+lucarne search|switch|clip|hub|quick|calendar|monitor|desks|agents|codes|phone|prefs|close|quit
                             pilote la barre en cours
 lucarne files [dossier]     explorateur (« files --rendre » rend sa place à celui d'avant)
 lucarne tasks               moniteur
