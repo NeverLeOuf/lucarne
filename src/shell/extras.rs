@@ -85,7 +85,7 @@ impl Shell {
         let hover = self.peek.hover.take();
         // L'aperçu sort du bord où se trouve ce qu'on survole ; changer de bord le fait repartir de zéro.
         if let Some((k, ..)) = &hover {
-            let low = self.low(if k.starts_with("etat ") || k.starts_with("zone ") { 2 } else if k.starts_with("widget ") { 1 } else { 0 });
+            let low = self.low(if k.starts_with("etat ") || k.starts_with("zone ") { Slot::Status } else if k.starts_with("widget ") { Slot::Meters } else { Slot::Dock });
             if low != self.peek.low { self.peek.low = low; self.peek.cur = None; self.peek.rect = None; self.peek.a = 0.0 }
         }
         let low = self.peek.low;
@@ -221,7 +221,7 @@ impl Shell {
             let k = ui.ctx().animate_bool_with_time(Id::unique(("bureau", id)), *on, 0.2);
             let cw = 14.0 + 10.0 * k;
             let q = Rect::from_center_size(pos2(x + cw / 2.0, y), vec2(cw, self.bar_h()));
-            let (resp, h) = hot(ui, self.reach(q, 0), ("bureau", i));
+            let (resp, h) = hot(ui, self.reach(q, Slot::Dock), ("bureau", i));
             rr(ui.painter(), Rect::from_center_size(q.center(), vec2(7.0 + 10.0 * k + 1.5 * h, 7.0 + 1.5 * h)), 5.0, self.t.dim.gamma_multiply(0.5 + 0.5 * h).lerp_to_gamma(self.t.accent, k));
             if resp.clicked() { go = Some(i) }
             if resp.secondary_clicked() { self.peek.dismiss(); self.toggle(Open::Desks) }
@@ -293,7 +293,7 @@ impl Shell {
         let mut x = r.left() + 22.0;
         for i in self.tray_items().to_vec() {
             let q = Rect::from_center_size(pos2(x, r.center().y), vec2(27.0, r.height()));
-            let (resp, h) = hot(ui, self.reach(q, 2), ("zone", &i.id));
+            let (resp, h) = hot(ui, self.reach(q, Slot::Status), ("zone", &i.id));
             let s = 17.0 + 2.0 * h;
             let ic_r = Rect::from_center_size(q.center(), Vec2::splat(s));
             match self.img.get(&i.icon, 64) {

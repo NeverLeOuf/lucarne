@@ -176,7 +176,7 @@ impl Shell {
 
     pub(super) fn draw_pill(&mut self, ui: &mut Ui, r: Rect, now: DateTime<Local>) {
         let id = ui.scope_id().with("pilule");
-        let resp = ui.interact(self.reach(r, 4), id, Sense::click());
+        let resp = ui.interact(self.reach(r, Slot::Pill), id, Sense::click());
         let k = self.pill.mix;
         let e = 1.0 - (1.0 - k).powi(3);
         let base = ui.opacity();
@@ -278,7 +278,7 @@ impl Shell {
         let p = ui.painter().clone();
         let y = r.center().y;
         let cells = self.cells(&p, now);
-        let mouse = ui.input(|i| i.pointer.hover_pos()).filter(|m| self.reach(r, 4).contains(*m));
+        let mouse = ui.input(|i| i.pointer.hover_pos()).filter(|m| self.reach(r, Slot::Pill).contains(*m));
         let mut x = r.center().x - cells.iter().map(|c| c.1).sum::<f32>() / 2.0;
         for (n, (c, w)) in cells.into_iter().enumerate() {
             let q = Rect::from_min_size(pos2(x, r.top()), vec2(w, r.height()));
