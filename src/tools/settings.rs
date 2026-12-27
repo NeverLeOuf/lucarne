@@ -17,7 +17,7 @@ impl Settings {
         let s = self.s.clone();
         crate::services::spawn("raccourci", move || {
             let msg = take.map(|on| match crate::sys::alt_space(on) { Ok(()) => ("Raccourci mis à jour".into(), false), Err(e) => (e, true) });
-            *slot.lock().unwrap() = Some((crate::sys::search_key(), msg));
+            *slot.lock().unwrap_or_else(|e| e.into_inner()) = Some((crate::sys::search_key(), msg));
             s.update(|_| true);
         });
     }
@@ -528,7 +528,7 @@ impl Settings {
     fn data_page(&mut self, ui: &mut Ui, t: &Theme) {
         self.agendas_card(ui, t);
         card(ui, t, "Recherche", |ui| {
-            let told = self.wait.as_ref().and_then(|w| w.lock().unwrap().take());
+            let told = self.wait.as_ref().and_then(|w| w.lock().unwrap_or_else(|e| e.into_inner()).take());
             if let Some((k, m)) = told { (self.key, self.wait) = (k, None); if m.is_some() { self.msg = m } }
             let busy = self.wait.is_some();
             if busy { ui.ctx().request_repaint_after(std::time::Duration::from_millis(100)) }

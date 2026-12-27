@@ -23,7 +23,7 @@ struct Common { clip: Mutex<(Vec<PathBuf>, bool)>, undo: Mutex<Vec<Undo>>, sizes
 impl Common {
     /// L'index du disque, lu à la première recherche seulement : ouvrir un dossier ne coûte que ce dossier.
     fn index(&self, roots: &[PathBuf]) -> Arc<Index> {
-        let mut g = self.index.lock().unwrap();
+        let mut g = self.index.lock().unwrap_or_else(|e| e.into_inner());
         if let Some((i, at)) = &*g && at.elapsed().as_secs() < 120 { return i.clone() }
         // Celui que la barre garde sur disque, remis à jour, plutôt qu'une lecture complète.
         let i = Arc::new(Index::fresh(g.as_ref().map(|x| &*x.0), roots));
@@ -116,8 +116,8 @@ impl Pane {
         spawn("veille", move || loop {
             std::thread::sleep(std::time::Duration::from_secs(1));
             let Some(eye) = eye.upgrade() else { return };
-            let (d, at) = eye.lock().unwrap().clone();
-            if !d.as_os_str().is_empty() && stamp(&d) != at { news.lock().unwrap().push(News::Stale(d)); c.request_repaint() }
+            let (d, at) = eye.lock().unwrap_or_else(|e| e.into_inner()).clone();
+            if !d.as_os_str().is_empty() && stamp(&d) != at { news.lock().unwrap_or_else(|e| e.into_inner()).push(News::Stale(d)); c.request_repaint() }
         });
         f
     }
@@ -125,19 +125,19 @@ impl Pane {
     /// Fait un travail à côté, puis en rend compte au volet.
     fn later(&self, name: &str, f: impl FnOnce() -> Option<News> + Send + 'static) {
         let (n, c) = (self.news.clone(), self.ctx.clone());
-        spawn(name, move || if let Some(x) = f() { n.lock().unwrap().push(x); c.request_repaint() });
+        spawn(name, move || if let Some(x) = f() { n.lock().unwrap_or_else(|e| e.into_inner()).push(x); c.request_repaint() });
     }
     fn load(&mut self) {
         self.band = None;
         self.nav.fetch_add(1, Relaxed); // arrête le calcul des tailles du dossier précédent
         let (d, slot, c, eye) = (self.dir(), self.incoming.clone(), self.ctx.clone(), self.eye.clone());
-        *eye.lock().unwrap() = Default::default();
+        *eye.lock().unwrap_or_else(|e| e.into_inner()) = Default::default();
         // Lecture en tâche de fond : un disque lent ne fige jamais la fenêtre.
         spawn("lecture", move || {
             let at = stamp(&d);
             let r = read(&d);
-            *eye.lock().unwrap() = (d.clone(), at);
-            *slot.lock().unwrap() = Some((d, r));
+            *eye.lock().unwrap_or_else(|e| e.into_inner()) = (d.clone(), at);
+            *slot.lock().unwrap_or_else(|e| e.into_inner()) = Some((d, r));
             c.request_repaint();
         });
     }
@@ -192,7 +192,7 @@ impl Pane {
         self.list = if q.is_empty() {
             use rayon::prelude::*;
             let mut v: Vec<Arc<Entry>> = self.raw.iter().filter(|e| self.hidden || !e.name.starts_with('.')).cloned().collect();
-            let sizes = if self.sort == Sort::Size { self.sh.sizes.lock().unwrap().clone() } else { HashMap::new() };
+            let sizes = if self.sort == Sort::Size { self.sh.sizes.lock().unwrap_or_else(|e| e.into_inner()).clone() } else { HashMap::new() };
             let size = |e: &Entry| if e.dir { sizes.get(&e.path).map_or(0, |s| s.0) } else { e.size };
             v.par_sort_by(|a, b| b.dir.cmp(&a.dir).then_with(|| {
                 let o = match self.sort { Sort::Name => natural(&a.key, &b.key).then_with(|| a.name.cmp(&b.name)), Sort::Size => size(a).cmp(&size(b)), Sort::Date => a.at.cmp(&b.at) };
@@ -222,8 +222,8 @@ impl Pane {
         let (c, sh) = (self.ctx.clone(), self.sh.clone());
         spawn("operation", move || {
             let (u, e) = f(&prog);
-            if let Some(u) = u { let mut l = sh.undo.lock().unwrap(); l.push(u); if l.len() > 50 { l.remove(0); } }
-            let mut j = j.lock().unwrap();
+            if let Some(u) = u { let mut l = sh.undo.lock().unwrap_or_else(|e| e.into_inner()); l.push(u); if l.len() > 50 { l.remove(0); } }
+            let mut j = j.lock().unwrap_or_else(|e| e.into_inner());
             j.done = true;
             j.error = (!e.is_empty()).then(|| e.join(" ; "));
             c.request_repaint();
@@ -231,7 +231,7 @@ impl Pane {
     }
     /// Ce que le bureau a copié passe d'abord : il peut venir de Dolphin ou d'un navigateur.
     fn paste(&mut self) {
-        let (own, d) = (self.sh.clip.lock().unwrap().clone(), self.dir());
+        let (own, d) = (self.sh.clip.lock().unwrap_or_else(|e| e.into_inner()).clone(), self.dir());
         self.later("coller", move || {
             let c = match desk::clip_get() {
                 Clip::Files(v, cut) => { let cut = cut || (own.1 && v == own.0); Clip::Files(v, cut) }
@@ -251,7 +251,7 @@ impl Pane {
         if taken.is_empty() { self.start(src, mv, d, Clash::Both) } else { self.sheet = Some(Sheet::Clash { src, mv, d, taken }) }
     }
     fn start(&mut self, src: Vec<PathBuf>, mv: bool, d: PathBuf, how: Clash) {
-        if mv { let mut c = self.sh.clip.lock().unwrap(); if c.0 == src { *c = Default::default() } }
+        if mv { let mut c = self.sh.clip.lock().unwrap_or_else(|e| e.into_inner()); if c.0 == src { *c = Default::default() } }
         self.job(format!("{} de {} élément(s)", if mv { "Déplacement" } else { "Copie" }, src.len()), move |g| {
             // Un déplacement sur le même disque est instantané : rien à mesurer.
             if !mv || src.iter().any(|p| !crate::sys::probe::same_disk(p, &d)) { g.total.store(src.iter().map(|p| ops::weight(p, &|| g.cancel.load(Relaxed))).sum(), Relaxed) }
@@ -277,7 +277,7 @@ impl Pane {
         });
     }
     fn undo(&mut self) {
-        let Some(u) = self.sh.undo.lock().unwrap().pop() else { self.say("Rien à annuler", false); return };
+        let Some(u) = self.sh.undo.lock().unwrap_or_else(|e| e.into_inner()).pop() else { self.say("Rien à annuler", false); return };
         self.say(u.label(), false);
         self.job("Annulation".into(), move |g| (None, u.run(g).err().into_iter().collect()));
     }
@@ -294,7 +294,7 @@ impl Pane {
     /// Calcule la taille des dossiers affichés, un par un, sans gêner le reste.
     fn measure(&mut self) {
         if !self.s.get().cfg.files_sizes { return }
-        let dirs: Vec<PathBuf> = { let c = self.sh.sizes.lock().unwrap(); self.raw.iter().filter(|e| e.dir && c.get(&e.path).is_none_or(|s| s.1.elapsed().as_secs() > 60)).map(|e| e.path.clone()).collect() };
+        let dirs: Vec<PathBuf> = { let c = self.sh.sizes.lock().unwrap_or_else(|e| e.into_inner()); self.raw.iter().filter(|e| e.dir && c.get(&e.path).is_none_or(|s| s.1.elapsed().as_secs() > 60)).map(|e| e.path.clone()).collect() };
         if dirs.is_empty() { return }
         let (sh, nav, me, c, rs) = (self.sh.clone(), self.nav.clone(), self.nav.load(Relaxed), self.ctx.clone(), self.resort.clone());
         spawn("tailles", move || {
@@ -304,7 +304,7 @@ impl Pane {
             for d in dirs {
                 let n = pool.install(|| ops::weight(&d, &stop));
                 if stop() { return }
-                let mut m = sh.sizes.lock().unwrap();
+                let mut m = sh.sizes.lock().unwrap_or_else(|e| e.into_inner());
                 if m.len() > 20_000 { m.clear() }
                 m.insert(d, (n, Instant::now()));
                 drop(m);
@@ -327,7 +327,7 @@ impl Pane {
     }
     /// Un élément vient d'être créé : on peut l'annuler, il est choisi, et son nom prêt à changer.
     fn made(&mut self, p: PathBuf, rename: bool) {
-        self.sh.undo.lock().unwrap().push(Undo::Made(vec![p.clone()]));
+        self.sh.undo.lock().unwrap_or_else(|e| e.into_inner()).push(Undo::Made(vec![p.clone()]));
         if rename { self.rename = Some((p.clone(), p.file_name().unwrap_or_default().to_string_lossy().into_owned(), true)) }
         self.tabs[self.cur].sel.clear();
         self.select = Some(p);
@@ -417,7 +417,7 @@ impl Pane {
             "mkdir" => self.new_dir(),
             "copy" | "cut" => { let v = self.chosen(); if !v.is_empty() {
                 self.say(format!("{} élément(s) prêt(s) à coller, ici ou ailleurs", v.len()), false);
-                *self.sh.clip.lock().unwrap() = (v.clone(), a == "cut");
+                *self.sh.clip.lock().unwrap_or_else(|e| e.into_inner()) = (v.clone(), a == "cut");
                 let (cut, c) = (a == "cut", ctx.clone());
                 // Sans le presse-papiers du bureau, les chemins au moins restent collables ailleurs.
                 self.later("copier", move || { if !desk::clip_set(&v, cut) { c.copy_text(v.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join("\n")) } None });
@@ -463,7 +463,7 @@ impl Pane {
                 it(ui, ic::FOLDER_PLUS, "Nouveau dossier", "Ctrl+Maj+N", "mkdir", true);
                 it(ui, ic::FILE_PLUS, "Nouveau fichier texte", "", "mkfile", true);
                 it(ui, ic::CLIPBOARD, "Coller", "Ctrl+V", "paste", true);
-                it(ui, ic::ARROW_COUNTER_CLOCKWISE, "Annuler", "Ctrl+Z", "undo", !self.sh.undo.lock().unwrap().is_empty());
+                it(ui, ic::ARROW_COUNTER_CLOCKWISE, "Annuler", "Ctrl+Z", "undo", !self.sh.undo.lock().unwrap_or_else(|e| e.into_inner()).is_empty());
                 ui.separator();
                 it(ui, ic::TERMINAL_WINDOW, "Ouvrir un terminal ici", "F4", "term", true);
                 it(ui, ic::EYE, if self.hidden { "Masquer les fichiers cachés" } else { "Afficher les fichiers cachés" }, "Ctrl+H", "hidden", true);
@@ -485,7 +485,7 @@ impl Pane {
             if resp.middle_clicked() { go = Some((p.to_owned(), true)) }
             resp
         };
-        let places = self.sh.places.lock().unwrap().clone();
+        let places = self.sh.places.lock().unwrap_or_else(|e| e.into_inner()).clone();
         for (g, n, p) in &places { place(ui, g, n, p, None, 0.0); }
         let trash = side_row(ui, t, ic::TRASH, "Corbeille", Path::new("corbeille"), bin, None, 0.0);
         let favs = self.s.get().cfg.files_favs.clone();
@@ -495,7 +495,7 @@ impl Pane {
             let n = p.file_name().map_or(p.display().to_string(), |n| n.to_string_lossy().into_owned());
             place(ui, ic::PUSH_PIN, &n, p, None, 0.0).on_hover_text(p.display().to_string()).context_menu(|ui| if ui.button(format!("{}   Retirer des favoris", ic::PUSH_PIN_SLASH)).clicked() { unfav = Some(p.clone()); ui.close() });
         }
-        let drives = self.sh.drives.lock().unwrap().clone();
+        let drives = self.sh.drives.lock().unwrap_or_else(|e| e.into_inner()).clone();
         let mut mount = None;
         if !drives.is_empty() { title(ui, "Disques") }
         for d in &drives {
@@ -636,7 +636,7 @@ impl Pane {
             } else if resp.lost_focus() {
                 let (p, name) = (p.clone(), name.clone());
                 self.rename = None;
-                if !ui.input(|i| i.key_pressed(Key::Escape)) { match ops::rename(&p, &name) { Ok(n) => { if n != p { self.sh.undo.lock().unwrap().push(Undo::Moved(vec![(p, n.clone())])) } self.select = Some(n); self.load() } Err(e) => self.say(e, true) } }
+                if !ui.input(|i| i.key_pressed(Key::Escape)) { match ops::rename(&p, &name) { Ok(n) => { if n != p { self.sh.undo.lock().unwrap_or_else(|e| e.into_inner()).push(Undo::Moved(vec![(p, n.clone())])) } self.select = Some(n); self.load() } Err(e) => self.say(e, true) } }
             }
             return;
         }
@@ -690,7 +690,7 @@ impl Pane {
             if y < off { sa = sa.vertical_scroll_offset(y) } else if y + rh > off + view.height() { sa = sa.vertical_scroll_offset(y + rh - view.height()) }
         }
         if let Some(y) = self.scroll.take() { sa = sa.vertical_scroll_offset(y) }
-        let cut = { let c = self.sh.clip.lock().unwrap(); if c.1 { c.0.iter().cloned().collect() } else { HashSet::new() } };
+        let cut = { let c = self.sh.clip.lock().unwrap_or_else(|e| e.into_inner()); if c.1 { c.0.iter().cloned().collect() } else { HashSet::new() } };
         let sizes = self.sh.clone();
         let mut dropped = None;
         // Seules les lignes visibles sont construites : un dossier de 100 000 fichiers reste fluide.
@@ -728,7 +728,7 @@ impl Pane {
                     text(ui.painter(), pos2(r.left() + 22.0, r.center().y), Align2::CENTER_CENTER, kind_icon(&e.path, e.dir), if e.dir { icon_fill(18.0) } else { icon(18.0) }, if e.dir { t.fill } else { t.dim }.gamma_multiply(if cut { 0.4 } else { 1.0 }));
                     self.label(ui, Rect::from_min_max(pos2(r.left() + 44.0, r.top()), pos2(area.right() - cd - 16.0, r.bottom())), &e, t, false, searching);
                     if wide { text(ui.painter(), pos2(area.right() - cd, r.center().y), Align2::LEFT_CENTER, when(e.at), regular(12.0), t.dim); }
-                    let size = if e.dir { sizes.sizes.lock().unwrap().get(&e.path).map(|s| s.0) } else { Some(e.size) };
+                    let size = if e.dir { sizes.sizes.lock().unwrap_or_else(|e| e.into_inner()).get(&e.path).map(|s| s.0) } else { Some(e.size) };
                     if let Some(n) = size { text(ui.painter(), pos2(area.right() - cs, r.center().y), Align2::LEFT_CENTER, human(n), regular(12.0), t.dim); }
                     self.click(ui, &resp, i);
                     self.menu(&resp, true);
@@ -747,7 +747,7 @@ impl Pane {
         // Barre d'état
         let y = full.bottom() - 13.0;
         let sel = &self.tabs[self.cur].sel;
-        let size: u64 = { let c = self.sh.sizes.lock().unwrap(); sel.iter().filter_map(|i| self.list.get(*i)).map(|e| if e.dir { c.get(&e.path).map_or(0, |s| s.0) } else { e.size }).sum() };
+        let size: u64 = { let c = self.sh.sizes.lock().unwrap_or_else(|e| e.into_inner()); sel.iter().filter_map(|i| self.list.get(*i)).map(|e| if e.dir { c.get(&e.path).map_or(0, |s| s.0) } else { e.size }).sum() };
         let mut s = format!("{} élément{}", self.list.len(), if self.list.len() > 1 { "s" } else { "" });
         if !sel.is_empty() { s += &format!("   ·   {} sélectionné{}{}", sel.len(), if sel.len() > 1 { "s" } else { "" }, if size > 0 { format!(" ({})", human(size)) } else { String::new() }) }
         text(ui.painter(), pos2(full.left() + 8.0, y), Align2::LEFT_CENTER, s, regular(12.0), t.dim);
@@ -756,7 +756,7 @@ impl Pane {
     /// À droite en bas : ce qui tourne, sinon le dernier message.
     fn status(&mut self, ui: &mut Ui, t: &Theme, full: Rect) {
         let y = full.bottom() - 13.0;
-        let run = self.jobs.iter().find_map(|j| { let j = j.lock().unwrap(); (!j.done).then(|| (j.label.clone(), j.prog.clone(), j.at)) });
+        let run = self.jobs.iter().find_map(|j| { let j = j.lock().unwrap_or_else(|e| e.into_inner()); (!j.done).then(|| (j.label.clone(), j.prog.clone(), j.at)) });
         if let Some((l, g, at)) = run {
             // Les opérations brèves ne font pas clignoter une barre.
             if at.elapsed().as_secs_f32() > 0.25 {
@@ -854,7 +854,7 @@ impl Pane {
         if m.inner.0 {
             let v = std::mem::take(&mut b.out);
             self.bulk = None;
-            match ops::rename_many(&v) { Ok(d) => { self.say(format!("{} élément(s) renommé(s). Ctrl+Z pour revenir.", d.len()), false); if !d.is_empty() { self.sh.undo.lock().unwrap().push(Undo::Moved(d)) } self.load() } Err(e) => self.say(e, true) }
+            match ops::rename_many(&v) { Ok(d) => { self.say(format!("{} élément(s) renommé(s). Ctrl+Z pour revenir.", d.len()), false); if !d.is_empty() { self.sh.undo.lock().unwrap_or_else(|e| e.into_inner()).push(Undo::Moved(d)) } self.load() } Err(e) => self.say(e, true) }
         } else if m.inner.1 || m.should_close() { self.bulk = None }
     }
 }
@@ -914,7 +914,7 @@ impl Pane {
     fn sync(&mut self) {
         let c = self.ctx.clone();
         self.img.poll(&c);
-        let got = self.incoming.lock().unwrap().take();
+        let got = self.incoming.lock().unwrap_or_else(|e| e.into_inner()).take();
         if let Some((d, r)) = got && d == self.dir() {
             match r { Ok(v) => { self.raw = v; self.err = None } Err(e) => { self.raw.clear(); self.err = Some(e) } }
             self.loaded = Some(d);
@@ -922,13 +922,13 @@ impl Pane {
             self.measure();
         }
         if let Some(x) = self.deep.take(std::time::Duration::ZERO) && x.0 == self.dir() && !self.tabs[self.cur].q.is_empty() { self.found = x; self.show() }
-        let news = std::mem::take(&mut *self.news.lock().unwrap());
+        let news = std::mem::take(&mut *self.news.lock().unwrap_or_else(|e| e.into_inner()));
         for n in news { self.hear(n) }
         if self.resort.swap(false, Relaxed) && self.sort == Sort::Size { self.refresh() }
         if self.tabs[self.cur].q.trim() != self.last_q { self.tabs[self.cur].sel.clear(); self.refresh() }
         let mut fin = false;
         let mut errs = vec![];
-        self.jobs.retain(|j| { let j = j.lock().unwrap(); fin |= j.done; errs.extend(j.error.clone()); !j.done });
+        self.jobs.retain(|j| { let j = j.lock().unwrap_or_else(|e| e.into_inner()); fin |= j.done; errs.extend(j.error.clone()); !j.done });
         if fin { self.load(); self.sh.stale.store(true, Relaxed); if self.bin.is_some() { self.open_bin() } }
         for e in errs { self.say(e, true) }
         // Au repos, rien à redessiner ; un message s'efface tout seul.
@@ -983,7 +983,7 @@ impl Files {
         let from = desk::from_uri(arg).map(|p| p.to_string_lossy().into_owned());
         let arg = from.as_deref().unwrap_or(arg);
         let sh: Arc<Common> = Default::default();
-        *sh.places.lock().unwrap() = places();
+        *sh.places.lock().unwrap_or_else(|e| e.into_inner()) = places();
         let mut panes = vec![];
         let mut cur = 0;
         // Sans dossier demandé, on retrouve les onglets de la dernière fois.
@@ -1014,7 +1014,7 @@ impl Files {
         });
         f
     }
-    fn read_drives(&self, c: &Context) { let (sh, c) = (self.sh.clone(), c.clone()); spawn("disques", move || { let v = drives(); let mut l = places(); l.retain(|x| x.2.is_dir()); *sh.places.lock().unwrap() = l; *sh.drives.lock().unwrap() = v; c.request_repaint() }); }
+    fn read_drives(&self, c: &Context) { let (sh, c) = (self.sh.clone(), c.clone()); spawn("disques", move || { let v = drives(); let mut l = places(); l.retain(|x| x.2.is_dir()); *sh.places.lock().unwrap_or_else(|e| e.into_inner()) = l; *sh.drives.lock().unwrap_or_else(|e| e.into_inner()) = v; c.request_repaint() }); }
     /// Les volets quittent le disque avant qu'on le retire : ouverts dessus, ils l'en empêcheraient.
     fn eject(&mut self, d: Drive) {
         let (Some(at), home) = (d.at, dirs::home_dir().unwrap_or_default()) else { return };
@@ -1057,9 +1057,9 @@ impl Files {
         if self.asked != e.path {
             self.asked = e.path.clone();
             let (g, c, q) = (self.got.clone(), ui.ctx().clone(), e.path.clone());
-            spawn("apercu", move || { let l = look(&q); *g.lock().unwrap() = Some(l); c.request_repaint(); });
+            spawn("apercu", move || { let l = look(&q); *g.lock().unwrap_or_else(|e| e.into_inner()) = Some(l); c.request_repaint(); });
         }
-        if let Some(l) = self.got.lock().unwrap().take() && l.path == self.asked { self.look = l }
+        if let Some(l) = self.got.lock().unwrap_or_else(|e| e.into_inner()).take() && l.path == self.asked { self.look = l }
         let mut u = ui.new_child(UiBuilder::new().max_rect(r.shrink(14.0)));
         u.set_clip_rect(r);
         ScrollArea::vertical().id_salt(&e.path).auto_shrink(false).show(&mut u, |ui| {
@@ -1070,7 +1070,7 @@ impl Files {
             match &tex { Some(x) => { let s = x.resolution_vec2(); let k = (q.width() / s.x).min(q.height() / s.y); cover(ui.painter(), Rect::from_center_size(q.center(), s * k), R_CTRL, x, 1.0) } None => { text(ui.painter(), q.center(), Align2::CENTER_CENTER, kind_icon(&e.path, e.dir), if e.dir { icon_fill(56.0) } else { icon(56.0) }, if e.dir { t.fill } else { t.dim }); } }
             ui.add_space(8.0);
             ui.add(Label::new(RichText::new(&e.name).font(semi(15.0))).wrap());
-            let size = if e.dir { self.sh.sizes.lock().unwrap().get(&e.path).map(|s| s.0) } else { Some(e.size) };
+            let size = if e.dir { self.sh.sizes.lock().unwrap_or_else(|e| e.into_inner()).get(&e.path).map(|s| s.0) } else { Some(e.size) };
             let mut facts = vec![];
             if let Some(n) = size { facts.push(human(n)) }
             let ready = self.look.path == e.path;
@@ -1219,7 +1219,7 @@ mod tests {
         std::fs::write(e.d.join("a/bonjour.txt"), "x").unwrap();
         let d = e.d.clone();
         e.f.panes[0].s.get().cfg.roots = vec![d];
-        assert!(e.f.sh.index.lock().unwrap().is_none(), "rien n'est lu tant qu'on ne cherche pas");
+        assert!(e.f.sh.index.lock().unwrap_or_else(|e| e.into_inner()).is_none(), "rien n'est lu tant qu'on ne cherche pas");
         e.pas(vec![egui::Event::Text("b".into())]);
         e.until(|f| f.panes[0].list.iter().map(|x| x.name.as_str()).eq(["b.txt", "bonjour.txt"]));
         // Un dossier qui change ailleurs se remet à jour sans qu'on touche à rien.

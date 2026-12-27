@@ -56,7 +56,7 @@ impl Tasks {
     pub fn new(ctx: &Context, s: &S, arg: &str) -> Tasks {
         let (live, tap) = (Arc::new(Mutex::new(Live::default())), Arc::new(Tap::default()));
         let (page, focus) = match arg.strip_prefix("demo").map(|a| a.trim_start_matches('-')) { Some(a) => (a, KINDS.iter().find(|k| fold(k.1) == a).map(|k| k.0)), None => ("", None) };
-        if arg.starts_with("demo") { mesures::demo(&mut live.lock().unwrap()) } else {
+        if arg.starts_with("demo") { mesures::demo(&mut live.lock().unwrap_or_else(|e| e.into_inner())) } else {
             let (l, tp, c) = (live.clone(), tap.clone(), ctx.clone());
             tap.seen();
             spawn("mesures", move || mesures::run(&l, &tp, &c));
@@ -114,13 +114,13 @@ impl Tasks {
         let q = self.q.trim();
         let port = q.strip_prefix(':').and_then(|p| p.parse::<u16>().ok());
         if port.is_none() && !Path::new(q).is_absolute() { return None }
-        let mut f = self.found.lock().unwrap();
+        let mut f = self.found.lock().unwrap_or_else(|e| e.into_inner());
         if f.0 != q {
             *f = (q.to_owned(), None);
             let (out, q, c) = (self.found.clone(), q.to_owned(), ctx.clone());
             spawn("qui", move || {
                 let r: HashSet<u32> = match port { Some(p) => probe::port_users(p).into_iter().collect(), None => probe::users_of(Path::new(&q)).into_iter().map(|x| x.0).collect() };
-                let mut f = out.lock().unwrap();
+                let mut f = out.lock().unwrap_or_else(|e| e.into_inner());
                 if f.0 == q { f.1 = Some(r) }
                 c.request_repaint();
             });
@@ -689,7 +689,7 @@ impl Tool for Tasks {
         self.tap.freq.store(self.focus == Some(Kind::Cpu), Relaxed);
         self.img.poll(ui.ctx());
         let live = self.live.clone();
-        let l = live.lock().unwrap();
+        let l = live.lock().unwrap_or_else(|e| e.into_inner());
         CentralPanel::default().frame(Frame::NONE.fill(t.bg).inner_margin(Margin::same(16))).show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 8.0;
             self.cards(ui, &l, &t);
@@ -800,7 +800,7 @@ mod tests {
                 let mut t = Tasks::new(&ctx, &Shared::demo(), arg);
                 assert!(arg.len() < 16 || t.focus.is_some() || t.view == View::Procs);
                 for i in 0..4 {
-                    if i == 3 { *t.live.lock().unwrap() = Live::default(); t.stale = true }
+                    if i == 3 { *t.live.lock().unwrap_or_else(|e| e.into_inner()) = Live::default(); t.stale = true }
                     let raw = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)), events: vec![egui::Event::PointerMoved(pos2(200.0, 80.0 + i as f32 * 150.0))], ..Default::default() };
                     let mut o = ctx.run_ui(raw, |ui| t.ui(ui));
                     o.textures_delta.clear();

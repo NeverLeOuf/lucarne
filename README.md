@@ -302,11 +302,17 @@ Lucarne reprend Meta et Meta+1 à 9. L'état d'origine est noté dans `~/.local/
 changement ; il est remis quand on coupe le réglage, avec `lucarne quit`, ou au lancement suivant après un arrêt brutal.
 Si Lucarne ne démarre plus : `lucarne kde`.
 
-### Après une erreur (Linux)
+### Après une erreur
 
-Si le programme tombe sur une erreur, ou si KWin redémarre, Lucarne repart toute seule. Au-delà de trois reprises de suite,
-elle s'arrête et rend la barre de KDE. La dernière erreur est notée dans `~/.local/share/lucarne/plantage.txt` : c'est le
-fichier à envoyer pour la faire corriger.
+Une erreur reste là où elle arrive, et la barre continue :
+- un panneau se referme et l'encoche le dit ; rouvert, il repart à neuf ;
+- un îlot s'efface, puis revient au bout de quelques secondes. Trois erreurs de suite l'éteignent jusqu'au prochain lancement ;
+- un outil (notes, fichiers…) garde ce qu'il peut et repart dans la même fenêtre ;
+- la météo, les agendas, les mesures, l'index ou le son repartent seuls, avec une attente qui double à chaque échec.
+
+Pour tout le reste, ou si KWin redémarre, Lucarne repart toute seule. Au-delà de trois reprises de suite, elle s'arrête et
+rend la barre de KDE. La dernière erreur est notée dans `~/.local/share/lucarne/plantage.txt` (`%APPDATA%\lucarne`
+sous Windows) : c'est le fichier à envoyer pour la faire corriger.
 
 ### La pilule
 
@@ -413,6 +419,8 @@ dans `~/.local/share/lucarne/store.json` (en clair : n'y garde pas de mot de pas
   d'allumer les touches. Les cours sont ceux du dernier jour ouvré ; sans connexion, les derniers lus servent, avec leur date.
 - Barre appelée au bord, retour à l'encoche, réglages au centre et arrêt attendu par `lucarne quit` : vérifiés avec KWin 6.8.4
   et 6.3 sans écran, pas encore sur un vrai PC.
+- Erreur gardée dans sa pièce : pannes provoquées dans un panneau, un îlot et un service de la vraie barre, sous X11 sans écran ; pas encore
+  installée. Une erreur dans le calcul des places, le clavier global, le presse-papiers ou les fenêtres passe toujours par la reprise complète.
 - Reprise après une erreur : vérifiée sous Sway sans écran, pas encore installée. Elle ne couvre pas un arrêt forcé par le système
   (mémoire épuisée, pilote graphique en faute), ni la fenêtre X11 quand le bureau redémarre. Sous Windows, elle est compilée mais jamais essayée.
 - Échelle 125 et 150 % (0.4.1) : la barre se dessine à la taille exacte de l'écran, donc nette. Vérifié avec KWin 6.3 et Sway sans écran, pas
