@@ -1,6 +1,6 @@
 //! Couche système Linux : D-Bus (MPRIS, NetworkManager, BlueZ, KWin…), .desktop, icônes.
-use super::{AGAIN, again, next_try, note_crash, probe};
-use crate::{services::{detach, spawn, svg, load_file}, state::*};
+use super::{AGAIN, again, next_try, note_crash};
+use crate::{services::{detach, spawn}, state::*};
 use std::{
     collections::{HashMap, HashSet},
     path::{Path, PathBuf},
@@ -157,7 +157,7 @@ pub fn start(s: &S) {
     let c = s.clone();
     spawn("status", move || status_loop(&c));
     let c = s.clone();
-    spawn("audio", move || loop { audio_loop(&c) });
+    spawn("audio", move || super::sound::follow(&c));
     let c = s.clone();
     spawn("camera", move || camera_loop(&c));
     let c = s.clone();
@@ -577,63 +577,6 @@ pub(super) fn out(cmd: &str, args: &[&str]) -> Option<String> {
     let o = bounded(Command::new(cmd).args(args), patience(cmd)).ok()?;
     o.status.success().then(|| String::from_utf8_lossy(&o.stdout).into_owned())
 }
-fn read_audio(s: &S) {
-    let f = |t: &str| -> Option<(f32, bool)> {
-        let o = out("wpctl", &["get-volume", t])?;
-        Some((o.split_whitespace().nth(1)?.parse().ok().filter(|v: &f32| v.is_finite())?, o.contains("MUTED")))
-    };
-    let (Some((v, m)), mic) = (f("@DEFAULT_AUDIO_SINK@"), f("@DEFAULT_AUDIO_SOURCE@")) else { return };
-    s.update(|d| {
-        let n = (v, m, mic.is_some_and(|x| x.1));
-        let c = n != (d.status.vol, d.status.muted, d.status.mic_muted);
-        (d.status.vol, d.status.muted, d.status.mic_muted) = n;
-        c
-    });
-}
-/// Sorties et applications qui jouent du son, d'après PulseAudio/PipeWire.
-fn read_streams(s: &S) {
-    let list = |k: &str| out("pactl", &["-f", "json", "list", k]).and_then(|o| serde_json::from_str::<Vec<serde_json::Value>>(&o).ok()).unwrap_or_default();
-    let def = out("pactl", &["get-default-sink"]).unwrap_or_default().trim().to_owned();
-    let sinks = list("sinks").iter().filter_map(|x| { let n = x["name"].as_str()?; Some((n.to_owned(), x["description"].as_str().unwrap_or(n).to_owned(), n == def)) }).collect::<Vec<_>>();
-    let inputs = list("sink-inputs");
-    // Les applications PipeWire natives ne disent leur processus que dans la fiche du client.
-    let clients = if inputs.iter().any(|x| x["properties"]["application.process.id"].is_null()) { list("clients") } else { vec![] };
-    let v: Vec<Stream> = inputs.iter().filter_map(|x| parse_stream(x, &clients)).collect();
-    s.update(|d| { let c = d.streams != v || d.outputs != sinks; d.streams = v; d.outputs = sinks; c });
-}
-fn parse_stream(x: &serde_json::Value, clients: &[serde_json::Value]) -> Option<Stream> {
-    let num = |v: &serde_json::Value| v.as_u64().or_else(|| v.as_str()?.parse().ok());
-    let owner = || { let id = num(&x["client"])?; let c = &clients.iter().find(|c| num(&c["index"]) == Some(id))?["properties"]; num(&c["application.process.id"]).or_else(|| num(&c["pipewire.sec.pid"])) };
-    let p = &x["properties"];
-    // Les filtres internes (égaliseur, son surround) ne sont pas des applications.
-    if p["node.virtual"] == "true" || p["node.link-group"].is_string() || p["application.id"] == "org.pulseaudio.pavucontrol" { return None }
-    let t = |k: &str| p[k].as_str().unwrap_or("").to_owned();
-    let bin = t("application.process.binary");
-    let name = [t("application.name"), bin.clone(), t("node.name"), t("media.name")].into_iter().find(|n| !n.is_empty())?;
-    let vol = x["volume"].as_object().and_then(|o| o.values().filter_map(|c| c["value"].as_f64()).reduce(f64::max)).unwrap_or(0.0) / 65536.0;
-    Some(Stream { id: x["index"].as_u64()?.to_string(), name, exe: String::new(), pids: probe::ancestors(num(&p["application.process.id"]).or_else(owner).unwrap_or(0) as u32), vol: vol as f32, muted: x["mute"] == true, live: x["corked"] == false })
-}
-/// Applications qui enregistrent un vrai micro. Écouter la sortie du PC (visualiseurs) ou mesurer un niveau
-/// (curseur de volume du bureau) ne compte pas.
-fn recorders(outputs: &[serde_json::Value], sources: &[serde_json::Value]) -> Vec<String> {
-    let mut v: Vec<String> = outputs.iter().filter_map(|x| {
-        let p = &x["properties"];
-        let t = |k: &str| p[k].as_str().unwrap_or("");
-        let src = sources.iter().find(|s| s["index"] == x["source"])?;
-        if x["corked"] == true || src["name"].as_str().is_some_and(|n| n.ends_with(".monitor")) || src["properties"]["device.class"] == "monitor" || t("stream.monitor") == "true" { return None }
-        if t("node.virtual") == "true" || p["node.link-group"].is_string() || t("media.name").to_lowercase().contains("peak") || x["resample_method"] == "peaks" || t("application.id") == "org.pulseaudio.pavucontrol" { return None }
-        ["application.name", "application.process.binary", "node.name"].iter().map(|k| t(k)).find(|n| !n.is_empty()).map(String::from)
-    }).collect();
-    v.sort();
-    v.dedup();
-    v
-}
-fn read_recorders(s: &S) {
-    let list = |k: &str| out("pactl", &["-f", "json", "list", k]).and_then(|o| serde_json::from_str::<Vec<serde_json::Value>>(&o).ok()).unwrap_or_default();
-    let o = list("source-outputs");
-    let v = if o.is_empty() { vec![] } else { recorders(&o, &list("sources")) };
-    s.update(|d| { let c = d.status.mic_by != v; d.status.mic_by = v; c });
-}
 /// Processus de l'utilisateur qui tiennent un fichier dont le chemin commence par `prefix`.
 fn holders(prefix: &str) -> Vec<String> {
     let mut v = vec![];
@@ -676,43 +619,6 @@ pub fn calm() {
 /// KDE : vitesse des animations réglée sur « instantanée ».
 pub fn still() -> bool {
     dirs::config_dir().and_then(|d| ini(&d.join("kdeglobals"), "KDE", "AnimationDurationFactor")).and_then(|v| v.parse::<f32>().ok()).is_some_and(|v| v <= 0.0)
-}
-fn audio_loop(s: &S) {
-    use std::{io::BufRead, os::unix::process::CommandExt};
-    read_audio(s);
-    read_streams(s);
-    read_recorders(s);
-    // Piloté par événements : aucun sondage tant que rien ne change.
-    let mut c = Command::new("pactl");
-    c.arg("subscribe").env("LC_ALL", "C").stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null());
-    unsafe { c.pre_exec(|| { libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM); Ok(()) }) };
-    if let Ok(mut ch) = c.spawn() {
-        // Les événements arrivent en rafale (un curseur en produit des dizaines) : on les regroupe.
-        let (tx, rx) = std::sync::mpsc::channel();
-        let o = ch.stdout.take().unwrap();
-        spawn("pactl", move || for l in std::io::BufReader::new(o).lines().map_while(Result::ok) { if tx.send(l).is_err() { break } });
-        while let Ok(l) = rx.recv() {
-            let (mut dev, mut app, mut rec) = (false, false, false);
-            let mut note = |l: &str| { rec |= l.contains("source-output") || l.contains("server"); dev |= l.contains("sink #") || l.contains("source #") || l.contains("server"); app |= l.contains("sink-input") || l.contains("server") || (l.contains("sink #") && !l.contains("'change'")) };
-            note(&l);
-            std::thread::sleep(Duration::from_millis(60));
-            while let Ok(l) = rx.try_recv() { note(&l) }
-            if dev { read_audio(s) }
-            if app { read_streams(s) }
-            if rec { read_recorders(s) }
-        }
-        let _ = ch.wait();
-        // Le serveur de son redémarre sans doute : on revient s'abonner.
-        return std::thread::sleep(Duration::from_secs(3));
-    }
-    // Sans `pactl`, il ne reste que le volume à relire de temps en temps ; sans `wpctl` non plus, rien.
-    if !have("wpctl") { loop { std::thread::park() } }
-    loop {
-        std::thread::sleep(Duration::from_secs(5));
-        read_audio(s);
-        read_streams(s);
-        read_recorders(s);
-    }
 }
 
 // ---------- MPRIS ----------
@@ -814,9 +720,9 @@ pub(super) fn sh(cmd: &str, args: &[&str]) -> Result<(), String> {
 pub fn act(s: &S, a: Action) -> Result<(), String> {
     let z = |e: zbus::Error| e.to_string();
     match a {
-        Action::Volume(v) => sh("wpctl", &["set-volume", "@DEFAULT_AUDIO_SINK@", &format!("{:.2}", v.clamp(0.0, 1.0))]),
-        Action::Mute => sh("wpctl", &["set-mute", "@DEFAULT_AUDIO_SINK@", "toggle"]),
-        Action::MicMute => sh("wpctl", &["set-mute", "@DEFAULT_AUDIO_SOURCE@", "toggle"]),
+        Action::Volume(v) => super::sound::volume(v),
+        Action::Mute => super::sound::mute(),
+        Action::MicMute => super::sound::mic_mute(),
         Action::Media(m) => {
             let p = s.get().media.as_ref().map(|m| m.player.clone()).ok_or("Aucun lecteur")?;
             session().ok_or("D-Bus")?.call_method(Some(p.as_str()), "/org/mpris/MediaPlayer2", Some("org.mpris.MediaPlayer2.Player"), m, &()).map(|_| ()).map_err(z)
@@ -883,9 +789,9 @@ pub fn act(s: &S, a: Action) -> Result<(), String> {
         Action::Focus(id) => win_script(&id, "w.minimized = false; workspace.activeWindow = w;"),
         Action::CloseWin(id) => win_script(&id, "w.closeWindow();"),
         Action::Minimize(id) => win_script(&id, "w.minimized = true;"),
-        Action::StreamVolume(v, x) => v.iter().try_for_each(|i| sh("pactl", &["set-sink-input-volume", i, &format!("{:.0}%", x.clamp(0.0, 1.0) * 100.0)])),
-        Action::StreamMute(v, on) => v.iter().try_for_each(|i| sh("pactl", &["set-sink-input-mute", i, if on { "1" } else { "0" }])),
-        Action::Output(n) => sh("pactl", &["set-default-sink", &n]),
+        Action::StreamVolume(v, x) => super::sound::stream_volume(&v, x),
+        Action::StreamMute(v, on) => super::sound::stream_mute(&v, on),
+        Action::Output(n) => super::sound::output(&n),
         Action::Tray(id, how) => {
             let r = super::tray::tray_do(&id, how);
             // Certaines applications n'offrent qu'un menu, sans l'annoncer.
@@ -1320,15 +1226,6 @@ mod tests {
         for h in [0.0, 1.0, 2.0, 3.0] { let r = egui::Rect::from_min_size(egui::pos2(5.0, 5.0), egui::vec2(9.0, h)).shrink(2.0); crate::sys::layer::bands(r, 12.0); }
     }
     #[test]
-    fn micro_ecoute_par_qui() {
-        let j = |s: &str| serde_json::from_str::<Vec<serde_json::Value>>(s).unwrap();
-        let src = j(r#"[{"index":1,"name":"alsa_input.usb"},{"index":2,"name":"alsa_output.pci.monitor"}]"#);
-        let o = j(r#"[{"source":1,"corked":false,"properties":{"application.name":"Discord"}},{"source":1,"corked":false,"properties":{"application.name":"Discord"}},
-            {"source":2,"corked":false,"properties":{"application.name":"cava"}},{"source":1,"corked":true,"properties":{"application.name":"OBS"}},
-            {"source":1,"corked":false,"properties":{"application.name":"plasmashell","media.name":"Peak detect"}},{"source":9,"corked":false,"properties":{"application.name":"perdu"}}]"#);
-        assert_eq!(recorders(&o, &src), ["Discord"]);
-    }
-    #[test]
     fn qui_tient_un_fichier() {
         let p = std::env::temp_dir().join(format!("lucarne-camera-{}", std::process::id()));
         let f = std::fs::File::create(&p).unwrap();
@@ -1372,14 +1269,6 @@ mod tests {
         let a = parse_desktop("x.desktop", t, "fr").unwrap();
         assert_eq!((a.id.as_str(), a.name.as_str(), a.exec.as_str()), ("x", "Fichiers", "x %u"));
         assert!(parse_desktop("x", "[Desktop Entry]\nType=Application\nNoDisplay=true\nExec=x", "fr").is_none());
-    }
-    #[test]
-    fn flux_audio() {
-        let f = |p: &str| parse_stream(&serde_json::from_str(&format!(r#"{{"index":7,"client":"9","corked":false,"mute":true,"volume":{{"front-left":{{"value":32768}}}},"properties":{p}}}"#)).unwrap(), &[serde_json::json!({"index": 9, "properties": {"pipewire.sec.pid": std::process::id().to_string()}})]);
-        let s = f(r#"{"application.name":"Firefox","application.process.id":"1"}"#).unwrap();
-        assert!(s.id == "7" && s.name == "Firefox" && s.muted && s.live && (s.vol - 0.5).abs() < 0.01);
-        assert_eq!(f(r#"{"application.name":"natif"}"#).unwrap().pids[0], std::process::id());
-        assert!(f(r#"{"application.name":"Filtre","node.link-group":"filter-chain-1"}"#).is_none());
     }
     #[test]
     fn balises() { assert_eq!(strip_tags("<b>Code</b> &amp; 12"), "Code & 12"); }
