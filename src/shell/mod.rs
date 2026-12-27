@@ -34,6 +34,7 @@ mod sound;
 mod studio;
 mod switch;
 mod tray;
+mod vault;
 mod welcome;
 use crate::{
     guard::{self, Retry},
@@ -174,6 +175,9 @@ pub(crate) struct View {
     lyric_state: u8,
     notifs: Vec<Notif>,
     notif_seq: u64,
+    vault: Arc<crate::vault::Vault>,
+    wanted: crate::vault::Wanted, // le code que la fenêtre active demande
+    asked: String,                // son titre, tel qu'il a été jugé
     weather: Option<Weather>,
     weather_err: Option<String>,
     apps: Arc<Vec<App>>,
@@ -880,6 +884,24 @@ impl Shell {
             v.notifs = d.notifs.clone()
         }
         v.notif_seq = d.notif_seq;
+        // Jugé une fois par titre, pas à chaque image.
+        let title = d
+            .windows
+            .iter()
+            .find(|w| w.active)
+            // Nos panneaux prennent le clavier : la page d'avant compte encore.
+            .or_else(|| d.windows.iter().find(|w| w.id == v.front))
+            .filter(|_| d.cfg.vault)
+            .map_or("", |w| &w.title);
+        let mut unlock = turned && d.cfg.vault;
+        if turned || v.asked != title || !Arc::ptr_eq(&v.vault, &d.vault) {
+            unlock |= v.asked != title && crate::vault::login_page(title);
+            if v.asked != title {
+                v.asked = title.to_owned()
+            }
+            v.vault = d.vault.clone();
+            v.wanted = v.vault.wanted(title)
+        }
         v.weather = d.weather.clone();
         v.weather_err = d.weather_err.clone();
         v.apps = d.apps.clone();
@@ -959,6 +981,10 @@ impl Shell {
         if turned {
             self.s.poke()
         }
+        // Trouvé fermé au lancement : peut-être ouvert depuis. On regarde sans rien demander.
+        if unlock && self.lead {
+            crate::vault::open(&self.s, false)
+        }
         if moved && let Some(i) = self.v.desks.iter().position(|x| x.2) {
             let s = self.v.desk_label(i);
             self.pieces.pill.note(ic::DESKTOP, s)
@@ -1001,6 +1027,7 @@ impl Shell {
                 Cmd::Music => self.toggle(Open::Music),
                 Cmd::Guide => self.toggle(Open::Guide),
                 Cmd::Desks => self.toggle(Open::Desks),
+                Cmd::Codes => self.toggle(Open::Codes),
                 Cmd::Studio => self.toggle(Open::Studio),
                 Cmd::Do(c) => self.guide_do(c),
                 Cmd::App(n) => {
@@ -3577,6 +3604,67 @@ mod essais {
         }
         assert_eq!(b.shell.body[Slot::Status].back, f64::INFINITY);
         ON.set("");
+    }
+    /// Une page demande un code : l'encoche le propose, un clic le copie sans trace, et il s'en va.
+    #[test]
+    fn code_propose_a_la_connexion() {
+        let mut b = Banc::new();
+        let (tx, rx) = std::sync::mpsc::channel();
+        *b.s.tx.lock().unwrap() = Some(tx);
+        let page = |b: &mut Banc, title: &str| {
+            {
+                let mut d = b.s.get();
+                d.windows[0].active = true;
+                d.windows[0].title = title.into()
+            }
+            b.images(60, vec![])
+        };
+        b.s.get().vault = Arc::new(crate::vault::demo());
+        page(&mut b, "Sign in to GitHub");
+        assert!(!b.shell.pieces.pill.alert(), "réglage éteint");
+        b.s.get().cfg.vault = true;
+        page(&mut b, "Boîte de réception");
+        assert!(!b.shell.pieces.pill.alert());
+        page(&mut b, "Sign in to GitHub");
+        assert!(b.shell.pieces.pill.alert() && b.shell.open == Open::None);
+        let click = |b: &mut Banc| {
+            let c = b.shell.body[Slot::Pill].rect.rect().center();
+            let press = |pressed| egui::Event::PointerButton {
+                pos: c,
+                button: PointerButton::Primary,
+                pressed,
+                modifiers: Modifiers::NONE,
+            };
+            b.images(1, vec![egui::Event::PointerMoved(c)]);
+            b.images(1, vec![press(true)]);
+            b.images(1, vec![press(false)]);
+            b.images(30, vec![])
+        };
+        click(&mut b);
+        let sent: Vec<Action> = rx.try_iter().collect();
+        assert!(
+            matches!(&sent[..], [Action::Secret(c)] if c.show().len() == 6),
+            "{sent:?}"
+        );
+        b.s.get().toast = None;
+        b.images(60, vec![]);
+        assert!(!b.shell.pieces.pill.alert(), "une fois copié, il s'en va");
+        // Deux comptes sur le même site : le coffre s'ouvre sur eux.
+        page(&mut b, "Connexion : comptes Google");
+        assert!(b.shell.pieces.pill.alert());
+        click(&mut b);
+        assert!(b.shell.open == Open::Codes);
+        let key = |key, pressed| egui::Event::Key {
+            key,
+            physical_key: None,
+            pressed,
+            repeat: false,
+            modifiers: Modifiers::NONE,
+        };
+        b.images(5, vec![key(Key::ArrowDown, true)]);
+        b.images(5, vec![key(Key::Enter, true)]);
+        assert!(matches!(rx.try_iter().last(), Some(Action::Secret(_))));
+        assert!(b.shell.open == Open::None);
     }
     /// Chaque panneau de la liste s'ouvre à sa taille, se dessine sans faute, puis rend la place.
     #[test]

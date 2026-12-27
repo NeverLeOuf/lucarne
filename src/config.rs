@@ -409,6 +409,7 @@ pub struct Config {
     pub updates: bool, // cherche une nouvelle version une fois par jour (Windows)
     pub clipboard: bool,
     pub notifications: bool,
+    pub vault: bool,     // le coffre propose le code quand une page le demande
     pub headset: bool,   // le son passe sur le casque Bluetooth qui se connecte
     pub labels: bool,    // un bouton titré par fenêtre
     pub split: bool,     // encoche en haut, barre des tâches en bas
@@ -926,6 +927,7 @@ impl Config {
             updates: true,
             clipboard: true,
             notifications: true,
+            vault: false,
             headset: true,
             labels: false,
             split: false,

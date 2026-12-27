@@ -182,6 +182,9 @@ pub fn start(s: &S) {
     crate::guard::service("look", move || look(&s2, true));
     let s2 = s.clone();
     crate::guard::service("agendas", move || crate::agendas::run(&s2));
+    if s.get().cfg.vault {
+        crate::vault::open(s, false)
+    }
     sys::start(s);
 }
 
@@ -192,6 +195,7 @@ fn run(s: &S, a: Action) {
             sys::copy(&t)
         }
         Action::CopyImage(p) => sys::copy_image(&p),
+        Action::Secret(t) => crate::vault::copy(t),
         Action::CopyFiles(v) => sys::copy_files(&v).map(|_| {
             s.toast(if v.len() > 1 {
                 "Fichiers copiés, prêts à coller"

@@ -190,3 +190,33 @@ protocol!(wlr, 2, {
         zwlr_data_control_offer_v1::{self as off, ZwlrDataControlOfferV1 as Offer},
     };
 });
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+    /// Sous un bureau Wayland jetable (Sway sans écran) : LUCARNE_COPIE=1. Il remplace le presse-papiers.
+    #[test]
+    fn un_code_ne_laisse_pas_de_trace() {
+        if std::env::var_os("LUCARNE_COPIE").is_none() {
+            return;
+        }
+        let (s, nap) = (Shared::demo(), || {
+            std::thread::sleep(Duration::from_millis(500))
+        });
+        s.get().cfg.clipboard = true;
+        start(&s);
+        nap();
+        let paste = || crate::sys::paste(Duration::from_secs(1));
+        crate::sys::copy_secret("482913").unwrap();
+        nap();
+        assert_eq!(paste().as_deref(), Some("482913"), "il se colle");
+        assert!(s.get().clips.is_empty(), "sans entrer dans l'historique");
+        crate::sys::copy_nothing();
+        nap();
+        assert_eq!(paste(), None);
+        crate::sys::copy("bonjour").unwrap();
+        nap();
+        assert_eq!(s.get().clips.front().map(String::as_str), Some("bonjour"));
+    }
+}
