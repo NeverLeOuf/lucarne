@@ -1034,8 +1034,10 @@ fn cells(p: &Painter, cx: &Look, seen: &agents::Seen) -> Vec<(Cell, f32)> {
         ))
     }
     let high = cx.v.agents.high(now);
+    // Son module, à côté, le dit déjà.
+    let beside = c.split && c.info_in_pill() && c.studio.contains(&Module::Ai);
     // Un quota bas peut durer des jours : l'encoche n'en parle que pendant qu'un agent s'en sert.
-    if let Some(q) = high.first().filter(|_| agent.is_some()) {
+    if let Some(q) = high.first().filter(|_| agent.is_some() && !beside) {
         v.push((
             Cell::Quota,
             rings(high.len()) + 8.0 + width(p, &agents::left(q), semi(13.0)),

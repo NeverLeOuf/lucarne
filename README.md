@@ -386,7 +386,7 @@ Pour les brancher : Réglages, Avancé, Données, « Agents IA ». Lucarne ajout
 reste à côté (`settings.json.avant-lucarne`). Les sessions déjà ouvertes sont à relancer.
 
 **Quotas.** Ce qui reste de chaque période, l'heure où elle se renouvelle et, à ce rythme, celle où elle sera épuisée : dans le panneau (`Alt+Espace`, « Agents IA ») et le
-module « Activité IA » du Widget Studio. L'encoche n'en montre les anneaux qu'à partir de 80 %, et seulement pendant qu'un agent est actif.
+module « Activité IA » du Widget Studio. L'encoche n'en montre les anneaux qu'à partir de 80 %, seulement pendant qu'un agent est actif et si ce module n'est pas déjà affiché.
 
 **GitHub.** Ajoute un dépôt sur la même page : le panneau montre ses pull requests ouvertes et leurs builds, l'encoche annonce un build qui finit ou échoue.
 
