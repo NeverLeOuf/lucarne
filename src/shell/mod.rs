@@ -232,6 +232,8 @@ pub struct Shell {
     typing: bool, // un champ de l'encoche a le clavier
     high: f32,    // hauteur de l'écran
     clock: DateTime<Local>,
+    #[cfg(test)]
+    still: Option<DateTime<Local>>, // l'heure des essais, quand elle change les largeurs
     pub super_held: bool,
     /// Plusieurs barres : laquelle, sur quel écran, et si les ordres sont pour elle.
     pub id: usize,
@@ -298,6 +300,8 @@ impl Shell {
             typing: false,
             high: HEIGHT,
             clock: Local::now(),
+            #[cfg(test)]
+            still: None,
             id: 0,
             screen: String::new(),
             lead: true,
@@ -1180,6 +1184,8 @@ impl Shell {
             ctx.request_repaint();
         }
         let now = Local::now();
+        #[cfg(test)]
+        let now = self.still.unwrap_or(now);
         self.clock = now;
         let screen = ctx.viewport_rect();
         let dropped: Vec<_> = ctx.input(|i| {
@@ -2411,6 +2417,8 @@ mod tests {
                 d.desktop = true;
             }
             let mut sh = Shell::new(&ctx, s);
+            // « lun. » et « dim. » n'ont pas la même largeur : les places se relèvent toujours le même jour.
+            sh.still = chrono::TimeZone::with_ymd_and_hms(&Local, 2026, 12, 28, 0, 5, 0).single();
             for f in 0..60 {
                 if f == 1 {
                     sh.set_open(open)
