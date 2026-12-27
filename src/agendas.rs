@@ -88,7 +88,8 @@ pub fn add(s: &S, raw: &str) -> Result<(), String> {
         return Err("Cet agenda est déjà là".into());
     }
     // L'adresse n'a rien à faire dans l'historique du presse-papiers.
-    d.clips.retain(|c| c.trim() != raw.trim());
+    d.clips
+        .retain(|c| c.as_text().is_none_or(|t| t.trim() != raw.trim()));
     let hue = HUES
         .into_iter()
         .find(|h| d.feeds.iter().all(|f| f.hue != *h))

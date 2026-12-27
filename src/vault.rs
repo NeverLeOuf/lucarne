@@ -524,7 +524,9 @@ pub fn add(s: &S, site: &str, raw: &str) -> Result<(), String> {
     a.id = b.iter().map(|x| format!("{x:02x}")).collect();
     // La clé vient d'être copiée du site : elle n'a rien à faire dans l'historique.
     let raw = Hush::new(raw.trim().to_owned());
-    s.get().clips.retain(|c| c.trim() != raw.show());
+    s.get()
+        .clips
+        .retain(|c| c.as_text().is_none_or(|t| t.trim() != raw.show()));
     work(s, move |s| {
         match keyring::put(&a.id, &format!("Lucarne : {}", a.name()), &a.uri()) {
             Ok(()) => {

@@ -25,6 +25,9 @@ chrono-tz = "0.10.4"
 # Les deux sont déjà là par ureq : le calcul des codes à 6 chiffres, et l'oubli des clés en mémoire.
 aws-lc-rs = { version = "1", default-features = false, features = ["aws-lc-sys"] }
 zeroize = "1"
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
+rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs"] }
+socket2 = { version = "0.6", features = ["all"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 smithay-client-toolkit = { version = "0.21", features = ["system"] }

@@ -26,6 +26,7 @@ pub(crate) enum Cell {
     Controls,
     Live,
     Mcp,
+    Phone,
     Guide,
 }
 impl Cell {
@@ -36,7 +37,7 @@ impl Cell {
             Cell::Media => 1,
             Cell::Timer => 2,
             Cell::Alert => 3,
-            Cell::Controls | Cell::Live | Cell::Mcp | Cell::Guide => 5,
+            Cell::Controls | Cell::Live | Cell::Mcp | Cell::Phone | Cell::Guide => 5,
         }
     }
 }
@@ -176,6 +177,8 @@ impl Pill {
         if self.dev.is_some()
             && self.dev.as_ref() != Some(&dev)
             && let Some((n, b)) = &v.st.bt_dev
+            // Un casque a sa carte (src/shell/headset.rs) ; reste ici la souris ou la manette.
+            && !v.headsets.iter().any(|h| h.iter().any(|h| h.name == *n))
         {
             self.dev_at = Some((Instant::now(), n.clone(), *b))
         }
@@ -250,6 +253,7 @@ impl Pill {
             Mode::Time if v.timer.is_some() => {
                 Some(1.0 - now.timestamp_subsec_millis() as f32 / 1000.0 + 0.01)
             }
+            Mode::Time if seen && v.share.live().is_some_and(|x| x.1.is_some()) => Some(0.5),
             Mode::Time if soon => Some(20.0),
             Mode::Time => None,
             Mode::Code(_) => Some(1.0 - vault::now().fract() as f32 + 0.01),
@@ -264,6 +268,10 @@ impl Pill {
     }
     pub fn note(&mut self, g: &'static str, s: String) {
         self.flash = Some((Instant::now(), g, s))
+    }
+    /// Un casque arrive alors que sa carte ne peut pas s'ouvrir.
+    pub fn plug(&mut self, name: String, left: Option<u8>) {
+        self.dev_at = Some((Instant::now(), name, left))
     }
     pub fn finish(&mut self, focus: bool) {
         self.done = Some((Instant::now(), focus))
@@ -388,6 +396,7 @@ impl Island for Pill {
                 _ => match self.cell {
                     Some(Cell::Guide) if cx.touring => cx.go(Open::Guide),
                     Some(Cell::Media) => cx.go(Open::Music),
+                    Some(Cell::Phone) => cx.go(Open::Phone),
                     Some(Cell::Alert) => cx.ask(Ask::Page(3)),
                     Some(Cell::Timer) => cx.ask(Ask::Page(2)),
                     Some(Cell::Controls | Cell::Live) => cx.ask(Ask::Page(5)),
@@ -424,7 +433,7 @@ impl Island for Pill {
             cx.s.act(Action::Media("PlayPause"))
         }
         if resp.secondary_clicked() {
-            cx.toggle(Open::Studio)
+            cx.ask(Ask::BarMenu(Slot::Pill))
         }
     }
 }
@@ -781,6 +790,37 @@ impl Pill {
                         right - tx + 1.0,
                     );
                 }
+                Cell::Phone => {
+                    let Some((who, part)) = cx.v.share.live() else {
+                        continue;
+                    };
+                    text(
+                        &p,
+                        lead,
+                        Align2::CENTER_CENTER,
+                        ic::DEVICE_MOBILE,
+                        icon_fill(18.0),
+                        t.accent,
+                    );
+                    let end = match part {
+                        Some(k) => {
+                            let k = format!("{:.0} %", k * 100.0);
+                            let at = pos2(right, y);
+                            text(&p, at, Align2::RIGHT_CENTER, k, regular(13.0), t.dim);
+                            right - width(&p, "100 %", regular(13.0)) - 8.0
+                        }
+                        None => right,
+                    };
+                    text_clip(
+                        &p,
+                        pos2(tx, y),
+                        Align2::LEFT_CENTER,
+                        who,
+                        semi(13.0),
+                        t.text,
+                        end - tx + 1.0,
+                    );
+                }
                 Cell::Alert => {
                     let Some(a) = cx.v.alert else { continue };
                     text(
@@ -990,6 +1030,17 @@ fn cells(p: &Painter, cx: &Look) -> Vec<(Cell, f32)> {
         v.push((
             Cell::Mcp,
             12.0 + 18.0 + 8.0 + width(p, &a.say(), semi(13.0)).min(230.0) + 16.0,
+        ))
+    }
+    // Un envoi en route, ou une demande qui attend.
+    if let Some((who, part)) = cx.v.share.live() {
+        v.push((
+            Cell::Phone,
+            12.0 + 18.0
+                + 8.0
+                + width(p, who, semi(13.0)).min(130.0)
+                + part.map_or(0.0, |_| width(p, "100 %", regular(13.0)) + 8.0)
+                + 16.0,
         ))
     }
     // Réseau et son dans l'encoche seulement si tous les boutons y vivent.

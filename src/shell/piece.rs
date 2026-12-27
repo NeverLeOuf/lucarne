@@ -71,15 +71,18 @@ panels! {
     Layout arrange: arrange::Arrange, Pill;
     Codes codes: vault::Codes, Pill;
     Shelf shelf: shelf::Shelf, Pill;
+    Card headset: headset::Card, Pill;
     Quick quick: quick::Quick, Under(Slot::Status);
     Net net: net::Net, Under(Slot::Status);
     Bluetooth bluetooth: bluetooth::Bluetooth, Under(Slot::Status);
     Power power: power::Power, Under(Slot::Status);
     Sound sound: sound::Sound, Under(Slot::Status);
+    BarMenu bar_menu: bar_menu::BarMenu, Under(Slot::Pill);
     Tray tray: tray::TrayMenu, Under(Slot::Status);
     Monitor monitor: monitor::Monitor, Under(Slot::Meters);
     App app: app::AppMenu, Under(Slot::Dock);
     Desks desks: desks::Desks, Under(Slot::Dock);
+    Phone phone: phone::Phone, Pill;
     Prefs prefs: prefs::Prefs, Center;
     Studio studio: studio::Studio, Center;
     Welcome welcome: welcome::Welcome, Center;
@@ -106,6 +109,7 @@ pub(super) enum Ask {
     Day(NaiveDate), // le calendrier sur un jour
     Settings(&'static str), // les réglages à une page
     App(String), // le menu d'une application de la barre
+    BarMenu(Slot), // menu clic droit sur un îlot ou la pilule
     Front,      // celui de l'application au premier plan
     Menu(String), // celui d'une icône de notification
     Fill(String), // la recherche, déjà remplie

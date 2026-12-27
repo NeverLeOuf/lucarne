@@ -1,5 +1,5 @@
 //! Historique du presse-papiers Wayland, piloté par événements (ext-data-control, ou wlr-data-control à défaut).
-//! Conservé en mémoire uniquement ; ce que marquent les gestionnaires de mots de passe est ignoré.
+//! Conservé en mémoire/session uniquement ; ce que marquent les gestionnaires de mots de passe est ignoré.
 use crate::{services::spawn, state::*};
 use smithay_client_toolkit::reexports::client::backend::ObjectId;
 use smithay_client_toolkit::reexports::client::{
@@ -7,7 +7,12 @@ use smithay_client_toolkit::reexports::client::{
     globals::{GlobalListContents, registry_queue_init},
     protocol::{wl_registry::WlRegistry, wl_seat::WlSeat},
 };
-use std::{collections::HashMap, os::fd::AsFd};
+use std::{
+    collections::HashMap,
+    hash::{Hash, Hasher},
+    os::fd::AsFd,
+    path::PathBuf,
+};
 
 pub fn start(s: &S) {
     let s = s.clone();
@@ -17,16 +22,67 @@ pub fn start(s: &S) {
         }
     });
 }
-fn push(s: &S, t: String) {
-    if t.trim().is_empty() {
+fn push_entry(s: &S, entry: ClipEntry) {
+    if let ClipEntry::Text(ref t) = entry
+        && t.trim().is_empty()
+    {
+        return;
+    }
+    if let ClipEntry::Files(ref v) = entry
+        && v.is_empty()
+    {
         return;
     }
     s.update(|d| {
-        d.clips.retain(|c| *c != t);
-        d.clips.push_front(t);
+        d.clips.retain(|c| *c != entry);
+        d.clips.push_front(entry);
         d.clips.truncate(60);
         true
     });
+}
+fn save_clip_image(bytes: &[u8], ext_hint: &str) -> Option<(PathBuf, u32, u32)> {
+    let img = image::load_from_memory(bytes).ok()?;
+    let (w, h) = (img.width(), img.height());
+    if w == 0 || h == 0 {
+        return None;
+    }
+    let dir = dirs::runtime_dir()
+        .unwrap_or_else(std::env::temp_dir)
+        .join("lucarne");
+    let _ = std::fs::create_dir_all(&dir);
+    // Garde au plus 20 images en session pour ne pas remplir /run/user.
+    if let Ok(entries) = std::fs::read_dir(&dir) {
+        let mut clips: Vec<(std::time::SystemTime, PathBuf)> = entries
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().starts_with("clip-"))
+            .filter_map(|e| {
+                let m = e.metadata().ok()?.modified().ok()?;
+                Some((m, e.path()))
+            })
+            .collect();
+        if clips.len() >= 20 {
+            clips.sort_by_key(|x| x.0);
+            for (_, p) in clips.iter().take(clips.len().saturating_sub(19)) {
+                let _ = std::fs::remove_file(p);
+            }
+        }
+    }
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    bytes.hash(&mut hasher);
+    let path = dir.join(format!("clip-{:x}.{ext_hint}", hasher.finish()));
+    if !path.exists() {
+        std::fs::write(&path, bytes).ok()?;
+    }
+    Some((path, w, h))
+}
+fn parse_uris(bytes: &[u8]) -> Vec<PathBuf> {
+    String::from_utf8_lossy(bytes)
+        .lines()
+        .filter(|l| !l.starts_with('#'))
+        .filter_map(|l| l.trim().strip_prefix("file://"))
+        .map(|u| PathBuf::from(crate::services::unescape(u)))
+        .filter(|p| !p.as_os_str().is_empty())
+        .collect()
 }
 macro_rules! quiet { ($st:ty; $($t:ty, $u:ty);*) => { $(impl Dispatch<$t, $u> for $st { fn event(_: &mut Self, _: &$t, _: <$t as Proxy>::Event, _: &$u, _: &Connection, _: &QueueHandle<Self>) {} })* } }
 use quiet;
@@ -54,15 +110,56 @@ macro_rules! protocol { ($m:ident, $v:literal, { $($u:tt)* }) => { mod $m {
                     let m = st.mimes.remove(&o.id()).unwrap_or_default();
                     let on = st.s.get().cfg.clipboard;
                     let secret = m.iter().any(|m| m == "x-kde-passwordManagerHint");
-                    if let Some(t) = m.iter().find(|m| ["text/plain;charset=utf-8", "UTF8_STRING", "text/plain"].contains(&m.as_str())).filter(|_| on && !secret)
-                        && let Ok((r, w)) = std::io::pipe() {
-                        o.receive(t.clone(), w.as_fd());
-                        drop(w);
-                        let _ = c.flush();
-                        let s = st.s.clone();
-                        spawn("clip-read", move || {
-                            if let Some(b) = super::super::read_by(r, 1 << 20, std::time::Duration::from_secs(5)) { push(&s, String::from_utf8_lossy(&b).into_owned()) }
-                        });
+                    if on && !secret {
+                        if let Some(uri_mime) = m.iter().find(|x| x.as_str() == "text/uri-list")
+                            && let Ok((r, w)) = std::io::pipe()
+                        {
+                            o.receive(uri_mime.clone(), w.as_fd());
+                            drop(w);
+                            let _ = c.flush();
+                            let s = st.s.clone();
+                            spawn("clip-uri", move || {
+                                if let Some(b) = super::super::read_by(r, 1 << 20, std::time::Duration::from_secs(5)) {
+                                    let files = parse_uris(&b);
+                                    if !files.is_empty() {
+                                        push_entry(&s, ClipEntry::Files(files));
+                                    }
+                                }
+                            });
+                        } else if let Some((img_mime, ext_hint)) = [
+                            ("image/png", "png"),
+                            ("image/jpeg", "jpg"),
+                            ("image/webp", "webp"),
+                            ("image/bmp", "bmp"),
+                        ]
+                        .into_iter()
+                        .find(|(k, _)| m.iter().any(|x| x == k))
+                            && let Ok((r, w)) = std::io::pipe()
+                        {
+                            o.receive(img_mime.to_owned(), w.as_fd());
+                            drop(w);
+                            let _ = c.flush();
+                            let s = st.s.clone();
+                            spawn("clip-img", move || {
+                                if let Some(b) = super::super::read_by(r, 12 << 20, std::time::Duration::from_secs(5))
+                                    && let Some((path, w, h)) = save_clip_image(&b, ext_hint)
+                                {
+                                    push_entry(&s, ClipEntry::Image { path, w, h });
+                                }
+                            });
+                        } else if let Some(t) = m.iter().find(|m| ["text/plain;charset=utf-8", "UTF8_STRING", "text/plain"].contains(&m.as_str()))
+                            && let Ok((r, w)) = std::io::pipe()
+                        {
+                            o.receive(t.clone(), w.as_fd());
+                            drop(w);
+                            let _ = c.flush();
+                            let s = st.s.clone();
+                            spawn("clip-read", move || {
+                                if let Some(b) = super::super::read_by(r, 1 << 20, std::time::Duration::from_secs(5)) {
+                                    push_entry(&s, ClipEntry::Text(String::from_utf8_lossy(&b).into_owned()))
+                                }
+                            });
+                        }
                     }
                     o.destroy();
                 }
@@ -120,6 +217,9 @@ mod tests {
         assert_eq!(paste(), None);
         crate::sys::copy("bonjour").unwrap();
         nap();
-        assert_eq!(s.get().clips.front().map(String::as_str), Some("bonjour"));
+        assert_eq!(
+            s.get().clips.front().and_then(|c| c.as_text()),
+            Some("bonjour")
+        );
     }
 }

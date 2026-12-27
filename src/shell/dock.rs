@@ -122,6 +122,10 @@ impl Dock {
             cx.peek.dismiss();
             cx.toggle(Open::Search)
         }
+        if resp.secondary_clicked() {
+            cx.peek.dismiss();
+            cx.ask(Ask::BarMenu(Slot::Dock))
+        }
         let (now, dt) = ui.input(|i| (i.time, i.stable_dt.min(0.05)));
         let mut left = hb;
         let centers: Vec<(String, f32)> = dock

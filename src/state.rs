@@ -140,6 +140,7 @@ pub struct Win {
     pub desks: Vec<String>,     // bureaux virtuels où elle se trouve ; vide : partout
     pub out: String,            // écran où elle se trouve ; vide : inconnu
     pub bare: bool,             // sans barre de titre : ses onglets ou boutons touchent le bord
+    pub fullscreen: bool,       // jeu ou vidéo plein écran : même la barre fixe s'efface
     pub area: Option<[i32; 4]>, // sa place sur l'écran (gauche, haut, largeur, hauteur) ; rien si on ne la voit pas
 }
 impl Win {
@@ -255,6 +256,60 @@ impl Stream {
             || (!self.exe.is_empty() && self.exe.eq_ignore_ascii_case(&w.app))
     }
 }
+/// Une entrée dans l'historique du presse-papiers : texte, image copiée ou fichiers.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ClipEntry {
+    Text(String),
+    Image { path: PathBuf, w: u32, h: u32 },
+    Files(Vec<PathBuf>),
+}
+impl ClipEntry {
+    pub fn as_text(&self) -> Option<&str> {
+        match self {
+            ClipEntry::Text(t) => Some(t),
+            _ => None,
+        }
+    }
+    pub fn search_text(&self) -> String {
+        match self {
+            ClipEntry::Text(t) => t.clone(),
+            ClipEntry::Image { w, h, .. } => format!("image {w}x{h} capture photo"),
+            ClipEntry::Files(v) => v
+                .iter()
+                .filter_map(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()))
+                .collect::<Vec<_>>()
+                .join(" "),
+        }
+    }
+    pub fn thumb_path(&self) -> Option<PathBuf> {
+        match self {
+            ClipEntry::Image { path, .. } => Some(path.clone()),
+            ClipEntry::Files(v) => v.first().filter(|f| crate::shelf::previewable(f)).cloned(),
+            ClipEntry::Text(t) => {
+                let s = t.trim();
+                if s.contains('\n') || s.len() > 512 {
+                    return None;
+                }
+                let p = s
+                    .strip_prefix("file://")
+                    .map(|u| PathBuf::from(crate::services::unescape(u)))
+                    .unwrap_or_else(|| PathBuf::from(s));
+                (p.is_absolute() && crate::shelf::previewable(&p)).then_some(p)
+            }
+        }
+    }
+}
+impl From<String> for ClipEntry {
+    fn from(s: String) -> Self {
+        ClipEntry::Text(s)
+    }
+}
+impl From<&str> for ClipEntry {
+    fn from(s: &str) -> Self {
+        ClipEntry::Text(s.to_owned())
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct Notif {
     #[allow(dead_code)] // qui l'envoie : reçu des deux systèmes, pas encore montré
@@ -333,13 +388,14 @@ pub enum Cmd {
     Music,
     Desks,
     Codes,
+    Phone,
     Guide,
     Studio,
     Do(char),   // lettre du guide
     App(usize), // n-ième icône de la barre
 }
 impl Cmd {
-    pub const ALL: [(&'static str, Cmd); 16] = [
+    pub const ALL: [(&'static str, Cmd); 17] = [
         ("search", Cmd::Search),
         ("switch", Cmd::Switch),
         ("clip", Cmd::Clip),
@@ -355,6 +411,7 @@ impl Cmd {
         ("guide", Cmd::Guide),
         ("desks", Cmd::Desks),
         ("codes", Cmd::Codes),
+        ("phone", Cmd::Phone),
         ("studio", Cmd::Studio),
     ];
     pub fn parse(s: &str) -> Option<Cmd> {
@@ -405,6 +462,7 @@ pub enum Action {
     Save,              // écrit les données personnelles
     Tool(Vec<String>),
     Copy(String),
+    CopyImage(PathBuf),
     Secret(crate::vault::Hush), // copie qui ne laisse pas de trace
     CopyFiles(Vec<PathBuf>),
     Lock,
@@ -468,7 +526,7 @@ pub struct Data {
     pub status: Status,
     pub streams: Vec<Stream>,
     pub outputs: Vec<(String, String, bool)>, // identifiant, nom, en cours
-    pub headsets: Arc<Vec<crate::headset::Headset>>, // casques et écouteurs Bluetooth connectés
+    pub headsets: Option<Arc<Vec<crate::headset::Headset>>>, // casques Bluetooth connectés ; rien tant que le système n'a pas répondu
     pub stats: Stats,
     pub want: u8, // qui regarde les mesures : 0 personne, 1 la barre, 2 un panneau détaillé
     pub blur: bool, // le compositeur sait flouter ce qu'il y a derrière
@@ -480,7 +538,8 @@ pub struct Data {
     pub notifs: Vec<Notif>,
     pub notif_seq: u64,
     pub vault: Arc<crate::vault::Vault>, // codes à 6 chiffres
-    pub clips: VecDeque<String>,
+    pub clips: VecDeque<ClipEntry>,
+    pub share: Arc<crate::share::Share>, // échanges avec le téléphone
     pub own_copy: Option<String>,
     pub apps: Arc<Vec<App>>,
     pub index: Arc<Index>,
@@ -599,6 +658,8 @@ impl Shared {
             x.push(&d.cfg, &c)
         }
         d.cfg = c;
+        // Un service peut attendre ce réglage pour commencer ou s'arrêter.
+        self.poke()
     }
     /// Reprend ce qu'un autre programme de Lucarne a écrit. Faux : le fichier a bougé entre-temps, à relire.
     pub fn reread(&self) -> bool {
@@ -617,6 +678,7 @@ impl Shared {
                 d.index_at = None
             }
             d.cfg = c;
+            self.poke();
             true
         });
         done

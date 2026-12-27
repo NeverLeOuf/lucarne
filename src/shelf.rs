@@ -142,6 +142,10 @@ fn ext(p: &Path) -> String {
 pub fn picture(p: &Path) -> bool {
     ["png", "jpg", "jpeg", "webp", "bmp"].contains(&ext(p).as_str())
 }
+/// Fichier dont on peut afficher une vraie miniature dans la réserve ou le presse-papiers.
+pub fn previewable(p: &Path) -> bool {
+    ["png", "jpg", "jpeg", "webp", "bmp", "gif", "svg", "ico"].contains(&ext(p).as_str())
+}
 fn wordy(p: &Path) -> bool {
     [
         "txt", "md", "log", "csv", "rs", "py", "js", "ts", "tsx", "jsx", "c", "cpp", "h", "hpp",

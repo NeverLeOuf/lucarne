@@ -333,10 +333,90 @@ fn desktop_loop(s: &S) -> Option<()> {
     }
     Some(())
 }
+static STOP_REQ: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static STOPPED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static SIG_PIPE_WR: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(-1);
+
+extern "C" fn on_signal(_sig: libc::c_int) {
+    STOP_REQ.store(true, std::sync::atomic::Ordering::SeqCst);
+    let fd = SIG_PIPE_WR.load(std::sync::atomic::Ordering::Relaxed);
+    if fd >= 0 {
+        let b = 1u8;
+        unsafe {
+            let _ = libc::write(fd, (&b as *const u8).cast(), 1);
+        }
+    }
+}
+
+/// Intercepte SIGTERM, SIGINT et SIGHUP pour quitter proprement et restaurer la barre KDE à chaque fois.
+pub fn install_signals(s: &S) {
+    let mut fds = [-1i32; 2];
+    if unsafe { libc::pipe(fds.as_mut_ptr()) } != 0 {
+        return;
+    }
+    unsafe {
+        let flags = libc::fcntl(fds[1], libc::F_GETFL);
+        if flags >= 0 {
+            let _ = libc::fcntl(fds[1], libc::F_SETFL, flags | libc::O_NONBLOCK);
+        }
+    }
+    SIG_PIPE_WR.store(fds[1], std::sync::atomic::Ordering::SeqCst);
+    unsafe {
+        let mut act: libc::sigaction = std::mem::zeroed();
+        act.sa_sigaction = on_signal as *const () as usize;
+        libc::sigemptyset(&mut act.sa_mask);
+        act.sa_flags = libc::SA_RESTART;
+        for sig in [libc::SIGTERM, libc::SIGINT, libc::SIGHUP] {
+            libc::sigaction(sig, &act, std::ptr::null_mut());
+        }
+    }
+    let rx = fds[0];
+    let s = s.clone();
+    spawn("signaux-os", move || {
+        let mut buf = [0u8; 8];
+        loop {
+            let n = unsafe { libc::read(rx, buf.as_mut_ptr().cast(), buf.len()) };
+            if n > 0 {
+                s.update(|d| {
+                    d.cmds.push(Cmd::Quit);
+                    true
+                });
+                break;
+            }
+            if n == 0 {
+                break;
+            }
+            let err = std::io::Error::last_os_error();
+            if err.kind() != std::io::ErrorKind::Interrupted {
+                break;
+            }
+        }
+        unsafe {
+            libc::close(rx);
+        }
+    });
+}
+
+pub fn stop_requested() -> bool {
+    STOP_REQ.load(std::sync::atomic::Ordering::SeqCst)
+}
+
 pub fn stop() {
-    // La barre de KDE revient telle qu'elle était.
-    let _ = super::tray::replace_panel(false);
+    if STOPPED.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        return;
+    }
+    // La barre de KDE revient telle qu'elle était, quoi qu'il arrive.
+    super::tray::restore_on_stop();
     super::kwin::stop();
+    if let Some(dir) = dirs::runtime_dir().map(|d| d.join("lucarne"))
+        && let Ok(entries) = std::fs::read_dir(&dir)
+    {
+        for e in entries.flatten() {
+            if e.file_name().to_string_lossy().starts_with("clip-") {
+                let _ = std::fs::remove_file(e.path());
+            }
+        }
+    }
 }
 
 // ---------- raccourcis globaux ----------
@@ -1542,6 +1622,29 @@ pub fn copy(t: &str) -> Result<(), String> {
         return Ok(());
     }
     x_clip(|c| c.set_text(t))
+}
+pub fn copy_image(p: &Path) -> Result<(), String> {
+    use wl_clipboard_rs::copy::{MimeType, Options, Source};
+    let bytes = std::fs::read(p).map_err(|e| format!("Image introuvable : {e}"))?;
+    let mime = match p
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase()
+        .as_str()
+    {
+        "jpg" | "jpeg" => "image/jpeg",
+        "webp" => "image/webp",
+        "gif" => "image/gif",
+        _ => "image/png",
+    };
+    if Options::new()
+        .copy(Source::Bytes(bytes.into()), MimeType::Specific(mime.into()))
+        .is_ok()
+    {
+        return Ok(());
+    }
+    super::drag::copy_files(&[p.to_path_buf()])
 }
 /// Une copie que Klipper et l'historique de Lucarne ignorent, marquée comme le font les gestionnaires de mots de passe.
 pub fn copy_secret(t: &str) -> Result<(), String> {
