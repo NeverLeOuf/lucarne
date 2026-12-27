@@ -1,7 +1,8 @@
 //! Savoir qu'un glisser-déposer commence sous Windows, recevoir ce qui est lâché, et lire le texte d'une image.
 //!
-//! Windows ne prévient pas qu'un glisser commence, mais il crée alors la petite fenêtre qui suit la souris
-//! (`SysDragImage`). La barre écoute déjà la naissance des fenêtres : rien de plus ne tourne au repos.
+//! Windows ne prévient pas qu'un glisser commence, mais il donne alors la souris à une fenêtre cachée, celle du
+//! presse-papiers (`CLIPBRDWNDCLASS`). La petite image qui suit la souris (`SysDragImage`) ne vient pas toujours.
+//! La barre écoute déjà ces deux évènements : rien de plus ne tourne au repos.
 use super::win::*;
 use crate::{
     services::spawn,
@@ -42,11 +43,15 @@ fn held() -> bool {
         .into_iter()
         .any(|k| unsafe { GetAsyncKeyState(k.0 as i32) } < 0)
 }
-/// Une fenêtre vient de naître ou de se montrer. Appelé pour chacune : ne fait presque rien si ce n'est pas celle d'un glisser.
+/// Une fenêtre vient de naître, de se montrer ou de prendre la souris. Appelé pour chacune : ne fait presque rien si ce n'est pas celle d'un glisser.
 pub(super) fn born(h: HWND) {
     let mut b = [0u16; 16];
     let n = unsafe { GetClassNameW(h, &mut b) }.max(0) as usize;
-    if String::from_utf16_lossy(&b[..n]) != "SysDragImage" || !held() || ON.swap(true, SeqCst) {
+    let class = String::from_utf16_lossy(&b[..n]);
+    if !["CLIPBRDWNDCLASS", "SysDragImage"].contains(&class.as_str())
+        || !held()
+        || ON.swap(true, SeqCst)
+    {
         return;
     }
     let Some(s) = STATE.get().cloned() else {

@@ -548,7 +548,9 @@ unsafe extern "system" fn stir(
     if what == OBJID_CURSOR.0 {
         return edge();
     }
-    if what == OBJID_WINDOW.0 && [EVENT_OBJECT_CREATE, EVENT_OBJECT_SHOW].contains(&e) {
+    if e == EVENT_SYSTEM_CAPTURESTART
+        || what == OBJID_WINDOW.0 && [EVENT_OBJECT_CREATE, EVENT_OBJECT_SHOW].contains(&e)
+    {
         super::drag::born(h)
     }
     // Les boutons bougent sans cesse : seules les fenêtres entières comptent.
