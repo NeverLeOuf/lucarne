@@ -69,6 +69,7 @@ panels! {
     Music music: music::Music, Pill;
     Guide guide: guide::Guide, Pill;
     Layout arrange: arrange::Arrange, Pill;
+    Codes codes: vault::Codes, Pill;
     Shelf shelf: shelf::Shelf, Pill;
     Quick quick: quick::Quick, Under(Slot::Status);
     Net net: net::Net, Under(Slot::Status);

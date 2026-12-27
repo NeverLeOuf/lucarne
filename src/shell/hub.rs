@@ -1270,9 +1270,10 @@ impl Hub {
                     .retain(|m| m.at != n.at || m.title != n.title);
                 cx.wave = (cx.now, vec2(0.0, 10.0))
             } else if resp.clicked() {
-                cx.s.act(Action::Copy(
-                    n.code.clone().unwrap_or_else(|| n.body.clone()),
-                ));
+                cx.s.act(match &n.code {
+                    Some(c) => Action::Secret(crate::vault::Hush::new(c.clone())),
+                    None => Action::Copy(n.body.clone()),
+                });
                 cx.s.toast(if n.code.is_some() {
                     "Code copié"
                 } else {

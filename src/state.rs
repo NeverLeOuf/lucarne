@@ -332,13 +332,14 @@ pub enum Cmd {
     Sound,
     Music,
     Desks,
+    Codes,
     Guide,
     Studio,
     Do(char),   // lettre du guide
     App(usize), // n-ième icône de la barre
 }
 impl Cmd {
-    pub const ALL: [(&'static str, Cmd); 15] = [
+    pub const ALL: [(&'static str, Cmd); 16] = [
         ("search", Cmd::Search),
         ("switch", Cmd::Switch),
         ("clip", Cmd::Clip),
@@ -353,6 +354,7 @@ impl Cmd {
         ("music", Cmd::Music),
         ("guide", Cmd::Guide),
         ("desks", Cmd::Desks),
+        ("codes", Cmd::Codes),
         ("studio", Cmd::Studio),
     ];
     pub fn parse(s: &str) -> Option<Cmd> {
@@ -403,6 +405,7 @@ pub enum Action {
     Save,              // écrit les données personnelles
     Tool(Vec<String>),
     Copy(String),
+    Secret(crate::vault::Hush), // copie qui ne laisse pas de trace
     CopyFiles(Vec<PathBuf>),
     Lock,
     Suspend,
@@ -476,6 +479,7 @@ pub struct Data {
     pub rates: Rates,
     pub notifs: Vec<Notif>,
     pub notif_seq: u64,
+    pub vault: Arc<crate::vault::Vault>, // codes à 6 chiffres
     pub clips: VecDeque<String>,
     pub own_copy: Option<String>,
     pub apps: Arc<Vec<App>>,

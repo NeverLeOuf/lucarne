@@ -2167,6 +2167,15 @@ impl Settings {
                     toggle(ui, &mut self.c.notifications, t);
                 },
             );
+            line(
+                ui,
+                t,
+                "Codes de connexion",
+                "L'encoche propose le code à 6 chiffres quand une page le demande. Les clés restent dans le trousseau du système. Pour en ajouter : Alt+Espace, « codes ».",
+                |ui| {
+                    toggle(ui, &mut self.c.vault, t);
+                },
+            );
         });
         card(ui, t, "Aide et fichier de réglages", |ui| {
             self.welcome_line(ui, t);

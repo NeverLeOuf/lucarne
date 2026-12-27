@@ -2519,6 +2519,12 @@ fn commands() -> Vec<(&'static str, &'static str, &'static str, Do)> {
             ic::MUSIC_NOTES,
             Do::Key('M'),
         ),
+        (
+            "Codes de connexion",
+            "2fa double authentification coffre otp totp mot de passe",
+            ic::KEY,
+            Do::Go(Open::Codes),
+        ),
         ("Rester éveillé", "café veille", ic::COFFEE, Do::Key('Y')),
         (
             "Silence",

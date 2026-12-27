@@ -276,6 +276,34 @@ pub fn run(args: &[String]) -> Result<(), String> {
             r#"{"who":"claude-code","tool":"presse_papiers","args":{}}"#,
         );
     }
+    if matches!(name, "codes" | "connexion" | "connexion2") {
+        let mut d = s.get();
+        d.vault = std::sync::Arc::new(if arg == "vide" {
+            crate::vault::Vault {
+                state: crate::vault::State::Ready,
+                list: vec![],
+            }
+        } else {
+            crate::vault::demo()
+        });
+        d.cfg.vault = true;
+        if name != "codes" {
+            d.windows.insert(
+                0,
+                Win {
+                    id: "page".into(),
+                    active: true,
+                    title: if name == "connexion" {
+                        "Two-factor authentication · GitHub — Mozilla Firefox"
+                    } else {
+                        "Connexion : comptes Google — Mozilla Firefox"
+                    }
+                    .into(),
+                    ..Default::default()
+                },
+            )
+        }
+    }
     if name == "code" {
         let mut d = s.get();
         d.notifs.push(Notif {
