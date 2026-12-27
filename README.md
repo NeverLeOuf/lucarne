@@ -178,6 +178,17 @@ dossier : c'est le vrai fichier qui arrive. « Alléger » la compresse (moins d
 
 Ce qui est dans la réserve ou dans le panneau de l'aimant se tire de la même façon vers n'importe quelle application. Réglages, « Montre tes captures d'écran », la coupe.
 
+## Le téléphone
+
+Fichiers, photos, liens et messages passent entre le téléphone et le PC, sur le même Wi-Fi, sans câble ni compte. Éteint au départ : il s'allume dans Réglages, Données,
+« Partage avec le téléphone », ou depuis le panneau « Téléphone » (Alt+Espace, « téléphone »). Tant qu'il est éteint, rien n'écoute sur le réseau.
+
+- **Sur l'iPhone ou l'Android** : installe [LocalSend](https://localsend.org), gratuit. Sous Linux, KDE Connect marche aussi s'il est déjà associé.
+- **Recevoir** : l'encoche descend et dit qui envoie quoi. Rien n'est écrit sans « Recevoir » ; deux minutes sans réponse valent un non. Les fichiers vont dans
+  Téléchargements, sans jamais en remplacer un autre.
+- **Envoyer** : glisse un fichier, les appareils à portée apparaissent sous la zone de dépôt, lâche-le sur l'un d'eux. Ou choisis un fichier de la réserve dans le panneau.
+- Un transfert en cours se suit dans l'encoche, et s'en va avec lui.
+
 ## Quatre dispositions
 
 Meta+Ctrl+J ou les réglages avancés en changent à chaud :
@@ -225,6 +236,20 @@ Réglages, Avancé, Données, « Agendas en ligne », ou le bouton du calendrier
 iCloud, Outlook, Nextcloud et les autres : pareil avec leur lien iCal (`webcal://` ou `.ics`). Chaque agenda a sa couleur, se masque
 ou se retire. Les rendez-vous apparaissent dans le calendrier, l'encoche et la pilule une demi-heure avant, même sans connexion.
 Sans agenda, rien ne tourne ; avec, une lecture tous les quarts d'heure, sans travail si rien n'a changé.
+
+## Codes de connexion
+
+Le coffre calcule les codes à 6 chiffres de la connexion en deux étapes, à la place du téléphone. **Alt+Espace**, « codes » (ou `lucarne codes`) l'ouvre.
+
+- **Ajouter un compte** : sur le site, devant le QR code, choisis « Saisir la clé à la main » et colle-la avec le nom du site. Un lien `otpauth://` marche
+  aussi et remplit tout seul. Le site demande ensuite un code : il est déjà affiché.
+- **À la connexion** : quand le titre de la fenêtre parle de connexion et nomme un de tes sites, l'encoche montre le code deux minutes au plus. Un clic
+  le copie. Si deux comptes conviennent, elle propose de choisir. Rien d'autre du coffre ne reste affiché.
+- **Codes reçus** par notification : même geste, trente secondes. Ils restent en mémoire vive.
+
+Les clés vivent dans le trousseau du système (KWallet ou un autre sous Linux, Gestionnaire d'identification sous Windows), jamais dans un fichier de Lucarne.
+Un code copié n'entre ni dans l'historique de Lucarne ni dans celui du système, et quitte le presse-papiers après une minute. Le serveur MCP n'a accès ni
+aux clés ni aux codes. Au clavier : flèches, Entrée pour copier, Suppr pour retirer. Réglages, Données, « Codes de connexion » : s'allume au premier compte.
 
 ## Assistants IA (serveur MCP)
 
@@ -466,6 +491,9 @@ dans `~/.local/share/lucarne/store.json` (en clair : n'y garde pas de mot de pas
   batterie est celui que BlueZ annonce ; gauche, droite et boîtier séparés demandent un BlueZ récent et un appareil qui les donne. Windows : le changement de
   sortie passe par une porte que Microsoft ne documente pas ; si elle est refusée, les réglages de son de Windows s'ouvrent. Appels essayés sur le Windows de GitHub seulement,
   sans casque ; un casque Bluetooth LE Audio sans mode classique n'y est pas reconnu.
+- Carte du casque (0.12.1) : elle descend de l'encoche à la connexion avec le nom, la batterie et un bouton pour rendre le son à la sortie d'avant, puis s'efface au bout
+  de six secondes. Elle ne s'ouvre pas par-dessus un panneau ni sur les onglets d'un navigateur : l'encoche le dit alors en petit. Vérifiée par tests et rendus hors écran, pas
+  encore installée ni vue avec un vrai casque. Un casque déjà connecté au lancement ne prend plus le son.
 - Script KWin unique (0.4.3) : fenêtres, bord et bureaux essayés avec KWin 6.3 et 6.8.4 sans écran, pas encore installé. Si KWin l'arrête, il est rechargé en 25 secondes au plus,
   ou au premier clic qui en a besoin.
 - Linux : la liste des fenêtres demande KDE. Sans layer-shell (GNOME), la barre devient une simple fenêtre X11
@@ -473,14 +501,23 @@ dans `~/.local/share/lucarne/store.json` (en clair : n'y garde pas de mot de pas
   Essayé avec KWin X11 et Openbox dans le cloud, jamais sur un vrai PC, et pas encore installé. Pas de bande réservée en mode
   fixe, et une seule barre. `lucarne` lancé dans un terminal dit « mode fenêtre » dans ce cas. Le `.exe` n'est pas fait pour Wine.
 - Encoche vivante, statuts indépendants à droite et Widget Studio : vérifiés par tests et contrôle des places sur toutes les largeurs, pas encore installés ni essayés sur un vrai écran KDE ou Windows. Les mini-panneaux Réseau, Bluetooth et Énergie s'ouvrent sous leur icône respective ; le temps d'écran du module suit la durée de la session en cours.
+- Coffre des codes (0.14.0) : pas encore installé. Essayé avec GNOME Keyring et un bureau Wayland sans écran, jamais avec KWallet ; sous Windows, compilé seulement.
+  La page est reconnue à son titre : un site qui n'y écrit ni son nom ni « connexion » n'est pas vu, et un site trompeur peut imiter ce titre, donc regarde
+  l'adresse avant de coller. Pas de lecture de QR code ni d'export ; garde les codes de secours donnés par chaque site. Un programme lancé sous ton
+  compte peut lire un trousseau ouvert. Sous X11, un code copié peut entrer dans l'historique d'un autre gestionnaire de presse-papiers.
 - Aimant et actions au dépôt (0.12.0) : pas encore installés ni essayés sur un vrai PC. Essayés avec de vrais glisser-déposer sous KWin 6.8.4 et 6.3 sans écran, depuis
   une application Wayland et une application X11. Sous Windows, essayés seulement sur le Windows de GitHub. L'ouverture dès le début du glisser demande KDE
   avec Xwayland, ou Windows ; ailleurs, l'encoche réagit quand on arrive dessus. Avec un KWin d'avant sa réécriture (6.3 par exemple), elle peut rester ouverte six
   secondes après un glisser abandonné.
-- Capture volante et glisser hors de l'encoche (0.12.2) : pas encore installés ni essayés sur un vrai PC. Essayés sous KWin 6.8.4 et 6.3 sans écran, vers une application Wayland et,
+- Capture volante et glisser hors de l'encoche (0.14.1) : pas encore installés ni essayés sur un vrai PC. Essayés sous KWin 6.8.4 et 6.3 sans écran, vers une application Wayland et,
   sous 6.3, vers une application X11 ; Spectacle lui-même n'a pas été lancé, ni Discord, ni une application Flatpak. Sous Linux, une capture est reconnue si elle vient de
   Spectacle, du bouton de Lucarne, ou d'un fichier rangé dans le dossier des captures ; un autre outil qui ne fait que copier passe inaperçu. Sans layer-shell (GNOME), ce qu'on
   tire est copié, à coller. Sous Windows, Lucarne ne redessine pas pendant qu'on tire.
+- Partage avec le téléphone (0.14.0) : pas encore installé. Essayé dans le cloud avec le vrai programme LocalSend dans les deux sens, et avec un faux KDE Connect ;
+  jamais avec un vrai téléphone, un vrai KDE ni un vrai Windows. Un appareil dont LocalSend a le chiffrement coupé n'est pas proposé. Si LocalSend tourne aussi sur ce PC,
+  lance-le avant Lucarne : les deux veulent la même porte, et Lucarne sait en prendre une autre. Un pare-feu Linux (ufw ou firewalld) peut cacher le PC ; le panneau propose
+  de l'ouvrir au réseau local. Sous Windows, c'est le pare-feu de Windows qui pose la question. KDE Connect range lui-même ce qu'il reçoit et ouvre lui-même les liens, sans
+  demander à Lucarne, et n'envoie pas de dossiers. Un fichier reçu s'ouvre ou se montre.
 - Lire le texte d'une image : français et anglais sous Linux, langues installées dans Windows sous Windows. Fait pour des captures et des documents nets, pas pour
   l'écriture à la main. L'AppImage emporte le lecteur ; installé depuis les sources, il lui faut `tesseract` et ses données françaises.
 - Résumer et traduire : essayés avec un faux service, jamais avec une vraie clé. Au-delà de 200 000 caractères, le texte est refusé.

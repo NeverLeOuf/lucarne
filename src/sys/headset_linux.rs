@@ -84,6 +84,7 @@ fn headsets(o: &Objects) -> Vec<Headset> {
             Some(Headset {
                 id: word(d, "Address").replace(':', "_"),
                 name: word(d, "Alias"),
+                speaker: matches!(word(d, "Icon").as_str(), "audio-card" | "audio-speakers"),
                 level: i.get(BAT).and_then(percent),
                 parts,
                 out: None,
@@ -239,6 +240,7 @@ mod tests {
                 d.status.bt,
                 d.headsets
                     .iter()
+                    .flat_map(|v| v.iter())
                     .map(|h| (&h.name, h.left()))
                     .collect::<Vec<_>>(),
                 d.outputs.iter().find(|o| o.2).map(|o| &o.0)

@@ -260,6 +260,15 @@ pub fn run(args: &[String]) -> Result<(), String> {
             w.desks = vec![format!("d{}", i * 3 / n.max(1))]
         }
     }
+    if name == "phone" {
+        s.get().cfg.share = arg != "eteint";
+        s.get().share = std::sync::Arc::new(crate::share::demo(arg))
+    }
+    // Un envoi en route, encoche fermée ; et l'aimant avec des appareils à portée.
+    if name == "transfert" || (name == "aimant" && arg == "telephone") {
+        let what = if name == "aimant" { "" } else { name };
+        s.get().share = std::sync::Arc::new(crate::share::demo(what))
+    }
     if name == "timer" {
         s.get().store.timer = Some(Timer {
             end: chrono::Local::now() + chrono::Duration::seconds(754),
@@ -275,6 +284,34 @@ pub fn run(args: &[String]) -> Result<(), String> {
             &s,
             r#"{"who":"claude-code","tool":"presse_papiers","args":{}}"#,
         );
+    }
+    if matches!(name, "codes" | "connexion" | "connexion2") {
+        let mut d = s.get();
+        d.vault = std::sync::Arc::new(if arg == "vide" {
+            crate::vault::Vault {
+                state: crate::vault::State::Ready,
+                list: vec![],
+            }
+        } else {
+            crate::vault::demo()
+        });
+        d.cfg.vault = true;
+        if name != "codes" {
+            d.windows.insert(
+                0,
+                Win {
+                    id: "page".into(),
+                    active: true,
+                    title: if name == "connexion" {
+                        "Two-factor authentication · GitHub — Mozilla Firefox"
+                    } else {
+                        "Connexion : comptes Google — Mozilla Firefox"
+                    }
+                    .into(),
+                    ..Default::default()
+                },
+            )
+        }
     }
     if name == "code" {
         let mut d = s.get();
@@ -367,6 +404,9 @@ pub fn run(args: &[String]) -> Result<(), String> {
             d.drag.away = Some(Instant::now());
             d.drag.over = arg == "dessus";
             d.drag.kind = crate::shelf::Kind::Image;
+            if arg == "telephone" {
+                (d.drag.over, d.drag.pos) = (true, Some(pos2(640.0, 180.0)))
+            }
         }
         if f == 2 && name == "volante" {
             crate::fly::file(&s, "assets/essai-lecture.png".into())
@@ -384,6 +424,27 @@ pub fn run(args: &[String]) -> Result<(), String> {
             });
             d.drag.land(files, text)
         }
+        // Un casque se connecte : « casque », « casque:trio » (chaque écouteur), « casque:faible », « casque:ailleurs ».
+        if name == "casque" && (f == 2 || f == 10) {
+            use crate::headset::{Headset, Part, seen};
+            let heads = vec![Headset {
+                id: "a".into(),
+                name: "Mes écouteurs".into(),
+                level: Some(if arg == "faible" { 12 } else { 84 }),
+                parts: if arg == "trio" {
+                    vec![(Part::Left, 84), (Part::Right, 79), (Part::Case, 15)]
+                } else {
+                    vec![]
+                },
+                out: Some("a".into()),
+                ..Default::default()
+            }];
+            let here = f == 10 && arg != "ailleurs";
+            for o in &mut s.get().outputs {
+                o.2 = (o.0 == "a") == here
+            }
+            seen(&s, None, if f == 2 { vec![] } else { heads })
+        }
         if f == 10 && name == "depot" && arg == "resume" {
             let said = "- Déjeuner demain à 13 h 30, avec Paul et ses plans du salon.\n- Couleur des murs à choisir avant vendredi.";
             std::sync::Arc::make_mut(&mut s.get().shelf).out =
@@ -393,6 +454,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
             && name != "aimant"
             && name != "depot"
             && name != "volante"
+            && name != "casque"
             && tool.is_none()
             && !arg.is_empty()
             && arg != "media"

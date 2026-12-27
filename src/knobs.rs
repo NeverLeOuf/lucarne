@@ -570,11 +570,31 @@ pub fn all(c: &Config) -> Vec<Knob> {
         true,
         Flip,
         U,
+        "share",
+        "Partage avec le téléphone",
+        "iphone android airdrop localsend kde connect envoyer recevoir fichiers",
+        ic::DEVICE_MOBILE,
+        flip(|c| &mut c.share),
+    );
+    add(
+        true,
+        Flip,
+        U,
         "peek",
         "L'encoche surgit pour une alerte",
         "notification code minuteur",
         ic::BELL,
         flip(|c| &mut c.peek),
+    );
+    add(
+        true,
+        Flip,
+        U,
+        "vault",
+        "Code proposé à la connexion",
+        "2fa double authentification coffre otp totp",
+        ic::KEY,
+        flip(|c| &mut c.vault),
     );
     add(
         true,

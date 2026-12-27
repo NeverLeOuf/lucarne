@@ -2499,6 +2499,12 @@ fn commands() -> Vec<(&'static str, &'static str, &'static str, Do)> {
             act(Action::SystemSettings("wifi")),
         ),
         (
+            "Téléphone",
+            "partage envoyer recevoir fichier photo iphone android airdrop localsend kde connect",
+            ic::DEVICE_MOBILE,
+            Do::Go(Open::Phone),
+        ),
+        (
             "Réglages Bluetooth",
             "casque appareil",
             ic::BLUETOOTH,
@@ -2528,6 +2534,12 @@ fn commands() -> Vec<(&'static str, &'static str, &'static str, Do)> {
             "lyrics chanson",
             ic::MUSIC_NOTES,
             Do::Key('M'),
+        ),
+        (
+            "Codes de connexion",
+            "2fa double authentification coffre otp totp mot de passe",
+            ic::KEY,
+            Do::Go(Open::Codes),
         ),
         ("Rester éveillé", "café veille", ic::COFFEE, Do::Key('Y')),
         (
