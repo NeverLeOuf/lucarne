@@ -1,5 +1,6 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 mod agendas;
+mod agents;
 mod ai;
 mod config;
 mod fly;
@@ -30,7 +31,7 @@ mod update;
 mod vault;
 
 const HELP: &str = "lucarne                     lance la barre
-lucarne search|switch|clip|hub|quick|calendar|monitor|desks|codes|phone|prefs|close|quit
+lucarne search|switch|clip|hub|quick|calendar|monitor|desks|agents|codes|phone|prefs|close|quit
                             pilote la barre en cours
 lucarne files [dossier]     explorateur (« files --rendre » rend sa place à celui d'avant)
 lucarne tasks               moniteur
@@ -38,6 +39,7 @@ lucarne notes [fichier]     bloc-notes
 lucarne calc                calculatrice
 lucarne photos [image]      visionneuse
 lucarne settings            réglages
+lucarne agent …             suit un agent IA (détail : lucarne agent)
 lucarne mcp                 répond aux assistants IA (à autoriser dans les réglages)
 lucarne hotkey [restore]    donne Alt+Espace à Lucarne, ou le rend
 lucarne remove              retire ce que l'AppImage a posé, garde notes et réglages
@@ -71,6 +73,7 @@ fn main() {
         Some("files") if a.get(1).is_some_and(|x| x == "--rendre") => {
             sys::desk::manager(Some(false)).map(|_| ())
         }
+        Some("agent") => agents::command(&a[1..]),
         Some("mcp") => mcp::serve(),
         Some("settings") if sys::send("prefs") => Ok(()),
         Some(t @ ("files" | "tasks" | "notes" | "calc" | "photos" | "settings")) => {

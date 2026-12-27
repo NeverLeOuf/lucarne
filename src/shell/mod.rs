@@ -11,6 +11,7 @@ mod meters;
 mod pill;
 mod status;
 // Les panneaux.
+mod agents;
 mod app;
 mod arrange;
 mod bar_menu;
@@ -197,6 +198,7 @@ pub(crate) struct View {
     shelf: Arc<crate::shelf::Shelf>,
     awake: bool,
     quiet: bool,
+    agents: Arc<crate::agents::Agents>,
     edge: [bool; 2],
     zen: bool,
     edge_hit: [bool; 2],
@@ -933,6 +935,9 @@ impl Shell {
             v.mcp = d.mcp.clone()
         }
         (v.awake, v.quiet) = (d.awake, d.quiet);
+        if !Arc::ptr_eq(&v.agents, &d.agents) {
+            v.agents = d.agents.clone()
+        }
         v.edge = d.edge;
         v.edge_held = [0, 1].map(|i| {
             d.edge_held[i]
@@ -1049,6 +1054,8 @@ impl Shell {
                 Cmd::Music => self.toggle(Open::Music),
                 Cmd::Guide => self.toggle(Open::Guide),
                 Cmd::Desks => self.toggle(Open::Desks),
+                Cmd::Agents => self.toggle(Open::Agents),
+                Cmd::Stir => {}
                 Cmd::Codes => self.toggle(Open::Codes),
                 // Descendu tout seul, il prend le clavier au lieu de se refermer.
                 Cmd::Phone if self.open == Open::Phone && self.pieces.phone.auto => {
@@ -1626,7 +1633,7 @@ impl Shell {
                     && !ctx.input(|i| i.pointer.any_down())
                     && !self.v.drag.over
                     && self.pieces.pill.hoverable()
-                    && self.pieces.pill.cell != Some(pill::Cell::Guide) =>
+                    && !self.pieces.pill.cell.is_some_and(pill::Cell::direct) =>
             {
                 let st = *self.hover_since.get_or_insert(t);
                 if t - st > 0.34 {
@@ -2710,6 +2717,120 @@ mod essais {
             let m = self.icone(key);
             self.images(40, vec![egui::Event::PointerMoved(m)]);
         }
+    }
+    /// Un agent attend : l'encoche le dit, un clic mène à son terminal, et elle n'en parle plus.
+    #[test]
+    fn agent_dans_l_encoche() {
+        use crate::agents::{Agent, Agents, From, News, Phase};
+        let mut b = Banc::au_calme();
+        let (tx, rx) = std::sync::mpsc::channel();
+        *b.s.tx.lock().unwrap() = Some(tx);
+        let now = Local::now();
+        let mut a = Agent {
+            id: "claude:1".into(),
+            who: "Claude Code".into(),
+            place: "/x/lucarne".into(),
+            phase: Phase::Waits,
+            note: String::new(),
+            since: now,
+            at: now,
+            pid: None,
+            pids: vec![7],
+            tab: None,
+        };
+        b.s.get().windows[1].pid = 7;
+        let put = |b: &Banc, a: &Agent, news: Option<News>, seq| {
+            b.s.get().agents = Arc::new(Agents {
+                list: vec![a.clone()],
+                news,
+                seq,
+                ..Default::default()
+            })
+        };
+        let news = News {
+            title: "Claude Code t'attend".into(),
+            body: "lucarne".into(),
+            phase: Phase::Waits,
+            from: From::Agent(a.id.clone()),
+        };
+        let cell = |b: &Banc| {
+            b.shell
+                .pieces
+                .pill
+                .seen
+                .say(&b.shell.v)
+                .map(|s| (s.phase, s.words))
+        };
+        put(&b, &a, Some(news), 1);
+        b.images(40, vec![]);
+        assert!(
+            b.shell.pieces.pill.alert(),
+            "l'annonce mérite de montrer la barre"
+        );
+        assert_eq!(cell(&b), Some((Phase::Waits, "Claude t'attend".to_owned())));
+        // Un clic sur l'annonce : son terminal passe devant.
+        let m = b.shell.seen(Slot::Pill).center();
+        for pressed in [true, false] {
+            b.image(vec![
+                egui::Event::PointerMoved(m),
+                egui::Event::PointerButton {
+                    pos: m,
+                    button: PointerButton::Primary,
+                    pressed,
+                    modifiers: Modifiers::NONE,
+                },
+            ]);
+        }
+        b.images(2, vec![egui::Event::PointerGone]);
+        assert!(
+            rx.try_iter()
+                .any(|x| matches!(x, Action::Focus(id) if id == "b"))
+        );
+        assert!(!b.shell.pieces.pill.alert() && b.shell.open == Open::None);
+        // Question vue : l'agent a sans doute repris.
+        assert_eq!(cell(&b), Some((Phase::Works, "Claude".to_owned())));
+        // Réponse finie sous les yeux : rien à dire.
+        (a.phase, a.since) = (Phase::Done, now + chrono::Duration::seconds(1));
+        put(&b, &a, None, 1);
+        b.images(5, vec![]);
+        assert_eq!(cell(&b).map(|c| c.0), Some(Phase::Done));
+        b.s.get().windows[1].active = true;
+        b.images(5, vec![]);
+        assert_eq!(cell(&b), None);
+    }
+    /// Un agent au travail ne coûte que son battement : la barre dort le reste du temps.
+    #[test]
+    fn battement_econome() {
+        let mut b = Banc::au_calme();
+        let now = Local::now();
+        b.s.get().agents = Arc::new(crate::agents::Agents {
+            list: vec![crate::agents::Agent {
+                id: "a".into(),
+                who: "Codex".into(),
+                place: "/x".into(),
+                phase: crate::agents::Phase::Works,
+                note: String::new(),
+                since: now,
+                at: now,
+                pid: None,
+                pids: vec![],
+                tab: None,
+            }],
+            ..Default::default()
+        });
+        b.images(60, vec![]);
+        // Dix secondes, image par image seulement quand la barre le demande.
+        let (end, mut due, mut n) = (b.n + 600, 0.0, 0);
+        while b.n < end {
+            if b.n as f32 + 1.0 >= due {
+                b.image(vec![]);
+                n += 1;
+                due = b.n as f32 + b.next * 60.0
+            } else {
+                b.n += 1
+            }
+        }
+        assert!((20..150).contains(&n), "{n} images en dix secondes");
     }
     /// Le premier lancement, geste par geste, sans jamais prendre l'écran en otage.
     #[test]

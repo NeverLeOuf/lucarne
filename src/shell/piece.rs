@@ -86,6 +86,7 @@ panels! {
     Prefs prefs: prefs::Prefs, Center;
     Studio studio: studio::Studio, Center;
     Welcome welcome: welcome::Welcome, Center;
+    Agents agents: agents::Agents, Pill;
 }
 impl Pieces {
     /// La bulle n'a rien à elle : elle montre un panneau.
