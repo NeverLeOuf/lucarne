@@ -25,7 +25,8 @@ Copy-Item assets\essai-lecture.png $image -Force
 # La source : le bouton gauche enfoncé donne le fichier à gauche, du texte à droite.
 $form = @'
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
-$f = New-Object Windows.Forms.Form; $f.StartPosition = 'Manual'; $f.Bounds = '100,400,600,300'; $f.Text = 'Source'
+$f = New-Object Windows.Forms.Form; $f.StartPosition = 'Manual'; $f.Bounds = '100,400,600,300'; $f.Text = 'Source'; $f.TopMost = $true
+$f.Add_Shown({ $f.Activate() })
 $f.Add_MouseDown({
     $d = New-Object Windows.Forms.DataObject
     if ($_.X -lt 300) { $l = New-Object Collections.Specialized.StringCollection; [void]$l.Add('IMAGE'); $d.SetFileDropList($l) } else { $d.SetText('Un texte glissé') }
