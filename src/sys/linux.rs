@@ -83,16 +83,60 @@ pub(super) fn b_of(v: &Value) -> bool {
     matches!(v, Value::Bool(true)) || matches!(v, Value::Value(v) if b_of(v))
 }
 
+/// Pas de veille tant qu'un agent IA travaille. L'écran, lui, peut s'éteindre et se verrouiller. Rend ce qui est obtenu.
+pub fn stay(on: bool) -> bool {
+    static HELD: std::sync::Mutex<Option<u32>> = std::sync::Mutex::new(None);
+    const NAME: &str = "org.freedesktop.PowerManagement.Inhibit";
+    let mut held = HELD.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(c) = session() else { return false };
+    let (to, path) = (
+        "org.freedesktop.PowerManagement",
+        "/org/freedesktop/PowerManagement/Inhibit",
+    );
+    if let Some(id) = held.take_if(|_| !on) {
+        let _ = c.call_method(Some(to), path, Some(NAME), "UnInhibit", &(id,));
+    }
+    if on && held.is_none() {
+        *held = c
+            .call_method(
+                Some(to),
+                path,
+                Some(NAME),
+                "Inhibit",
+                &("Lucarne", "Un agent IA travaille"),
+            )
+            .and_then(|m| m.body().deserialize::<u32>())
+            .ok()
+    }
+    held.is_some()
+}
+/// Ramène l'onglet de Konsole où tourne un agent : service, fenêtre, session, tels que Konsole les donne à ses programmes.
+pub fn konsole_tab(t: &[String; 3]) {
+    let [to, window, session_path] = t;
+    if let (Some(c), Some(n)) = (
+        session(),
+        session_path
+            .rsplit('/')
+            .next()
+            .and_then(|n| n.parse::<i32>().ok()),
+    ) {
+        let _ = c.call_method(
+            Some(to.as_str()),
+            window.as_str(),
+            Some("org.kde.konsole.Window"),
+            "setCurrentSession",
+            &(n,),
+        );
+    }
+}
+
 // ---------- instance unique et commandes ----------
 struct Bus(S);
 #[zbus::interface(name = "org.lucarne.Shell")]
 impl Bus {
     fn command(&self, name: &str) {
         if let Some(c) = Cmd::parse(name) {
-            self.0.update(|d| {
-                d.cmds.push(c);
-                true
-            });
+            self.0.order(c)
         }
     }
     /// Appelé par notre script KWin à chaque changement de fenêtre.

@@ -379,6 +379,8 @@ pub struct Config {
     pub own: Vec<String>, // goûts réglés à la main, qui suivent d'une barre toute prête à l'autre
     pub pinned: Vec<String>,
     pub roots: Vec<PathBuf>,
+    pub agents_awake: bool,  // pas de veille tant qu'un agent IA travaille
+    pub github: Vec<String>, // dépôts dont on suit les pull requests et les builds
 }
 impl Config {
     /// La barre des tâches est-elle en bas ? Et la pilule ?
@@ -867,6 +869,8 @@ impl Config {
             own: vec![],
             pinned: vec![],
             roots: vec![],
+            agents_awake: true,
+            github: vec![],
         }
     }
 }

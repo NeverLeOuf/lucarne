@@ -324,11 +324,13 @@ pub enum Cmd {
     Music,
     Desks,
     Guide,
+    Agents,
+    Stir,       // un agent IA a changé d'état : ne concerne que son service
     Do(char),   // lettre du guide
     App(usize), // n-ième icône de la barre
 }
 impl Cmd {
-    pub const ALL: [(&'static str, Cmd); 14] = [
+    pub const ALL: [(&'static str, Cmd); 16] = [
         ("search", Cmd::Search),
         ("switch", Cmd::Switch),
         ("clip", Cmd::Clip),
@@ -343,6 +345,8 @@ impl Cmd {
         ("music", Cmd::Music),
         ("guide", Cmd::Guide),
         ("desks", Cmd::Desks),
+        ("agents", Cmd::Agents),
+        ("stir", Cmd::Stir),
     ];
     pub fn parse(s: &str) -> Option<Cmd> {
         if let Some(c) = s.strip_prefix("do-").and_then(|c| c.chars().next()) {
@@ -476,6 +480,7 @@ pub struct Data {
     pub drop_pos: Option<egui::Pos2>,
     pub awake: bool,
     pub quiet: bool,
+    pub agents: Arc<crate::agents::Agents>,
     pub toast: Option<(String, Instant)>,
     pub squeezed: Vec<String>, // demandé dans les réglages, mais sans place à l'écran
     #[cfg_attr(not(windows), allow(dead_code))]
@@ -550,6 +555,16 @@ impl Shared {
         if changed {
             self.wake();
         }
+    }
+    /// Un ordre venu d'un raccourci ou d'une autre Lucarne.
+    pub fn order(self: &Arc<Self>, c: Cmd) {
+        if c == Cmd::Stir {
+            return crate::agents::stir(self);
+        }
+        self.update(|d| {
+            d.cmds.push(c);
+            true
+        })
     }
     pub fn act(&self, a: Action) {
         if let Some(tx) = self.tx.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {

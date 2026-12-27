@@ -1,4 +1,5 @@
 //! Réglages : appliqués aussitôt, la barre les relit d'elle-même.
+mod agents;
 use super::{Tool, theme};
 use crate::{
     icons as ic,
@@ -20,6 +21,7 @@ pub struct Settings {
     msg: Option<(String, bool)>,
     root: String,
     feed: String,
+    agents: agents::Card,
     page: usize,
     deep: bool,
     #[cfg_attr(windows, allow(dead_code))]
@@ -37,6 +39,7 @@ impl Settings {
             msg: None,
             root: String::new(),
             feed: String::new(),
+            agents: Default::default(),
             page: 0,
             deep: false,
             asked: false,
@@ -1862,6 +1865,8 @@ impl Settings {
     }
     fn data_page(&mut self, ui: &mut Ui, t: &Theme) {
         self.agendas_card(ui, t);
+        let s = self.s.clone();
+        self.agents.show(ui, t, &s, &mut self.c);
         card(ui, t, "Recherche", |ui| {
             let told = self
                 .wait

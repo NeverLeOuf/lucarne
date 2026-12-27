@@ -126,12 +126,18 @@ pub fn single(_: &S) -> bool {
         false
     }
 }
+/// Pas de veille tant qu'un agent IA travaille ; l'écran, lui, peut s'éteindre. La demande tient au fil qui l'appelle.
+pub fn stay(on: bool) -> bool {
+    let want = if on {
+        ES_CONTINUOUS | ES_SYSTEM_REQUIRED
+    } else {
+        ES_CONTINUOUS
+    };
+    unsafe { SetThreadExecutionState(want).0 != 0 && on }
+}
 fn push(c: Cmd) {
     if let Some(s) = STATE.get() {
-        s.update(|d| {
-            d.cmds.push(c);
-            true
-        })
+        s.order(c)
     }
 }
 unsafe extern "system" fn wndproc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {

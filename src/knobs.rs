@@ -546,6 +546,16 @@ pub fn all(c: &Config) -> Vec<Knob> {
         flip(|c| &mut c.peek),
     );
     add(
+        true,
+        Flip,
+        U,
+        "agents_awake",
+        "PC éveillé tant qu'un agent IA travaille",
+        "claude codex antigravity veille",
+        ic::COFFEE,
+        flip(|c| &mut c.agents_awake),
+    );
+    add(
         linux,
         Flip,
         U,

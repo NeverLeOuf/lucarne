@@ -1,5 +1,6 @@
 //! La pilule : l'heure la plupart du temps, puis ce qui se passe maintenant.
 use super::*;
+use crate::agents::News;
 
 #[derive(Clone, Debug, PartialEq)]
 enum Mode {
@@ -12,6 +13,7 @@ enum Mode {
     Flash(&'static str, String),
     Headset(String, Option<u8>),
     Done(bool),
+    Agent(Box<News>),
 }
 /// Compartiments permanents : l'heure ne quitte jamais le centre, le reste se range à côté.
 #[derive(Clone, Copy, Debug, PartialEq, Hash)]
@@ -24,8 +26,14 @@ pub(crate) enum Cell {
     Controls,
     Live,
     Guide,
+    Agent,
+    Quota,
 }
 impl Cell {
+    /// Un clic y fait quelque chose de précis : le survol n'ouvre pas le panneau central à sa place.
+    pub fn direct(self) -> bool {
+        matches!(self, Cell::Guide | Cell::Agent | Cell::Quota)
+    }
     /// Onglet du panneau central qui détaille ce compartiment.
     pub fn tab(self) -> usize {
         match self {
@@ -33,7 +41,7 @@ impl Cell {
             Cell::Media => 1,
             Cell::Timer => 2,
             Cell::Alert => 3,
-            Cell::Controls | Cell::Live | Cell::Guide => 5,
+            Cell::Controls | Cell::Live | Cell::Guide | Cell::Agent | Cell::Quota => 5,
         }
     }
 }
@@ -60,6 +68,8 @@ pub(super) struct Pill {
     dev: Option<Option<String>>,
     dev_at: Option<(Instant, String, Option<u8>)>,
     done: Option<(Instant, bool)>,
+    news: (u64, Option<Instant>), // dernière annonce d'un agent, et quand
+    pub seen: agents::Seen,
     pub stash_n: usize,
     pub cell: Option<Cell>,
     here: Vec<Cell>, // compartiments déjà montrés : un nouveau se glisse parmi eux
@@ -85,6 +95,8 @@ impl Default for Pill {
             dev: None,
             dev_at: None,
             done: None,
+            news: (0, None),
+            seen: Default::default(),
             stash_n: usize::MAX,
             cell: None,
             here: vec![],
@@ -98,7 +110,12 @@ impl Pill {
     pub fn alert(&self) -> bool {
         matches!(
             self.mode,
-            Mode::Notif | Mode::Done(_) | Mode::Drop | Mode::Toast(_) | Mode::Headset(..)
+            Mode::Notif
+                | Mode::Done(_)
+                | Mode::Drop
+                | Mode::Toast(_)
+                | Mode::Headset(..)
+                | Mode::Agent(_)
         )
     }
     /// L'heure est là, et rien ne la remplace.
@@ -106,7 +123,10 @@ impl Pill {
         self.mode == Mode::Time && self.prev.is_none()
     }
     pub fn hoverable(&self) -> bool {
-        !matches!(self.mode, Mode::Notif | Mode::Done(_) | Mode::Drop)
+        !matches!(
+            self.mode,
+            Mode::Notif | Mode::Done(_) | Mode::Drop | Mode::Agent(_)
+        )
     }
 
     pub fn update(
@@ -168,6 +188,10 @@ impl Pill {
             self.dev_at = Some((Instant::now(), n.clone(), *b))
         }
         self.dev = Some(dev);
+        if v.agents.seq != self.news.0 {
+            self.news = (v.agents.seq, Some(Instant::now()))
+        }
+        self.seen.look(v);
         let code = v.notifs.first().is_some_and(|n| n.code.is_some());
         let soon = v.events.iter().filter(|e| !e.all_day).any(|e| {
             let m = (e.at - now).num_seconds();
@@ -177,6 +201,13 @@ impl Pill {
             Mode::Drop
         } else if fresh(self.notif_at, if code { 30.0 } else { 6.0 }).is_some() {
             Mode::Notif
+        } else if let Some(n) = v
+            .agents
+            .news
+            .as_ref()
+            .filter(|_| fresh(self.news.1, 8.0).is_some())
+        {
+            Mode::Agent(Box::new(n.clone()))
         } else if let Some((s, _)) = v
             .toast
             .as_ref()
@@ -239,6 +270,9 @@ impl Pill {
         if let Some(n) = next {
             ctx.request_repaint_after_secs(n)
         }
+        if self.mode == Mode::Time && seen && self.seen.say(v).is_some_and(|s| s.beats()) {
+            agents::beat_next(ctx)
+        }
     }
     pub fn note(&mut self, g: &'static str, s: String) {
         self.flash = Some((Instant::now(), g, s))
@@ -261,7 +295,7 @@ impl Pill {
         }
         let w = |s: &str| width(p, s, semi(13.0));
         (match &self.mode {
-            Mode::Time => cells(p, cx).iter().map(|c| c.1).sum(),
+            Mode::Time => cells(p, cx, &self.seen).iter().map(|c| c.1).sum(),
             Mode::Drop => 260.0,
             Mode::Notif => {
                 let n = cx.v.notifs.first();
@@ -284,6 +318,9 @@ impl Pill {
             Mode::Flash(_, s) => w(s) + 58.0,
             Mode::Headset(n, _) => w(n) + 110.0,
             Mode::Done(_) => 220.0,
+            Mode::Agent(n) => {
+                w(&n.title) + 12.0 + width(p, &n.body, regular(13.0)).min(180.0) + 60.0
+            }
         })
         .clamp(72.0, WIDE)
     }
@@ -351,8 +388,17 @@ impl Island for Pill {
                     self.notif_at = None;
                 }
                 Mode::Done(_) => self.done = None,
+                Mode::Agent(n) => {
+                    self.news.1 = None;
+                    self.seen.go(&n.from, cx)
+                }
                 _ => match self.cell {
                     Some(Cell::Guide) if cx.touring => cx.go(Open::Guide),
+                    Some(Cell::Agent) => match self.seen.say(cx.v).and_then(|s| s.one) {
+                        Some(id) => self.seen.go(&crate::agents::From::Agent(id), cx),
+                        None => cx.go(Open::Agents),
+                    },
+                    Some(Cell::Quota) => cx.go(Open::Agents),
                     Some(Cell::Media) => cx.go(Open::Music),
                     Some(Cell::Alert) => cx.ask(Ask::Page(3)),
                     Some(Cell::Timer) => cx.ask(Ask::Page(2)),
@@ -538,6 +584,30 @@ impl Pill {
                     t.accent,
                 );
             }
+            Mode::Agent(n) => {
+                let (g, c) = agents::glyph(n, &t);
+                ico(g, c);
+                let w = text_clip(
+                    &p,
+                    pos2(tx, y),
+                    Align2::LEFT_CENTER,
+                    &n.title,
+                    semi(13.0),
+                    t.text,
+                    room,
+                );
+                if room - w.width() > 40.0 {
+                    text_clip(
+                        &p,
+                        pos2(w.right() + 8.0, y),
+                        Align2::LEFT_CENTER,
+                        &n.body,
+                        regular(13.0),
+                        t.dim,
+                        room - w.width() - 8.0,
+                    );
+                }
+            }
             Mode::Done(f) => {
                 ico(ic::BELL, t.accent);
                 text(
@@ -560,7 +630,7 @@ impl Pill {
         let t = cx.t;
         let p = ui.painter().clone();
         let y = r.center().y;
-        let cells = cells(&p, cx);
+        let cells = cells(&p, cx, &self.seen);
         let mouse = ui
             .input(|i| i.pointer.hover_pos())
             .filter(|m| cx.reach(r, Slot::Pill).contains(*m));
@@ -688,6 +758,43 @@ impl Pill {
                         semi(13.0),
                         t.text,
                         right - tx + 1.0,
+                    );
+                }
+                Cell::Agent => {
+                    let Some(s) = self.seen.say(cx.v) else {
+                        continue;
+                    };
+                    agents::pulse(&p, lead, &s, &t);
+                    text(
+                        &p,
+                        pos2(tx, y),
+                        Align2::LEFT_CENTER,
+                        &s.words,
+                        semi(13.0),
+                        t.text,
+                    );
+                }
+                Cell::Quota => {
+                    let high = cx.v.agents.high(now);
+                    let Some(worst) = high.first() else { continue };
+                    for (i, q) in high.iter().take(3).enumerate() {
+                        ring(
+                            &p,
+                            lead + vec2(i as f32 * 24.0, 0.0),
+                            8.0,
+                            q.used / 100.0,
+                            2.5,
+                            agents::heat(q, &t),
+                            t.raised,
+                        )
+                    }
+                    text(
+                        &p,
+                        pos2(right, y),
+                        Align2::RIGHT_CENTER,
+                        quota_text(worst),
+                        semi(13.0),
+                        t.text,
                     );
                 }
                 Cell::Alert => {
@@ -821,8 +928,12 @@ fn alert_text(a: (&str, f32)) -> String {
         if a.0 == "Mémoire" { "%" } else { "°C" }
     )
 }
+fn quota_text(q: &crate::agents::Quota) -> String {
+    let who = q.who.split(' ').next().unwrap_or_default();
+    format!("{who} {:.0} %", q.used)
+}
 /// Compartiments présents et leur largeur ; le plus long se serre pour que tout tienne.
-fn cells(p: &Painter, cx: &Look) -> Vec<(Cell, f32)> {
+fn cells(p: &Painter, cx: &Look, seen: &agents::Seen) -> Vec<(Cell, f32)> {
     let now = cx.clock;
     let date = if cx.v.cfg.show_date {
         width(p, &date_label(now), regular(13.0)) + 8.0
@@ -870,6 +981,20 @@ fn cells(p: &Painter, cx: &Look) -> Vec<(Cell, f32)> {
         v.push((
             Cell::Live,
             12.0 + 18.0 + 8.0 + width(p, &s, semi(13.0)).min(130.0) + 16.0,
+        ))
+    }
+    if let Some(s) = seen.say(cx.v) {
+        v.push((
+            Cell::Agent,
+            12.0 + 18.0 + 8.0 + width(p, &s.words, semi(13.0)) + 16.0,
+        ))
+    }
+    let high = cx.v.agents.high(now);
+    if let Some(q) = high.first() {
+        let rings = 18.0 + (high.len().min(3) - 1) as f32 * 24.0;
+        v.push((
+            Cell::Quota,
+            12.0 + rings + 8.0 + width(p, &quota_text(q), semi(13.0)) + 16.0,
         ))
     }
     // Réseau et son, sauf quand leurs boutons sont déjà juste à côté.
