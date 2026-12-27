@@ -55,7 +55,7 @@ jobs:
             target
           key: windows-msvc-${{ hashFiles('Cargo.lock') }}
       - run: cargo build --release --target x86_64-pc-windows-msvc
-      - run: 'cargo test --release --target x86_64-pc-windows-msvc -- index:: win::essais tray_win:: --nocapture'
+      - run: 'cargo test --release --target x86_64-pc-windows-msvc -- index:: win::essais tray_win:: sheet:: --nocapture'
       - run: |
           $nsis = "${env:ProgramFiles(x86)}\NSIS\makensis.exe"
           if (-not (Test-Path $nsis)) { choco install nsis -y --no-progress }
@@ -64,12 +64,12 @@ jobs:
           & $nsis -V2 "-DVERSION=$version" "-DEXE=$PWD\target\x86_64-pc-windows-msvc\release\lucarne.exe" "-DOUT=$PWD\dist\Lucarne-Setup.exe" packaging\lucarne.nsi
           if ($LASTEXITCODE) { exit 1 }
       - run: ./packaging/essai-setup.ps1 dist/Lucarne-Setup.exe
-        timeout-minutes: 5
+        timeout-minutes: 9
       - uses: actions/upload-artifact@v7
         with: { name: windows, path: dist, if-no-files-found: error }
       - uses: actions/upload-artifact@v7
         if: always()
-        with: { name: capture-windows, path: windows.png, if-no-files-found: ignore }
+        with: { name: capture-windows, path: "windows.png\nhalo-*.png", if-no-files-found: ignore }
 
   publier:
     needs: [linux, windows]

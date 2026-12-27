@@ -435,6 +435,9 @@ dans `~/.local/share/lucarne/store.json` (en clair : n'y garde pas de mot de pas
 - Le nouveau moniteur a été vérifié par tests, captures et une vraie fenêtre sous Sway sans écran, jamais sur un vrai KDE, et n'est pas encore installé.
 - Barre en haut ou en bas, pas sur les côtés. En « Encoche + barre » et « Deux barres », seule la barre du bas réserve sa place ; ce qui est en haut se pose par-dessus les fenêtres.
 - Windows, « Encoche + barre » et « Deux barres » : la fenêtre de Lucarne couvre tout l'écran, découpée au contour des îlots.
+- Windows, halo noir autour des îlots (0.8.1) : la barre est composée par Windows lui-même, sans dépendre du pilote graphique. Le halo a été reproduit puis
+  supprimé sur le Windows de GitHub, en retirant la transparence à la fenêtre comme le font certains pilotes ; jamais essayé sur les PC où il a été vu. Si Windows
+  refuse cette composition, la barre se découpe au ras des îlots, sans ombre.
 - Les barres de musique de la pilule sont une animation, pas une mesure du son.
 - « Deux barres », les boutons au choix, l'onglet Contrôles, le verre, les nouvelles animations, le clic au bord et la musique
   dans la Journée : vérifiés par tests et rendus hors écran, pas encore installés ni essayés sur le PC. Le flou réel de KWin et
@@ -469,7 +472,7 @@ dans `~/.local/share/lucarne/store.json` (en clair : n'y garde pas de mot de pas
   cadrage), la barre reste dépolie. Les icônes posées sur le bureau et les autres panneaux ne se voient pas à travers. Pendant qu'on déplace une
   fenêtre, le fondu attend qu'on la lâche ou qu'elle touche la barre. Vérifié par tests, rendus hors écran, et pour la place des fenêtres avec KWin 6.8.4 sans
   écran ; pas encore installé ni jugé sur un vrai KDE, consommation comprise.
-- Windows : pas de flou derrière une fenêtre, donc un fond presque plein dès qu'il y en a une dessous ; le verre liquide y est compilé, jamais essayé ; le clic au bord de l'écran n'y atteint pas les icônes.
+- Windows : pas de flou derrière une fenêtre, donc un fond plein dès qu'il y en a une dessous ; le verre liquide y est compilé, jamais essayé ; le clic au bord de l'écran n'y atteint pas les icônes.
 - Logo des jeux et des programmes Windows (Steam, Proton, Wine) : pris dans la fenêtre quand le thème d'icônes n'a rien. Vérifié avec de fausses
   fenêtres de jeu sous KWin 6.3 sans écran, jamais avec un vrai jeu, et pas encore installé. Une fenêtre qui n'a aucun logo garde son initiale.
 - Miniatures, pastilles et bureaux virtuels : KDE seulement.

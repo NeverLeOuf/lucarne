@@ -232,7 +232,7 @@ impl Shell {
     }
     fn whole(&self, ctx: &Context) -> Rect { self.full.unwrap_or_else(|| ctx.viewport_rect()) }
     /// Sans flou du bureau, une fenêtre passée dessous se lirait à travers la teinte.
-    fn dense(&self, bg: Color32, clear: f32) -> Color32 { if self.v.blur { bg } else { bg.lerp_to_gamma(crate::tools::theme(&self.s).bg, 0.85 * (1.0 - clear)) } }
+    fn dense(&self, bg: Color32, clear: f32) -> Color32 { if self.v.blur { bg } else { bg.lerp_to_gamma(crate::tools::theme(&self.s).bg, 1.0 - clear) } }
     /// 1 : rien que le fond d'écran derrière `r`, que le verre peut dessiner ; 0 : une fenêtre, au bureau de la flouter.
     fn clear(&self, ctx: &Context, n: usize, r: Rect) -> f32 {
         if !self.glass.ready() { return 0.0 }
@@ -1580,6 +1580,12 @@ mod essais {
             b.images(30, vec![]);
             b
         }
+        /// La barre se réveille à chaque minute pour l'heure : un essai de repos ne doit pas tomber dessus.
+        fn au_calme() -> Banc {
+            let s = Local::now().second() as u64;
+            if s >= 55 { std::thread::sleep(std::time::Duration::from_secs(60 - s)) }
+            Banc::new()
+        }
         fn image(&mut self, events: Vec<egui::Event>) -> Vec<Rect> {
             self.n += 1;
             let raw = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1600.0, 900.0))), time: Some(self.n as f64 / 60.0), focused: true, events, ..Default::default() };
@@ -1753,7 +1759,7 @@ mod essais {
     /// L'îlot se penche vers la souris, puis revient et se rendort.
     #[test]
     fn ilot_se_penche() {
-        let mut b = Banc::new();
+        let mut b = Banc::au_calme();
         let r = b.shell.body[Slot::Status].rect.rect();
         b.images(40, vec![egui::Event::PointerMoved(pos2(r.right() - 4.0, r.center().y))]);
         assert!((1.0..=3.0).contains(&b.shell.body[Slot::Status].lift[0].x), "{}", b.shell.body[Slot::Status].lift[0].x);
@@ -1805,7 +1811,7 @@ mod essais {
     }
     #[test]
     fn au_repos_rien_ne_bouge() {
-        let mut b = Banc::new();
+        let mut b = Banc::au_calme();
         b.images(120, vec![]);
         for _ in 0..30 { assert!(b.image(vec![]).is_empty()); }
         assert!(b.next > 0.5, "la barre se réveille dans {} s", b.next);
