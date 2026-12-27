@@ -14,8 +14,6 @@ impl Knob {
     /// Ce que fait Entrée sur un interrupteur.
     pub fn flipped(&self) -> usize { self.on() as usize }
 }
-/// Les préréglages, dans l'ordre de `Config::preset`.
-pub const PRESETS: [&str; 4] = ["Minimaliste", "Essentiel", "macOS", "Complet"];
 
 /// Les réglages qui ont un effet dans cette configuration, rangés par famille.
 pub fn all(c: &Config) -> Vec<Knob> {
@@ -28,7 +26,7 @@ pub fn all(c: &Config) -> Vec<Knob> {
     use Mode::*;
 
     const B: &str = "Barre";
-    add(true, One, B, "preset", "Barre toute prête", "préréglage preset minimaliste essentiel macos complet modèle", ic::SPARKLE, PRESETS.iter().enumerate().map(|(i, n)| way(n, c.is_preset(i), &|c| c.choose(i))).collect());
+    add(true, One, B, "preset", "Barre toute prête", "préréglage preset style fluide pro façon mac macos minimaliste essentiel complet modèle", ic::SPARKLE, PRESETS.map(|(i, n, ..)| way(n, c.is_preset(i), &|c| c.choose(i))).into());
     add(true, One, B, "layout", "Disposition", "place encoche haut bas deux barres", ic::LAYOUT, [("Tout en haut", 0), ("Encoche + barre", 1), ("Deux barres", 3), ("Tout en bas", 2)].map(|(n, i)| way(n, c.layout() == i, &|c| c.set_layout(i))).into());
     add(c.split, One, B, "density", "Densité de la barre", "hauteur icônes grandes petites compacte confort épaisseur", ic::ARROWS_DOWN_UP, vec![way("Compacte", !c.thick, &|c| c.thick = false), way("Confort", c.thick, &|c| c.thick = true)]);
     add(true, One, B, "mode", if c.split { "Barre du bas : quand se montrer" } else { "Quand montrer la barre" }, "cacher masquer toujours visible esquive automatique", ic::EYE, show(|c| &mut c.mode));
@@ -70,6 +68,8 @@ pub fn all(c: &Config) -> Vec<Knob> {
     add(true, Flip, U, "peek", "L'encoche surgit pour une alerte", "notification code minuteur", ic::BELL, flip(|c| &mut c.peek));
     add(linux, Flip, U, "screens", "Une barre sur chaque écran", "moniteurs multi", ic::DESKTOP, flip(|c| &mut c.screens));
     add(linux, Flip, U, "desks", "Bureaux automatiques", "virtuels vide", ic::DESKTOP, flip(|c| &mut c.desks_auto));
+    add(true, Flip, U, "hints", "Astuces à la première utilisation", "aide conseils débutant micro-guides", ic::INFO, flip(|c| &mut c.hints));
+    add(true, Flip, U, "expert", "Tous les réglages", "avancé expert essentiel simple options", ic::SLIDERS_HORIZONTAL, flip(|c| &mut c.expert));
     add(true, Flip, U, "taskbar", if linux { "Remplacer la barre de KDE" } else { "Masquer la barre des tâches" }, "système plasma windows", ic::EYE_SLASH, flip(|c| &mut c.hide_taskbar));
     v
 }

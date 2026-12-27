@@ -6,6 +6,7 @@ mod panels;
 mod pill;
 mod place;
 pub(crate) mod search;
+mod welcome;
 use crate::{icons as ic, services::*, state::*, theme::*, ui::*};
 pub(crate) use crate::{state::Event, theme::Theme};
 use chrono::{DateTime, Datelike, Local, NaiveDate, Timelike};
@@ -51,13 +52,13 @@ impl Body {
 struct Vis { summoned: bool, hidden: bool, edge_since: Option<f64>, away_since: Option<f64>, grace: f64 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Open { None, Search, Switch, Clip, Hub, Quick, Calendar, Monitor, Prefs, App, Tray, Sound, Music, Guide, Layout, Desks }
+pub enum Open { None, Search, Switch, Clip, Hub, Quick, Calendar, Monitor, Prefs, App, Tray, Sound, Music, Guide, Layout, Desks, Welcome }
 impl Open {
     /// D'où il s'ouvre. La pilule se transforme ; une bulle sort de la barre, qui reste utilisable.
     fn slot(self) -> Option<Slot> {
         match self {
             Open::None => None,
-            Open::Monitor | Open::Quick | Open::Prefs | Open::Tray | Open::Sound | Open::App | Open::Desks => Some(Slot::Bubble),
+            Open::Monitor | Open::Quick | Open::Prefs | Open::Tray | Open::Sound | Open::App | Open::Desks | Open::Welcome => Some(Slot::Bubble),
             Open::Search | Open::Switch | Open::Clip | Open::Hub | Open::Calendar | Open::Music | Open::Guide | Open::Layout => Some(Slot::Pill),
         }
     }
@@ -152,6 +153,7 @@ pub struct Shell {
     gen_: u64,
     hub_light: Option<Spring>, glide: Option<SpringRect>,
     pub(crate) peek: extras::Peek,
+    hello: welcome::Hello, // l'accueil et les astuces
     now: f64,
     menu_id: String,
     menu_app: Option<Tray>, // le menu montré est celui d'une application, pas d'une icône de notification
@@ -200,7 +202,7 @@ impl Shell {
             img: Images::new(ctx), hunt: Latest::new(ctx), s, t, from: t, to: t, fade: 1.0, v: View::default(), open: Open::None, body: Slots(std::array::from_fn(|_| Body::new())),
             first: true, hover_since: None, leave_since: None, pill: Default::default(), search: Default::default(), cal: Default::default(), todo_input: String::new(),
             id: 0, screen: String::new(), lead: true, super_held: false, held_open: false, held_until: 0.0, active: None, focus_seen: false, quit: false, prefs: None, vis: Default::default(), app_key: String::new(), vol_ring: None, outs: false,
-            anim: Default::default(), gen_: 0, hub_light: None, glide: None, peek: Default::default(), now: 0.0, menu_id: String::new(), menu_app: None, front: String::new(), menu_path: vec![], shown_w: vec![], sound_sel: 0, hub_tab: 0, back: Open::None, trail: vec![], guide_sel: 0, tour: 0.0, trying: false, squeezed: vec![], lost: vec![], wave: -9.0, wave_from: Vec2::ZERO, day_sel: None, ticked: None, recents: Default::default(), drag_app: None, spin: 0.0, width: 1280.0, want: 0, panes: vec![], glass: Default::default(), full: None, tray_max: 10, by_key: false, dial: 0.0, lyric_at: None,
+            anim: Default::default(), gen_: 0, hub_light: None, glide: None, peek: Default::default(), hello: Default::default(), now: 0.0, menu_id: String::new(), menu_app: None, front: String::new(), menu_path: vec![], shown_w: vec![], sound_sel: 0, hub_tab: 0, back: Open::None, trail: vec![], guide_sel: 0, tour: 0.0, trying: false, squeezed: vec![], lost: vec![], wave: -9.0, wave_from: Vec2::ZERO, day_sel: None, ticked: None, recents: Default::default(), drag_app: None, spin: 0.0, width: 1280.0, want: 0, panes: vec![], glass: Default::default(), full: None, tray_max: 10, by_key: false, dial: 0.0, lyric_at: None,
             was: (Open::None, 0), gauged: vec![],
         }
     }
@@ -252,7 +254,7 @@ impl Shell {
         // Barre cachée : deux pixels au bord suffisent à la rappeler.
         // KWin s'en charge s'il le peut : aucun clic volé aux onglets d'un navigateur.
         for (g, i) in [(Band::Main, Slot::Dock), (Band::Top, Slot::Pill)] {
-            if (self.vis[g].hidden && !self.v.edge_kwin && self.v.cfg.edge != Edge::Never) || self.vis[g].summoned { v.push(self.on(Rect::from_min_size(Pos2::ZERO, vec2(16000.0, 2.0)), self.low(i))) }
+            if (self.vis[g].hidden && (!self.v.edge_kwin || self.staged(g).is_some()) && self.v.cfg.edge != Edge::Never) || self.vis[g].summoned { v.push(self.on(Rect::from_min_size(Pos2::ZERO, vec2(16000.0, 2.0)), self.low(i))) }
         }
         v.extend(self.strips().into_iter().map(|(r, low)| self.on(r, low)));
         v
@@ -294,7 +296,7 @@ impl Shell {
             _ => self.body[self.anchor(o)].rect.rect().center().x,
         }
     }
-    fn modal(&self) -> bool { !matches!(self.open, Open::None | Open::Hub) || self.by_key }
+    fn modal(&self) -> bool { !matches!(self.open, Open::None | Open::Hub | Open::Welcome) || self.by_key }
     /// Vrai tant qu'un panneau est ouvert ou se referme (hôte Windows : fenêtre agrandie).
     pub fn expanded(&self) -> bool { self.open != Open::None || self.body.0.iter().any(|b| !b.rect.done()) || self.pill.tall || self.peek.visible() }
     /// Barre toujours visible : elle réserve sa place, les fenêtres s'arrêtent dessous.
@@ -323,6 +325,7 @@ impl Shell {
         self.leave_since = None;
         self.hover_since = None;
         self.pill.typing = false;
+        if o != Open::None { self.greet(o) }
         if let Some(i) = o.slot() { self.body[i].shown = o; (self.wave, self.wave_from) = (self.now + 0.05, vec2(0.0, 16.0)) }
         match o {
             Open::Search | Open::Switch | Open::Clip => {
@@ -526,7 +529,7 @@ impl Shell {
         if focused { self.focus_seen = true }
         if self.keyboard() && self.focus_seen && !focused { self.set_open(Open::None) }
         if ctx.input(|i| i.key_pressed(Key::Escape)) && !(self.open == Open::Search && self.search.back()) {
-            if self.open == Open::Tray && self.menu_path.pop().is_some() {} else if self.has_back(self.open) { self.go_back() } else { self.set_open(Open::None) }
+            if self.open == Open::Tray && self.menu_path.pop().is_some() {} else if self.open == Open::Welcome { self.welcome_end() } else if self.has_back(self.open) { self.go_back() } else { self.set_open(Open::None) }
         }
 
         // Places au repos.
@@ -566,7 +569,7 @@ impl Shell {
             let x = if bubble { (self.pop_x(self.open) - sz.x / 2.0).clamp(M, (screen.right() - M - sz.x).max(M)) } else { (screen.width() - sz.x) / 2.0 };
             targets[i] = Rect::from_min_size(pos2(x, if bubble { under + 8.0 } else if nh { 0.0 } else { Y }), sz);
             // Les réglages restent au centre de l'écran : ils ne bougent pas quand on change la barre depuis eux.
-            if self.open == Open::Prefs { targets[i] = Rect::from_center_size(screen.center(), sz) }
+            if matches!(self.open, Open::Prefs | Open::Welcome) { targets[i] = Rect::from_center_size(screen.center(), sz) }
         }
         let mouse = ctx.input(|i| i.pointer.latest_pos()).map_or(screen.center().x, |m| m.x);
         for (i, away) in Slot::ALL.into_iter().zip(leaves) {
@@ -601,16 +604,7 @@ impl Shell {
         }
         self.first = false;
 
-        // Choix de la disposition, une fois, quand rien d'autre n'est ouvert.
-        if self.lead && self.v.cfg.guide_seen && !self.v.cfg.layout_seen && self.now > 1.5 && self.open == Open::None {
-            self.s.set(|c| c.layout_seen = true);
-            self.set_open(Open::Layout);
-        }
-        // Premier lancement : le guide se présente une fois.
-        if self.lead && !self.v.cfg.guide_seen && self.now > 1.5 && self.open == Open::None {
-            self.s.set(|c| c.guide_seen = true);
-            self.set_open(Open::Guide);
-        }
+        self.welcome_tick();
         self.hover_logic(&ctx, now);
         // L'îlot ouvert passe au-dessus des autres.
         let mut order = Slot::ALL;
@@ -658,19 +652,26 @@ impl Shell {
     /// Décide si la barre se montre : jamais devant une application, sauf appel du curseur au bord.
     fn visibility(&mut self, ctx: &Context, g: Band) {
         let low = self.low(match g { Band::Main => Slot::Dock, Band::Top => Slot::Pill });
-        let covered = self.v.zen || match if g == Band::Top { self.v.cfg.pill_mode } else { self.v.cfg.mode } {
+        let covered = if let Some(hide) = self.staged(g) { hide } else { self.v.zen || match if g == Band::Top { self.v.cfg.pill_mode } else { self.v.cfg.mode } {
             Show::Fixed => false,
             Show::Hidden => true,
             Show::Dodge => !self.v.desktop && self.v.windows.iter().any(|w| self.here(w) && if low { w.low } else { w.top }),
-        };
+        } };
         let t = ctx.input(|i| i.time);
         let m = ctx.input(|i| i.pointer.hover_pos());
         let mut v = self.vis[g];
+        let was = v.summoned;
         if self.v.edge_hit[low as usize] && covered && !v.summoned { v.summoned = true; v.grace = t + 0.9; v.away_since = None }
         let edge = self.v.edge_held[low as usize] || (self.v.edge[low as usize] && self.v.cfg.edge != Edge::Never) || m.is_some_and(|m| if low { m.y >= ctx.viewport_rect().bottom() - 2.0 } else { m.y < 2.0 });
-        if !covered { self.vis[g] = Vis::default(); return }
+        if !covered {
+            // Une seule ligne pour tout : elle reste là pendant l'accueil, pousser contre le bord suffit à apprendre le geste.
+            if edge && !self.v.cfg.split && self.welcoming() { self.pushed() }
+            self.vis[g] = Vis::default();
+            return;
+        }
+        if v.summoned && !was { self.pushed() }
         // Une bulle appelée au clavier fait venir la barre d'où elle sort : jamais de panneau suspendu dans le vide.
-        if self.opened() == Some(Slot::Bubble) && self.open != Open::Prefs && self.side(self.low(Slot::Bubble)) == g { v.summoned = true }
+        if self.opened() == Some(Slot::Bubble) && !matches!(self.open, Open::Prefs | Open::Welcome) && self.side(self.low(Slot::Bubble)) == g { v.summoned = true }
         if v.summoned {
             let split = self.v.cfg.split;
             // Chaque bord ne retient que ce qui en sort : ses îlots, sa bulle, son aperçu.
@@ -683,7 +684,7 @@ impl Shell {
             }
         } else if edge {
             let st = *v.edge_since.get_or_insert(t);
-            if t - st >= self.v.cfg.delay as f64 { v.summoned = true; v.edge_since = None } else { ctx.request_repaint_after_secs(0.02) }
+            if t - st >= self.v.cfg.delay as f64 { v.summoned = true; v.edge_since = None; self.pushed() } else { ctx.request_repaint_after_secs(0.02) }
         } else { v.edge_since = None }
         if v.summoned && t < v.grace { ctx.request_repaint_after_secs((v.grace - t) as f32 + 0.02) }
         v.hidden = !v.summoned;
@@ -698,7 +699,7 @@ impl Shell {
         let over = ctx.input(|i| i.pointer.hover_pos()).is_some_and(|m| self.reach(self.seen(Slot::Pill).expand(4.0), Slot::Pill).contains(m));
         if over { self.by_key = false }
         match self.open {
-            Open::None if self.v.cfg.hub_hover && over && !self.v.drag && self.pill.hoverable() && self.pill.cell != Some(pill::Cell::Guide) => {
+            Open::None | Open::Welcome if self.v.cfg.hub_hover && over && !self.v.drag && self.pill.hoverable() && self.pill.cell != Some(pill::Cell::Guide) => {
                 let st = *self.hover_since.get_or_insert(t);
                 if t - st > 0.32 { if let Some(c) = self.pill.cell { self.hub_tab = c.tab() } self.set_open(Open::Hub); ctx.request_repaint() }
                 else { ctx.request_repaint_after_secs((0.33 - (t - st) as f32).max(0.0)) }
@@ -804,6 +805,10 @@ impl Shell {
                 if self.chip(&u, Rect::from_min_size(full.min + vec2(14.0, 12.0), vec2(92.0, 28.0)), if self.trail.last() == Some(&Open::Guide) { "‹  Guide" } else { "‹  Encoche" }, "retour") { self.go_back() }
                 full.min.y += BACK;
             }
+            if self.tip_h(what) > 0.0 {
+                full.max.y -= welcome::TIP;
+                self.tip_ui(&u, Rect::from_min_max(full.left_bottom(), full.max + vec2(0.0, welcome::TIP)));
+            }
             match what {
                 Open::Search => self.search_ui(&mut u, full, now),
                 Open::Switch => self.switch_ui(&mut u, full),
@@ -824,12 +829,13 @@ impl Shell {
                 Open::Music => self.music_ui(&mut u, full),
                 Open::Guide => self.guide_ui(&mut u, full),
                 Open::Layout => self.layout_ui(&mut u, full),
+                Open::Welcome => self.welcome_ui(&mut u, full),
                 Open::None => {}
             }
         }
     }
 
-    fn panel_size(&self, o: Open) -> Vec2 { self.inner_size(o) + vec2(0.0, if self.has_back(o) { BACK } else { 0.0 }) }
+    fn panel_size(&self, o: Open) -> Vec2 { self.inner_size(o) + vec2(0.0, if self.has_back(o) { BACK } else { 0.0 } + self.tip_h(o)) }
     fn inner_size(&self, o: Open) -> Vec2 {
         match o {
             Open::Search => vec2(680.0, self.search.height()),
@@ -843,6 +849,7 @@ impl Shell {
             Open::Music => self.music_size(),
             Open::Guide => self.guide_size(),
             Open::Layout => vec2(800.0, 314.0),
+            Open::Welcome => self.welcome_size(),
             Open::Quick => vec2(372.0, 326.0 + self.mixer_height() + if self.v.st.brightness.is_some() { 52.0 } else { 0.0 } + if self.v.st.battery.is_some() { 26.0 } else { 0.0 }),
             Open::Calendar => vec2(344.0, 486.0),
             Open::Prefs => vec2(560.0, 640.0f32.min(self.pill.screen_h - 2.0 * (self.band(true).max(self.band(false)) + 8.0) - BACK)),
@@ -1388,6 +1395,7 @@ impl Shell {
                 let v = (self.v.st.vol + d / 900.0).clamp(0.0, 1.0);
                 self.s.get().status.vol = v;
                 self.s.act(Action::Volume(v));
+                self.learn(Tip::Quick);
             }
             x += w;
         }
@@ -1467,7 +1475,7 @@ mod tests {
             let (ctx, s) = (Context::default(), crate::state::Shared::demo());
             {
                 let mut d = s.get();
-                d.cfg = Config { guide_seen: true, layout_seen: true, ..c };
+                d.cfg = Config { welcomed: true, hints: false, ..c };
                 d.status = Status { vol: 0.5, wifi: Some(true), battery: Some((0.5, false)), brightness: Some(0.5), bt: Some(true), mic_muted: true, ..Default::default() };
                 d.windows = (0..9).map(|i| Win { id: i.to_string(), title: format!("Fenêtre {i}"), app: format!("app{i}"), ..Default::default() }).collect();
                 d.tray = (0..12).map(|i| Tray { id: i.to_string(), name: "x".into(), ..Default::default() }).collect();
@@ -1539,7 +1547,7 @@ mod essais {
             let (ctx, s) = (Context::default(), Shared::demo());
             {
                 let mut d = s.get();
-                (d.cfg.guide_seen, d.cfg.layout_seen, d.cfg.hub_hover) = (true, true, false);
+                d.cfg = Config { welcomed: true, hints: false, hub_hover: false, ..Config::plain() };
                 d.windows = ["a", "b"].map(|n| Win { id: n.into(), title: format!("Fenêtre {n}"), app: n.into(), ..Default::default() }).to_vec();
             }
             let shell = Shell::new(&ctx, s.clone());
@@ -1568,6 +1576,65 @@ mod essais {
         }
         fn icone(&self, key: &str) -> Pos2 { let r = self.shell.seen(Slot::Dock); pos2(r.left() + self.shell.anim[key].x.x + self.shell.unit() / 2.0, r.center().y) }
         fn survole(&mut self, key: &str) { let m = self.icone(key); self.images(40, vec![egui::Event::PointerMoved(m)]); }
+    }
+    /// Le premier lancement, geste par geste, sans jamais prendre l'écran en otage.
+    #[test]
+    fn accueil_du_premier_lancement() {
+        let mut b = Banc::new();
+        { let mut d = b.s.get(); d.cfg = Config::default(); d.windows.iter_mut().for_each(|w| (w.top, w.low) = (true, true)); }
+        b.images(100, vec![]);
+        assert_eq!(b.shell.open, Open::Welcome);
+        assert!(!b.shell.modal() && !b.shell.keyboard(), "on continue à se servir de son PC");
+        assert!(b.shell.seen(Slot::Dock).bottom() <= 900.0, "la barre se montre malgré les fenêtres");
+        let clic = |b: &mut Banc, m: Pos2| for pressed in [true, false] { b.image(vec![egui::Event::PointerMoved(m), egui::Event::PointerButton { pos: m, button: PointerButton::Primary, pressed, modifiers: Default::default() }]); };
+        let r = b.shell.seen(Slot::Bubble);
+        assert!((r.center() - pos2(800.0, 450.0)).length() < 1.0);
+        // La deuxième carte : l'effet est immédiat, l'accueil reste.
+        clic(&mut b, pos2(r.center().x, r.top() + 150.0));
+        b.images(30, vec![]);
+        assert!(b.s.get().cfg.is_preset(crate::config::PRO) && b.shell.open == Open::Welcome);
+        let suite = |b: &mut Banc| { let r = b.shell.seen(Slot::Bubble); clic(b, pos2(r.right() - 60.0, r.bottom() - 38.0)); b.images(60, vec![]) };
+        suite(&mut b);
+        // Cachée le temps de l'essai, elle vient quand on pousse contre le bord.
+        assert!(b.shell.seen(Slot::Dock).top() >= 895.0, "{:?}", b.shell.seen(Slot::Dock));
+        b.images(60, vec![egui::Event::PointerMoved(pos2(800.0, 899.5))]);
+        assert!(b.shell.seen(Slot::Dock).bottom() <= 900.0);
+        // La recherche prend la place, puis l'accueil revient.
+        b.s.get().cmds.push(Cmd::Search);
+        b.images(30, vec![egui::Event::PointerMoved(pos2(800.0, 700.0))]);
+        assert_eq!(b.shell.open, Open::Search);
+        b.s.get().cmds.push(Cmd::Close);
+        b.images(60, vec![]);
+        assert_eq!(b.shell.open, Open::Welcome);
+        suite(&mut b);
+        // « Passer », en haut à droite, le ferme pour de bon.
+        let r = b.shell.seen(Slot::Bubble);
+        clic(&mut b, pos2(r.right() - 54.0, r.top() + 36.0));
+        b.images(60, vec![]);
+        assert!(b.shell.open == Open::None && b.s.get().cfg.welcomed);
+        // Redemandé depuis les réglages, il les remplace.
+        b.shell.set_open(Open::Prefs);
+        b.images(10, vec![]);
+        b.s.set(|c| c.welcomed = false);
+        b.images(10, vec![]);
+        assert_eq!(b.shell.open, Open::Welcome);
+    }
+    #[test]
+    fn astuce_puis_silence() {
+        let mut b = Banc::new();
+        b.s.get().cfg.hints = true;
+        b.s.get().cmds.push(Cmd::Hub);
+        b.images(40, vec![]);
+        let tall = b.shell.seen(Slot::Pill);
+        assert_eq!(b.s.get().cfg.learned.get(&Tip::Hub), Some(&1));
+        // Le geste conseillé la fait taire, pour toujours.
+        b.images(20, vec![egui::Event::PointerMoved(tall.min + vec2(340.0, 30.0)), egui::Event::MouseWheel { unit: MouseWheelUnit::Point, delta: vec2(0.0, -80.0), phase: TouchPhase::Move, source: MouseWheelSource::Unknown, modifiers: Default::default() }]);
+        assert!(b.shell.hub_tab == 1 && b.s.get().cfg.learned.get(&Tip::Hub) == Some(&Tip::DONE));
+        b.shell.set_open(Open::None);
+        b.images(60, vec![egui::Event::PointerMoved(pos2(800.0, 800.0))]);
+        b.shell.hub_at(0);
+        b.images(60, vec![]);
+        assert_eq!(b.shell.seen(Slot::Pill).height(), tall.height() - welcome::TIP);
     }
     /// Le verre dessine le fond d'écran là où rien n'est derrière ; ailleurs, il rend la main au flou du bureau.
     #[test]

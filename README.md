@@ -36,6 +36,24 @@ Avec les sources : `./install.sh`, puis `lucarne`. `./install.sh --remove` défa
 
 Sur un autre bureau, associe un raccourci à `lucarne search`.
 
+## Premier lancement
+
+Rien à régler : la barre arrive avec le style **Fluide**, clair ou sombre comme ton système, et tes applications courantes déjà épinglées
+(navigateur, fichiers, courrier, musique…, si elles sont installées). La barre du système se range, et revient quand Lucarne se ferme.
+
+Un accueil en trois étapes s'ouvre au centre, « Passer » le ferme à tout moment :
+
+1. **Un style**, parmi trois : un clic l'applique pour de vrai, sous tes yeux.
+2. **Trois gestes** : la recherche, l'encoche, le bord de l'écran. On les fait vraiment, une coche confirme ; un clic sur la carte montre le geste.
+   Le raccourci affiché est celui qui marche sur ton PC.
+3. **Lancer avec l'ordinateur**, ou pas.
+
+Il ne prend ni le clavier ni les clics d'à côté : on peut continuer à travailler, il attend. « Revoir l'accueil » est dans les réglages.
+
+Ensuite, des **astuces** : une ligne au pied de la recherche, de l'encoche, des contrôles et du presse-papiers, et un mot de l'encoche la première
+fois que la barre s'efface. Faire le geste, ou la croix, la retire pour de bon ; sinon elle se tait après cinq fois. Réglages, Avancé, Données, « Astuces »
+les coupe toutes.
+
 ## La recherche
 
 À l'ouverture, avant toute frappe : ce qui te sert le plus, ce qui se passe en ce moment (minuteur, rendez-vous proche, lien
@@ -70,7 +88,7 @@ retrouve aussi ici ; Ctrl+K, ou Ctrl+Entrée dans le presse-papiers, le garde so
 
 L'onglet Contrôles de l'encoche (ou le « ? », si tu l'ajoutes à la barre), ou Meta+Espace (Meta+Alt+Espace s'il est pris) : une lettre par fonction. Les mêmes lettres
 marchent directement avec Meta+Ctrl : S le son, M la musique, F les fichiers, X coupe l'application active…
-Il s'ouvre seul au tout premier lancement. Cinq colonnes : Ouvrir, Suivre, Fenêtres, Sous la main, Barre et PC.
+Cinq colonnes : Ouvrir, Suivre, Fenêtres, Sous la main, Barre et PC.
 
 On y lit et on essaie dans la foulée. Survole une fonction, ou va dessus avec les flèches : ce qu'elle fait s'écrit en bas, avec
 son raccourci direct. Clic, lettre, Entrée ou « Essayer » la lance. Ensuite :
@@ -131,7 +149,7 @@ Sous Windows, Meta+Ctrl+Q envoie seulement Win+Ctrl+D.
 
 ## Quatre dispositions
 
-Lucarne propose le choix une fois, puis Meta+Ctrl+J ou les réglages en changent à chaud :
+Meta+Ctrl+J ou les réglages avancés en changent à chaud :
 
 - **Tout en haut** : applications, pilule et état sur une ligne. La barre du système reste en bas.
 - **Encoche + barre** : la pilule seule en haut ; en bas, une vraie barre des tâches (icônes au centre ou à gauche,
@@ -144,20 +162,20 @@ Les réglages suivent la disposition : ce qui n'aurait aucun effet n'est pas pro
 (titres, mesures, nom de l'application) est annoncée en tête des réglages, avec quoi faire. Sur une barre pleine, l'encoche fermée
 se fond dans la barre.
 
-Réglages, « Tout prêt », pour ne rien régler soi-même :
+Réglages, « Style de barre », pour ne rien régler soi-même. Chaque style est complet : disposition, densité, matière, animations, boutons.
 
+- **Fluide** (d'origine) : grandes icônes en bas, tout le reste dans l'encoche. Verre liquide, animations vives.
+- **Pro** : un bouton titré par fenêtre à gauche, mesures du PC, réseau, Bluetooth, son et batterie en haut. Compacte, animations brèves.
+- **Façon Mac** : nom et menus de l'application en haut à gauche, encoche au centre, boutons à droite, dock en bas.
 - **Minimaliste** : rien à l'écran, chaque bord fait venir sa barre.
-- **Essentiel** : recherche et applications en bas, le reste dans l'encoche.
-- **macOS** : nom et menus de l'application en haut à gauche, encoche au centre, boutons à droite, dock en bas.
-- **Complet** : deux barres garnies, infos système comprises.
 
-Chacune décide ce qui se montre, et où. Le reste est affaire de goût et te suit de l'une à l'autre dès que tu y as touché : densité, boutons,
-titres, place des applications, fond, forme de l'encoche. Les réglages disent lesquels (« Avec tes choix : densité, boutons ») et
-« Remettre d'origine » les oublie. Thème, taille, mesures suivies et applications épinglées ne bougent jamais. Une disposition composée
+Ce que tu changes ensuite est affaire de goût et te suit de l'un à l'autre : densité, boutons, titres, place des applications, fond, forme de l'encoche,
+matière, animations. Les réglages disent lesquels (« Avec tes choix : densité, boutons ») et « Remettre d'origine » les oublie. Si le bord de l'écran
+était coupé, choisir un style le rallume : sans lui, une barre qui s'efface ne reviendrait plus. Thème, taille, mesures suivies et applications épinglées ne bougent jamais. Une disposition composée
 soi-même est gardée, « Ma barre » la reprend. **Économe** coupe flou, animations et miniatures, avec
 n'importe lequel.
 
-Réglages, « Réseau, son et autres boutons » : les mettre dans l'encoche, en haut ou en bas, et choisir lesquels.
+Réglages, Avancé, « Réseau, son et autres boutons » : les mettre dans l'encoche, en haut ou en bas, et choisir lesquels.
 « L'essentiel » garde réseau, son, batterie et notifications ; le guide et les réglages restent dans l'onglet Contrôles et
 au clic droit sur la pilule. Rangés dans l'encoche, ils laissent une barre réduite à la recherche et aux applications.
 
@@ -167,7 +185,7 @@ rappelle alors les barres un instant.
 
 ## Google Agenda et autres agendas
 
-Réglages, Données, « Agendas en ligne », ou le bouton du calendrier quand rien n'est branché :
+Réglages, Avancé, Données, « Agendas en ligne », ou le bouton du calendrier quand rien n'est branché :
 
 1. « Ouvrir la page » mène aux paramètres de Google Agenda. Choisis ton agenda dans la colonne de gauche, puis « Intégrer l'agenda ».
 2. Copie l'« Adresse secrète au format iCal ».
@@ -178,6 +196,9 @@ ou se retire. Les rendez-vous apparaissent dans le calendrier, l'encoche et la p
 Sans agenda, rien ne tourne ; avec, une lecture tous les quarts d'heure, sans travail si rien n'a changé.
 
 ## Barre et réglages
+
+Deux niveaux. **L'essentiel**, d'abord : style de barre, clair ou sombre, taille, lancement au démarrage, en images. L'interrupteur **Avancé**, en haut,
+montre tout le reste en quatre pages. Qui mettait déjà Lucarne à jour depuis une version d'avant la 0.7 garde la vue complète et sa barre telle quelle.
 
 Clic droit sur la pilule, onglet Contrôles ou `lucarne settings` : les réglages. L'engrenage peut revenir dans la barre.
 Trois comportements devant une application :
@@ -190,11 +211,11 @@ Trois comportements devant une application :
 
 Les réglages vivent dans `~/.config/lucarne/config.json` (`%APPDATA%\lucarne` sous Windows), modifiable à la main pendant que la barre
 tourne. Une valeur que Lucarne ne comprend pas ne fait perdre que ce réglage-là. La barre et les outils peuvent y écrire en même temps :
-chacun ne change que ce qu'il a touché. Quand une version change la forme du fichier, l'ancien reste à côté (`config.v0.json`).
+chacun ne change que ce qu'il a touché. Quand une version change la forme du fichier, l'ancien reste à côté (`config.v1.json`). Réglages, Avancé, Données l'ouvre.
 
 ### Matière
 
-Réglages, Apparence, trois matières :
+Réglages, Avancé, Apparence, trois matières :
 
 - **Liquide** (par défaut) : le fond d'écran passe à travers l'îlot comme sous une goutte, courbé et presque net sur les bords, flou et
   ravivé au milieu, là où l'on lit. Dès qu'une fenêtre est derrière un îlot, celui-ci passe en fondu au flou de KWin.
@@ -210,7 +231,7 @@ souligne ce qui est en cours : l'onglet ouvert, l'application active, la mesure 
 
 ### Thèmes
 
-Réglages, Apparence : douze thèmes, chacun en clair et en sombre, montrés tels quels. **Fond d'écran** (par défaut) tire ses couleurs
+Réglages, Avancé, Apparence : douze thèmes, chacun en clair et en sombre, montrés tels quels. **Fond d'écran** (par défaut) tire ses couleurs
 de ton image. **Graphite** et **Encre** sont sobres. **Catppuccin**, **Rosé Pine**, **Tokyo Night**, **Nord**, **Gruvbox**, **Everforest**,
 **Kanagawa**, **Dracula** et **Ayu** viennent de palettes libres, ajustées pour que chaque mot reste lisible (crédits dans
 `assets/PALETTES.md`). Le passage clair ou sombre garde le thème choisi, et un accent se choisit par-dessus.
@@ -218,11 +239,11 @@ de ton image. **Graphite** et **Encre** sont sobres. **Catppuccin**, **Rosé Pin
 La couleur vive va à ce qui agit : curseurs, interrupteurs, bouton principal, jour choisi. Une page ou un filtre choisi reste neutre, simplement
 posé en relief ; sur les textes et les petits signes, la même couleur s'assombrit ou s'éclaircit pour rester lisible.
 
-Les réglages tiennent en quatre pages : Barre, Apparence, Comportement, Données. `lucarne settings apparence` ouvre la bonne.
+Les réglages avancés tiennent en quatre pages : Barre, Apparence, Comportement, Données. `lucarne settings apparence` ouvre la bonne.
 
 ### Jour et nuit (KDE)
 
-Réglages, « Jour et nuit, sur tout le bureau » : chacun se met en automatique, ou reste sur ce que tu préfères.
+Réglages, Avancé, Apparence, « Jour et nuit, sur tout le bureau » : chacun se met en automatique, ou reste sur ce que tu préfères.
 
 - **Thème** : clair le jour, sombre la nuit (Plasma 6.5 et après), ou toujours l'un des deux. Un thème global que tu avais
   choisi garde sa moitié de la journée.
@@ -417,7 +438,10 @@ dans `~/.local/share/lucarne/store.json` (en clair : n'y garde pas de mot de pas
   très claire ou très sombre, le texte reste lisible mais les mots secondaires le sont moins. Les outils (fichiers, moniteur, notes) gardent un fond plein.
 - Thèmes et nouvelles pages de réglages : vérifiés par tests et rendus hors écran, pas encore installés. Un thème change Lucarne et
   ses outils, pas les autres applications ni les icônes.
-- Barres toutes prêtes, « macOS » comprise, et « Ma barre » : vérifiées par tests et rendus hors écran, pas encore installées. Sous Windows, « macOS »
+- Accueil du premier lancement, astuces, réglages en deux niveaux et nouveaux styles (0.7.0) : vérifiés par tests, rendus hors écran et une vraie barre
+  dans un bureau X11 sans écran, pas encore installés ni essayés par un débutant. Sur KDE, Alt+Espace appartient souvent à KRunner : l'accueil annonce alors
+  Meta+Espace. Les applications épinglées d'office se limitent à une courte liste de noms connus.
+- Styles et « Ma barre » : vérifiés par tests et rendus hors écran, pas encore installés. Sous Windows, « Façon Mac »
   montre le nom de l'application, sans ses menus.
 - Menus des applications : vérifié avec un faux KWin et un faux menu, jamais sur un vrai KDE, et pas encore installé. Il faut
   relancer Lucarne (et `./install.sh` si tu la compiles), puis les applications déjà ouvertes, à l'allumage comme à la coupure du réglage. Surtout les applications KDE et Qt : beaucoup d'autres

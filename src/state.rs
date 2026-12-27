@@ -374,7 +374,7 @@ pub type S = Arc<Shared>;
 
 impl Shared {
     pub fn new() -> S {
-        let file = File::open(dirs::config_dir().unwrap_or_default().join("lucarne/config.json"));
+        let file = File::open(crate::config::path());
         let d = Data { cfg: file.first(), store: load(&store_path()), feeds: crate::agendas::load_feeds(), prefers_dark: None, ..Default::default() };
         Arc::new(Shared { data: Mutex::new(d), wake: OnceLock::new(), tx: Mutex::new(None), cv: Default::default(), file: Some(file) })
     }
