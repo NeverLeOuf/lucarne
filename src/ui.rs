@@ -289,6 +289,26 @@ pub fn pick(ui: &mut Ui, glyph: &str, label: &str, on: bool, t: &Theme) -> Respo
     resp
 }
 
+/// La signature de Lucarne : un trait de lumière sous ce qui est en cours, et la lueur qu'il jette au-dessus de lui.
+/// `c` est le milieu du trait, `k` son intensité. Un seul par panneau : il répond à « où suis-je ? ».
+pub fn gleam(p: &Painter, c: Pos2, w: f32, up: f32, t: &Theme, k: f32) {
+    if k <= 0.0 { return }
+    let mut m = Mesh::default();
+    const N: u32 = 12;
+    let a = if t.dark { 0.34 } else { 0.40 } * k;
+    for i in 0..=N {
+        // Plus forte au milieu, nulle aux deux bouts comme en haut.
+        let x = i as f32 / N as f32 * 2.0 - 1.0;
+        m.colored_vertex(c + vec2(x * w * 0.95, 0.0), t.fill.gamma_multiply(a * (1.0 - x * x).powi(2)));
+        m.colored_vertex(c + vec2(x * w * 1.15, -up), Color32::TRANSPARENT);
+    }
+    for i in 0..N { let j = i * 2; m.add_triangle(j, j + 1, j + 2); m.add_triangle(j + 1, j + 2, j + 3) }
+    p.add(m);
+    rr(p, Rect::from_center_size(c, vec2(w, 2.5)), 1.25, t.fill.gamma_multiply(k));
+}
+/// Filets qui séparent sans enfermer : debout entre deux colonnes, couché entre deux étages.
+pub fn vrule(p: &Painter, x: f32, y: Rangef, t: &Theme) { p.vline(x, y, Stroke::new(1.0, t.line)); }
+pub fn hrule(p: &Painter, x: Rangef, y: f32, t: &Theme) { p.hline(x, y, Stroke::new(1.0, t.line)); }
 /// Case choisie, posée sur sa piste : une ombre fine suffit à la détacher, la couleur reste pour ce qui agit.
 pub fn thumb(p: &Painter, r: Rect, radius: f32, t: &Theme) {
     p.add(epaint::Shadow { offset: [0, 1], blur: 4, spread: 0, color: Color32::from_black_alpha(if t.dark { 40 } else { 34 }) }.as_shape(r, CornerRadius::same(radius as u8)));
@@ -385,15 +405,17 @@ pub fn toggle(ui: &mut Ui, on: &mut bool, t: &Theme) -> Response {
         *on = !*on;
         resp.mark_changed();
     }
-    let k = ui.ctx().animate_bool_with_time(resp.id, *on, 0.16);
-    let p = ui.painter();
+    switch(ui.painter(), r, ui.ctx().animate_bool_with_time(resp.id, *on, 0.16), t);
+    resp
+}
+/// L'interrupteur lui-même, `k` de 0 (coupé) à 1 (allumé).
+pub fn switch(p: &Painter, r: Rect, k: f32, t: &Theme) {
     rr(p, r, 12.0, t.raised.lerp_to_gamma(t.dim, 0.35).lerp_to_gamma(t.fill, k));
     // Le bouton s'étire un peu en route, comme poussé du doigt.
     let c = pos2(egui::lerp(r.left() + 12.0..=r.right() - 12.0, k), r.center().y);
     let b = Rect::from_center_size(c, vec2(18.0 + 5.0 * (k * (1.0 - k) * 4.0), 18.0));
     p.add(epaint::Shadow { offset: [0, 1], blur: 4, spread: 0, color: Color32::from_black_alpha(60) }.as_shape(b, CornerRadius::same(9)));
     rr(p, b, 9.0, Color32::WHITE);
-    resp
 }
 
 /// Courbe remplie, dessinée en un seul maillage. `v` dans 0..=1.
@@ -541,9 +563,8 @@ mod tests {
         while let Some(d) = dirs.pop() {
             for f in std::fs::read_dir(d).unwrap().flatten().map(|f| f.path()) {
                 if f.is_dir() { dirs.push(f); continue }
-                if f.ends_with("theme.rs") { continue }
                 let s = std::fs::read_to_string(&f).unwrap();
-                for (names, ok) in [(&["semi(", "regular(", "display("][..], &[10.0, 12.0, 13.0, 15.0, 20.0, 28.0, 46.0][..]), (&["icon(", "icon_fill("][..], &[12.0, 14.0, 18.0, 22.0, 28.0, 44.0, 56.0][..])] {
+                for (names, ok) in [(&["semi(", "regular(", "display("][..], &[10.0, 12.0, 13.0, 15.0, 20.0, 28.0, 46.0][..]), (&["FontId::proportional(", "FontId::monospace("][..], &[12.0, 13.0, 14.0][..]), (&["icon(", "icon_fill("][..], &[12.0, 14.0, 18.0, 22.0, 28.0, 44.0, 56.0][..])] {
                     for n in names { for x in s.split(n).skip(1) { if let Some(v) = x.split(')').next().and_then(|v| v.parse::<f32>().ok()) && !ok.contains(&v) { bad.push(format!("{} {n}{v})", f.display())) } } }
                 }
             }

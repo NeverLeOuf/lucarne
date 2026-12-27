@@ -54,6 +54,12 @@ catalogue complet, et `?son` le filtre. Un mot courant suffit souvent : « pomod
 | `:coeur`, `:fleche`, `:e aigu maj` | émojis, symboles et majuscules accentuées ; les plus utilisés passent devant |
 | `volume 40`, `luminosité 60` | réglages directs |
 | `> htop` | commande dans un terminal (Linux) |
+| `/`, `/densité`, `thème nord`, `animations calmes` | règle Lucarne |
+
+**`/` règle la barre sans la souris.** D'abord ce qui concerne l'application devant toi (l'épingler, couper son son, la ranger à gauche ou à
+droite, la fermer), puis une trentaine de réglages avec leur valeur du moment. Entrée bascule un interrupteur ou ouvre les choix ; la barre
+change sous tes yeux et la liste reste, pour enchaîner ou revenir. Sans `/`, un réglage se trouve aussi par son nom, comme une application.
+Le reste (agendas, ville, dossiers fouillés, cycle jour et nuit) se règle toujours dans les réglages.
 
 **Ctrl+K**, ou clic droit sur un résultat : ses actions. Copier le chemin, terminal ici, réserve, corbeille, fermer les
 fenêtres d'une application, favori, alias. Un **favori** s'affiche dès l'ouverture ; un **alias** (« ff » pour Firefox)
@@ -145,8 +151,10 @@ Réglages, « Tout prêt », pour ne rien régler soi-même :
 - **macOS** : nom et menus de l'application en haut à gauche, encoche au centre, boutons à droite, dock en bas.
 - **Complet** : deux barres garnies, infos système comprises.
 
-Ce sont des points de départ : chaque réglage se retouche ensuite. Thème, taille, mesures suivies et applications épinglées ne bougent
-pas. La barre qu'on s'était faite est gardée, « Ma barre » la reprend. **Économe** coupe flou, animations et miniatures, avec
+Chacune décide ce qui se montre, et où. Le reste est affaire de goût et te suit de l'une à l'autre dès que tu y as touché : densité, boutons,
+titres, place des applications, fond, forme de l'encoche. Les réglages disent lesquels (« Avec tes choix : densité, boutons ») et
+« Remettre d'origine » les oublie. Thème, taille, mesures suivies et applications épinglées ne bougent jamais. Une disposition composée
+soi-même est gardée, « Ma barre » la reprend. **Économe** coupe flou, animations et miniatures, avec
 n'importe lequel.
 
 Réglages, « Réseau, son et autres boutons » : les mettre dans l'encoche, en haut ou en bas, et choisir lesquels.
@@ -193,8 +201,12 @@ Réglages, Apparence, trois matières :
 - **Dépolie** : le flou de KWin et une teinte égale.
 - **Unie** : un fond plein, le plus léger.
 
-« Transparence » règle les deux premières. Un fond d'écran très clair sous un thème sombre, ou l'inverse, épaissit un peu la teinte pour que
-les mots restent lisibles.
+« Transparence » règle les deux premières. C'est un souhait : la teinte s'épaissit d'elle-même jusqu'à ce que les mots se lisent sur ton fond
+d'écran (contraste d'au moins 4,5 pour le texte, 3 pour les petits signes). Un test (`verre_lisible`) le vérifie pour chaque thème, en clair et en
+sombre, du fond noir au fond blanc, à toutes les transparences.
+
+Sur le verre, pas de cartes : le contenu y est posé directement, séparé par des filets, et une zone n'apparaît qu'au survol. Un fil de lumière
+souligne ce qui est en cours : l'onglet ouvert, l'application active, la mesure choisie dans le moniteur.
 
 ### Thèmes
 
@@ -400,6 +412,9 @@ dans `~/.local/share/lucarne/store.json` (en clair : n'y garde pas de mot de pas
 - « Tout en haut » et « Tout en bas » partagent leur ligne avec l'encoche : au-delà de quelques fenêtres, pas de place pour les titres.
 - Refonte visuelle de la 0.4.0 (couleurs, Alt+Espace, panneaux, guide, réglages, moniteur, explorateur) : vérifiée par tests et rendus hors écran, en
   clair et en sombre, pas encore installée. La fluidité des animations reste à juger sur un vrai écran.
+- Panneaux sans cartes, fil de lumière, contraste du verre, `/` dans la recherche et goûts qui suivent d'une barre toute prête à l'autre (0.6.0) :
+  vérifiés par tests et rendus hors écran, pas encore installés. Le contraste est calculé sur la clarté moyenne du fond d'écran : sur une tache
+  très claire ou très sombre, le texte reste lisible mais les mots secondaires le sont moins. Les outils (fichiers, moniteur, notes) gardent un fond plein.
 - Thèmes et nouvelles pages de réglages : vérifiés par tests et rendus hors écran, pas encore installés. Un thème change Lucarne et
   ses outils, pas les autres applications ni les icônes.
 - Barres toutes prêtes, « macOS » comprise, et « Ma barre » : vérifiées par tests et rendus hors écran, pas encore installées. Sous Windows, « macOS »

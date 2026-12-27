@@ -255,8 +255,9 @@ impl Tasks {
             let (resp, h) = hot(ui, q, ("carte", i));
             let on = self.focus == Some(k);
             let p = ui.painter().with_clip_rect(q);
-            rr(&p, q, 14.0, t.surface.lerp_to_gamma(t.raised, h * 0.6));
-            if on { p.rect_stroke(q, 14.0, Stroke::new(2.0, t.fill), StrokeKind::Inside); }
+            rr(&p, q, 14.0, t.raised.gamma_multiply(0.5 * h));
+            if i > 0 { vrule(ui.painter(), q.left() - 4.0, Rangef::new(q.top() + 12.0, q.bottom() - 12.0), t) }
+            gleam(&p, pos2(q.center().x, q.bottom() - 2.0), 34.0, 26.0, t, ui.ctx().animate_bool_with_time(resp.id.with("on"), on, 0.16));
             // Carte étroite : le signe remplace le nom, que l'infobulle donne.
             let slim = cw < 120.0;
             let pad = if slim { 8.0 } else { 14.0 };
@@ -288,7 +289,7 @@ impl Tasks {
         let v = verdict(l);
         let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 40.0), Sense::hover());
         let c = if v.level == 2 { t.warn } else { t.accent };
-        rr(ui.painter(), r, 14.0, if v.level == 2 { t.warn.gamma_multiply(0.16) } else { t.surface });
+        if v.level == 2 { rr(ui.painter(), r, 14.0, t.warn.gamma_multiply(0.16)) } else { hrule(ui.painter(), r.x_range(), r.top(), t) }
         let g = match (v.level, v.kind) { (0, _) | (_, None) => ic::CHECK_CIRCLE, (_, Some(k)) => KINDS.iter().find(|x| x.0 == k).map_or(ic::INFO, |x| x.2) };
         text(ui.painter(), pos2(r.left() + 22.0, r.center().y), Align2::CENTER_CENTER, g, icon_fill(18.0), c);
         let mut u = ui.new_child(UiBuilder::new().max_rect(r.shrink2(vec2(4.0, 4.0))).layout(Layout::right_to_left(Align::Center)));
