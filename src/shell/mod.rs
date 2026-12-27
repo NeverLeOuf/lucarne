@@ -19,6 +19,7 @@ mod calendar;
 mod clip;
 mod desks;
 pub(crate) mod guide;
+mod headset;
 mod hub;
 mod monitor;
 mod music;
@@ -34,6 +35,7 @@ mod sound;
 mod studio;
 mod switch;
 mod tray;
+mod vault;
 mod welcome;
 use crate::{
     guard::{self, Retry},
@@ -166,6 +168,7 @@ pub(crate) struct View {
     desks: Vec<(String, String, bool)>,
     streams: Vec<Stream>,
     outputs: Vec<(String, String, bool)>,
+    headsets: Option<Arc<Vec<crate::headset::Headset>>>,
     media: Option<Media>,
     media_pos: (f64, Option<Instant>),
     lyric: Option<(String, f64)>,
@@ -173,6 +176,9 @@ pub(crate) struct View {
     lyric_state: u8,
     notifs: Vec<Notif>,
     notif_seq: u64,
+    vault: Arc<crate::vault::Vault>,
+    wanted: crate::vault::Wanted, // le code que la fenêtre active demande
+    asked: String,                // son titre, tel qu'il a été jugé
     weather: Option<Weather>,
     weather_err: Option<String>,
     apps: Arc<Vec<App>>,
@@ -575,7 +581,7 @@ impl Shell {
     }
     fn modal(&self) -> bool {
         let free = match self.open {
-            Open::None | Open::Hub | Open::Welcome | Open::Shelf => true,
+            Open::None | Open::Hub | Open::Welcome | Open::Shelf | Open::Card => true,
             Open::Phone => self.pieces.phone.auto,
             _ => false,
         };
@@ -857,6 +863,9 @@ impl Shell {
         if v.outputs != d.outputs {
             v.outputs = d.outputs.clone()
         }
+        if !crate::headset::same(&v.headsets, &d.headsets) {
+            v.headsets = d.headsets.clone()
+        }
         v.media = d.media.clone();
         // « Artiste - Titre (Official Video) » → un titre lisible.
         if let Some(m) = &mut v.media {
@@ -879,6 +888,24 @@ impl Shell {
             v.notifs = d.notifs.clone()
         }
         v.notif_seq = d.notif_seq;
+        // Jugé une fois par titre, pas à chaque image.
+        let title = d
+            .windows
+            .iter()
+            .find(|w| w.active)
+            // Nos panneaux prennent le clavier : la page d'avant compte encore.
+            .or_else(|| d.windows.iter().find(|w| w.id == v.front))
+            .filter(|_| d.cfg.vault)
+            .map_or("", |w| &w.title);
+        let mut unlock = turned && d.cfg.vault;
+        if turned || v.asked != title || !Arc::ptr_eq(&v.vault, &d.vault) {
+            unlock |= v.asked != title && crate::vault::login_page(title);
+            if v.asked != title {
+                v.asked = title.to_owned()
+            }
+            v.vault = d.vault.clone();
+            v.wanted = v.vault.wanted(title)
+        }
         v.weather = d.weather.clone();
         v.weather_err = d.weather_err.clone();
         v.apps = d.apps.clone();
@@ -974,6 +1001,10 @@ impl Shell {
         if turned {
             self.s.poke()
         }
+        // Trouvé fermé au lancement : peut-être ouvert depuis. On regarde sans rien demander.
+        if unlock && self.lead {
+            crate::vault::open(&self.s, false)
+        }
         if moved && let Some(i) = self.v.desks.iter().position(|x| x.2) {
             let s = self.v.desk_label(i);
             self.pieces.pill.note(ic::DESKTOP, s)
@@ -1016,6 +1047,7 @@ impl Shell {
                 Cmd::Music => self.toggle(Open::Music),
                 Cmd::Guide => self.toggle(Open::Guide),
                 Cmd::Desks => self.toggle(Open::Desks),
+                Cmd::Codes => self.toggle(Open::Codes),
                 // Descendu tout seul, il prend le clavier au lieu de se refermer.
                 Cmd::Phone if self.open == Open::Phone && self.pieces.phone.auto => {
                     self.pieces.phone.auto = false
@@ -1158,6 +1190,7 @@ impl Shell {
         let (hb, split) = (self.v.bar_h(), self.v.cfg.split);
         self.width = screen.width();
         self.high = screen.height();
+        self.headset_tick(&ctx);
         self.pieces.pill.update(
             &self.v,
             now,
@@ -3276,6 +3309,82 @@ mod essais {
                 && b.s.get().store.stash == [std::path::PathBuf::from("/tmp/b.pdf")]
         );
     }
+    fn casque(level: Option<u8>) -> crate::headset::Headset {
+        crate::headset::Headset {
+            id: "AA_BB".into(),
+            name: "Mes écouteurs".into(),
+            level,
+            ..Default::default()
+        }
+    }
+    /// Un casque arrive : sa carte descend sans rien prendre au clavier, propose de revenir à la sortie d'avant, puis s'en va.
+    #[test]
+    fn carte_du_casque() {
+        let mut b = Banc::au_calme();
+        let (tx, rx) = std::sync::mpsc::channel();
+        *b.s.tx.lock().unwrap() = Some(tx);
+        let outs = |on: bool| {
+            vec![
+                ("pc".into(), "Enceintes".into(), !on),
+                ("bluez_output.AA_BB.1".into(), "Mes écouteurs".into(), on),
+            ]
+        };
+        b.s.get().outputs = outs(false);
+        b.images(5, vec![]);
+        crate::headset::seen(&b.s, None, vec![]);
+        b.images(5, vec![]);
+        assert_eq!(b.shell.open, Open::None);
+        crate::headset::seen(&b.s, None, vec![casque(None)]);
+        b.s.get().outputs = outs(true);
+        b.images(60, vec![]);
+        assert!(b.shell.open == Open::Card && !b.shell.modal() && !b.shell.keyboard());
+        // La batterie arrive ensuite, sans rouvrir la carte ; puis tout se tient tranquille.
+        crate::headset::seen(&b.s, None, vec![casque(Some(84))]);
+        b.images(90, vec![]);
+        assert!(b.shell.open == Open::Card && b.next > 0.5, "{}", b.next);
+        // Le bouton, au bas de la carte.
+        let r = b.shell.seen(Slot::Pill);
+        let m = pos2(r.center().x, r.bottom() - 30.0);
+        let click = |pressed| egui::Event::PointerButton {
+            pos: m,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        b.images(500, vec![egui::Event::PointerMoved(m)]);
+        assert_eq!(b.shell.open, Open::Card, "la souris dessus la retient");
+        b.images(3, vec![click(true)]);
+        b.images(3, vec![click(false)]);
+        assert!(
+            rx.try_iter()
+                .any(|a| matches!(a, Action::Output(o) if o == "pc"))
+        );
+        b.images(420, vec![egui::Event::PointerMoved(pos2(5.0, 700.0))]);
+        assert_eq!(b.shell.open, Open::None);
+        // Il s'en va, revient : la carte aussi. Il repart pendant qu'on la lit : elle se ferme.
+        crate::headset::seen(&b.s, None, vec![]);
+        b.images(10, vec![]);
+        crate::headset::seen(&b.s, None, vec![casque(Some(84))]);
+        b.images(30, vec![]);
+        assert_eq!(b.shell.open, Open::Card);
+        crate::headset::seen(&b.s, None, vec![]);
+        b.images(60, vec![]);
+        assert!(b.shell.open == Open::None && b.shell.body[Slot::Pill].prog == 0.0);
+    }
+    /// Déjà là au lancement, il n'arrive pas ; et pendant une recherche, la carte ne prend pas sa place.
+    #[test]
+    fn carte_du_casque_discrete() {
+        let mut b = Banc::new();
+        crate::headset::seen(&b.s, None, vec![casque(Some(84))]);
+        b.images(30, vec![]);
+        assert_eq!(b.shell.open, Open::None);
+        crate::headset::seen(&b.s, None, vec![]);
+        b.shell.set_open(Open::Search);
+        b.images(30, vec![]);
+        crate::headset::seen(&b.s, None, vec![casque(Some(84))]);
+        b.images(30, vec![]);
+        assert_eq!(b.shell.open, Open::Search);
+    }
     #[test]
     fn au_repos_rien_ne_bouge() {
         let mut b = Banc::au_calme();
@@ -3634,6 +3743,67 @@ mod essais {
         }
         assert_eq!(b.shell.body[Slot::Status].back, f64::INFINITY);
         ON.set("");
+    }
+    /// Une page demande un code : l'encoche le propose, un clic le copie sans trace, et il s'en va.
+    #[test]
+    fn code_propose_a_la_connexion() {
+        let mut b = Banc::new();
+        let (tx, rx) = std::sync::mpsc::channel();
+        *b.s.tx.lock().unwrap() = Some(tx);
+        let page = |b: &mut Banc, title: &str| {
+            {
+                let mut d = b.s.get();
+                d.windows[0].active = true;
+                d.windows[0].title = title.into()
+            }
+            b.images(60, vec![])
+        };
+        b.s.get().vault = Arc::new(crate::vault::demo());
+        page(&mut b, "Sign in to GitHub");
+        assert!(!b.shell.pieces.pill.alert(), "réglage éteint");
+        b.s.get().cfg.vault = true;
+        page(&mut b, "Boîte de réception");
+        assert!(!b.shell.pieces.pill.alert());
+        page(&mut b, "Sign in to GitHub");
+        assert!(b.shell.pieces.pill.alert() && b.shell.open == Open::None);
+        let click = |b: &mut Banc| {
+            let c = b.shell.body[Slot::Pill].rect.rect().center();
+            let press = |pressed| egui::Event::PointerButton {
+                pos: c,
+                button: PointerButton::Primary,
+                pressed,
+                modifiers: Modifiers::NONE,
+            };
+            b.images(1, vec![egui::Event::PointerMoved(c)]);
+            b.images(1, vec![press(true)]);
+            b.images(1, vec![press(false)]);
+            b.images(30, vec![])
+        };
+        click(&mut b);
+        let sent: Vec<Action> = rx.try_iter().collect();
+        assert!(
+            matches!(&sent[..], [Action::Secret(c)] if c.show().len() == 6),
+            "{sent:?}"
+        );
+        b.s.get().toast = None;
+        b.images(60, vec![]);
+        assert!(!b.shell.pieces.pill.alert(), "une fois copié, il s'en va");
+        // Deux comptes sur le même site : le coffre s'ouvre sur eux.
+        page(&mut b, "Connexion : comptes Google");
+        assert!(b.shell.pieces.pill.alert());
+        click(&mut b);
+        assert!(b.shell.open == Open::Codes);
+        let key = |key, pressed| egui::Event::Key {
+            key,
+            physical_key: None,
+            pressed,
+            repeat: false,
+            modifiers: Modifiers::NONE,
+        };
+        b.images(5, vec![key(Key::ArrowDown, true)]);
+        b.images(5, vec![key(Key::Enter, true)]);
+        assert!(matches!(rx.try_iter().last(), Some(Action::Secret(_))));
+        assert!(b.shell.open == Open::None);
     }
     /// Chaque panneau de la liste s'ouvre à sa taille, se dessine sans faute, puis rend la place.
     #[test]
