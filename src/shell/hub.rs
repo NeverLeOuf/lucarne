@@ -1092,7 +1092,7 @@ impl Hub {
                 &f.file_name().unwrap_or_default().to_string_lossy(),
                 regular(13.0),
                 t.text,
-                q.width() - 68.0,
+                q.width() - 68.0 - 60.0 * h,
             );
             let x = Rect::from_center_size(pos2(q.right() - 16.0, q.center().y), vec2(24.0, 24.0));
             let (rx, hx) = hot(ui, x, ("oter", i));
@@ -1104,9 +1104,26 @@ impl Hub {
                 icon(14.0),
                 t.dim.lerp_to_gamma(t.text, hx).gamma_multiply(h.max(hx)),
             );
+            // Le même panneau qu'après un dépôt : alléger, convertir, lire le texte…
+            let acts = Rect::from_min_max(
+                pos2(x.left() - 60.0, q.top() + 4.0),
+                pos2(x.left() - 4.0, q.bottom() - 4.0),
+            );
+            let (ra, ha) = hot(ui, acts, ("agir", i));
+            text(
+                &p,
+                acts.center(),
+                Align2::CENTER_CENTER,
+                "Actions",
+                regular(12.0),
+                t.dim.lerp_to_gamma(t.accent, ha).gamma_multiply(h.max(ha)),
+            );
             // Retire seulement de la réserve : le fichier n'est pas touché.
             if rx.clicked() {
                 cx.s.get().store.stash.retain(|s| s != f)
+            } else if ra.clicked() {
+                crate::shelf::put(cx.s, &mut cx.s.get(), vec![f.clone()], None);
+                cx.ask(Ask::Open(Open::Shelf))
             } else if resp.clicked() {
                 cx.s.act(Action::Open(f.clone()))
             } else if resp.secondary_clicked() {

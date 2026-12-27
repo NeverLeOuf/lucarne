@@ -18,10 +18,9 @@ use x11rb::{
         xfixes::{ConnectionExt as _, SelectionEventMask},
         xproto::{AtomEnum, ConnectionExt as _, KeyButMask},
     },
-    rust_connection::RustConnection,
 };
 
-/// Une application X11 oublie parfois de rendre la sélection : on n'attend pas plus.
+/// Quand rien ne dira que le glisser est fini : on n'attend pas plus. Le tenir au-dessus de la barre le prolonge.
 const FORGOT: Duration = Duration::from_secs(6);
 
 pub fn watch(s: &S) {
@@ -73,23 +72,44 @@ fn listen(s: &S) -> Result<(), Box<dyn std::error::Error>> {
             | SelectionEventMask::SELECTION_CLIENT_CLOSE,
     )?;
     c.flush()?;
+    // KWin rend la sélection à la fin du glisser. Avant sa réécriture (6.3 par exemple), il la gardait :
+    // on ne compte sur lui qu'après l'avoir vu faire.
+    let mut honest = false;
+    let mut now: Option<(Instant, bool)> = None; // le glisser en cours, et s'il vient de KWin
     loop {
-        let Event::XfixesSelectionNotify(e) = c.wait_for_event()? else {
+        let event = match now {
+            // Rien en cours, ou une fin qui sera annoncée : le fil dort.
+            None => Some(c.wait_for_event()?),
+            Some((_, true)) if honest => Some(c.wait_for_event()?),
+            Some((t, _)) => {
+                std::thread::sleep(Duration::from_millis(150));
+                // Sous Wayland, X11 ne sait pas toujours que le bouton est relâché.
+                let over = if nested {
+                    t.elapsed() > FORGOT && !s.get().drag.over
+                } else {
+                    let m = c.query_pointer(root)?.reply()?.mask;
+                    !m.contains(KeyButMask::BUTTON1)
+                };
+                if over {
+                    now = None;
+                    end(s);
+                }
+                c.poll_for_event()?
+            }
+        };
+        let Some(Event::XfixesSelectionNotify(e)) = event else {
             continue;
         };
         if e.owner == x11rb::NONE {
+            honest |= now.is_some_and(|n| n.1);
+            now = None;
             end(s);
             continue;
         }
-        if !s.get().cfg.magnet {
-            continue;
-        }
         // Un onglet qu'on détache n'est pas à déposer ici, et l'aimant couvrirait les autres onglets.
-        if nested && super::kwin::grips_tab() {
+        if !s.get().cfg.magnet || (nested && super::kwin::grips_tab()) {
             continue;
         }
-        begin(s);
-        // Pris par le bureau lui-même : il le rendra. Les autres, il faut les suivre.
         let wm = c
             .get_property(false, root, check, AtomEnum::WINDOW, 0, 1)?
             .reply()?
@@ -97,40 +117,12 @@ fn listen(s: &S) -> Result<(), Box<dyn std::error::Error>> {
             .and_then(|mut v| v.next())
             .unwrap_or(0);
         let mask = !c.setup().resource_id_mask;
-        if !(nested && wm != 0 && wm & mask == e.owner & mask) {
-            follow(&c, s, root, nested)?
-        }
+        now = Some((
+            Instant::now(),
+            nested && wm != 0 && wm & mask == e.owner & mask,
+        ));
+        begin(s);
     }
-}
-/// Le temps d'un glisser lancé par une application X11. Jamais plus : le reste du temps, rien ne tourne.
-fn follow(
-    c: &RustConnection,
-    s: &S,
-    root: u32,
-    nested: bool,
-) -> Result<(), Box<dyn std::error::Error>> {
-    let t = Instant::now();
-    loop {
-        std::thread::sleep(Duration::from_millis(150));
-        if let Some(Event::XfixesSelectionNotify(e)) = c.poll_for_event()?
-            && e.owner == x11rb::NONE
-        {
-            break;
-        }
-        // Sous Wayland, X11 ne sait pas toujours que le bouton est relâché.
-        if if nested {
-            t.elapsed() > FORGOT && !s.get().drag.over
-        } else {
-            !c.query_pointer(root)?
-                .reply()?
-                .mask
-                .contains(KeyButMask::BUTTON1)
-        } {
-            break;
-        }
-    }
-    end(s);
-    Ok(())
 }
 
 // ---------- ce que propose un glisser ----------

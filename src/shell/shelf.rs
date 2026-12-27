@@ -437,9 +437,9 @@ fn item(ui: &mut Ui, r: Rect, cx: &mut Cx) {
             // Un texte lu dans une image se résume ou se traduit à son tour.
             let more = x.what() == What::Images && cx.s.get().ai.ready();
             let names: &[&str] = if more {
-                &["Copier", "Résumer", "Traduire"]
+                &["Copier ce texte", "Résumer", "Traduire"]
             } else {
-                &["Copier"]
+                &["Copier ce texte"]
             };
             match acts(ui, row(y + TEXT - 8.0), names, true, cx) {
                 Some(0) => copy(s, cx),

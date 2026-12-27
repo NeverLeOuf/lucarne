@@ -30,7 +30,9 @@ jobs:
             ~/.cargo/registry
             target
           key: linux-${{ hashFiles('Cargo.lock') }}
-      - run: cargo test --profile rapide
+      - run: ./packaging/lecteur.sh
+      # Le même que dans l'AppImage lit l'image d'essai.
+      - run: PATH="$PWD/target/lecteur:$PATH" TESSDATA_PREFIX="$PWD/target/lecteur/tessdata" cargo test --profile rapide
       - run: cargo build --release
       - run: ./packaging/appimage.sh dist
       - run: ./dist/Lucarne-x86_64.AppImage --appimage-extract-and-run --version
