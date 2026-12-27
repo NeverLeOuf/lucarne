@@ -2477,6 +2477,12 @@ fn commands() -> Vec<(&'static str, &'static str, &'static str, Do)> {
             Do::Go(Open::Guide),
         ),
         (
+            "Widget Studio",
+            "widgets îlots modulaires personnaliser édition barre",
+            ic::SQUARES_FOUR,
+            Do::Go(Open::Studio),
+        ),
+        (
             "Wi-Fi et réseau",
             "internet connexion",
             ic::WIFI_HIGH,

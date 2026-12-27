@@ -13,6 +13,7 @@ mod status;
 // Les panneaux.
 mod app;
 mod arrange;
+mod bluetooth;
 mod calendar;
 mod clip;
 mod desks;
@@ -20,12 +21,15 @@ pub(crate) mod guide;
 mod hub;
 mod monitor;
 mod music;
+mod net;
 mod picker;
+mod power;
 mod prefs;
 mod quick;
 pub(crate) mod search;
 mod shelf;
 mod sound;
+mod studio;
 mod switch;
 mod tray;
 mod welcome;
@@ -138,10 +142,11 @@ struct Vis {
     grace: f64,
 }
 
-/// Ce que montre l'îlot de gauche : le nom de l'application au premier plan, ou une mesure.
+/// Ce que montre l'îlot de gauche : le nom de l'application au premier plan, un widget modulaire, ou une mesure.
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Word {
     Front,
+    Studio(Module),
     Meter(Meter),
 }
 
@@ -191,6 +196,8 @@ pub(crate) struct View {
     ram: Vec<f32>,
     down: Vec<f32>,
     up: Vec<f32>,
+    gpu: Option<f32>,
+    uptime: u64,
     alert: Option<(&'static str, f32)>,
     front: String, // dernière fenêtre active
 }
@@ -540,6 +547,26 @@ impl Shell {
             Open::Tray if self.pieces.tray.app.is_some() => {
                 self.body[Slot::Meters].rect.rect().left() + 150.0
             }
+            Open::Net => self
+                .pieces
+                .status
+                .x_of("reseau")
+                .unwrap_or_else(|| self.body[self.anchor(o)].rect.rect().center().x),
+            Open::Bluetooth => self
+                .pieces
+                .status
+                .x_of("bluetooth")
+                .unwrap_or_else(|| self.body[self.anchor(o)].rect.rect().center().x),
+            Open::Sound => self
+                .pieces
+                .status
+                .x_of("son")
+                .unwrap_or_else(|| self.body[self.anchor(o)].rect.rect().center().x),
+            Open::Power => self
+                .pieces
+                .status
+                .x_of("batterie")
+                .unwrap_or_else(|| self.body[self.anchor(o)].rect.rect().center().x),
             _ => self.body[self.anchor(o)].rect.rect().center().x,
         }
     }
@@ -875,11 +902,13 @@ impl Shell {
             d.zen,
         );
         let f = |q: &std::collections::VecDeque<f32>| q.iter().copied().collect::<Vec<_>>();
-        (v.cpu, v.ram, v.down, v.up) = (
+        (v.cpu, v.ram, v.down, v.up, v.gpu, v.uptime) = (
             f(&d.stats.cpu),
             f(&d.stats.ram),
             f(&d.stats.down),
             f(&d.stats.up),
+            d.stats.gpu,
+            d.stats.uptime,
         );
         // Un raccourci ou un fichier déposé ne concerne qu'une barre.
         let (files, words, cmds, ask) = if self.lead {
@@ -953,6 +982,7 @@ impl Shell {
                 Cmd::Music => self.toggle(Open::Music),
                 Cmd::Guide => self.toggle(Open::Guide),
                 Cmd::Desks => self.toggle(Open::Desks),
+                Cmd::Studio => self.toggle(Open::Studio),
                 Cmd::Do(c) => self.guide_do(c),
                 Cmd::App(n) => {
                     if let Some(it) = self.v.dock(self.v.cfg.labels).get(n - 1).cloned() {
@@ -1296,8 +1326,9 @@ impl Shell {
         let want =
             if self.open == Open::Monitor || (self.open == Open::Hub && self.pieces.hub.tab == 3) {
                 2
-            } else if self.pieces.meters.shown.iter().any(|w| w.0 != Word::Front)
-                && !self.vis_of(Slot::Meters).hidden
+            } else if matches!(self.open, Open::Studio | Open::Net)
+                || (self.pieces.meters.shown.iter().any(|w| w.0 != Word::Front)
+                    && !self.vis_of(Slot::Meters).hidden)
             {
                 1
             } else {
@@ -1756,7 +1787,8 @@ impl Shell {
             if self.open != what {
                 u.disable()
             }
-            let lit = self.left.is_none() && self.pieces.pill.idle();
+            let lit =
+                self.left.is_none() && self.pieces.pill.idle() && !self.v.cfg.clock_in_status();
             // Les onglets se découvrent derrière l'heure, à mesure qu'elle va vers son coin : rien ne se lit dessous.
             self.veil = if what == Open::Hub && lit && k < 1.0 {
                 let (at, size, _) = self.hinge_at(root.painter(), r, k);
@@ -1771,7 +1803,11 @@ impl Shell {
             if what == Open::Hub {
                 self.draw_hinge(root, r, clip, k, if lit { 1.0 } else { b })
             }
-        } else if k > 0.0 && self.body[i].shown == Open::Hub && self.pieces.pill.idle() {
+        } else if k > 0.0
+            && self.body[i].shown == Open::Hub
+            && self.pieces.pill.idle()
+            && !self.v.cfg.clock_in_status()
+        {
             self.draw_hinge(root, r, clip, k, 1.0)
         }
     }
@@ -1809,6 +1845,9 @@ impl Shell {
             self.t.text,
         );
         let to = pos2(r.left() + 16.0 + g.size().x / 2.0, r.top() + 34.0);
+        if self.v.cfg.clock_in_status() {
+            return (to, g.size(), g);
+        }
         let (at, size) = if pace().kind == Motion::Calm && k < 1.0 {
             (if k < 0.5 { from } else { to }, k.round())
         } else {
@@ -2323,6 +2362,7 @@ mod mouvement {
                 welcomed: true,
                 hints: false,
                 hub_hover: true,
+                status: Place::Pill,
                 motion,
                 ..Config::default()
             };
@@ -3841,5 +3881,92 @@ mod essais {
         b.s.get().windows.retain(|w| w.id != "b");
         b.images(30, vec![]);
         assert!(!b.shell.peek.visible());
+    }
+    /// Encoche vivante dégorgée : au repos, l'encoche est discrète ; les statuts permanents (Wi-Fi, Bluetooth, Son,
+    /// Batterie, Heure) vivent indépendamment à droite et ouvrent chacun leur mini-panneau dédié.
+    #[test]
+    fn encoche_vivante_et_statuts_a_droite() {
+        let mut b = Banc::new();
+        {
+            let mut d = b.s.get();
+            d.cfg.choose(crate::config::MAC);
+            d.cfg.welcomed = true;
+            d.status = Status {
+                vol: 0.6,
+                wifi: Some(true),
+                net_name: "Maison".into(),
+                bt: Some(true),
+                battery: Some((0.75, false)),
+                ..Default::default()
+            };
+        }
+        // Laisse passer le flash initial de changement de volume/statut, puis vérifie le repos.
+        b.shell.pieces.pill = Default::default();
+        b.images(60, vec![]);
+        assert!(b.shell.v.cfg.clock_in_status());
+        // Au repos, l'encoche est minimaliste (72 px), sans heure ni contrôles permanents.
+        let rest_w = b.shell.body[Slot::Pill].rect.rect().width();
+        assert!(rest_w <= 73.0, "encoche au repos : {rest_w}");
+        // Chaque statut permanent est présent à droite avec sa position propre.
+        for key in ["reseau", "bluetooth", "batterie", "son", "heure"] {
+            assert!(
+                b.shell.pieces.status.x_of(key).is_some(),
+                "statut manquant à droite : {key}"
+            );
+        }
+        // Une activité vivante (minuteur, musique) fait grandir l'encoche ; à son arrêt, elle redevient calme.
+        b.s.get().store.timer = Some(Timer {
+            end: Local::now() + chrono::Duration::minutes(5),
+            total: 300,
+            focus: false,
+        });
+        b.images(60, vec![]);
+        assert!(b.shell.body[Slot::Pill].rect.rect().width() > rest_w + 10.0);
+        b.s.get().media = Some(Media {
+            player: "spotify".into(),
+            title: "Clair de Lune".into(),
+            artist: "Debussy".into(),
+            playing: true,
+            len: 300.0,
+            art: String::new(),
+        });
+        b.images(60, vec![]);
+        assert!(b.shell.body[Slot::Pill].rect.rect().width() > rest_w + 60.0);
+        {
+            let mut d = b.s.get();
+            d.store.timer = None;
+            d.media = None;
+        }
+        b.images(60, vec![]);
+        assert!((b.shell.body[Slot::Pill].rect.rect().width() - rest_w).abs() < 1.0);
+        // Chaque mini-panneau dédié s'ouvre et s'ancre sans erreur.
+        for o in [Open::Net, Open::Bluetooth, Open::Power, Open::Sound] {
+            b.shell.set_open(o);
+            b.images(40, vec![]);
+            assert_eq!(b.shell.open, o);
+        }
+    }
+    /// Widget Studio : ouverture, activation des îlots modulaires, rendu sans chevauchement et réorganisation.
+    #[test]
+    fn widget_studio_ilots_modulaires() {
+        let mut b = Banc::new();
+        b.s.get().cfg.welcomed = true;
+        b.s.get().stats.gpu = Some(0.32);
+        b.shell.set_open(Open::Studio);
+        b.images(40, vec![]);
+        assert_eq!(b.shell.open, Open::Studio);
+        b.s.set(studio::apply_modular);
+        b.images(40, vec![]);
+        assert!(b.shell.v.cfg.studio.len() >= 3 && b.shell.v.cfg.side_top());
+        // Tous les 6 modules se rendent proprement dans l'îlot de gauche sans chevaucher l'encoche.
+        b.s.set(|c| c.studio = Module::ALL.to_vec());
+        b.shell.set_open(Open::None);
+        b.images(60, vec![]);
+        let left = b.shell.seen(Slot::Meters);
+        let pill = b.shell.seen(Slot::Pill);
+        let right = b.shell.seen(Slot::Status);
+        assert!(left.width() > 40.0);
+        assert!(!left.shrink(0.5).intersects(pill.shrink(0.5)));
+        assert!(!pill.shrink(0.5).intersects(right.shrink(0.5)));
     }
 }

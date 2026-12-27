@@ -156,7 +156,12 @@ pub fn preset_art(p: &Painter, s: Rect, t: &Theme, i: usize) {
         s,
         t,
         match i {
-            BARE | FLUID => &[(Bit::Notch, 0.5, true), (Bit::Apps, 0.5, false)],
+            BARE => &[(Bit::Notch, 0.5, true), (Bit::Apps, 0.5, false)],
+            FLUID => &[
+                (Bit::Notch, 0.5, true),
+                (Bit::Buttons, 1.0, true),
+                (Bit::Apps, 0.5, false),
+            ],
             MAC => &[
                 (Bit::Menus, 0.0, true),
                 (Bit::Notch, 0.5, true),
@@ -832,6 +837,20 @@ impl Settings {
         card(ui, t, "Taille", |ui| size_tiles(ui, t, &mut self.c));
         card(ui, t, "Démarrage", |ui| self.start_line(ui, t));
         card(ui, t, "Aller plus loin", |ui| {
+            line(
+                ui,
+                t,
+                "Widget Studio",
+                "Ajoute et réorganise tes modules (média, performances, météo, IA, temps d'écran) en direct.",
+                |ui| {
+                    if button(ui, ic::SQUARES_FOUR, "Ouvrir", false, t).clicked() {
+                        self.s.update(|d| {
+                            d.cmds.push(Cmd::Studio);
+                            true
+                        });
+                    }
+                },
+            );
             self.welcome_line(ui, t);
             line(
                 ui,

@@ -12,9 +12,10 @@ enum Mode {
     Headset(String, Option<u8>),
     Done(bool),
 }
-/// Compartiments permanents : l'heure ne quitte jamais le centre, le reste se range à côté.
+/// Compartiments de l'encoche : activités vivantes en priorité ; l'heure reste ici seulement si elle n'est pas à droite.
 #[derive(Clone, Copy, Debug, PartialEq, Hash)]
 pub(crate) enum Cell {
+    Quiet,
     Clock,
     Media,
     Timer,
@@ -29,7 +30,7 @@ impl Cell {
     /// Onglet du panneau central qui détaille ce compartiment.
     pub fn tab(self) -> usize {
         match self {
-            Cell::Clock | Cell::Soon => 0,
+            Cell::Quiet | Cell::Clock | Cell::Soon => 0,
             Cell::Media => 1,
             Cell::Timer => 2,
             Cell::Alert => 3,
@@ -360,7 +361,8 @@ impl Island for Pill {
                     Some(Cell::Timer) => cx.ask(Ask::Page(2)),
                     Some(Cell::Controls | Cell::Live) => cx.ask(Ask::Page(5)),
                     // Là où l'on coupe, et où se lisent les dernières demandes.
-                    Some(Cell::Mcp) => cx.s.act(Action::Tool(vec!["settings".into()])),
+                    Some(Cell::Mcp) => cx.ask(Ask::Settings("Données")),
+                    Some(Cell::Quiet) => cx.ask(Ask::Hub(0)),
                     _ => cx.go(Open::Calendar),
                 },
             }
@@ -391,7 +393,7 @@ impl Island for Pill {
             cx.s.act(Action::Media("PlayPause"))
         }
         if resp.secondary_clicked() {
-            cx.s.act(Action::Tool(vec!["settings".into()]))
+            cx.toggle(Open::Studio)
         }
     }
 }
@@ -587,6 +589,15 @@ impl Pill {
             let lead = pos2(q.left() + 21.0, y);
             let (tx, right) = (q.left() + 38.0, q.right() - 16.0);
             match c {
+                Cell::Quiet => {
+                    // Encoche vivante au repos : discrète, aucune surcharge permanente.
+                    rr(
+                        &p,
+                        Rect::from_center_size(q.center(), vec2(24.0 + 8.0 * h, 4.0)),
+                        FULL,
+                        t.dim.gamma_multiply(0.55).lerp_to_gamma(t.accent, h),
+                    );
+                }
                 Cell::Clock => {
                     // Le panneau s'ouvre : c'est `draw_hinge` qui porte l'heure, d'ici jusqu'à son coin.
                     let gone = cx.hub && self.idle();
@@ -840,14 +851,19 @@ fn alert_text(a: (&str, f32)) -> String {
     )
 }
 /// Compartiments présents et leur largeur ; le plus long se serre pour que tout tienne.
+/// Quand l'heure vit à droite, l'encoche centrale reste réservée aux activités vivantes et temporaires.
 fn cells(p: &Painter, cx: &Look) -> Vec<(Cell, f32)> {
     let now = cx.clock;
-    let date = if cx.v.cfg.show_date {
-        width(p, &date_label(now), regular(13.0)) + 8.0
-    } else {
-        0.0
-    };
-    let mut v = vec![(Cell::Clock, date + width(p, "00:00", semi(13.0)) + 32.0)];
+    let c = &cx.v.cfg;
+    let mut v = vec![];
+    if !c.clock_in_status() {
+        let date = if c.show_date {
+            width(p, &date_label(now), regular(13.0)) + 8.0
+        } else {
+            0.0
+        };
+        v.push((Cell::Clock, date + width(p, "00:00", semi(13.0)) + 32.0));
+    }
     if cx.touring {
         v.push((Cell::Guide, width(p, "‹  Guide", semi(13.0)) + 32.0))
     }
@@ -876,7 +892,7 @@ fn cells(p: &Painter, cx: &Look) -> Vec<(Cell, f32)> {
                 + 16.0,
         ))
     }
-    if cx.v.cfg.info_in_pill()
+    if c.info_in_pill()
         && let Some(a) = cx.v.alert
     {
         v.push((
@@ -896,9 +912,8 @@ fn cells(p: &Painter, cx: &Look) -> Vec<(Cell, f32)> {
             12.0 + 18.0 + 8.0 + width(p, &a.say(), semi(13.0)).min(230.0) + 16.0,
         ))
     }
-    // Réseau et son, sauf quand leurs boutons sont déjà juste à côté.
-    let c = &cx.v.cfg;
-    if c.pill_status && (c.status_in_pill() || (c.split && !c.status_top())) {
+    // Réseau et son dans l'encoche seulement si tous les boutons y vivent.
+    if c.pill_status && c.status_in_pill() {
         v.push((Cell::Controls, 72.0))
     }
     if cx.v.media.as_ref().is_some_and(|m| m.playing) {
@@ -916,14 +931,22 @@ fn cells(p: &Painter, cx: &Look) -> Vec<(Cell, f32)> {
             + 18.0
             + 16.0;
         let room = WIDE - v.iter().map(|c| c.1).sum::<f32>();
+        let at = if v.first().is_some_and(|x| x.0 == Cell::Clock) {
+            1
+        } else {
+            0
+        };
         // Trop serré pour un titre : la pochette et les barres suffisent.
         v.insert(
-            1,
+            at,
             (
                 Cell::Media,
                 if room < 190.0 { 78.0 } else { want.min(room) },
             ),
         );
+    }
+    if v.is_empty() {
+        v.push((Cell::Quiet, 72.0));
     }
     v
 }

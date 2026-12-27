@@ -25,6 +25,12 @@ impl Island for Meters {
                 ))
             }))
         }
+        for &wid in &c.studio {
+            let (_, short, _, _) = studio::live(wid, cx);
+            let sample = short.replace(|ch: char| ch.is_ascii_digit(), "0");
+            let sw = (width(p, &sample, semi(12.0)).min(156.0)) + 34.0;
+            self.words.push((Word::Studio(wid), sw, 0.0));
+        }
         w.words = self.words.iter().map(|w| (w.1, w.2)).collect();
     }
     fn got(&mut self, plan: &place::Plan) {
@@ -40,7 +46,7 @@ impl Island for Meters {
                     }
                 }
                 (Word::Meter(n), None) => self.lost.push(n),
-                (Word::Front, None) => {}
+                (Word::Front | Word::Studio(_), None) => {}
             }
         }
     }
@@ -50,39 +56,102 @@ impl Island for Meters {
         let mut x = r.left() + 16.0;
         let m = ui.input(|i| i.pointer.hover_pos());
         for (word, w) in self.shown.clone() {
-            let Word::Meter(name) = word else {
-                let q = Rect::from_min_size(pos2(x - 8.0, r.top()), vec2(w, r.height()));
-                let (b, h) = hot(ui, cx.reach(q, Slot::Meters), "menu-application");
-                rr(
-                    ui.painter(),
-                    q.shrink2(vec2(1.0, 4.0)),
-                    R_CTRL,
-                    t.raised.gamma_multiply(h),
-                );
-                let s = cx.v.front_name().unwrap_or_default();
-                text_clip(
-                    ui.painter(),
-                    pos2(x, r.center().y),
-                    Align2::LEFT_CENTER,
-                    &s,
-                    semi(13.0),
-                    t.text,
-                    w - 16.0,
-                );
-                if b.hovered() {
-                    cx.peek.hover = Some((
-                        "widget menu".into(),
-                        format!("{s}\nClic : ses menus"),
-                        q.center().x,
-                    ))
+            let name = match word {
+                Word::Front => {
+                    let q = Rect::from_min_size(pos2(x - 8.0, r.top()), vec2(w, r.height()));
+                    let (b, h) = hot(ui, cx.reach(q, Slot::Meters), "menu-application");
+                    rr(
+                        ui.painter(),
+                        q.shrink2(vec2(1.0, 4.0)),
+                        R_CTRL,
+                        t.raised.gamma_multiply(h),
+                    );
+                    let s = cx.v.front_name().unwrap_or_default();
+                    text_clip(
+                        ui.painter(),
+                        pos2(x, r.center().y),
+                        Align2::LEFT_CENTER,
+                        &s,
+                        semi(13.0),
+                        t.text,
+                        w - 16.0,
+                    );
+                    if b.hovered() {
+                        cx.peek.hover = Some((
+                            "widget menu".into(),
+                            format!("{s}\nClic : ses menus"),
+                            q.center().x,
+                        ))
+                    }
+                    if b.clicked() {
+                        glow(ui, &b, q.shrink2(vec2(1.0, 4.0)), 10.0);
+                        cx.peek.dismiss();
+                        cx.ask(Ask::Front)
+                    }
+                    if b.secondary_clicked() {
+                        cx.peek.dismiss();
+                        cx.toggle(Open::Studio);
+                    }
+                    x += w;
+                    continue;
                 }
-                if b.clicked() {
-                    glow(ui, &b, q.shrink2(vec2(1.0, 4.0)), 10.0);
-                    cx.peek.dismiss();
-                    cx.ask(Ask::Front)
+                Word::Studio(wid) => {
+                    let q = Rect::from_min_size(pos2(x - 8.0, r.top()), vec2(w, r.height()));
+                    let (b, h) = hot(ui, cx.reach(q, Slot::Meters), ("studio-ilot", wid));
+                    rr(
+                        ui.painter(),
+                        q.shrink2(vec2(2.0, 4.0)),
+                        R_CTRL,
+                        t.raised.gamma_multiply(0.35 + 0.55 * h),
+                    );
+                    let (g, short, detail, warn) = studio::live(wid, cx);
+                    text(
+                        ui.painter(),
+                        pos2(x + 4.0, r.center().y),
+                        Align2::CENTER_CENTER,
+                        g,
+                        icon(14.0),
+                        if warn { t.warn } else { t.accent },
+                    );
+                    text_clip(
+                        ui.painter(),
+                        pos2(x + 16.0, r.center().y),
+                        Align2::LEFT_CENTER,
+                        &short,
+                        semi(12.0),
+                        if warn { t.warn } else { t.text },
+                        (w - 28.0).max(16.0),
+                    );
+                    if b.hovered() {
+                        cx.peek.hover = Some((
+                            format!("widget {wid:?}"),
+                            format!(
+                                "{} — {detail}\nClic : ouvrir · Clic droit : Studio",
+                                wid.title()
+                            ),
+                            q.center().x,
+                        ))
+                    }
+                    if b.clicked() {
+                        glow(ui, &b, q.shrink2(vec2(2.0, 4.0)), 10.0);
+                        cx.peek.dismiss();
+                        match wid {
+                            Module::Media => cx.toggle(Open::Music),
+                            Module::Perf => cx.toggle(Open::Monitor),
+                            Module::Weather => cx.toggle(Open::Calendar),
+                            Module::Ai => cx.ask(Ask::Settings("Données")),
+                            Module::ScreenTime => cx.ask(Ask::Hub(0)),
+                            Module::Controls => cx.toggle(Open::Quick),
+                        }
+                    }
+                    if b.secondary_clicked() {
+                        cx.peek.dismiss();
+                        cx.toggle(Open::Studio);
+                    }
+                    x += w;
+                    continue;
                 }
-                x += w;
-                continue;
+                Word::Meter(name) => name,
             };
             let Some((g, s, _)) = read(name, cx) else {
                 continue;
@@ -148,9 +217,13 @@ impl Island for Meters {
             }
             x += w;
         }
-        if resp.clicked() && self.shown.iter().any(|w| w.0 != Word::Front) {
+        if resp.clicked() && self.shown.iter().any(|w| matches!(w.0, Word::Meter(_))) {
             cx.peek.dismiss();
             cx.toggle(Open::Monitor)
+        }
+        if resp.secondary_clicked() {
+            cx.peek.dismiss();
+            cx.toggle(Open::Studio)
         }
     }
 }

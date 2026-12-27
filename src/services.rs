@@ -495,6 +495,7 @@ fn stats(s: &S) {
         return;
     };
     let mut comps = Components::new_with_refreshed_list().ok();
+    let mut gpu = crate::sys::probe::Gpu::default();
     const CPU: [&str; 4] = ["Tctl", "Package", "CPU", "Tdie"];
     let (mut last, mut disk_at, mut temp_at) = (Instant::now(), None::<Instant>, None::<Instant>);
     let (mut level, mut fresh, mut said, mut hot) = (1u8, true, String::new(), 0u8);
@@ -592,6 +593,7 @@ fn stats(s: &S) {
             list.sort_by(|a, b| b.1.total_cmp(&a.1).then(b.2.cmp(&a.2)));
             list.truncate(6);
         }
+        let gpu_busy = gpu.read().map(|g| g.busy);
         s.update(|d| {
             let st = &mut d.stats;
             for (q, v) in [
@@ -606,7 +608,8 @@ fn stats(s: &S) {
                 }
             }
             st.cores = sy.cpus().iter().map(|c| c.usage() / 100.0).collect();
-            (st.ram_used, st.ram_total, st.temp) = (sy.used_memory(), sy.total_memory(), temp);
+            (st.ram_used, st.ram_total, st.temp, st.gpu) =
+                (sy.used_memory(), sy.total_memory(), temp, gpu_busy);
             st.uptime = System::uptime().unwrap_or(0);
             let mut seen = HashSet::new();
             st.disks = disks

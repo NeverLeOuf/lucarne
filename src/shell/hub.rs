@@ -1327,6 +1327,7 @@ impl Hub {
         y += sh + gap;
         let names = [
             "Son par appli",
+            "Widget Studio",
             "Capture",
             "Verrouiller",
             if cfg!(target_os = "linux") {
@@ -1334,7 +1335,6 @@ impl Hub {
             } else {
                 "Veille"
             },
-            "Guide",
             "Réglages",
         ];
         let cw = (b.width() - 50.0) / 6.0;
@@ -1349,9 +1349,10 @@ impl Hub {
             }
             match i {
                 0 => cx.go(Open::Sound),
-                1 => cx.key('I'),
-                2 => cx.key('L'),
-                3 => {
+                1 => cx.go(Open::Studio),
+                2 => cx.key('I'),
+                3 => cx.key('L'),
+                4 => {
                     cx.go(Open::None);
                     cx.s.act(if cfg!(target_os = "linux") {
                         Action::Power("promptAll")
@@ -1359,7 +1360,6 @@ impl Hub {
                         Action::Suspend
                     })
                 }
-                4 => cx.go(Open::Guide),
                 _ => cx.go(Open::Prefs),
             }
         }

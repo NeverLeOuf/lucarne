@@ -310,6 +310,7 @@ pub struct Stats {
     pub ram_used: u64,
     pub ram_total: u64,
     pub disks: Vec<(String, u64, u64)>,
+    pub gpu: Option<f32>,
     pub temp: Option<f32>,
     pub top: Vec<(String, f32, u64)>,
     pub alert: Option<(&'static str, f32)>, // seulement quand il y a un vrai problème
@@ -332,11 +333,12 @@ pub enum Cmd {
     Music,
     Desks,
     Guide,
+    Studio,
     Do(char),   // lettre du guide
     App(usize), // n-ième icône de la barre
 }
 impl Cmd {
-    pub const ALL: [(&'static str, Cmd); 14] = [
+    pub const ALL: [(&'static str, Cmd); 15] = [
         ("search", Cmd::Search),
         ("switch", Cmd::Switch),
         ("clip", Cmd::Clip),
@@ -351,6 +353,7 @@ impl Cmd {
         ("music", Cmd::Music),
         ("guide", Cmd::Guide),
         ("desks", Cmd::Desks),
+        ("studio", Cmd::Studio),
     ];
     pub fn parse(s: &str) -> Option<Cmd> {
         if let Some(c) = s.strip_prefix("do-").and_then(|c| c.chars().next()) {
