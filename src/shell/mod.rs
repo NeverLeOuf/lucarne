@@ -210,6 +210,7 @@ impl Shell {
     /// Toujours assez dense pour lire dessus ; sans flou derrière, le fond devient presque plein.
     fn density(c: &Config, blur: bool, dark: bool) -> f32 { let k = if dark { 0.45 } else { 0.54 } + if dark { 0.47 } else { 0.38 } * c.tint.clamp(0.0, 1.0); if blur { k } else { k.max(0.95) } }
     /// Fond d'un îlot ou d'un panneau, dans la matière choisie.
+    #[allow(clippy::too_many_arguments)]
     fn plate(&mut self, p: &Painter, n: usize, r: Rect, to: Rect, radius: f32, skin: &Theme, lift: f32) {
         if !self.v.cfg.frost { return island(p, r, radius, skin, lift) }
         let c = self.clear(p.ctx(), n, to);
@@ -290,6 +291,7 @@ impl Shell {
     /// Vrai tant qu'un panneau est ouvert ou se referme (hôte Windows : fenêtre agrandie).
     pub fn expanded(&self) -> bool { self.open != Open::None || self.body.0.iter().any(|b| !b.rect.done()) || self.pieces.pill.tall || self.peek.visible() }
     /// Barre toujours visible : elle réserve sa place, les fenêtres s'arrêtent dessous.
+    #[cfg(windows)]
     pub fn fixed(&self) -> bool { self.v.cfg.mode == Show::Fixed }
     /// La pilule prend la forme d'une encoche soudée au bord.
     pub fn notched(&self) -> bool { self.v.cfg.notch && !self.v.cfg.fused() }

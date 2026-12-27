@@ -115,7 +115,7 @@ impl Dispatch<WlRegistry, GlobalListContents> for St { fn event(_: &mut Self, _:
 // ---------- X11 ----------
 /// Si KWin ne nous ouvre pas ses fenêtres : ce que la fenêtre a déclaré elle-même.
 fn from_x11(pid: u32, class: &str, px: u32) -> Option<ColorImage> {
-    if std::env::var_os("DISPLAY").is_none() { return None }
+    std::env::var_os("DISPLAY")?;
     let (c, n) = x11rb::connect(None).ok()?;
     let atom = |s: &str| Some(c.intern_atom(true, s.as_bytes()).ok()?.reply().ok()?.atom).filter(|a| *a != 0);
     let list = words(&c, c.setup().roots.get(n)?.root, atom("_NET_CLIENT_LIST")?, 4096);
@@ -164,7 +164,7 @@ mod tests {
         save("library_600x900.jpg", 90);
         assert!(steam(&home, "3513350", 48).is_none(), "une affiche n'est pas un logo");
         save("0123456789abcdef0123456789abcdef01234567.jpg", 32);
-        assert_eq!(steam(&home, "3513350", 48).unwrap().size(), [32, 32]);
+        assert_eq!(steam(&home, "3513350", 48).unwrap().resolution(), [32, 32]);
         std::fs::remove_dir_all(home).unwrap();
     }
     #[test]
@@ -172,16 +172,16 @@ mod tests {
         let solid = |s: u32, c: u32| [vec![s, s], vec![c; (s * s) as usize]].concat();
         let d = [solid(16, 0xff00_0000), solid(64, 0xff11_2233), solid(128, 0xffff_ffff)].concat();
         let i = argb(&d, 48).unwrap();
-        assert_eq!((i.size(), i.pixels()[0]), ([48, 48], egui::Color32::from_rgb(0x11, 0x22, 0x33)));
-        assert_eq!(argb(&d, 512).unwrap().size(), [128, 128]);
+        assert_eq!((i.resolution(), i.pixels()[0]), ([48, 48], egui::Color32::from_rgb(0x11, 0x22, 0x33)));
+        assert_eq!(argb(&d, 512).unwrap().resolution(), [128, 128]);
         for bad in [&[][..], &[5], &[0, 0], &[9, 9, 1], &[u32::MAX, u32::MAX, 1], &[1, 1, 0]] { assert!(argb(bad, 48).is_none()) }
     }
     #[test]
     fn logo_envoye_par_kwin() {
         let png = |s: u32| { let mut v = std::io::Cursor::new(vec![]); image::RgbaImage::from_pixel(s, s, image::Rgba([9, 8, 7, 255])).write_to(&mut v, image::ImageFormat::Png).unwrap(); v.into_inner() };
         let b = [b"QPixmapIconEngine\0\0\0\x02".to_vec(), png(32), vec![0; 9], png(96), vec![1; 5]].concat();
-        assert_eq!(pngs(&b, 64).unwrap().size(), [64, 64]);
-        assert_eq!(pngs(&b, 256).unwrap().size(), [96, 96]);
+        assert_eq!(pngs(&b, 64).unwrap().resolution(), [64, 64]);
+        assert_eq!(pngs(&b, 256).unwrap().resolution(), [96, 96]);
         assert!(pngs(&b[..60], 64).is_none() && pngs(b"rien", 64).is_none());
     }
 }

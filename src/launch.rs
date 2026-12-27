@@ -159,7 +159,7 @@ static EMOJIS: std::sync::LazyLock<Vec<(&str, &str, String, String)>> = std::syn
 pub fn emojis(q: &str) -> Vec<(&'static str, &'static str)> {
     let q = fold(q);
     let has = |s: &str, w: &str| s.split(|c: char| !c.is_alphanumeric()).any(|x| x.starts_with(w));
-    let mut v: Vec<(u8, &(&str, &str, String, String))> = EMOJIS.iter().filter_map(|e| {
+    let mut v: Vec<(u8, _)> = EMOJIS.iter().filter_map(|e| {
         // « cœur » tout court désigne l'organe : ce n'est pas celui qu'on cherche.
         if q == "coeur" && ["❤️", "🫀"].contains(&e.0) { return Some((if e.0 == "❤️" { 0 } else { 3 }, e)) }
         if e.0 == q || e.2 == q { return Some((0, e)) }

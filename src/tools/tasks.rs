@@ -25,7 +25,7 @@ pub struct Tasks {
 
 fn pct(v: f32) -> String { format!("{v:.1} %").replace('.', ",") }
 fn rate(v: f32) -> String { format!("{}/s", human(v as u64)) }
-fn chosen<'a>(k: Kind, s: &'a Sample) -> &'a [(Arc<Owner>, f32)] { match k { Kind::Cpu => &s.top[0], Kind::Ram => &s.top[1], Kind::Gpu => &s.top[2], Kind::Disk => &s.top[3], Kind::Net => &[] } }
+fn chosen(k: Kind, s: &Sample) -> &[(Arc<Owner>, f32)] { match k { Kind::Cpu => &s.top[0], Kind::Ram => &s.top[1], Kind::Gpu => &s.top[2], Kind::Disk => &s.top[3], Kind::Net => &[] } }
 fn amount(k: Kind, v: f32) -> String { match k { Kind::Cpu => pct(v), Kind::Gpu => pct(v * 100.0), Kind::Ram => human(v as u64), _ => rate(v) } }
 /// Une ou deux courbes par ressource.
 fn values(k: Kind, s: &Sample) -> [f32; 2] { match k { Kind::Cpu => [s.cpu, 0.0], Kind::Ram => [s.ram, 0.0], Kind::Gpu => [s.gpu, 0.0], Kind::Disk => [s.read, s.write], Kind::Net => [s.down, s.up] } }

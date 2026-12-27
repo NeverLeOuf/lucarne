@@ -153,7 +153,7 @@ impl Gpu {
         if self.nv.as_ref().is_some_and(|n| n.calm > 10) && nvidia.is_some_and(|d| word(d.join("power/control")).as_deref() == Some("auto")) { self.nv = None; self.nv_wait = 30 }
 
         // Quels processus tiennent la carte : recensé de temps en temps seulement.
-        if self.n % 6 == 0 {
+        if self.n.is_multiple_of(6) {
             self.files = pids().flat_map(|p| fs::read_dir(format!("/proc/{p}/fd")).into_iter().flatten().flatten().filter(|f| fs::read_link(f.path()).is_ok_and(|l| l.starts_with("/dev/dri"))).map(move |f| (p, PathBuf::from(format!("/proc/{p}/fdinfo")).join(f.file_name()))).collect::<Vec<_>>()).collect();
         }
         self.n += 1;

@@ -105,7 +105,7 @@ impl Welcome {
     fn styles(ui: &mut Ui, b: Rect, base: f32, cx: &mut Cx) {
         let t = cx.t;
         // Les dessins sont pleins, même sur le verre : une fenêtre translucide n'y ressemblerait à rien.
-        let art = crate::tools::theme(&cx.s);
+        let art = crate::tools::theme(cx.s);
         let now = cx.v.cfg.preset_now();
         let mut seen = now;
         // Trois suffisent ici ; la quatrième attend dans les réglages.
@@ -168,7 +168,7 @@ impl Welcome {
         for (i, w) in ws.iter().enumerate() {
             let c = Rect::from_min_size(pos2(x, y - h / 2.0 + 3.0 * breath), vec2(*w, h));
             rr(&p, c.translate(vec2(0.0, (5.0 - 3.0 * breath) * size)), 16.0 * size, t.line);
-            rr(&p, c, 16.0 * size, crate::tools::theme(&cx.s).raised.lerp_to_gamma(t.fill, lit));
+            rr(&p, c, 16.0 * size, crate::tools::theme(cx.s).raised.lerp_to_gamma(t.fill, lit));
             let ink = t.text.lerp_to_gamma(t.on_accent, lit);
             match names.get(i) { Some(n) => text(&p, c.center(), Align2::CENTER_CENTER, n, font(size), ink), None => text(&p, c.center(), Align2::CENTER_CENTER, ic::MAGNIFYING_GLASS, icon(28.0), ink) };
             x += w + gap;

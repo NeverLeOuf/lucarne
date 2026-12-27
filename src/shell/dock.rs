@@ -102,7 +102,8 @@ impl Dock {
             Some(i) => {
                 if self.drag_app.as_ref().is_none_or(|d| d.0 != i.id()) { self.drag_app = Some((i.id(), now)) }
                 let t0 = self.drag_app.as_ref().map_or(now, |d| d.1);
-                if now - t0 > 0.7 { if let Some(w) = i.wins.first().filter(|w| !w.active && t0 > 0.0) { cx.s.act(Action::Focus(w.id.clone())) } if let Some(d) = &mut self.drag_app { d.1 = f64::MAX } }
+                if now - t0 > 0.7 { if let Some(w) = i.wins.first().filter(|w| !w.active && t0 > 0.0) { cx.s.act(Action::Focus(w.id.clone())) }
+                    if let Some(d) = &mut self.drag_app { d.1 = f64::MAX } }
                 else { ui.ctx().request_repaint_after_secs(0.1) }
             }
             None => self.drag_app = None,
@@ -154,7 +155,7 @@ impl Dock {
                 let q = Rect::from_center_size(pos2(c.x, r.bottom() - 4.0), vec2(24.0, 3.0));
                 rr(p, q, FULL, t.bg);
                 // `max` d'abord : une application peut envoyer un chiffre invalide, que `clamp` laisserait passer.
-                rr(p, q.with_max_x(lerp(q.left()..=q.right(), b.progress.max(0.0).min(1.0))), FULL, t.fill);
+                rr(p, q.with_max_x(lerp(q.left()..=q.right(), b.progress.clamp(0.0, 1.0))), FULL, t.fill);
             }
             // Son de l'application : pastille, molette pour le volume, Ctrl + clic du milieu pour couper.
             let (ids, vol, muted, live) = { let v = cx.v.sound(it); (v.iter().map(|s| s.id.clone()).collect::<Vec<_>>(), v.iter().map(|s| s.vol).fold(0.0, f32::max), !v.is_empty() && v.iter().all(|s| s.muted), v.iter().any(|s| s.live)) };

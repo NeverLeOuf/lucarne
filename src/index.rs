@@ -471,7 +471,7 @@ mod tests {
             std::fs::create_dir_all(p.parent().unwrap()).unwrap();
             std::fs::write(p, "").unwrap();
         }
-        let ix = Index::build(&[d.clone()]);
+        let ix = Index::build(std::slice::from_ref(&d));
         (d, ix)
     }
     #[test]
@@ -497,7 +497,7 @@ mod tests {
         std::fs::remove_file(d.join("notes.txt")).unwrap();
         // Seuls les dossiers touchés sont relus ; le résultat est celui d'une lecture complète.
         let dirty: HashSet<u32> = [d.clone(), d.join("Impôts"), d.join("photos")].iter().filter_map(|p| ix.locate(p)).collect();
-        let (new, full) = (ix.refresh(&dirty), Index::build(&[d.clone()]));
+        let (new, full) = (ix.refresh(&dirty), Index::build(std::slice::from_ref(&d)));
         assert_eq!((dirty.len(), all(&new)), (3, all(&full)));
         let find = |ix: &Index, q: &str| ix.search(q, Kind::All, Some(&d), 10, &|_| 0).into_iter().map(|h| (h.path, h.score)).collect::<Vec<_>>();
         for q in ["facture", "2023 facture", "ete", "neuf"] { assert_eq!(find(&new, q), find(&full, q), "{q}") }
@@ -508,7 +508,7 @@ mod tests {
     fn suit_les_dossiers() {
         let (d, ix) = sample();
         let w = crate::sys::Follow::new().unwrap();
-        w.cover(&[d.clone()], ix.folders());
+        w.cover(std::slice::from_ref(&d), ix.folders());
         std::thread::sleep(std::time::Duration::from_millis(300));
         std::fs::write(d.join("photos/.cache"), "").unwrap();
         std::fs::rename(d.join("Impôts/2023"), d.join("photos/2023")).unwrap();
@@ -516,7 +516,7 @@ mod tests {
         assert!(v.contains(&d.join("Impôts")) && v.contains(&d.join("photos")) && !v.contains(&d), "{v:?}");
         // Le dossier déplacé est suivi à sa nouvelle place, et le nouvel index l'y trouve.
         let ix = ix.refresh(&v.iter().filter_map(|p| ix.locate(p)).collect());
-        w.cover(&[d.clone()], ix.folders());
+        w.cover(std::slice::from_ref(&d), ix.folders());
         std::fs::write(d.join("photos/2023/neuf.txt"), "").unwrap();
         let v = w.wait().unwrap();
         assert!(v.contains(&d.join("photos/2023")), "{v:?}");
@@ -530,7 +530,7 @@ mod tests {
         ix.save_to(&f).unwrap();
         let back = Index::load_from(&f).unwrap();
         assert_eq!((all(&back), &back.dirs, &back.depth), (all(&ix), &ix.dirs, &ix.depth));
-        assert!(back.covers(&[d.clone()]) && !back.covers(&[d.join("photos")]));
+        assert!(back.covers(std::slice::from_ref(&d)) && !back.covers(&[d.join("photos")]));
         // Coupé ou abîmé, il est ignoré.
         let mut b = std::fs::read(&f).unwrap();
         let n = b.len();

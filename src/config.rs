@@ -685,7 +685,7 @@ mod tests {
             // Applications, mesures, boutons, pilule : en bas ?
             assert_eq!(Slot::FIXED.map(|n| c.low(n)), match i { 0 => [false; 4], 1 => [true, true, true, false], 2 => [true; 4], _ => [true, false, false, false] }, "disposition {i}");
             assert_eq!(c.info_in_pill(), i != 3, "les chiffres ne s'affichent que là où on les demande");
-            assert_eq!(c.fused(), false);
+            assert!(!c.fused());
         }
         // Un choix fait à la main survit au changement de disposition, sauf s'il n'y a plus de place pour lui.
         c.set_layout(1);

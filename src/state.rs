@@ -169,6 +169,7 @@ impl Stream {
 }
 #[derive(Clone, Debug)]
 pub struct Notif {
+    #[allow(dead_code)] // qui l'envoie : reçu des deux systèmes, pas encore montré
     pub app: String,
     pub title: String,
     pub body: String,
@@ -200,7 +201,6 @@ pub struct Weather {
     pub temp: f32,
     pub code: u32,
     pub day: bool,
-    pub wind: f32,
     pub days: Vec<(String, u32, f32, f32)>,
 }
 

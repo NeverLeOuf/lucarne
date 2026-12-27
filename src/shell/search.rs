@@ -516,7 +516,7 @@ impl Search {
         let boost = |k: &str| store.usage.get(k).map_or(0, |n| ((*n as f32 + 1.0).log2() * 14.0) as i32);
         let ask = launch::ask(q, links, clip);
         if ask.is_none() && let Some((n, from, to)) = query::money(q) {
-            crate::services::rates(&cx.s);
+            crate::services::rates(cx.s);
             let r = cx.s.get().rates.clone();
             let day = NaiveDate::parse_from_str(&r.day, "%Y-%m-%d").map_or(String::new(), |d| format!(", cours du {}", d.format("%d/%m")));
             v.push(match r.convert(n, from, to) {

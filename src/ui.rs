@@ -546,6 +546,9 @@ pub fn wash(p: &Painter, r: Rect, rad: f32, a: Color32, b: Color32) {
     p.add(m);
 }
 
+/// Couleur d'un agenda en ligne, lisible sur fond clair comme sur fond sombre.
+pub fn feed_color(hue: u16, t: &Theme) -> Color32 { if t.dark { oklch(0.78, 0.13, hue as f32) } else { oklch(0.56, 0.15, hue as f32) } }
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -665,6 +668,3 @@ mod tests {
         assert_eq!(human(5 << 30), "5,0 Go");
     }
 }
-
-/// Couleur d'un agenda en ligne, lisible sur fond clair comme sur fond sombre.
-pub fn feed_color(hue: u16, t: &Theme) -> Color32 { if t.dark { oklch(0.78, 0.13, hue as f32) } else { oklch(0.56, 0.15, hue as f32) } }

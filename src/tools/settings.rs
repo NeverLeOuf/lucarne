@@ -499,8 +499,10 @@ impl Settings {
                     self.msg = match crate::agendas::add(&s, &self.feed) { Ok(()) => { self.feed.clear(); None } Err(e) => Some((e, true)) };
                 }
             });
-            line(ui, t, "Google Agenda", "Sur la page qui s'ouvre : ton agenda dans la colonne de gauche, « Intégrer l'agenda », puis copie l'« Adresse secrète au format iCal ». Elle vaut un mot de passe : ne la donne à personne.", |ui| if button(ui, "", "Ouvrir la page", false, t).clicked() {
-                if let Err(e) = crate::sys::open(std::path::Path::new("https://calendar.google.com/calendar/u/0/r/settings")) { self.msg = Some((e, true)) }
+            line(ui, t, "Google Agenda", "Sur la page qui s'ouvre : ton agenda dans la colonne de gauche, « Intégrer l'agenda », puis copie l'« Adresse secrète au format iCal ». Elle vaut un mot de passe : ne la donne à personne.", |ui| if button(ui, "", "Ouvrir la page", false, t).clicked()
+                && let Err(e) = crate::sys::open(std::path::Path::new("https://calendar.google.com/calendar/u/0/r/settings"))
+            {
+                self.msg = Some((e, true))
             });
             line(ui, t, "Les autres", "iCloud, Outlook, Nextcloud… : partage ou publie l'agenda, et colle son lien iCal (webcal:// ou .ics).", |_| {});
         });
