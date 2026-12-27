@@ -154,8 +154,8 @@ impl Share {
 fn keep(s: &S, t: &str) {
     if s.get().cfg.clipboard && !t.trim().is_empty() {
         s.update(|d| {
-            d.clips.retain(|c| c != t);
-            d.clips.push_front(t.into());
+            d.clips.retain(|c| c.as_text() != Some(t));
+            d.clips.push_front(ClipEntry::Text(t.into()));
             d.clips.truncate(60);
             true
         });
@@ -548,9 +548,10 @@ mod tests {
     fn texte_recu_dans_l_historique() {
         let s = Shared::demo();
         s.get().cfg.clipboard = true;
-        s.get().clips = ["ancien", "venu\nd'ailleurs"].map(String::from).into();
+        let text = |t: &str| ClipEntry::Text(t.into());
+        s.get().clips = ["ancien", "venu\nd'ailleurs"].map(text).into();
         keep(&s, "venu\nd'ailleurs");
-        assert_eq!(s.get().clips, ["venu\nd'ailleurs", "ancien"]);
+        assert_eq!(s.get().clips, ["venu\nd'ailleurs", "ancien"].map(text));
         let x = s.get().share.clone();
         assert!(x.brought("venu\r\nd'ailleurs") && !x.brought("ancien"));
         s.get().cfg.clipboard = false;

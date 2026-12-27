@@ -241,7 +241,7 @@ fn item(ui: &mut Ui, r: Rect, cx: &mut Cx) {
     let pic = Rect::from_min_size(b.min + vec2(0.0, 16.0), Vec2::splat(48.0));
     let first = x.files.first();
     let tex = first
-        .filter(|f| desk::picture(f))
+        .filter(|f| desk::previewable(f))
         .and_then(|f| cx.img.get(&format!("file:{}", f.to_string_lossy()), 256));
     match tex {
         Some(i) => cover(&p, pic, R_CTRL, &i, ui.opacity()),
