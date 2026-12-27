@@ -1,0 +1,44 @@
+# Lucarne
+
+Barre, recherche et outils de bureau en un seul binaire Rust, pour Linux (KDE Plasma 6 Wayland) et Windows 11. Le `README.md` décrit toutes les fonctions et tient les limites à jour. **Répondre en français.**
+
+## 1. Vision & Intention
+- **Shell de bureau ultime** (barre des tâches, encoche dynamique, `Alt+Espace`, outils intégrés) pour Linux (KDE Plasma 6 Wayland) et Windows 11.
+- « Faire ce que Windows 11 aurait dû être » : fluide, dynamique, utile, léger, beau. À terme, remplacer la barre KDE du bas.
+- **Double cible** : aussi évident au premier clic pour un novice (onboarding interactif, presets clairs, langage humain) que puissant pour un power-user.
+
+## 2. Règles Rust & Performance
+- **Zéro blocage sur le thread UI (`Shell`, budget < 16,67 ms/frame)** : aucun I/O disque, aucune recherche synchrone et aucune attente presse-papiers bloquante sur le thread UI.
+- **Sûreté (`panic = "abort"`)** : aucun nouveau `.unwrap()` ou `.expect()` dans les threads ou panneaux.
+- **Configuration typée** : remplacer les chaînes de réglages libres par des `enum` Rust strictes avec version de schéma.
+
+## 3. Intégration OS
+- **Linux (KDE Plasma 6 Wayland)** : support obligatoire du scaling fractionnaire (125 %, 150 %) via `wp-fractional-scale-v1` / `wp-viewporter`.
+- **Windows 11** : transparence DWM en Premultiplied Alpha sans halo noir autour des arrondis, et événements Win32/WinRT sans polling agressif.
+- **Ergonomie bureau** :
+  - La barre ne réserve pas le haut de l'écran et ne gêne pas les onglets des navigateurs.
+  - Clavier AZERTY : `Meta+1` est en fait `Meta+&`.
+  - Bureaux virtuels : garder simple.
+
+## 4. Design System, UX & Motion
+- **Échelle stricte** : espacements (`4`, `8`, `12`, `16`, `24`, `32`, `48px`) et rayons (`8`, `12`, `16px`, `full`).
+- **Typographie** : `tabular-nums` obligatoire sur tous les chiffres.
+- **Lisibilité d'abord** : des mots plutôt que des icônes muettes, taille réglable, guide des raccourcis.
+- **Progressive Disclosure** : distinction claire entre mode Essentiel et mode Avancé ; pas de chiffres système affichés en permanence (ils vivent dans l'onglet Système de l'encoche).
+- **Motion** : animations interruptibles respectant `prefers-reduced-motion`.
+- **Critères de validation UI** : Swap Test, Freeze Test et Hygiène au repos.
+
+## 5. Validation obligatoire & Commandes
+- **Avant tout commit** : toujours lancer :
+  - `cargo fmt --check`
+  - `cargo clippy --all-targets -- -D warnings`
+  - `cargo test`
+- **Sécurité des tests** : ne jamais simuler de clic sur Terminer, Pause ou Veille dans les tests (ils agissent sur la vraie machine).
+- **Documentation** : mettre à jour les limites du `README.md` à chaque changement, et préciser si une version n'est pas encore installée.
+- **Build & Distribution** :
+  - Local : `cargo test`, `cargo build --release`, puis `./install.sh` après chaque compilation sur le PC de l'utilisateur.
+  - Windows (vérification depuis Linux) : `cargo check --target x86_64-pc-windows-gnu`. Le binaire qui en sort plante sur un vrai Windows : celui distribué est compilé par GitHub en `x86_64-pc-windows-msvc`.
+  - Publication : incrémenter `version` dans `Cargo.toml` ; la fusion dans `main` fabrique et publie l'AppImage et le setup (`.github/workflows/version.yml`).
+
+## État de test
+Linux essayé pour de vrai ; Windows : ouverture et setup essayés par GitHub (`packaging/essai-setup.ps1`), jamais sur un vrai PC. Le cloud n'a ni KDE ni carte graphique : y vérifier compilation et tests, puis laisser les essais visuels et la mesure de consommation au PC.
