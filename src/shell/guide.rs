@@ -112,8 +112,7 @@ impl Shell {
             'Q' => {
                 self.set_open(Open::None);
                 if cfg!(target_os = "linux") && !self.v.cfg.desks_auto {
-                    let c = { let mut d = self.s.get(); d.cfg.desks_auto = true; d.cfg.clone() };
-                    save_config(&c);
+                    self.s.set(|c| c.desks_auto = true);
                     self.s.toast("Bureau vide prêt. Meta+Ctrl+← pour revenir")
                 }
                 self.s.act(Action::Fresh)
@@ -140,8 +139,7 @@ impl Shell {
     /// Essaie une fonction depuis le guide. Si elle a besoin de l'écran, l'encoche garde un « ‹ Guide » trois minutes.
     fn guide_try(&mut self, c: char) {
         if !self.v.cfg.tried.contains(c) {
-            let cfg = { let mut d = self.s.get(); d.cfg.tried.push(c); d.cfg.clone() };
-            save_config(&cfg);
+            self.s.set(|x| x.tried.push(c));
         }
         self.trying = true;
         self.guide_do(c);
@@ -242,7 +240,7 @@ impl Shell {
         crate::tools::layout_tiles(&mut u, &t, &mut c);
         let d = pressed(ui, Key::ArrowRight) as i32 - pressed(ui, Key::ArrowLeft) as i32;
         if d != 0 { let l = crate::tools::LAYOUTS; let i = l.iter().position(|x| x.0 == c.layout()).unwrap_or(0) as i32; c.set_layout(l[(i + d).rem_euclid(4) as usize].0) }
-        if c.layout() != old { self.s.get().cfg = c.clone(); save_config(&c); ui.ctx().request_repaint() }
+        if c.layout() != old { let l = c.layout(); self.s.set(|x| x.set_layout(l)); ui.ctx().request_repaint() }
         let note = if c.low_main() { "La barre de ton système est rangée. Elle revient si tu repasses en haut, ou quand Lucarne se ferme." } else { "La barre de ton système reste à sa place, en bas." };
         text_clip(&p, pos2(r.left() + 20.0, r.bottom() - 66.0), Align2::LEFT_CENTER, note, regular(12.0), t.dim, r.width() - 40.0);
         if self.chip(ui, Rect::from_min_size(pos2(r.right() - 134.0, r.bottom() - 48.0), vec2(120.0, 34.0)), "C'est bon", "ok disposition") || pressed(ui, Key::Enter) { self.set_open(Open::None) }
@@ -366,8 +364,7 @@ impl Shell {
             text(&p, b.center() - vec2(0.0, 26.0), Align2::CENTER_CENTER, one, semi(15.0), t.text);
             text(&p, b.center(), Align2::CENTER_CENTER, two, regular(12.0), t.dim);
             if !self.v.cfg.lyrics && self.chip(ui, Rect::from_center_size(b.center() + vec2(0.0, 38.0), vec2(150.0, 34.0)), "Oui, afficher", "paroles oui") {
-                let c = { let mut d = self.s.get(); d.cfg.lyrics = true; d.cfg.clone() };
-                save_config(&c);
+                self.s.set(|c| c.lyrics = true);
             }
             return;
         }

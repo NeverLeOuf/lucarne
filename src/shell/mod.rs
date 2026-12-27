@@ -32,6 +32,10 @@ impl Open {
     }
 }
 
+/// Ce que montre l'îlot de gauche : le nom de l'application au premier plan, ou une mesure.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Word { Front, Meter(Meter) }
+
 /// Instantané de l'état partagé, pris une fois par image.
 #[derive(Default)]
 pub(crate) struct View {
@@ -124,7 +128,7 @@ pub struct Shell {
     menu_app: Option<Tray>, // le menu montré est celui d'une application, pas d'une icône de notification
     front: String,          // dernière fenêtre active
     menu_path: Vec<i32>,
-    shown_w: Vec<(String, f32)>,
+    shown_w: Vec<(Word, f32)>,
     sound_sel: i32,
     hub_tab: usize,
     back: Open, // panneau qui offre un retour
@@ -133,7 +137,7 @@ pub struct Shell {
     tour: f64, // essai en cours depuis le guide : l'encoche propose d'y revenir jusqu'à cet instant
     trying: bool,
     squeezed: Vec<String>,
-    lost: Vec<String>, // mesures sans place dans la barre
+    lost: Vec<Meter>, // mesures sans place dans la barre
     wave: f64,        // début de l'arrivée des cartes
     wave_from: Vec2,  // d'où elles arrivent
     day_sel: Option<NaiveDate>,
@@ -156,7 +160,7 @@ pub struct Shell {
     due: [f64; 5],     // instant où chacun part à son tour
     near: [Option<f32>; 5], // arrivée en cours : 1 sous la souris, 0 au loin
     was: (Open, usize), // panneau et onglet de l'image précédente
-    gauged: Vec<String>, // mesures qui ont la place pour leur courbe ou leur anneau
+    gauged: Vec<Meter>, // mesures qui ont la place pour leur courbe ou leur anneau
 }
 
 impl Drop for Shell {
@@ -228,7 +232,7 @@ impl Shell {
         // Barre cachée : deux pixels au bord suffisent à la rappeler.
         // KWin s'en charge s'il le peut : aucun clic volé aux onglets d'un navigateur.
         for (g, i) in [(0, 0), (1, 4)] {
-            if (self.vis[g].hidden && !self.v.edge_kwin && self.v.cfg.edge != "jamais") || self.vis[g].summoned { v.push(self.fl_h(Rect::from_min_size(Pos2::ZERO, vec2(16000.0, 2.0)), self.low(i))) }
+            if (self.vis[g].hidden && !self.v.edge_kwin && self.v.cfg.edge != Edge::Never) || self.vis[g].summoned { v.push(self.fl_h(Rect::from_min_size(Pos2::ZERO, vec2(16000.0, 2.0)), self.low(i))) }
         }
         v.extend(self.strips().into_iter().map(|(r, low)| self.fl_h(r, low)));
         v
@@ -274,7 +278,7 @@ impl Shell {
     /// Vrai tant qu'un panneau est ouvert ou se referme (hôte Windows : fenêtre agrandie).
     pub fn expanded(&self) -> bool { self.open != Open::None || self.rects.iter().any(|r| !r.done()) || self.pill.tall || self.peek.visible() }
     /// Barre toujours visible : elle réserve sa place, les fenêtres s'arrêtent dessous.
-    pub fn fixed(&self) -> bool { self.v.cfg.mode == "fixe" }
+    pub fn fixed(&self) -> bool { self.v.cfg.mode == Show::Fixed }
     /// La pilule prend la forme d'une encoche soudée au bord.
     pub fn notched(&self) -> bool { self.v.cfg.notch && !self.v.cfg.fused() }
     pub fn keyboard(&self) -> bool { self.modal() || (self.open == Open::Hub && self.pill.typing) }
@@ -604,14 +608,12 @@ impl Shell {
 
         // Choix de la disposition, une fois, quand rien d'autre n'est ouvert.
         if self.lead && self.v.cfg.guide_seen && !self.v.cfg.layout_seen && self.now > 1.5 && self.open == Open::None {
-            let c = { let mut d = self.s.get(); d.cfg.layout_seen = true; d.cfg.clone() };
-            save_config(&c);
+            self.s.set(|c| c.layout_seen = true);
             self.set_open(Open::Layout);
         }
         // Premier lancement : le guide se présente une fois.
         if self.lead && !self.v.cfg.guide_seen && self.now > 1.5 && self.open == Open::None {
-            let c = { let mut d = self.s.get(); d.cfg.guide_seen = true; d.cfg.clone() };
-            save_config(&c);
+            self.s.set(|c| c.guide_seen = true);
             self.set_open(Open::Guide);
         }
         self.hover_logic(&ctx, now);
@@ -637,7 +639,7 @@ impl Shell {
         }
         self.peek_ui(root, &dock);
         // Les mesures ne tournent vraiment que si quelqu'un les regarde.
-        let want = if self.open == Open::Monitor || (self.open == Open::Hub && self.hub_tab == 3) { 2 } else if self.shown_w.iter().any(|w| w.0 != "menu") && !self.vis_of(1).hidden { 1 } else { 0 };
+        let want = if self.open == Open::Monitor || (self.open == Open::Hub && self.hub_tab == 3) { 2 } else if self.shown_w.iter().any(|w| w.0 != Word::Front) && !self.vis_of(1).hidden { 1 } else { 0 };
         if want != self.want { self.want = want; self.s.get().look(self.id, |l| l.0 = want); self.s.poke() }
         // Clic à côté d'un panneau.
         if self.modal() && ctx.input(|i| i.pointer.any_pressed()) && let Some(m) = ctx.input(|i| i.pointer.interact_pos())
@@ -670,16 +672,16 @@ impl Shell {
     fn visibility(&mut self, ctx: &Context, g: usize) {
         let i = [0, 4][g];
         let low = self.low(i);
-        let covered = self.v.zen || match if g == 1 { self.v.cfg.pill_mode.as_str() } else { self.v.cfg.mode.as_str() } {
-            "fixe" => false,
-            "cachee" => true,
-            _ => !self.v.desktop && self.v.windows.iter().any(|w| self.here(w) && if low { w.low } else { w.top }),
+        let covered = self.v.zen || match if g == 1 { self.v.cfg.pill_mode } else { self.v.cfg.mode } {
+            Show::Fixed => false,
+            Show::Hidden => true,
+            Show::Dodge => !self.v.desktop && self.v.windows.iter().any(|w| self.here(w) && if low { w.low } else { w.top }),
         };
         let t = ctx.input(|i| i.time);
         let m = ctx.input(|i| i.pointer.hover_pos());
         let mut v = self.vis[g];
         if self.v.edge_hit[low as usize] && covered && !v.summoned { v.summoned = true; v.grace = t + 0.9; v.away_since = None }
-        let edge = self.v.edge_held[low as usize] || (self.v.edge[low as usize] && self.v.cfg.edge != "jamais") || m.is_some_and(|m| if low { m.y >= ctx.viewport_rect().bottom() - 2.0 } else { m.y < 2.0 });
+        let edge = self.v.edge_held[low as usize] || (self.v.edge[low as usize] && self.v.cfg.edge != Edge::Never) || m.is_some_and(|m| if low { m.y >= ctx.viewport_rect().bottom() - 2.0 } else { m.y < 2.0 });
         if !covered { self.vis[g] = Vis::default(); return }
         // Une bulle appelée au clavier fait venir la barre d'où elle sort : jamais de panneau suspendu dans le vide.
         if self.open.island() == 3 && !matches!(self.open, Open::None | Open::Prefs) && self.side(self.low(3)) == g { v.summoned = true }
@@ -1069,12 +1071,12 @@ impl Shell {
                 self.peek.dismiss();
                 let near = centers.iter().filter(|x| self.v.cfg.pinned.contains(&x.0)).min_by(|a, b| (a.1 - m.x).abs().total_cmp(&(b.1 - m.x).abs())).map(|x| x.0.clone());
                 if let Some(to) = near.filter(|k| *k != it.key) {
-                    let mut d = self.s.get();
-                    let v = &mut d.cfg.pinned;
-                    if let (Some(a), Some(b)) = (v.iter().position(|k| *k == it.key), v.iter().position(|k| *k == to)) { let k = v.remove(a); v.insert(b, k) }
+                    self.s.set(|c| {
+                        let v = &mut c.pinned;
+                        if let (Some(a), Some(b)) = (v.iter().position(|k| *k == it.key), v.iter().position(|k| *k == to)) { let k = v.remove(a); v.insert(b, k) }
+                    });
                 }
             }
-            if resp.drag_stopped() { let c = self.s.get().cfg.clone(); save_config(&c) }
         }
         self.draw_desks(ui, r.right(), r.center().y);
     }
@@ -1223,57 +1225,53 @@ impl Shell {
         }
     }
     pub(crate) fn pin(&mut self, id: &str) {
-        let c = {
-            let mut d = self.s.get();
-            let had = d.cfg.pinned.iter().any(|p| p == id);
-            if had { d.cfg.pinned.retain(|p| p != id) } else { d.cfg.pinned.push(id.into()) }
-            d.cfg.clone()
-        };
-        save_config(&c);
-        let on = c.pinned.iter().any(|p| p == id);
+        let mut on = false;
+        self.s.set(|c| {
+            on = !c.pinned.iter().any(|p| p == id);
+            if on { c.pinned.push(id.into()) } else { c.pinned.retain(|p| p != id) }
+        });
         self.s.toast(if on { "Épinglée à la barre" } else { "Retirée de la barre" });
     }
 
     // ---------- widgets ----------
-    fn widget(&self, name: &str) -> Option<(&'static str, String, f32)> {
+    fn widget(&self, name: Meter) -> Option<(&'static str, String, f32)> {
         let pct = |v: &[f32]| v.last().map(|x| (format!("{:.0} %", x * 100.0), 40.0));
         Some(match name {
-            "cpu" => { let (s, w) = pct(&self.v.cpu)?; (ic::CPU, s, w) }
-            "ram" => { let (s, w) = pct(&self.v.ram)?; (ic::MEMORY, s, w) }
-            "net" => (ic::ARROW_DOWN, format!("{}/s", human(*self.v.down.last()? as u64)), 62.0),
-            "up" => (ic::ARROW_UP, format!("{}/s", human(*self.v.up.last()? as u64)), 62.0),
-            "temp" => (ic::THERMOMETER, format!("{:.0} °C", self.s.get().stats.temp?), 42.0),
-            "disk" => { let d = self.s.get(); let x = d.stats.disks.first()?; (ic::HARD_DRIVE, human(x.2 - x.1), 48.0) }
-            "weather" => { let w = self.v.weather.as_ref()?; (sky(w.code, w.day).0, format!("{:.0}°", w.temp), 28.0) }
-            "todo" => (ic::CHECK_CIRCLE, self.v.todos.iter().filter(|t| !t.done).count().to_string(), 14.0),
-            "event" => { let e = self.v.events.iter().filter(|e| !e.all_day && e.at > Local::now()).min_by_key(|e| e.at)?; (ic::CALENDAR_BLANK, format!("{} {}", e.at.format("%H:%M"), e.title.chars().take(10).collect::<String>()), 110.0) }
-            "uptime" => { let u = self.s.get().stats.uptime; (ic::HOURGLASS, format!("{} h {:02}", u / 3600, u / 60 % 60), 60.0) }
-            _ => return None,
+            Meter::Cpu => { let (s, w) = pct(&self.v.cpu)?; (ic::CPU, s, w) }
+            Meter::Ram => { let (s, w) = pct(&self.v.ram)?; (ic::MEMORY, s, w) }
+            Meter::Net => (ic::ARROW_DOWN, format!("{}/s", human(*self.v.down.last()? as u64)), 62.0),
+            Meter::Up => (ic::ARROW_UP, format!("{}/s", human(*self.v.up.last()? as u64)), 62.0),
+            Meter::Temp => (ic::THERMOMETER, format!("{:.0} °C", self.s.get().stats.temp?), 42.0),
+            Meter::Disk => { let d = self.s.get(); let x = d.stats.disks.first()?; (ic::HARD_DRIVE, human(x.2 - x.1), 48.0) }
+            Meter::Weather => { let w = self.v.weather.as_ref()?; (sky(w.code, w.day).0, format!("{:.0}°", w.temp), 28.0) }
+            Meter::Todo => (ic::CHECK_CIRCLE, self.v.todos.iter().filter(|t| !t.done).count().to_string(), 14.0),
+            Meter::Event => { let e = self.v.events.iter().filter(|e| !e.all_day && e.at > Local::now()).min_by_key(|e| e.at)?; (ic::CALENDAR_BLANK, format!("{} {}", e.at.format("%H:%M"), e.title.chars().take(10).collect::<String>()), 110.0) }
+            Meter::Uptime => { let u = self.s.get().stats.uptime; (ic::HOURGLASS, format!("{} h {:02}", u / 3600, u / 60 % 60), 60.0) }
         })
     }
     /// Mot affiché à la place d'une icône trop obscure, et explication au survol.
-    fn widget_text(name: &str) -> (&'static str, &'static str) {
+    fn widget_text(name: Meter) -> (&'static str, &'static str) {
         match name {
-            "cpu" => ("CPU", "Processeur utilisé"), "ram" => ("RAM", "Mémoire utilisée"), "net" => ("", "Vitesse de réception"), "up" => ("", "Vitesse d'envoi"),
-            "temp" => ("", "Température du processeur"), "disk" => ("Libre", "Place libre sur le disque"), "weather" => ("", "Météo"), "todo" => ("À faire", "Tâches en attente"),
-            "event" => ("", "Prochain rendez-vous"), "uptime" => ("Allumé", "Durée depuis l'allumage"), _ => ("", ""),
+            Meter::Cpu => ("CPU", "Processeur utilisé"), Meter::Ram => ("RAM", "Mémoire utilisée"), Meter::Net => ("", "Vitesse de réception"), Meter::Up => ("", "Vitesse d'envoi"),
+            Meter::Temp => ("", "Température du processeur"), Meter::Disk => ("Libre", "Place libre sur le disque"), Meter::Weather => ("", "Météo"), Meter::Todo => ("À faire", "Tâches en attente"),
+            Meter::Event => ("", "Prochain rendez-vous"), Meter::Uptime => ("Allumé", "Durée depuis l'allumage"),
         }
     }
-    fn widget_w(&self, p: &Painter, name: &str) -> Option<f32> {
+    fn widget_w(&self, p: &Painter, name: Meter) -> Option<f32> {
         let (_, s, _) = self.widget(name)?;
         let k = Self::widget_text(name).0;
         // Chiffres comptés à la même largeur, deux au moins : rien ne danse, les écarts restent égaux.
         let s = s.replace(|c: char| c.is_ascii_digit(), "0");
-        let s = if name != "todo" && s.starts_with("0 ") { format!("0{s}") } else { s };
+        let s = if name != Meter::Todo && s.starts_with("0 ") { format!("0{s}") } else { s };
         Some(width(p, &s, semi(12.0)) + if k.is_empty() { 22.0 } else { width(p, k, regular(12.0)) + 5.0 } + 16.0)
     }
     /// Place d'une petite jauge entre le mot et le chiffre.
-    fn gauge_w(name: &str) -> f32 { match name { "cpu" => 34.0, "ram" | "disk" => 20.0, _ => 0.0 } }
-    fn draw_gauge(&self, p: &Painter, name: &str, at: Pos2, c: Color32) {
+    fn gauge_w(name: Meter) -> f32 { match name { Meter::Cpu => 34.0, Meter::Ram | Meter::Disk => 20.0, _ => 0.0 } }
+    fn draw_gauge(&self, p: &Painter, name: Meter, at: Pos2, c: Color32) {
         let full = match name {
-            "cpu" => return sparkline(p, Rect::from_min_size(at - vec2(0.0, 7.0), vec2(28.0, 14.0)), &self.v.cpu[self.v.cpu.len().saturating_sub(20)..], c),
-            "ram" => self.v.ram.last().copied(),
-            "disk" => self.s.get().stats.disks.first().map(|d| d.1 as f32 / d.2.max(1) as f32),
+            Meter::Cpu => return sparkline(p, Rect::from_min_size(at - vec2(0.0, 7.0), vec2(28.0, 14.0)), &self.v.cpu[self.v.cpu.len().saturating_sub(20)..], c),
+            Meter::Ram => self.v.ram.last().copied(),
+            Meter::Disk => self.s.get().stats.disks.first().map(|d| d.1 as f32 / d.2.max(1) as f32),
             _ => None,
         };
         if let Some(f) = full { ring(p, at + vec2(7.0, 0.0), 6.0, f, 2.5, c, self.t.raised) }
@@ -1282,12 +1280,11 @@ impl Shell {
     /// Dit aux réglages ce qui est allumé mais n'a pas trouvé sa place.
     fn tell_squeezed(&mut self, titles: bool) {
         if !self.lead { return }
-        let shown = |n: &str| self.shown_w.iter().any(|w| w.0 == n);
         let mut v: Vec<String> = vec![];
         if titles { v.push("titres des fenêtres".into()) }
-        if self.front_name().is_some() && !shown("menu") { v.push("nom de l'application".into()) }
+        if self.front_name().is_some() && !self.shown_w.iter().any(|w| w.0 == Word::Front) { v.push("nom de l'application".into()) }
         // Une mesure absente parce que le PC ne la donne pas n'est pas une question de place.
-        if !self.v.cfg.info_in_pill() { v.extend(WIDGETS.iter().filter(|w| self.lost.iter().any(|n| n == w.0)).map(|w| w.1.to_lowercase())) }
+        if !self.v.cfg.info_in_pill() { v.extend(WIDGETS.iter().filter(|w| self.lost.contains(&w.0)).map(|w| w.1.to_lowercase())) }
         if v != self.squeezed { self.s.get().squeezed = v.clone(); self.squeezed = v }
     }
     fn fit_widgets(&mut self, p: &Painter, room: f32) -> f32 {
@@ -1296,20 +1293,19 @@ impl Shell {
         self.lost.clear();
         if let Some(n) = self.front_name() {
             let w = width(p, &n, semi(13.0)).min(160.0) + 18.0;
-            if x + w <= room { x += w; self.shown_w.push(("menu".into(), w)) }
+            if x + w <= room { x += w; self.shown_w.push((Word::Front, w)) }
         }
-        let none = vec![];
-        for n in if self.v.cfg.info_in_pill() { &none } else { &self.v.cfg.widgets } {
+        for n in if self.v.cfg.info_in_pill() { vec![] } else { self.v.cfg.widgets.clone() } {
             let Some(w) = self.widget_w(p, n) else { continue };
-            if x + w > room { self.lost.push(n.clone()); continue }
+            if x + w > room { self.lost.push(n); continue }
             x += w;
-            self.shown_w.push((n.clone(), w));
+            self.shown_w.push((Word::Meter(n), w));
         }
         // Courbe et anneaux dans la place qui reste : aucune mesure n'y perd la sienne.
         self.gauged.clear();
         for i in 0..self.shown_w.len() {
-            let n = self.shown_w[i].0.clone();
-            let g = Self::gauge_w(&n);
+            let Word::Meter(n) = self.shown_w[i].0 else { continue };
+            let g = Self::gauge_w(n);
             if !self.v.cfg.gauges || g == 0.0 || x + g > room { continue }
             x += g;
             self.shown_w[i].1 += g;
@@ -1321,8 +1317,8 @@ impl Shell {
         let (resp, h) = hot(ui, self.reach(r, 1), "widgets");
         let mut x = r.left() + 16.0;
         let m = ui.input(|i| i.pointer.hover_pos());
-        for (name, w) in self.shown_w.clone() {
-            if name == "menu" {
+        for (word, w) in self.shown_w.clone() {
+            let Word::Meter(name) = word else {
                 let q = Rect::from_min_size(pos2(x - 8.0, r.top()), vec2(w, r.height()));
                 let (b, h) = hot(ui, self.reach(q, 1), "menu-application");
                 rr(ui.painter(), q.shrink2(vec2(1.0, 4.0)), 10.0, self.t.raised.gamma_multiply(h));
@@ -1332,18 +1328,18 @@ impl Shell {
                 if b.clicked() { glow(ui, &b, q.shrink2(vec2(1.0, 4.0)), 10.0); self.peek.dismiss(); self.open_front() }
                 x += w;
                 continue;
-            }
-            let Some((g, s, _)) = self.widget(&name) else { continue };
-            let (k, tip) = Self::widget_text(&name);
-            let high = matches!(name.as_str(), "cpu" | "ram") && s.trim_end_matches(" %").parse::<f32>().is_ok_and(|v| v > 88.0);
+            };
+            let Some((g, s, _)) = self.widget(name) else { continue };
+            let (k, tip) = Self::widget_text(name);
+            let high = matches!(name, Meter::Cpu | Meter::Ram) && s.trim_end_matches(" %").parse::<f32>().is_ok_and(|v| v > 88.0);
             let y = r.center().y;
             let at = if k.is_empty() { text(ui.painter(), pos2(x + 8.0, y), Align2::CENTER_CENTER, g, icon(18.0), if high { self.t.warn } else { self.t.accent }); x + 20.0 } else { text(ui.painter(), pos2(x, y), Align2::LEFT_CENTER, k, regular(12.0), self.t.dim).right() + 5.0 };
-            let at = if self.gauged.contains(&name) { self.draw_gauge(ui.painter(), &name, pos2(at + 1.0, y), if high { self.t.warn } else { self.t.accent }); at + Self::gauge_w(&name) } else { at };
+            let at = if self.gauged.contains(&name) { self.draw_gauge(ui.painter(), name, pos2(at + 1.0, y), if high { self.t.warn } else { self.t.accent }); at + Self::gauge_w(name) } else { at };
             text(ui.painter(), pos2(at, y), Align2::LEFT_CENTER, s, semi(12.0), if high { self.t.warn } else { self.t.dim.lerp_to_gamma(self.t.text, 0.7 + 0.3 * h) });
-            if resp.hovered() && m.is_some_and(|m| m.x >= x - 8.0 && m.x < x + w - 8.0) { self.peek.hover = Some((format!("widget {name}"), format!("{tip}\nClic : tout voir"), x + w / 2.0 - 8.0)) }
+            if resp.hovered() && m.is_some_and(|m| m.x >= x - 8.0 && m.x < x + w - 8.0) { self.peek.hover = Some((format!("widget {name:?}"), format!("{tip}\nClic : tout voir"), x + w / 2.0 - 8.0)) }
             x += w;
         }
-        if resp.clicked() && self.shown_w.iter().any(|w| w.0 != "menu") { self.peek.dismiss(); self.toggle(Open::Monitor) }
+        if resp.clicked() && self.shown_w.iter().any(|w| w.0 != Word::Front) { self.peek.dismiss(); self.toggle(Open::Monitor) }
     }
 
     // ---------- îlot d'état ----------
@@ -1361,21 +1357,21 @@ impl Shell {
     /// éveil) s'ajoutent aux boutons choisis tant qu'ils durent.
     fn status_zones(&self) -> Vec<(&'static str, &'static str, String, String, f32)> {
         let s = &self.v.st;
-        let on = |n: &str| self.v.cfg.buttons.iter().any(|b| b == n);
+        let on = |n: Btn| self.v.cfg.buttons.iter().any(|b| *b == n);
         let mut v = vec![];
-        if on("reseau") { let (g, net) = self.net(); v.push(("rapide", g, String::new(), format!("{net}\nClic : réseau, Bluetooth, éteindre"), 30.0)) }
-        if on("bluetooth") { if let Some((n, _)) = &s.bt_dev { v.push(("rapide", ic::HEADPHONES, String::new(), format!("{n}\nClic : panneau rapide"), 28.0)) } else if s.bt == Some(true) { v.push(("rapide", ic::BLUETOOTH, String::new(), "Bluetooth activé\nClic : panneau rapide".into(), 28.0)) } }
+        if on(Btn::Net) { let (g, net) = self.net(); v.push(("rapide", g, String::new(), format!("{net}\nClic : réseau, Bluetooth, éteindre"), 30.0)) }
+        if on(Btn::Bluetooth) { if let Some((n, _)) = &s.bt_dev { v.push(("rapide", ic::HEADPHONES, String::new(), format!("{n}\nClic : panneau rapide"), 28.0)) } else if s.bt == Some(true) { v.push(("rapide", ic::BLUETOOTH, String::new(), "Bluetooth activé\nClic : panneau rapide".into(), 28.0)) } }
         if self.v.awake { v.push(("rapide", ic::COFFEE, String::new(), "Le PC reste éveillé\nClic : panneau rapide".into(), 28.0)) }
         if s.mic_muted { v.push(("rapide", ic::MICROPHONE_SLASH, String::new(), "Micro coupé\nClic : panneau rapide".into(), 28.0)) }
-        if on("batterie") && let Some((b, ch)) = s.battery { v.push(("rapide", if ch { ic::BATTERY_CHARGING } else if b > 0.5 { ic::BATTERY_HIGH } else { ic::BATTERY_LOW }, format!("{:.0} %", b * 100.0), if ch { "Batterie en charge" } else { "Batterie" }.into(), 66.0)) }
-        if on("son") { v.push(("son", vol_icon(s.vol, s.muted), if s.muted { "Coupé".into() } else { format!("{:.0} %", s.vol * 100.0) }, "Son\nClic : volume de chaque application · Molette : régler".into(), if s.muted { 74.0 } else { 68.0 })) }
-        if on("notifs") || self.v.quiet {
+        if on(Btn::Battery) && let Some((b, ch)) = s.battery { v.push(("rapide", if ch { ic::BATTERY_CHARGING } else if b > 0.5 { ic::BATTERY_HIGH } else { ic::BATTERY_LOW }, format!("{:.0} %", b * 100.0), if ch { "Batterie en charge" } else { "Batterie" }.into(), 66.0)) }
+        if on(Btn::Sound) { v.push(("son", vol_icon(s.vol, s.muted), if s.muted { "Coupé".into() } else { format!("{:.0} %", s.vol * 100.0) }, "Son\nClic : volume de chaque application · Molette : régler".into(), if s.muted { 74.0 } else { 68.0 })) }
+        if on(Btn::Notifs) || self.v.quiet {
             let n = self.v.notifs.len();
             let say = if self.v.quiet { "Silence : notifications en attente".into() } else if n > 1 { format!("{n} notifications") } else if n == 1 { "1 notification".into() } else { "Aucune notification".to_owned() };
             v.push(("notifs", if self.v.quiet { ic::BELL_SLASH } else { ic::BELL }, if n > 0 { n.min(99).to_string() } else { String::new() }, format!("{say}\nClic : les voir"), if n > 9 { 50.0 } else if n > 0 { 43.0 } else { 30.0 }));
         }
-        if on("guide") { v.push(("guide", "?", String::new(), format!("Guide des raccourcis\n{}", self.s.get().guide_key), 30.0)) }
-        if on("reglages") { v.push(("reglages", ic::GEAR_SIX, String::new(), "Réglages\nTaille, couleurs, contenu de la barre".into(), 30.0)) }
+        if on(Btn::Guide) { v.push(("guide", "?", String::new(), format!("Guide des raccourcis\n{}", self.s.get().guide_key), 30.0)) }
+        if on(Btn::Prefs) { v.push(("reglages", ic::GEAR_SIX, String::new(), "Réglages\nTaille, couleurs, contenu de la barre".into(), 30.0)) }
         v
     }
     fn draw_status(&mut self, ui: &mut Ui, r: Rect) {
@@ -1498,11 +1494,11 @@ mod tests {
         for w in [1066.0, 1600.0] {
             let size = vec2(w, 800.0);
             let screen = Rect::from_min_size(Pos2::ZERO, size).expand(0.5);
-            for layout in 0..4 { for status in ["barre", "encoche"] { for info in ["auto", "encoche", "barre", "haut"] { for solid in [false, true] {
-                let mut c = Config { solid, status: status.into(), notch: true, labels: info != "encoche", app_menu: info != "haut", ..Default::default() };
+            for layout in 0..4 { for status in [Place::Bar, Place::Pill] { for info in [Info::Auto, Info::Pill, Info::Bar, Info::Top] { for solid in [false, true] {
+                let mut c = Config { solid, status, notch: true, labels: info != Info::Pill, app_menu: info != Info::Top, ..Default::default() };
                 c.set_layout(layout);
-                c.info = info.into();
-                let ctx = format!("largeur {w}, disposition {layout}, boutons {}, mesures {info}, pleine {solid}", c.status);
+                c.info = info;
+                let ctx = format!("largeur {w}, disposition {layout}, boutons {:?}, mesures {info:?}, pleine {solid}", c.status);
                 let sh = run(c, size, Open::None);
                 let v: Vec<Rect> = [0, 1, 2, 4].into_iter().map(|i| sh.fl_h(sh.rects[i].rect(), sh.low(i))).filter(|r| r.width() > 2.0).collect();
                 for (i, a) in v.iter().enumerate() {
@@ -1775,10 +1771,10 @@ mod essais {
     fn manque_de_place_signale() {
         let mut b = Banc::new();
         assert!(b.s.get().squeezed.is_empty());
-        { let mut d = b.s.get(); d.cfg.info = "barre".into(); (d.stats.cpu, d.stats.ram) = ([0.5].into(), [0.5].into()); d.windows = (0..12).map(|i| Win { id: i.to_string(), title: "Fenêtre".into(), app: i.to_string(), ..Default::default() }).collect(); }
+        { let mut d = b.s.get(); d.cfg.info = Info::Bar; (d.stats.cpu, d.stats.ram) = ([0.5].into(), [0.5].into()); d.windows = (0..12).map(|i| Win { id: i.to_string(), title: "Fenêtre".into(), app: i.to_string(), ..Default::default() }).collect(); }
         b.images(60, vec![]);
         assert!(!b.s.get().squeezed.is_empty(), "douze applications ne laissent pas de place aux mesures");
-        b.s.get().cfg.info = "encoche".into();
+        b.s.get().cfg.info = Info::Pill;
         b.images(60, vec![]);
         assert!(b.s.get().squeezed.is_empty());
     }
@@ -1881,7 +1877,7 @@ mod essais {
         let mut b = Banc::new();
         { let mut d = b.s.get(); d.cfg.set_layout(3); d.cfg.app_menu = true; d.windows[0].active = true; }
         b.images(60, vec![]);
-        assert_eq!(b.shell.shown_w.first().map(|w| w.0.as_str()), Some("menu"));
+        assert_eq!(b.shell.shown_w.first().map(|w| w.0), Some(Word::Front));
         let r = b.shell.fl_h(b.shell.rects[1].rect(), b.shell.low(1));
         b.images(60, vec![egui::Event::PointerMoved(pos2(r.left() + 24.0, r.center().y))]);
         assert!(b.shell.peek.on() && !b.shell.peek.low);
@@ -1905,7 +1901,7 @@ mod essais {
     #[test]
     fn la_barre_sort_depuis_la_souris() {
         let mut b = Banc::new();
-        { let mut d = b.s.get(); d.cfg.set_layout(1); d.cfg.edge = "large".into(); for w in &mut d.windows { w.low = true } }
+        { let mut d = b.s.get(); d.cfg.set_layout(1); d.cfg.edge = Edge::Wide; for w in &mut d.windows { w.low = true } }
         b.laisse(90, vec![]);
         assert!(b.shell.vis[0].hidden);
         b.image(vec![egui::Event::PointerMoved(pos2(1590.0, 899.0))]);

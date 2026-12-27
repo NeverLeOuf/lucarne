@@ -135,17 +135,17 @@ fn preset_tiles(ui: &mut Ui, t: &Theme, c: &mut Config) {
 fn theme_tiles(ui: &mut Ui, t: &Theme, seed: Seed, c: &mut Config) {
     let n = if ui.available_width() > 620.0 { 6 } else { 4 };
     let w = (ui.available_width() - 10.0 * (n - 1) as f32) / n as f32;
-    let all: Vec<(&str, &str)> = std::iter::once(("fond", "Fond d'écran")).chain(PALETTES.iter().map(|p| (p.id, p.name))).collect();
-    let now = palette(&c.palette).map_or("fond", |p| p.id);
+    let all: Vec<(Colors, &str)> = std::iter::once((Colors::Wall, "Fond d'écran")).chain(PALETTES.iter().map(|p| (Colors::Set(p), p.name))).collect();
+    let now = c.palette;
     ui.spacing_mut().item_spacing.y = 10.0;
     for row in all.chunks(n) {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 10.0;
             for (id, name) in row {
-                let r = tile(ui, t, vec2(w, 96.0), ("thème", id), name, now == *id, |p, q| {
+                let r = tile(ui, t, vec2(w, 96.0), ("thème", id.id()), name, now == *id, |p, q| {
                     let s = Rect::from_min_max(q.min + vec2(8.0, 8.0), pos2(q.right() - 8.0, q.bottom() - 30.0));
                     for dark in [false, true] {
-                        let m = palette(id).map_or_else(|| Theme::from_seed(seed, dark), |p| Theme::from_palette(p, dark));
+                        let m = id.palette().map_or_else(|| Theme::from_seed(seed, dark), |p| Theme::from_palette(p, dark));
                         let h = if dark { s.with_min_x(s.center().x) } else { s.with_max_x(s.center().x) };
                         p.rect_filled(h, if dark { CornerRadius { ne: 10, se: 10, nw: 0, sw: 0 } } else { CornerRadius { nw: 10, sw: 10, ne: 0, se: 0 } }, m.bg);
                         let k = Rect::from_min_max(h.min + vec2(6.0, 7.0), pos2(h.right() - 6.0, h.bottom() - 19.0));
@@ -155,7 +155,7 @@ fn theme_tiles(ui: &mut Ui, t: &Theme, seed: Seed, c: &mut Config) {
                         for (i, c) in [m.fill, m.second, m.warn].into_iter().enumerate() { p.circle_filled(pos2(h.left() + 11.0 + i as f32 * 11.0, h.bottom() - 9.5), 3.8, c); }
                     }
                 });
-                if r.clicked() { c.palette = (*id).into(); c.accent = "auto".into() }
+                if r.clicked() { c.palette = *id; c.accent = Accent::Auto }
             }
         });
     }
@@ -240,18 +240,14 @@ impl Settings {
             match self.page { 0 => self.bar_page(ui, &t), 1 => self.look_page(ui, &t), 2 => self.use_page(ui, &t), _ => self.data_page(ui, &t) }
         });
         if self.c != before {
-            let mut d = self.s.get();
-            if self.c.roots != before.roots { d.index_at = None }
-            d.cfg = self.c.clone();
-            drop(d);
-            save_config(&self.c);
+            self.s.set(|c| c.adopt(&before, &self.c));
             ui.ctx().request_repaint();
         }
     }
     fn bar_page(&mut self, ui: &mut Ui, t: &Theme) {
         // Les libellés suivent la disposition : « En bas » n'a de sens que s'il y a deux bords.
-        let place = |ui: &mut Ui, split: bool, now: usize| if split { choice(ui, t, &[("Encoche", now == 0), ("En haut", now == 1), ("En bas", now == 2)]).map(|i| ["encoche", "haut", "barre"][i]) }
-            else { choice(ui, t, &[("Encoche", now == 0), ("Barre", now != 0)]).map(|i| ["encoche", "barre"][i]) };
+        let place = |ui: &mut Ui, split: bool, now: usize| if split { choice(ui, t, &[("Encoche", now == 0), ("En haut", now == 1), ("En bas", now == 2)]).map(|i| [Place::Pill, Place::Top, Place::Bar][i]) }
+            else { choice(ui, t, &[("Encoche", now == 0), ("Barre", now != 0)]).map(|i| [Place::Pill, Place::Bar][i]) };
         card(ui, t, "Tout prêt", |ui| {
             preset_tiles(ui, t, &mut self.c);
             if self.c.mine.is_some() && (0..4).any(|i| self.c.is_preset(i)) { line(ui, t, "Ma barre", "La tienne, telle qu'elle était avant d'en essayer une autre.", |ui| if button(ui, "", "Reprendre", false, t).clicked() { self.c.back() }) }
@@ -293,28 +289,28 @@ impl Settings {
         });
         card(ui, t, "Infos système", |ui| {
             let (p, h) = (self.c.info_in_pill(), self.c.info_top());
-            line(ui, t, "Où les lire", if p { "Dans l'encoche, onglet Système. Rien n'est affiché en permanence, sauf un vrai souci." } else { "Affichées en permanence. Choisis lesquelles ci-dessous." }, |ui| if let Some(v) = place(ui, self.c.split, if p { 0 } else if h { 1 } else { 2 }) { self.c.info = v.into() });
+            line(ui, t, "Où les lire", if p { "Dans l'encoche, onglet Système. Rien n'est affiché en permanence, sauf un vrai souci." } else { "Affichées en permanence. Choisis lesquelles ci-dessous." }, |ui| if let Some(v) = place(ui, self.c.split, if p { 0 } else if h { 1 } else { 2 }) { self.c.info = match v { Place::Pill => Info::Pill, Place::Top => Info::Top, Place::Bar => Info::Bar } });
             if !p {
                 ui.horizontal_wrapped(|ui| for (id, n) in WIDGETS {
-                    let g = match id { "cpu" => ic::CPU, "ram" => ic::MEMORY, "net" => ic::ARROW_DOWN, "up" => ic::ARROW_UP, "temp" => ic::THERMOMETER, "disk" => ic::HARD_DRIVE, "weather" => ic::CLOUD_SUN, "todo" => ic::CHECK_CIRCLE, "event" => ic::CALENDAR_BLANK, _ => ic::HOURGLASS };
-                    let on = self.c.widgets.iter().any(|w| w == id);
-                    if pick(ui, g, n, on, t).clicked() { if on { self.c.widgets.retain(|w| w != id) } else { self.c.widgets.push(id.into()) } }
+                    let g = match id { Meter::Cpu => ic::CPU, Meter::Ram => ic::MEMORY, Meter::Net => ic::ARROW_DOWN, Meter::Up => ic::ARROW_UP, Meter::Temp => ic::THERMOMETER, Meter::Disk => ic::HARD_DRIVE, Meter::Weather => ic::CLOUD_SUN, Meter::Todo => ic::CHECK_CIRCLE, Meter::Event => ic::CALENDAR_BLANK, Meter::Uptime => ic::HOURGLASS };
+                    let on = self.c.widgets.contains(&id);
+                    if pick(ui, g, n, on, t).clicked() { if on { self.c.widgets.retain(|w| *w != id) } else { self.c.widgets.push(id) } }
                 });
-                if self.c.widgets.iter().any(|w| w == "weather") && !self.c.weather { ui.label(RichText::new("La météo attend ta ville : page Données, Services en ligne.").font(regular(12.0)).color(t.warn)); }
+                if self.c.widgets.contains(&Meter::Weather) && !self.c.weather { ui.label(RichText::new("La météo attend ta ville : page Données, Services en ligne.").font(regular(12.0)).color(t.warn)); }
                 line(ui, t, "Petits graphiques", "Une courbe pour le processeur, un anneau pour la mémoire et le disque, s'il y a la place.", |ui| { toggle(ui, &mut self.c.gauges, t); });
             }
         });
         card(ui, t, "Réseau, son et autres boutons", |ui| {
             let (p, h) = (self.c.status_in_pill(), self.c.status_top());
-            line(ui, t, "Où les mettre", if p { "Dans l'encoche seulement, onglet Contrôles. La barre garde la recherche et les applications." } else { "Sur la barre. L'onglet Contrôles de l'encoche les garde aussi." }, |ui| if let Some(v) = place(ui, self.c.split, if p { 0 } else if h { 1 } else { 2 }) { self.c.status = v.into() });
+            line(ui, t, "Où les mettre", if p { "Dans l'encoche seulement, onglet Contrôles. La barre garde la recherche et les applications." } else { "Sur la barre. L'onglet Contrôles de l'encoche les garde aussi." }, |ui| if let Some(v) = place(ui, self.c.split, if p { 0 } else if h { 1 } else { 2 }) { self.c.status = v });
             if !p {
-                let is = |v: &[&str]| self.c.buttons.len() == v.len() && v.iter().all(|x| self.c.buttons.iter().any(|b| b == x));
+                let is = |v: &[Btn]| self.c.buttons.len() == v.len() && v.iter().all(|x| self.c.buttons.contains(x));
                 let all = BUTTONS.map(|b| b.0);
                 let (few, full) = (is(&MINIMAL), is(&all));
-                line(ui, t, "Lesquels", "Micro coupé, silence et PC éveillé s'ajoutent seuls, le temps qu'ils durent.", |ui| if let Some(i) = choice(ui, t, &[("L'essentiel", few), ("Tous", full)]) { self.c.buttons = if i == 0 { MINIMAL.map(String::from).to_vec() } else { all.map(String::from).to_vec() } });
+                line(ui, t, "Lesquels", "Micro coupé, silence et PC éveillé s'ajoutent seuls, le temps qu'ils durent.", |ui| if let Some(i) = choice(ui, t, &[("L'essentiel", few), ("Tous", full)]) { self.c.buttons = if i == 0 { MINIMAL.to_vec() } else { all.to_vec() } });
                 ui.horizontal_wrapped(|ui| for (id, n) in BUTTONS {
-                    let on = self.c.buttons.iter().any(|b| b == id);
-                    if pick(ui, "", n, on, t).clicked() { if on { self.c.buttons.retain(|b| b != id) } else { self.c.buttons.push(id.into()) } }
+                    let on = self.c.buttons.contains(&id);
+                    if pick(ui, "", n, on, t).clicked() { if on { self.c.buttons.retain(|b| *b != id) } else { self.c.buttons.push(id) } }
                 });
             }
             if cfg!(target_os = "linux") { line(ui, t, "Applications en arrière-plan", if p { "Leurs petites icônes, dans l'onglet Contrôles. Clic droit pour leur menu." } else { "Leurs petites icônes, à côté des boutons. Clic droit pour leur menu." }, |ui| { toggle(ui, &mut self.c.tray, t); }) }
@@ -333,17 +329,17 @@ impl Settings {
         card(ui, t, "Thèmes", |ui| { let seed = self.s.get().seed; theme_tiles(ui, t, seed, &mut self.c) });
         card(ui, t, "Apparence", |ui| {
             let m = &mut self.c.theme;
-            line(ui, t, "Clair ou sombre", "Pour Lucarne seulement. Auto suit ton bureau.", |ui| { let o = ["auto", "sombre", "clair"]; if let Some(i) = choice(ui, t, &[("Auto", m == o[0]), ("Sombre", m == o[1]), ("Clair", m == o[2])]) { *m = o[i].into() } });
+            line(ui, t, "Clair ou sombre", "Pour Lucarne seulement. Auto suit ton bureau.", |ui| { let o = [Shade::Auto, Shade::Dark, Shade::Light]; if let Some(i) = choice(ui, t, &[("Auto", *m == o[0]), ("Sombre", *m == o[1]), ("Clair", *m == o[2])]) { *m = o[i] } });
             line(ui, t, "Couleur des boutons", "« A » garde celle du thème.", |ui| {
                 ui.spacing_mut().item_spacing.x = 6.0;
-                for h in ["300", "250", "200", "150", "95", "55", "20", "auto"] {
+                for h in [300, 250, 200, 150, 95, 55, 20].map(Accent::Hue).into_iter().chain([Accent::Auto]) {
                     let on = self.c.accent == h;
                     let (r, resp) = ui.allocate_exact_size(vec2(22.0, 22.0), Sense::click());
-                    let c = h.parse().map_or_else(|_| palette(&self.c.palette).map_or_else(|| Theme::from_seed(self.s.get().seed, t.dark), |p| Theme::from_palette(p, t.dark)).fill, |h| t.accented(h).fill);
+                    let c = h.hue().map_or_else(|| self.c.palette.palette().map_or_else(|| Theme::from_seed(self.s.get().seed, t.dark), |p| Theme::from_palette(p, t.dark)).fill, |h| t.accented(h).fill);
                     ui.painter().circle_filled(r.center(), 8.0, c);
                     if on || resp.hovered() { ui.painter().circle_stroke(r.center(), 10.5, Stroke::new(1.5, if on { t.text } else { t.dim })); }
-                    if h == "auto" { text(ui.painter(), r.center(), Align2::CENTER_CENTER, "A", semi(10.0), t.on_accent); }
-                    if resp.clicked() { self.c.accent = h.into() }
+                    if h == Accent::Auto { text(ui.painter(), r.center(), Align2::CENTER_CENTER, "A", semi(10.0), t.on_accent); }
+                    if resp.clicked() { self.c.accent = h }
                 }
             });
             line(ui, t, "Taille", "Textes, icônes et barres, tout ensemble.", |ui| { let z = [1.0, 1.2, 1.4, 1.6]; let on = |i: usize| (self.c.zoom - z[i]).abs() < 0.05; if let Some(i) = choice(ui, t, &[("Petite", on(0)), ("Normale", on(1)), ("Grande", on(2)), ("Très grande", on(3))]) { self.c.zoom = z[i] } });
@@ -353,8 +349,8 @@ impl Settings {
         });
         card(ui, t, "Animations", |ui| {
             let k = self.c.pace(self.s.get().still).kind;
-            let say = match k { Motion::Off if self.c.motion == "auto" => "Coupées, comme dans ton système.", Motion::Off => "Tout apparaît d'un coup.", Motion::Calm => "Les mêmes mouvements, sans rebond ni lumière au clic.", _ => "La barre sort depuis la souris, un clic s'éclaire, les icônes rebondissent." };
-            line(ui, t, "Style", say, |ui| if let Some(i) = choice(ui, t, &[("Vives", k == Motion::Lively), ("Calmes", k == Motion::Calm), ("Aucune", k == Motion::Off)]) { self.c.motion = ["vives", "calmes", "aucune"][i].into() });
+            let say = match k { Motion::Off if self.c.motion == Moves::Auto => "Coupées, comme dans ton système.", Motion::Off => "Tout apparaît d'un coup.", Motion::Calm => "Les mêmes mouvements, sans rebond ni lumière au clic.", _ => "La barre sort depuis la souris, un clic s'éclaire, les icônes rebondissent." };
+            line(ui, t, "Style", say, |ui| if let Some(i) = choice(ui, t, &[("Vives", k == Motion::Lively), ("Calmes", k == Motion::Calm), ("Aucune", k == Motion::Off)]) { self.c.motion = [Moves::Lively, Moves::Calm, Moves::Off][i] });
             if k != Motion::Off { let v = [0.7, 1.0, 1.5]; let cur = self.c.pace; let on = |i: usize| (cur - v[i]).abs() < 0.05; line(ui, t, "Vitesse", "Celle des panneaux et des barres.", |ui| if let Some(i) = choice(ui, t, &[("Lente", on(0)), ("Normale", on(1)), ("Rapide", on(2))]) { self.c.pace = v[i] }); }
         });
         #[cfg(target_os = "linux")]
@@ -362,10 +358,10 @@ impl Settings {
     }
     fn use_page(&mut self, ui: &mut Ui, t: &Theme) {
         let split = self.c.split;
-        let show = |ui: &mut Ui, m: &mut String, title: &str, say: [&str; 3]| {
-            let o = ["esquive", "cachee", "fixe"];
+        let show = |ui: &mut Ui, m: &mut Show, title: &str, say: [&str; 3]| {
+            let o = [Show::Dodge, Show::Hidden, Show::Fixed];
             let i = o.iter().position(|x| x == m).unwrap_or(0);
-            line(ui, t, title, say[i], |ui| if let Some(i) = choice(ui, t, &[("Auto", i == 0), ("Cachée", i == 1), ("Toujours", i == 2)]) { *m = o[i].into() });
+            line(ui, t, title, say[i], |ui| if let Some(i) = choice(ui, t, &[("Auto", i == 0), ("Cachée", i == 1), ("Toujours", i == 2)]) { *m = o[i] });
         };
         card(ui, t, "Quand se montrer", |ui| {
             show(ui, &mut self.c.mode, if split { "Barre du bas" } else { "La barre" }, ["Là quand rien ne la touche, elle s'efface devant une fenêtre. La souris au bord la ramène.", "Jamais à l'écran. La souris au bord la fait venir.", if split || self.c.bottom { "Toujours là. Les fenêtres s'arrêtent au-dessus." } else { "Toujours là. Les fenêtres s'arrêtent dessous." }]);
@@ -374,9 +370,9 @@ impl Settings {
             line(ui, t, "Tout cacher maintenant", "Pour un vrai plein écran. Meta+Ctrl+B fait pareil ; la souris au bord rappelle les barres un instant.", |ui| { let mut z = self.s.get().zen; if toggle(ui, &mut z, t).changed() { self.s.get().zen = z; ui.ctx().request_repaint() } });
         });
         // Toujours visible, une barre n'a pas besoin qu'on l'appelle.
-        if self.c.mode != "fixe" || (split && self.c.pill_mode != "fixe") { card(ui, t, "La rappeler avec la souris", |ui| {
-            line(ui, t, "Bord de l'écran", match self.c.edge.as_str() { "large" => "Toute la largeur du bord répond, même au-dessus des onglets d'un navigateur.", "jamais" => "Le bord ne répond pas. Il reste le bureau vide et les raccourcis.", _ => "Tout le bord répond. Devant un navigateur, seulement le milieu : tes onglets restent libres." }, |ui| { let o = ["malin", "large", "jamais"]; if let Some(i) = choice(ui, t, &[("Malin", self.c.edge == o[0]), ("Partout", self.c.edge == o[1]), ("Jamais", self.c.edge == o[2])]) { self.c.edge = o[i].into() } });
-            if self.c.edge != "jamais" { line(ui, t, "Temps d'attente", &format!("{:.0} ms contre le bord. Plus long, elle vient moins souvent par erreur.", self.c.delay * 1000.0), |ui| { let (r, _) = ui.allocate_exact_size(vec2(170.0, 30.0), Sense::hover()); if let Some(v) = slider(ui, r, self.c.delay / 0.8, ic::HOURGLASS, t, "delai") { self.c.delay = (v * 16.0).round() / 16.0 * 0.8 } }) }
+        if self.c.mode != Show::Fixed || (split && self.c.pill_mode != Show::Fixed) { card(ui, t, "La rappeler avec la souris", |ui| {
+            line(ui, t, "Bord de l'écran", match self.c.edge { Edge::Wide => "Toute la largeur du bord répond, même au-dessus des onglets d'un navigateur.", Edge::Never => "Le bord ne répond pas. Il reste le bureau vide et les raccourcis.", Edge::Smart => "Tout le bord répond. Devant un navigateur, seulement le milieu : tes onglets restent libres." }, |ui| { let o = [Edge::Smart, Edge::Wide, Edge::Never]; if let Some(i) = choice(ui, t, &[("Malin", self.c.edge == o[0]), ("Partout", self.c.edge == o[1]), ("Jamais", self.c.edge == o[2])]) { self.c.edge = o[i] } });
+            if self.c.edge != Edge::Never { line(ui, t, "Temps d'attente", &format!("{:.0} ms contre le bord. Plus long, elle vient moins souvent par erreur.", self.c.delay * 1000.0), |ui| { let (r, _) = ui.allocate_exact_size(vec2(170.0, 30.0), Sense::hover()); if let Some(v) = slider(ui, r, self.c.delay / 0.8, ic::HOURGLASS, t, "delai") { self.c.delay = (v * 16.0).round() / 16.0 * 0.8 } }) }
         }) }
         card(ui, t, "Avec le système", |ui| {
             if cfg!(windows) { line(ui, t, "Masquer la barre des tâches", "Celle de Windows. Ses petites icônes passent dans Lucarne, et elle revient dès que Lucarne se ferme.", |ui| { toggle(ui, &mut self.c.hide_taskbar, t); }) }

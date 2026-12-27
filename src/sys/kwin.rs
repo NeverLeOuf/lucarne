@@ -130,10 +130,10 @@ pub(super) fn watch(c: &Config, zen: bool, screens: &[String]) {
     let side = |low: bool| {
         let (main, pill) = (c.low_main() == low, c.low_pill() == low);
         // Cachée même sans fenêtre dessous : le bord doit pouvoir l'appeler à tout moment.
-        let always = zen || (main && c.mode == "cachee") || (pill && c.split && c.pill_mode == "cachee");
+        let always = zen || (main && c.mode == Show::Hidden) || (pill && c.split && c.pill_mode == Show::Hidden);
         json!({ "top": !low, "on": main || pill, "always": always, "band": (c.band(low) * z).round() })
     };
-    let mut conf = json!({ "bars": screens, "sides": [side(false), side(true)], "center": (150.0 * z).round(), "delay": (c.delay.clamp(0.0, 1.0) * 1000.0).round(), "rule": match c.edge.as_str() { "large" => "large", "jamais" => "jamais", _ => "malin" } });
+    let mut conf = json!({ "bars": screens, "sides": [side(false), side(true)], "center": (150.0 * z).round(), "delay": (c.delay.clamp(0.0, 1.0) * 1000.0).round(), "rule": match c.edge { Edge::Wide => "large", Edge::Never => "jamais", Edge::Smart => "malin" } });
     let on = { let mut g = line(); let l = g.as_mut().unwrap(); conf["auto"] = json!(l.conf["auto"] == true); l.conf = conf.clone(); l.on };
     if on { let _ = order(json!(["setup", conf])); return }
     static HOLDER: std::sync::Once = std::sync::Once::new();
@@ -149,8 +149,7 @@ pub(super) fn gather(s: &S) -> Result<(), String> {
     if auto {
         line().as_mut().unwrap().conf["auto"] = json!(false);
         let _ = std::fs::write(kept(), "1");
-        let c = { let mut d = s.get(); d.cfg.desks_auto = false; d.cfg.clone() };
-        save_config(&c);
+        s.set(|c| c.desks_auto = false);
         s.poke();
     }
     s.toast(if auto { "Un seul bureau, bureaux automatiques coupés" } else { "Toutes les fenêtres sont ici" });
