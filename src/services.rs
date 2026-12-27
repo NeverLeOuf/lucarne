@@ -179,6 +179,8 @@ pub fn start(s: &S) {
     let s2 = s.clone();
     crate::guard::service("web", move || web(&s2));
     let s2 = s.clone();
+    crate::guard::service("écran", move || crate::screen::run(&s2));
+    let s2 = s.clone();
     crate::guard::service("look", move || look(&s2, true));
     let s2 = s.clone();
     crate::guard::service("agendas", move || crate::agendas::run(&s2));

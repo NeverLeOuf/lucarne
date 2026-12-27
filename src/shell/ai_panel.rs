@@ -62,18 +62,18 @@ fn detect_local() -> LocalProbe {
     agents.push(LocalAgent {
         name: "Claude Code",
         status: if claude_mcp {
-            "Connecté (MCP)".into()
+            "Connecté".into()
         } else if claude_ok {
             "Détecté".into()
         } else {
             "Non installé".into()
         },
         detail: if claude_mcp {
-            "Pont Lucarne prêt · aucune clé requise".into()
+            "Relié à Lucarne · aucune clé requise".into()
         } else if claude_ok {
             "Installé · branche-le en 1 clic ci-dessous".into()
         } else {
-            "CLI Anthropic locale (sans clé API Lucarne)".into()
+            "Outil Claude Code sur ton PC (sans clé API)".into()
         },
         active: claude_ok || claude_mcp,
     });
@@ -86,18 +86,18 @@ fn detect_local() -> LocalProbe {
     agents.push(LocalAgent {
         name: "Antigravity",
         status: if agy_mcp {
-            "Connecté (MCP)".into()
+            "Connecté".into()
         } else if agy_ok {
             "Détecté".into()
         } else {
             "Non détecté".into()
         },
         detail: if agy_mcp {
-            "Pont Lucarne configuré dans ~/.gemini".into()
+            "Relié à Lucarne · prêt à répondre".into()
         } else if agy_ok {
-            "Présent sur ce PC · prêt pour MCP".into()
+            "Présent sur ce PC · prêt à relier".into()
         } else {
-            "Dossier ~/.gemini absent".into()
+            "Pas encore installé sur ce PC".into()
         },
         active: agy_ok || agy_mcp,
     });
@@ -124,7 +124,7 @@ fn detect_local() -> LocalProbe {
                 if ollama_count > 1 { "s" } else { "" }
             )
         } else if has_bin("ollama") {
-            "Installé (arrêté)".into()
+            "Arrêté".into()
         } else {
             "Non installé".into()
         },
@@ -145,8 +145,20 @@ fn detect_local() -> LocalProbe {
 }
 
 impl Panel for AiPanel {
-    fn size(&self, _: &Look) -> Vec2 {
-        vec2(396.0, 420.0)
+    fn size(&self, cx: &Look) -> Vec2 {
+        let extra = if self.tab == 0 {
+            let q =
+                cx.v.agents
+                    .quotas
+                    .iter()
+                    .filter(|q| q.alive(cx.clock))
+                    .take(2)
+                    .count();
+            if q > 0 { 24.0 + q as f32 * 40.0 } else { 0.0 }
+        } else {
+            0.0
+        };
+        vec2(404.0, (420.0 + extra).min(cx.high - 2.0 * cx.band - BACK))
     }
     fn from(&self) -> Option<Slot> {
         Some(self.anchor)
@@ -187,9 +199,9 @@ impl Panel for AiPanel {
             t.text,
         );
         let status_txt = if cx.v.cfg.mcp && ai_cfg.ready() {
-            format!("MCP actif · {}", ai_cfg.who.name())
+            format!("Assistants reliés · {}", ai_cfg.who.name())
         } else if cx.v.cfg.mcp {
-            "Agents locaux (MCP) actifs".into()
+            "Partage local avec les assistants actif".into()
         } else if ai_cfg.ready() {
             format!("Assistant texte : {}", ai_cfg.who.name())
         } else {
@@ -263,6 +275,59 @@ impl AiPanel {
     ) {
         let t = cx.t;
         let p = ui.painter().clone();
+        let quotas: Vec<_> =
+            cx.v.agents
+                .quotas
+                .iter()
+                .filter(|q| q.alive(cx.clock))
+                .take(2)
+                .cloned()
+                .collect();
+        if !quotas.is_empty() {
+            title(&p, pos2(l, y + 4.0), "Quotas en direct", &t);
+            y += 18.0;
+            for (i, qt) in quotas.iter().enumerate() {
+                let row = Rect::from_min_size(pos2(l, y), vec2(w, 36.0));
+                let (resp, h) = hot(ui, row, ("ia-quota-row", i));
+                rr(&p, row, R_CTRL, t.surface.lerp_to_gamma(t.raised, 0.7 * h));
+                ring(
+                    &p,
+                    pos2(row.left() + 18.0, row.center().y),
+                    8.0,
+                    qt.used / 100.0,
+                    2.5,
+                    agents::heat(qt, &t),
+                    t.raised,
+                );
+                let pct = text(
+                    &p,
+                    pos2(row.right() - 12.0, row.center().y),
+                    Align2::RIGHT_CENTER,
+                    format!("Reste {:.0} %", (100.0 - qt.used).max(0.0)),
+                    semi(12.0),
+                    if qt.used >= crate::agents::Quota::HIGH {
+                        t.warn
+                    } else {
+                        t.text
+                    },
+                );
+                let room = (pct.left() - (row.left() + 34.0) - 8.0).max(40.0);
+                text_clip(
+                    &p,
+                    pos2(row.left() + 34.0, row.center().y),
+                    Align2::LEFT_CENTER,
+                    &format!("{} · {}", qt.who, qt.name),
+                    semi(12.0),
+                    t.text,
+                    room,
+                );
+                if resp.clicked() {
+                    cx.go(Open::Agents);
+                }
+                y += 40.0;
+            }
+            y += 4.0;
+        }
         if !probe.ready {
             text(
                 &p,
@@ -274,7 +339,7 @@ impl AiPanel {
             );
             return;
         }
-        for (i, ag) in probe.agents.iter().enumerate() {
+        for ag in &probe.agents {
             let card = Rect::from_min_size(pos2(l, y), vec2(w, 48.0));
             rr(&p, card, R_CARD, t.surface);
             p.circle_filled(
@@ -282,13 +347,23 @@ impl AiPanel {
                 4.0,
                 if ag.active { t.accent } else { t.dim },
             );
-            text(
+            let st_r = text(
+                &p,
+                pos2(card.right() - 12.0, card.center().y),
+                Align2::RIGHT_CENTER,
+                &ag.status,
+                semi(12.0),
+                if ag.active { t.accent } else { t.dim },
+            );
+            let room = (st_r.left() - (card.left() + 30.0) - 10.0).max(60.0);
+            text_clip(
                 &p,
                 pos2(card.left() + 30.0, card.center().y - 8.0),
                 Align2::LEFT_CENTER,
                 ag.name,
                 semi(13.0),
                 t.text,
+                room,
             );
             text_clip(
                 &p,
@@ -297,45 +372,38 @@ impl AiPanel {
                 &ag.detail,
                 regular(12.0),
                 t.dim,
-                w - 136.0,
+                room,
             );
-            text(
-                &p,
-                pos2(card.right() - 12.0, card.center().y),
-                Align2::RIGHT_CENTER,
-                &ag.status,
-                semi(12.0),
-                if ag.active { t.accent } else { t.dim },
-            );
-            let _ = i;
             y += 56.0;
         }
 
         hrule(&p, Rangef::new(l, l + w), y, &t);
         y += 8.0;
 
-        // Bascule directe du pont MCP local
+        // Bascule directe du partage local avec les assistants IA
         let mcp = cx.v.cfg.mcp;
         let mut row = Rect::from_min_size(pos2(l, y), vec2(w, 48.0));
         let (resp, h) = tap(ui, &mut row, "ia-mcp-bascule");
         rr(&p, row, R_CARD, t.raised.gamma_multiply(0.55 * h));
-        text(
+        text_clip(
             &p,
             pos2(row.left() + 12.0, row.center().y - 8.0),
             Align2::LEFT_CENTER,
-            "Pont local MCP Lucarne",
+            "Partager avec mes assistants IA",
             semi(13.0),
             t.text,
+            w - 68.0,
         );
         let allowed = cx.v.cfg.mcp_allow.len();
         let sub = if mcp {
             format!(
-                "Actif · {allowed} accès · {} demande{}",
+                "Actif · {allowed} autorisation{} · {} demande{}",
+                if allowed > 1 { "s" } else { "" },
                 cx.v.mcp.log.len(),
                 if cx.v.mcp.log.len() > 1 { "s" } else { "" }
             )
         } else {
-            "Permet à Claude Code / Antigravity de piloter la barre".into()
+            "Autorise Claude Code ou Antigravity à lire la barre".into()
         };
         text_clip(
             &p,
@@ -360,19 +428,31 @@ impl AiPanel {
         // Actions rapides en pied de panneau
         let fy = bottom - 32.0;
         let cw = (w - 8.0) / 2.0;
-        if cx.chip(
+        if !cx.v.agents.list.is_empty()
+            || !cx.v.agents.quotas.is_empty()
+            || !cx.v.agents.checks.is_empty()
+        {
+            if cx.chip(
+                ui,
+                Rect::from_min_size(pos2(l, fy), vec2(cw, 32.0)),
+                "Agents et builds",
+                "ia-voir-agents",
+            ) {
+                cx.go(Open::Agents);
+            }
+        } else if cx.chip(
             ui,
             Rect::from_min_size(pos2(l, fy), vec2(cw, 32.0)),
             "Copier config Claude",
             "ia-copy-mcp",
         ) {
             cx.s.act(Action::Copy(crate::mcp::claude_command()));
-            cx.s.toast("Commande MCP copiée");
+            cx.s.toast("Commande copiée");
         }
         if cx.chip(
             ui,
             Rect::from_min_size(pos2(l + cw + 8.0, fy), vec2(cw, 32.0)),
-            "Permissions MCP",
+            "Choisir les accès",
             "ia-reg-mcp",
         ) {
             cx.ask(Ask::Settings("Données"));

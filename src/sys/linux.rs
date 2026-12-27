@@ -282,11 +282,16 @@ pub fn single(s: &S) -> bool {
 /// Relance Lucarne dans le même processus. Ne revient que si les erreurs s'enchaînent : la barre de KDE est alors rendue.
 fn relaunch() {
     use std::os::unix::process::CommandExt;
+    if stop_requested() {
+        stop();
+        return;
+    }
     let (n, born) = BORN.get().copied().unwrap_or((0, Instant::now()));
     // Mise à jour entre-temps : le noyau ajoute « (deleted) » au nom de l'ancien fichier.
     let Ok(exe) = std::env::current_exe()
         .map(|e| PathBuf::from(e.to_string_lossy().trim_end_matches(" (deleted)")))
     else {
+        stop();
         return;
     };
     let mut c = Command::new(exe);
@@ -294,10 +299,14 @@ fn relaunch() {
         Some(k) => {
             eprintln!("lucarne : reprise {k}");
             let _ = c.env(AGAIN, k.to_string()).exec();
+            // exec() ne revient qu'en cas d'échec (binaire supprimé/démonté) : toujours rendre la barre KDE.
+            stop();
         }
         None => {
             eprintln!("lucarne : trop d'erreurs de suite, arrêt");
             let _ = c.arg("kde").status();
+            // Filet de sécurité direct via D-Bus si le sous-processus n'a pas pu s'exécuter.
+            stop();
         }
     }
 }
@@ -312,15 +321,23 @@ pub fn revive(s: &S) {
 }
 /// Le bureau a coupé la liaison : s'il revient (KWin redémarré), Lucarne aussi. Sinon la session se ferme.
 pub(super) fn rejoin(why: &str) -> ! {
+    if stop_requested() {
+        stop();
+        std::process::exit(0);
+    }
     eprintln!("lucarne : liaison avec le bureau perdue ({why})");
     if (0..100).any(|_| {
+        if stop_requested() {
+            return false;
+        }
         std::thread::sleep(Duration::from_millis(100));
-        smithay_client_toolkit::reexports::client::Connection::connect_to_env().is_ok()
+        !stop_requested()
+            && smithay_client_toolkit::reexports::client::Connection::connect_to_env().is_ok()
     }) {
         relaunch()
     }
     stop();
-    std::process::exit(1)
+    std::process::exit(if stop_requested() { 0 } else { 1 })
 }
 
 pub fn start(s: &S) {
@@ -381,25 +398,54 @@ static STOP_REQ: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::
 static STOPPED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static SIG_PIPE_WR: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(-1);
 
-extern "C" fn on_signal(_sig: libc::c_int) {
-    STOP_REQ.store(true, std::sync::atomic::Ordering::SeqCst);
+const SIG_CODE_STOP: u8 = 1;
+const SIG_CODE_HUP: u8 = 2;
+
+extern "C" fn on_signal(sig: libc::c_int) {
+    let code = if sig == libc::SIGHUP {
+        SIG_CODE_HUP
+    } else {
+        STOP_REQ.store(true, std::sync::atomic::Ordering::SeqCst);
+        SIG_CODE_STOP
+    };
     let fd = SIG_PIPE_WR.load(std::sync::atomic::Ordering::Relaxed);
     if fd >= 0 {
-        let b = 1u8;
         unsafe {
-            let _ = libc::write(fd, (&b as *const u8).cast(), 1);
+            let _ = libc::write(fd, (&code as *const u8).cast(), 1);
         }
     }
 }
 
-/// Intercepte SIGTERM et SIGINT pour quitter proprement et restaurer la barre KDE à chaque fois.
-/// Ignore SIGHUP pour que fermer le terminal ayant lancé Lucarne ne ferme jamais la barre.
+/// Détache proprement stdin/stdout/stderr vers `/dev/null` quand le terminal parent se ferme (SIGHUP),
+/// afin d'éviter toute erreur `EIO` sur les prochains `eprintln!` tout en laissant Lucarne tourner.
+fn detach_terminal() {
+    unsafe {
+        let devnull = libc::open(c"/dev/null".as_ptr(), libc::O_RDWR | libc::O_CLOEXEC);
+        if devnull < 0 {
+            return;
+        }
+        for fd in [libc::STDIN_FILENO, libc::STDOUT_FILENO, libc::STDERR_FILENO] {
+            if libc::isatty(fd) == 1 {
+                let _ = libc::dup2(devnull, fd);
+            }
+        }
+        if devnull > 2 {
+            let _ = libc::close(devnull);
+        }
+    }
+}
+
+/// Intercepte SIGTERM, SIGINT et SIGQUIT pour restaurer immédiatement la barre KDE et quitter proprement.
+/// Intercepte SIGHUP pour détacher Lucarne du terminal fermé (sans fermer la barre ni casser stdout/stderr).
 pub fn install_signals(s: &S) {
     let mut fds = [-1i32; 2];
     if unsafe { libc::pipe(fds.as_mut_ptr()) } != 0 {
         return;
     }
     unsafe {
+        for fd in fds {
+            let _ = libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC);
+        }
         let flags = libc::fcntl(fds[1], libc::F_GETFL);
         if flags >= 0 {
             let _ = libc::fcntl(fds[1], libc::F_SETFL, flags | libc::O_NONBLOCK);
@@ -407,31 +453,39 @@ pub fn install_signals(s: &S) {
     }
     SIG_PIPE_WR.store(fds[1], std::sync::atomic::Ordering::SeqCst);
     unsafe {
-        let mut ign: libc::sigaction = std::mem::zeroed();
-        ign.sa_sigaction = libc::SIG_IGN;
-        libc::sigemptyset(&mut ign.sa_mask);
-        libc::sigaction(libc::SIGHUP, &ign, std::ptr::null_mut());
-
         let mut act: libc::sigaction = std::mem::zeroed();
         act.sa_sigaction = on_signal as *const () as usize;
         libc::sigemptyset(&mut act.sa_mask);
         act.sa_flags = libc::SA_RESTART;
-        for sig in [libc::SIGTERM, libc::SIGINT] {
+        for sig in [libc::SIGTERM, libc::SIGINT, libc::SIGQUIT, libc::SIGHUP] {
             libc::sigaction(sig, &act, std::ptr::null_mut());
         }
     }
     let rx = fds[0];
     let s = s.clone();
     spawn("signaux-os", move || {
-        let mut buf = [0u8; 8];
+        let mut buf = [0u8; 16];
         loop {
             let n = unsafe { libc::read(rx, buf.as_mut_ptr().cast(), buf.len()) };
             if n > 0 {
-                s.update(|d| {
-                    d.cmds.push(Cmd::Quit);
-                    true
-                });
-                break;
+                let bytes = &buf[..n as usize];
+                if bytes.contains(&SIG_CODE_HUP) {
+                    detach_terminal();
+                }
+                if bytes.contains(&SIG_CODE_STOP) {
+                    // Sauvegarde et restauration immédiate de KDE avant même d'attendre la boucle UI,
+                    // afin de ne jamais laisser un bureau sans barre si Wayland/GPU tarde ou est figé.
+                    s.flush();
+                    stop();
+                    s.update(|d| {
+                        d.cmds.push(Cmd::Quit);
+                        true
+                    });
+                    // Filet de sécurité si la boucle graphique ne sort pas sous 1,5 s.
+                    std::thread::sleep(Duration::from_millis(1500));
+                    std::process::exit(0);
+                }
+                continue;
             }
             if n == 0 {
                 break;
@@ -458,6 +512,7 @@ pub fn stop() {
     // La barre de KDE revient telle qu'elle était, quoi qu'il arrive.
     super::tray::restore_on_stop();
     super::kwin::stop();
+    stay(false);
     if let Some(dir) = dirs::runtime_dir().map(|d| d.join("lucarne"))
         && let Ok(entries) = std::fs::read_dir(&dir)
     {

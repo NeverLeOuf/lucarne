@@ -387,13 +387,14 @@ fn tile(
             StrokeKind::Inside,
         );
     }
-    text(
+    text_clip(
         p,
         pos2(q.center().x, q.bottom() - 15.0),
         Align2::CENTER_CENTER,
         name,
         if on { semi(12.0) } else { regular(12.0) },
         if on { t.text } else { t.dim },
+        (q.width() - 12.0).max(24.0),
     );
     resp
 }
@@ -401,7 +402,7 @@ fn tile(
 fn preset_tiles(ui: &mut Ui, t: &Theme, art: &Theme, c: &mut Config, big: bool) {
     let now = c.preset_now();
     let mut seen = now;
-    let n = if big && ui.available_width() < 640.0 {
+    let n = if ui.available_width() < 600.0 || (big && ui.available_width() < 720.0) {
         2
     } else {
         4
@@ -1001,7 +1002,7 @@ impl Settings {
                     .map(|i| [Place::Pill, Place::Bar][i])
             }
         };
-        card(ui, t, "Tout prêt", |ui| {
+        card(ui, t, "Style de barre", |ui| {
             preset_tiles(ui, t, &theme(&self.s), &mut self.c, false);
             self.mine_lines(ui, t);
             line(
@@ -2094,10 +2095,11 @@ impl Settings {
                     }
                 });
             }
+            let field_w = (ui.available_width() - 110.0).clamp(180.0, 320.0);
             ui.horizontal(|ui| {
                 ui.add(
                     TextEdit::singleline(&mut self.root)
-                        .desired_width(300.0)
+                        .desired_width(field_w)
                         .margin(Margin::symmetric(8, 8))
                         .background_color(t.raised)
                         .hint_text("Autre dossier à indexer"),
@@ -2160,7 +2162,7 @@ impl Settings {
             if self.c.weather {
                 ui.add(
                     TextEdit::singleline(&mut self.c.city)
-                        .desired_width(300.0)
+                        .desired_width((ui.available_width() - 24.0).clamp(180.0, 320.0))
                         .margin(Margin::symmetric(8, 8))
                         .background_color(t.raised)
                         .hint_text("Ta ville"),
@@ -2254,7 +2256,7 @@ impl Settings {
             line(
                 ui,
                 t,
-                "config.json",
+                "Fichier de réglages (config.json)",
                 "Tous les réglages en texte, à modifier à la main pendant que la barre tourne.",
                 |ui| {
                     if button(ui, "", "Ouvrir", false, t).clicked()

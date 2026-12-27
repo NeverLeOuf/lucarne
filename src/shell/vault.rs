@@ -87,6 +87,14 @@ impl Panel for Codes {
                 if cx.chip(ui, q, "Réessayer", "ouvrir le trousseau") {
                     vault::open(cx.s, true)
                 }
+                if cx.chip(
+                    ui,
+                    q.translate(vec2(128.0, 0.0)),
+                    "Réglages",
+                    "reglages trousseau",
+                ) {
+                    cx.ask(Ask::Settings("Données"))
+                }
             }
             return;
         }
@@ -330,8 +338,50 @@ impl Codes {
                 Err(e) => self.err = Some(e),
             }
         }
-        if back && cx.chip(ui, q.translate(vec2(104.0, 0.0)), "Annuler", "annuler") {
-            self.clear()
+        let mut next_x = q.right() + 8.0;
+        if back {
+            let cancel_r = Rect::from_min_size(pos2(next_x, cx.brim - 48.0), vec2(92.0, 32.0));
+            if cx.chip(ui, cancel_r, "Annuler", "annuler") {
+                self.clear()
+            }
+            next_x = cancel_r.right() + 8.0;
+        }
+        // Action directe sur l'état vide : coller la dernière copie texte déjà en mémoire (zéro blocage UI).
+        let clip_hint =
+            cx.s.get()
+                .clips
+                .front()
+                .and_then(|c| c.as_text())
+                .map(str::trim)
+                .filter(|s| !s.is_empty() && s.len() <= 512)
+                .map(str::to_owned);
+        if self.key.is_empty()
+            && let Some(clip) = clip_hint
+        {
+            let paste_w = (r.right() - 16.0 - next_x).min(156.0);
+            if paste_w >= 110.0
+                && cx.chip(
+                    ui,
+                    Rect::from_min_size(pos2(next_x, cx.brim - 48.0), vec2(paste_w, 32.0)),
+                    "Coller la copie",
+                    "coller-cle",
+                )
+            {
+                self.key = clip;
+                self.err = None;
+            }
+        } else if !back && !cx.v.cfg.vault {
+            let on_w = (r.right() - 16.0 - next_x).min(188.0);
+            if on_w >= 120.0
+                && cx.chip(
+                    ui,
+                    Rect::from_min_size(pos2(next_x, cx.brim - 48.0), vec2(on_w, 32.0)),
+                    "Activer dans l'encoche",
+                    "activer-coffre",
+                )
+            {
+                cx.s.set(|c| c.vault = true);
+            }
         }
     }
 }

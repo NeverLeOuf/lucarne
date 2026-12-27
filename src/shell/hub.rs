@@ -59,8 +59,13 @@ impl Panel for Hub {
             "Contrôles".into(),
         ];
         // Si l'heure vit déjà à droite, un bouton Calendrier discret évite tout doublon ; sinon l'heure tient le coin.
-        let when =
-            Rect::from_min_size(bar.min, vec2(width(&p, "00:00", display(20.0)) + 4.0, 36.0));
+        let day_lbl = format!("{} {}", day_short(cx.clock.weekday()), cx.clock.day());
+        let when_w = if cx.v.cfg.clock_in_status() {
+            (width(&p, &day_lbl, semi(12.0)) + 34.0).max(width(&p, "00:00", display(20.0)) + 4.0)
+        } else {
+            width(&p, "00:00", display(20.0)) + 4.0
+        };
+        let when = Rect::from_min_size(bar.min, vec2(when_w, 36.0));
         let (resp, h) = hot(ui, when, "heure");
         rr(
             &p,
@@ -81,7 +86,7 @@ impl Panel for Hub {
                 &p,
                 pos2(when.left() + 24.0, when.center().y),
                 Align2::LEFT_CENTER,
-                format!("{} {}", day_short(cx.clock.weekday()), cx.clock.day()),
+                &day_lbl,
                 semi(12.0),
                 t.text,
             );
@@ -362,6 +367,17 @@ impl Hub {
                 regular(13.0),
                 t.dim,
             );
+            if cx.chip(
+                ui,
+                Rect::from_min_max(
+                    pos2(c.left() + 8.0, c.bottom() - 40.0),
+                    c.max - vec2(8.0, 8.0),
+                ),
+                "Ouvrir le calendrier",
+                "hub-calendrier",
+            ) {
+                cx.ask(Ask::Day(sel));
+            }
         }
         for (i, e) in ev.iter().take(3).enumerate() {
             let y = c.top() + 48.0 + i as f32 * 38.0;
@@ -1090,28 +1106,30 @@ impl Hub {
         if cx.v.stash.is_empty() {
             text(
                 &p,
-                c.center() - vec2(0.0, 4.0),
+                c.center() - vec2(0.0, 20.0),
                 Align2::CENTER_CENTER,
                 ic::TRAY,
-                icon(28.0),
+                icon(22.0),
                 t.dim,
             );
-            text(
+            text_clip(
                 &p,
-                c.center() + vec2(0.0, 24.0),
+                c.center() + vec2(0.0, 4.0),
                 Align2::CENTER_CENTER,
-                "Dépose un fichier au centre de la barre",
+                "Dépose un fichier sur l'encoche pour le garder ici",
                 regular(12.0),
                 t.dim,
+                c.width() - 24.0,
             );
-            text(
-                &p,
-                c.center() + vec2(0.0, 40.0),
-                Align2::CENTER_CENTER,
-                "pour le garder sous la main.",
-                regular(12.0),
-                t.dim,
-            );
+            if cx.chip(
+                ui,
+                Rect::from_center_size(c.center() + vec2(0.0, 34.0), vec2(128.0, 28.0)),
+                "Ouvrir Fichiers",
+                "hub-reserve-fichiers",
+            ) {
+                cx.s.act(Action::Tool(vec!["files".into()]));
+                cx.go(Open::None);
+            }
         }
         for (i, f) in cx.v.stash.clone().iter().take(3).enumerate() {
             let q = Rect::from_min_size(

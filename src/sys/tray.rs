@@ -9,11 +9,7 @@ use std::{
     collections::HashMap,
     io::Read,
     path::{Path, PathBuf},
-    sync::{
-        Mutex,
-        atomic::{AtomicBool, Ordering::Relaxed},
-        mpsc,
-    },
+    sync::{Mutex, atomic::AtomicBool, mpsc},
     time::Duration,
 };
 
@@ -124,7 +120,7 @@ pub fn start(s: &S) {
             key(&g, z, &on)
         });
         loop {
-            if STOPPING.load(Relaxed) {
+            if STOPPING.load(std::sync::atomic::Ordering::SeqCst) {
                 return;
             }
             let (g, zen, bars) = look();
@@ -138,14 +134,16 @@ pub fn start(s: &S) {
                 super::kwin::auto_desks(auto)
             }
             let on = c.get().cfg.hide_taskbar;
-            if !STOPPING.load(Relaxed) && (on != was || (!on && saved_path().exists())) {
+            if !STOPPING.load(std::sync::atomic::Ordering::SeqCst)
+                && (on != was || (!on && saved_path().exists()))
+            {
                 if let Err(m) = replace_panel(on) {
                     c.toast(m)
                 }
                 was = on;
             }
             c.pause(Duration::from_secs(5), |d| {
-                STOPPING.load(Relaxed)
+                STOPPING.load(std::sync::atomic::Ordering::SeqCst)
                     || d.cfg.hide_taskbar != was
                     || d.cfg.desks_auto != auto
                     || key(&d.cfg, d.zen, &d.screens) != last
@@ -706,16 +704,46 @@ fn moves() -> Vec<(String, String, String)> {
     ));
     v
 }
+/// Script Plasma qui restaure les panneaux sauvegardés, puis débloque en filet de sécurité
+/// tout panneau du bas resté réduit à 1 px en autohide (ex. si plasmashell a réattribué les IDs).
+fn restore_js(sv: Option<&Saved>) -> String {
+    let mut js = String::new();
+    let mut known_ids = Vec::new();
+    let word = |h: &str| !h.is_empty() && h.chars().all(|c| c.is_ascii_alphanumeric());
+    if let Some(sv) = sv {
+        for (id, m, a, off, min, max) in &sv.shapes {
+            known_ids.push(*id);
+            if word(m) && word(a) {
+                js += &format!(
+                    "(function(){{ const p = panelById({id}); if (p) {{ p.minimumLength = {min}; p.maximumLength = {max}; p.alignment = '{a}'; p.offset = {off}; p.lengthMode = '{m}'; }} }})();"
+                )
+            }
+        }
+        for (id, h) in &sv.panels {
+            if !known_ids.contains(id) {
+                known_ids.push(*id);
+            }
+            if word(h) {
+                js += &format!(
+                    "(function(){{ const p = panelById({id}); if (p) p.hiding = '{h}'; }})();"
+                )
+            }
+        }
+    }
+    js += "panels().filter(p => p.location == 'bottom' && p.hiding == 'autohide' && p.minimumLength == 1 && p.maximumLength == 1).forEach(p => { p.lengthMode = 'fill'; p.hiding = 'none'; });";
+    js
+}
+
 /// Appelé à la fermeture de Lucarne : empêche tout masquage ultérieur et restaure la barre KDE.
 pub(super) fn restore_on_stop() {
-    STOPPING.store(true, Relaxed);
+    STOPPING.store(true, std::sync::atomic::Ordering::SeqCst);
     let _ = replace_panel(false);
 }
 /// Range le panneau du bas (il reste joignable au bord de l'écran) et reprend ses touches. L'état d'origine
 /// est écrit avant tout changement : même après un arrêt brutal, le prochain lancement sait le rendre.
 pub fn replace_panel(on: bool) -> Result<(), String> {
     let _guard = PANEL_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    if on && STOPPING.load(Relaxed) {
+    if on && STOPPING.load(std::sync::atomic::Ordering::SeqCst) {
         return Ok(());
     }
     let f = saved_path();
@@ -743,8 +771,13 @@ pub fn replace_panel(on: bool) -> Result<(), String> {
                 ))
             }
             let _ = std::fs::create_dir_all(data_dir());
-            std::fs::write(&f, serde_json::to_vec(&sv).map_err(|e| e.to_string())?)
+            let tmp = f.with_extension("json.tmp");
+            std::fs::write(&tmp, serde_json::to_vec(&sv).map_err(|e| e.to_string())?)
                 .map_err(|e| e.to_string())?;
+            std::fs::rename(&tmp, &f).map_err(|e| e.to_string())?;
+        }
+        if STOPPING.load(std::sync::atomic::Ordering::SeqCst) {
+            return Ok(());
         }
         plasma(
             "panels().filter(p => p.location == 'bottom').forEach(p => { p.hiding = 'autohide'; p.lengthMode = 'custom'; p.alignment = 'right'; p.minimumLength = 1; p.maximumLength = 1; })",
@@ -769,28 +802,18 @@ pub fn replace_panel(on: bool) -> Result<(), String> {
         }
         return Ok(());
     }
-    let Ok(b) = std::fs::read(&f) else {
+    let sv: Option<Saved> = std::fs::read(&f)
+        .ok()
+        .and_then(|b| serde_json::from_slice(&b).ok());
+    // Même sans fichier ou si le JSON a été corrompu, on débloque tout panneau du bas resté réduit à 1 px.
+    let js = restore_js(sv.as_ref());
+    if sv.is_none() && !f.exists() {
+        let _ = plasma(&js);
         return Ok(());
-    };
-    let sv: Saved = serde_json::from_slice(&b).map_err(|e| e.to_string())?;
-    let mut js = String::new();
-    let word = |h: &str| h.chars().all(|c| c.is_ascii_alphabetic());
-    for (id, m, a, off, min, max) in &sv.shapes {
-        if word(m) && word(a) {
-            js += &format!(
-                "(function(){{ const p = panelById({id}); if (p) {{ p.minimumLength = {min}; p.maximumLength = {max}; p.alignment = '{a}'; p.offset = {off}; p.lengthMode = '{m}'; }} }})();"
-            )
-        }
-    }
-    for (id, h) in &sv.panels {
-        if h.chars().all(|c| c.is_ascii_alphabetic()) {
-            js +=
-                &format!("(function(){{ const p = panelById({id}); if (p) p.hiding = '{h}'; }})();")
-        }
     }
     // Toujours restaurer la barre Plasma en premier, même si kglobalaccel est déjà coupé lors d'un arrêt système.
     plasma(&js)?;
-    if let Some(a) = accel() {
+    if let (Some(sv), Some(a)) = (sv, accel()) {
         for ((from, to, label), (_, old)) in moves().iter().zip(&sv.keys) {
             let dst = ["lucarne", to, "Lucarne", label];
             let mut mine: Vec<i32> = keys(&a, &dst)
@@ -806,7 +829,10 @@ pub fn replace_panel(on: bool) -> Result<(), String> {
             let _ = set(&a, &["plasmashell", from, "plasmashell", from], old);
         }
     }
-    std::fs::remove_file(&f).map_err(|e| e.to_string())
+    if f.exists() {
+        std::fs::remove_file(&f).map_err(|e| e.to_string())?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -841,5 +867,21 @@ mod tests {
                 .collect::<String>(),
             "a-b"
         );
+    }
+    #[test]
+    fn script_restauration_kde_toujours_sur() {
+        let sv = Saved {
+            panels: vec![(2, "none".into())],
+            shapes: vec![(2, "fill".into(), "center".into(), 0, 1920, 1920)],
+            keys: vec![],
+        };
+        let js = restore_js(Some(&sv));
+        assert!(js.contains("panelById(2)"));
+        assert!(js.contains("p.hiding = 'none'"));
+        assert!(js.contains("p.lengthMode = 'fill'"));
+        assert!(js.contains("p.minimumLength == 1 && p.maximumLength == 1"));
+        // Sans sauvegarde, le filet de sécurité débloque tout de même un panneau coincé à 1 px.
+        let fallback = restore_js(None);
+        assert!(fallback.contains("p.lengthMode = 'fill'; p.hiding = 'none'"));
     }
 }

@@ -365,9 +365,10 @@ panneau habituel. Si KWin refuse de donner les menus, Lucarne le dit et ne retir
 ### Remplacer la barre de KDE
 
 Réglages, « Remplacer la barre de KDE » : elle se range hors de l'écran et
-Lucarne reprend Meta et Meta+1 à 9. L'état d'origine est noté dans `~/.local/share/lucarne/barre-kde.json` avant tout
-changement ; il est remis quand on coupe le réglage, avec `lucarne quit`, ou au lancement suivant après un arrêt brutal.
-Si Lucarne ne démarre plus : `lucarne kde`.
+Lucarne reprend Meta et Meta+1 à 9. L'état d'origine est noté atomiquement dans `~/.local/share/lucarne/barre-kde.json` avant tout
+changement ; il est remis immédiatement quand on coupe le réglage, avec `lucarne quit`, sur `SIGTERM`/`SIGINT`/`SIGQUIT` (même si l'affichage se fige), ou au lancement suivant après un arrêt brutal.
+Fermer le terminal qui a lancé Lucarne (`SIGHUP`) la détache proprement sans fermer la barre.
+Si Lucarne ne démarre plus : `lucarne kde` (qui débloque aussi tout panneau du bas resté réduit même si son identifiant Plasma a changé).
 
 ### Après une erreur
 
@@ -518,7 +519,8 @@ ou un jeton gardé en clair dans `~/.config/lucarne/github.json`, lisible par to
   posée en haut ou en bas, découpée au contour des îlots si le bureau n'a pas de transparence ; elle demande `libxkbcommon-x11`.
   Essayé avec KWin X11 et Openbox dans le cloud, jamais sur un vrai PC, et pas encore installé. Pas de bande réservée en mode
   fixe, et une seule barre. `lucarne` lancé dans un terminal dit « mode fenêtre » dans ce cas. Le `.exe` n'est pas fait pour Wine.
-- Encoche vivante, statuts indépendants à droite et Widget Studio : vérifiés par tests et contrôle des places sur toutes les largeurs, pas encore installés ni essayés sur un vrai écran KDE ou Windows. Les mini-panneaux Réseau, Bluetooth et Énergie s'ouvrent sous leur icône respective ; le temps d'écran du module suit la durée de la session en cours.
+- Encoche vivante, statuts indépendants à droite, Widget Studio et Temps d'écran par catégorie (0.15.0) : vérifiés par tests et contrôle des places sur toutes les largeurs, pas encore installés ni essayés sur un vrai écran KDE ou Windows. Les mini-panneaux Réseau, Bluetooth, Énergie, Espace IA (avec anneaux de quotas en direct) et Temps d'écran (répartition par catégorie, 100 % local, oublié chaque nuit) s'ouvrent sous leur icône ou module respectif. Le comptage du temps d'écran et la détection d'absence (`ext-idle-notify-v1` sous Wayland, `GetLastInputInfo` sous Windows) n'ont pas encore tourné dans une vraie session.
+- Résilience SIGHUP / SIGTERM / SIGQUIT et restauration KDE/Windows (0.15.0) : vérifiées par tests unitaires et compilation Linux/Windows, pas encore installées ni éprouvées lors d'une vraie déconnexion de session Plasma ou Windows.
 - Coffre des codes (0.14.0) : pas encore installé. Essayé avec GNOME Keyring et un bureau Wayland sans écran, jamais avec KWallet ; sous Windows, compilé seulement.
   La page est reconnue à son titre : un site qui n'y écrit ni son nom ni « connexion » n'est pas vu, et un site trompeur peut imiter ce titre, donc regarde
   l'adresse avant de coller. Pas de lecture de QR code ni d'export ; garde les codes de secours donnés par chaque site. Un programme lancé sous ton

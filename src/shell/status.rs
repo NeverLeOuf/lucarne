@@ -106,21 +106,43 @@ impl Island for Status {
             }
             let (g, full_s, compact_s, detail, warn) = studio::live_modes(wid, cx);
             let shown_s = if compact { &compact_s } else { &full_s };
-            text(
-                &p,
-                pos2(q.left() + 14.0, r.center().y),
-                Align2::CENTER_CENTER,
-                g,
-                icon(14.0),
-                if warn { t.warn } else { t.accent },
-            );
-            text(
+            let ai_quota = (wid == Module::Ai)
+                .then(|| {
+                    cx.v.agents
+                        .quotas
+                        .iter()
+                        .filter(|q| q.alive(cx.clock))
+                        .max_by(|a, b| a.used.total_cmp(&b.used))
+                })
+                .flatten();
+            if let Some(qt) = ai_quota {
+                ring(
+                    &p,
+                    pos2(q.left() + 14.0, r.center().y),
+                    6.5,
+                    qt.used / 100.0,
+                    2.2,
+                    agents::heat(qt, &t),
+                    t.raised,
+                );
+            } else {
+                text(
+                    &p,
+                    pos2(q.left() + 14.0, r.center().y),
+                    Align2::CENTER_CENTER,
+                    g,
+                    icon(14.0),
+                    if warn { t.warn } else { t.accent },
+                );
+            }
+            text_clip(
                 &p,
                 pos2(q.left() + 26.0, r.center().y),
                 Align2::LEFT_CENTER,
                 shown_s,
                 semi(12.0),
                 if warn { t.warn } else { t.text },
+                (q.width() - 32.0).max(16.0),
             );
             if b.hovered() && !b.dragged() {
                 cx.peek.hover = Some((
@@ -150,7 +172,7 @@ impl Island for Status {
                     Module::Perf => cx.toggle(Open::Monitor),
                     Module::Weather => cx.toggle(Open::Calendar),
                     Module::Ai => cx.ask(Ask::Ai(Slot::Status)),
-                    Module::ScreenTime => cx.ask(Ask::Hub(0)),
+                    Module::ScreenTime => cx.ask(Ask::Screen(Slot::Status)),
                     Module::Controls => cx.toggle(Open::Quick),
                 }
             }

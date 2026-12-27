@@ -350,14 +350,10 @@ impl Panel for Phone {
         h += Self::jobs(x).len() as f32 * ROW;
         if x.offer.is_none() {
             h += if x.peers.is_empty() {
-                128.0
-                    + if matches!(x.net, Net::Off) || x.shut.is_some() {
-                        32.0
-                    } else {
-                        0.0
-                    }
+                160.0
             } else {
-                TITLE + x.peers.len().min(5) as f32 * ROW + self.send_h(cx.v)
+                let empty_stash = if cx.v.stash.is_empty() { 44.0 } else { 0.0 };
+                TITLE + x.peers.len().min(5) as f32 * ROW + self.send_h(cx.v) + empty_stash
             }
         }
         vec2(420.0, h)
@@ -425,13 +421,14 @@ impl Panel for Phone {
         }
         if x.peers.is_empty() {
             let (a, b) = Self::alone(&x);
-            text(
+            text_clip(
                 &p,
                 pos2(l + 16.0, y + 20.0),
                 Align2::LEFT_CENTER,
                 a,
                 semi(13.0),
                 t.text,
+                w - 32.0,
             );
             let g = p.layout(b, regular(13.0), t.dim, w - 32.0);
             p.galley(pos2(l + 16.0, y + 40.0), g, t.dim);
@@ -441,12 +438,39 @@ impl Panel for Phone {
                     .max_rect(foot)
                     .layout(Layout::left_to_right(Align::Center)),
             );
-            if x.net == Net::Off {
-                if button(&mut u, "", "Allumer le partage", true, &t).clicked() {
-                    cx.s.set(|c| c.share = true)
+            u.spacing_mut().item_spacing.x = 8.0;
+            match &x.net {
+                Net::Off => {
+                    if button(&mut u, "", "Allumer le partage", true, &t).clicked() {
+                        cx.s.set(|c| c.share = true)
+                    }
+                    if button(&mut u, ic::GLOBE, "Obtenir LocalSend", false, &t).clicked() {
+                        cx.s.act(Action::Url("https://localsend.org".into()));
+                    }
                 }
-            } else if x.shut.is_some() && button(&mut u, "", "Autoriser", true, &t).clicked() {
-                share::unlock(cx.s)
+                Net::Broken(_) => {
+                    if button(&mut u, "", "Réessayer", true, &t).clicked() {
+                        share::look(cx.s);
+                        cx.s.toast("Nouvelle tentative de partage…");
+                    }
+                }
+                Net::On(_) if x.shut.is_some() => {
+                    if button(&mut u, "", "Autoriser", true, &t).clicked() {
+                        share::unlock(cx.s)
+                    }
+                    if button(&mut u, "", "Chercher à nouveau", false, &t).clicked() {
+                        share::look(cx.s);
+                    }
+                }
+                Net::On(_) => {
+                    if button(&mut u, "", "Chercher à nouveau", true, &t).clicked() {
+                        share::look(cx.s);
+                        cx.s.toast("Recherche d'appareils sur le Wi-Fi…");
+                    }
+                    if button(&mut u, ic::GLOBE, "Obtenir LocalSend", false, &t).clicked() {
+                        cx.s.act(Action::Url("https://localsend.org".into()));
+                    }
+                }
             }
             return;
         }
@@ -490,6 +514,27 @@ impl Panel for Phone {
                 y += 32.0
             }
             y += 8.0
+        } else {
+            let hint = Rect::from_min_size(pos2(l + 8.0, y + 4.0), vec2(w - 16.0, 36.0));
+            rr(&p, hint, R_CTRL, t.surface);
+            let btn_r = Rect::from_min_size(
+                pos2(hint.right() - 108.0, hint.top() + 4.0),
+                vec2(104.0, 28.0),
+            );
+            text_clip(
+                &p,
+                pos2(hint.left() + 12.0, hint.center().y),
+                Align2::LEFT_CENTER,
+                "Glisse un fichier sur l'encoche pour l'envoyer",
+                regular(12.0),
+                t.dim,
+                (btn_r.left() - hint.left() - 20.0).max(40.0),
+            );
+            if cx.chip(ui, btn_r, "Ouvrir Fichiers", "tel-fichiers") {
+                cx.s.act(Action::Tool(vec!["files".into()]));
+                cx.go(Open::None);
+            }
+            y += 44.0;
         }
         title(
             &p,

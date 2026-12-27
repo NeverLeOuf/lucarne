@@ -499,7 +499,18 @@ pub fn vital(name: &str) -> bool {
 }
 /// Dossiers de même volume : un déplacement y est instantané.
 pub fn same_disk(a: &Path, b: &Path) -> bool {
+    fn dir_of(p: &Path) -> &Path {
+        if p.is_dir() {
+            p
+        } else {
+            p.parent().unwrap_or(p)
+        }
+    }
     matches!((fs::metadata(a), fs::metadata(b)), (Ok(a), Ok(b)) if a.dev() == b.dev())
+        || matches!(
+            (fs::metadata(dir_of(a)), fs::metadata(dir_of(b))),
+            (Ok(a), Ok(b)) if a.dev() == b.dev()
+        )
 }
 pub fn exe(pid: u32) -> Option<PathBuf> {
     fs::read_link(format!("/proc/{pid}/exe")).ok()
