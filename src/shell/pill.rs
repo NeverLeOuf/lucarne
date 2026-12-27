@@ -396,7 +396,7 @@ impl Island for Pill {
             cx.s.act(Action::Media("PlayPause"))
         }
         if resp.secondary_clicked() {
-            cx.toggle(Open::Studio)
+            cx.ask(Ask::BarMenu(Slot::Pill))
         }
     }
 }

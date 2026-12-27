@@ -128,7 +128,7 @@ impl Island for Status {
             }
             if resp.secondary_clicked() {
                 cx.peek.dismiss();
-                cx.toggle(Open::Studio);
+                cx.ask(Ask::BarMenu(Slot::Status));
             }
             // Molette : volume.
             let d = ui.input(|i| i.smooth_scroll_delta().y);
@@ -172,7 +172,7 @@ fn zones(p: &Painter, cx: &Look) -> Vec<(&'static str, &'static str, String, Str
             "reseau",
             g,
             String::new(),
-            format!("{net}\nClic : mini-panneau Réseau · Clic droit : Studio"),
+            format!("{net}\nClic : mini-panneau Réseau · Clic droit : menu"),
             30.0,
         ))
     }
@@ -282,7 +282,7 @@ fn zones(p: &Painter, cx: &Look) -> Vec<(&'static str, &'static str, String, Str
             "heure",
             "",
             day,
-            "Date et heure\nClic : calendrier · Clic droit : Widget Studio".into(),
+            "Date et heure\nClic : calendrier · Clic droit : menu & quitter".into(),
             cw,
         ));
     }

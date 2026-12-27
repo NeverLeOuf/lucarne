@@ -131,7 +131,7 @@ pub fn demo(s: &S, dark: bool) {
         "12 rue des Lilas",
         "Merci, à demain !",
     ]
-    .map(String::from)
+    .map(ClipEntry::from)
     .into();
 }
 

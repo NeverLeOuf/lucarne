@@ -276,6 +276,8 @@ struct W {
     urgent: bool,
     desks: Vec<String>,
     bare: bool,
+    #[serde(default)]
+    fs: bool,
     out: String,
     area: Option<[i32; 4]>,
 }
@@ -292,6 +294,7 @@ impl From<W> for Win {
             urgent: w.urgent,
             desks: w.desks,
             bare: w.bare,
+            fullscreen: w.fs,
             out: w.out,
             area: w.area,
         }

@@ -1,10 +1,10 @@
 //! Le premier lancement, en trois étapes.
 //! L'accueil ne prend ni le clavier ni les clics d'à côté : on essaie pour de vrai pendant qu'il est là, et il attend.
 use super::*;
-use crate::config::{BARE, FLUID, PRESETS, PRO};
+use crate::config::{FLUID, MAC, PRESETS, PRO};
 use std::sync::Mutex;
 
-const SIZE: Vec2 = vec2(700.0, 440.0);
+const SIZE: Vec2 = vec2(780.0, 444.0);
 /// Temps laissé à une fenêtre qu'on vient d'ouvrir depuis l'accueil, avant qu'il ne revienne au centre.
 const AWAY: f64 = 15.0;
 
@@ -72,7 +72,10 @@ impl Panel for Welcome {
         let t = cx.t;
         let p = ui.painter().clone();
         let q = r.shrink2(vec2(28.0, 0.0));
-        let facts = self.facts.as_ref().and_then(|f| f.lock().unwrap().clone());
+        let facts = self
+            .facts
+            .as_ref()
+            .and_then(|f| f.lock().unwrap_or_else(|e| e.into_inner()).clone());
         let (title, sub) = match (self.step, self.won) {
             (0, _) => (
                 "Bienvenue ! Choisis ton style",
@@ -205,6 +208,11 @@ impl Welcome {
         self.step = i;
         cx.s.poke();
     }
+    /// La `i`-ème de quatre colonnes (pour les 4 styles de barre).
+    fn fourth(b: Rect, i: usize, h: f32) -> Rect {
+        let w = (b.width() - 36.0) / 4.0;
+        Rect::from_min_size(pos2(b.left() + i as f32 * (w + 12.0), b.top()), vec2(w, h))
+    }
     /// La `i`-ème de trois colonnes.
     fn third(b: Rect, i: usize, h: f32) -> Rect {
         let w = (b.width() - 32.0) / 3.0;
@@ -216,13 +224,8 @@ impl Welcome {
         let art = crate::tools::theme(cx.s);
         let now = cx.v.cfg.preset_now();
         let mut seen = now;
-        // Trois suffisent ici ; la quatrième attend dans les réglages.
-        for (i, (id, name, promise, _)) in PRESETS
-            .into_iter()
-            .filter(|p| [FLUID, PRO, BARE].contains(&p.0))
-            .enumerate()
-        {
-            let (mut c, p) = cx.rise(ui, base, Self::third(b, i, 232.0), i);
+        for (i, (id, name, promise, _)) in PRESETS.into_iter().enumerate() {
+            let (mut c, p) = cx.rise(ui, base, Self::fourth(b, i, 224.0), i);
             let (resp, h) = tap(ui, &mut c, ("style", id));
             let on = now == Some(id);
             rr(
@@ -231,7 +234,7 @@ impl Welcome {
                 R_CARD,
                 t.raised.gamma_multiply(0.35 + 0.4 * h.max(on as u8 as f32)),
             );
-            let s = Rect::from_min_size(c.min + vec2(10.0, 10.0), vec2(c.width() - 20.0, 142.0));
+            let s = Rect::from_min_size(c.min + vec2(8.0, 8.0), vec2(c.width() - 16.0, 134.0));
             crate::tools::preset_art(&p, s, &art, id);
             if on {
                 p.rect_stroke(
@@ -243,13 +246,14 @@ impl Welcome {
             }
             let g = match id {
                 FLUID => ic::SPARKLE,
+                MAC => ic::DESKTOP,
                 PRO => ic::LIGHTNING,
                 _ => ic::FEATHER,
             };
-            let w = width(&p, name, semi(15.0));
+            let w = width(&p, name, semi(13.0));
             text(
                 &p,
-                pos2(c.center().x - w / 2.0 - 4.0, c.bottom() - 52.0),
+                pos2(c.center().x - w / 2.0 - 4.0, c.bottom() - 48.0),
                 Align2::CENTER_CENTER,
                 g,
                 icon_fill(18.0),
@@ -257,19 +261,20 @@ impl Welcome {
             );
             text(
                 &p,
-                pos2(c.center().x + 11.0, c.bottom() - 52.0),
+                pos2(c.center().x + 10.0, c.bottom() - 48.0),
                 Align2::CENTER_CENTER,
                 name,
-                semi(15.0),
+                semi(13.0),
                 t.text,
             );
-            text(
+            text_clip(
                 &p,
-                pos2(c.center().x, c.bottom() - 32.0),
+                pos2(c.center().x, c.bottom() - 26.0),
                 Align2::CENTER_CENTER,
                 promise,
                 regular(12.0),
                 t.dim,
+                c.width() - 16.0,
             );
             if id == FLUID {
                 let w = width(&p, "Recommandé", semi(10.0)) + 16.0;
@@ -300,7 +305,7 @@ impl Welcome {
             .painter()
             .layout(say.into(), regular(13.0), t.dim, b.width());
         ui.painter()
-            .galley(pos2(b.left(), b.top() + 248.0), g, t.dim);
+            .galley(pos2(b.left(), b.top() + 240.0), g, t.dim);
     }
     /// Les touches à presser, en grand. Pressées, elles bondissent, s'allument, et trois idées arrivent.
     fn power(&mut self, ui: &mut Ui, b: Rect, base: f32, key: &str, cx: &mut Cx) {

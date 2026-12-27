@@ -304,7 +304,7 @@ impl Panel for Quick {
     fn size(&self, cx: &Look) -> Vec2 {
         vec2(
             372.0,
-            326.0
+            378.0
                 + self.mixer_height(cx.v)
                 + if cx.v.st.brightness.is_some() {
                     52.0
@@ -342,7 +342,7 @@ impl Panel for Quick {
         self.mixer_ui(ui, l, w, y, cx);
         y += self.mixer_height(cx.v);
         hrule(ui.painter(), Rangef::new(l + 6.0, l + w - 6.0), y - 3.0, &t);
-        let bw = (w - 30.0) / 4.0;
+        let bw = (w - 24.0) / 4.0;
         for (i, (g, name, a)) in [
             (ic::CAMERA, "Capture", Action::Screenshot),
             (ic::LOCK, "Verrouiller", Action::Lock),
@@ -390,10 +390,11 @@ impl Panel for Quick {
             }
         }
         ui.set_opacity(base);
+        let mut fy = y + 74.0;
         if let Some((b, ch)) = st.battery {
             text(
                 &p,
-                pos2(l + 6.0, y + 83.0),
+                pos2(l + 6.0, fy + 8.0),
                 Align2::LEFT_CENTER,
                 if ch {
                     "Batterie, en charge"
@@ -405,12 +406,53 @@ impl Panel for Quick {
             );
             text(
                 &p,
-                pos2(l + w - 6.0, y + 83.0),
+                pos2(l + w - 6.0, fy + 8.0),
                 Align2::RIGHT_CENTER,
                 format!("{:.0} %", b * 100.0),
                 semi(12.0),
                 if b < 0.15 && !ch { t.warn } else { t.text },
             );
+            fy += 26.0;
+        }
+        hrule(&p, Rangef::new(l + 6.0, l + w - 6.0), fy, &t);
+        let mut qrow = Rect::from_min_size(pos2(l, fy + 8.0), vec2(w, 36.0));
+        let (r_quit, h_quit) = tap(ui, &mut qrow, "rapide quitter");
+        rr(
+            &p,
+            qrow,
+            R_CTRL,
+            t.warn.gamma_multiply(0.08 + 0.14 * h_quit),
+        );
+        text(
+            &p,
+            pos2(qrow.left() + 18.0, qrow.center().y),
+            Align2::CENTER_CENTER,
+            ic::SIGN_OUT,
+            icon(18.0),
+            t.warn,
+        );
+        text(
+            &p,
+            pos2(qrow.left() + 36.0, qrow.center().y),
+            Align2::LEFT_CENTER,
+            "Quitter Lucarne",
+            semi(13.0),
+            t.warn.lerp_to_gamma(t.text, 0.25 * (1.0 - h_quit)),
+        );
+        text(
+            &p,
+            pos2(qrow.right() - 12.0, qrow.center().y),
+            Align2::RIGHT_CENTER,
+            "Restaure la barre système",
+            regular(12.0),
+            t.dim,
+        );
+        if r_quit.clicked() {
+            cx.go(Open::None);
+            cx.s.update(|d| {
+                d.cmds.push(Cmd::Quit);
+                true
+            });
         }
     }
 }

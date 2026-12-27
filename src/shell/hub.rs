@@ -27,6 +27,8 @@ impl Panel for Hub {
                 + 16.0
                 + if self.tab == 0 {
                     QUICK + if cx.v.media.is_some() { STRIP } else { 0.0 }
+                } else if self.tab == 5 {
+                    44.0
                 } else {
                     0.0
                 },
@@ -217,7 +219,7 @@ impl Hub {
         let p0 = ui.painter().clone();
         let today = now.date_naive();
         let sel = self.day.unwrap_or(today);
-        let dw = (b.width() - 6.0 * 10.0) / 7.0;
+        let dw = (b.width() - 6.0 * 8.0) / 7.0;
         for i in 0..7 {
             let d = now.date_naive() + chrono::Duration::days(i);
             let (mut q, p) = cx.rise(
@@ -276,7 +278,7 @@ impl Hub {
                 }
             }
         }
-        let cw = (b.width() - 20.0) / 3.0;
+        let cw = (b.width() - 16.0) / 3.0;
         let card = |i: f32| {
             Rect::from_min_max(
                 pos2(b.left() + i * (cw + 8.0), b.top() + 70.0),
@@ -613,7 +615,7 @@ impl Hub {
                 false,
             ),
         ];
-        let cw = (b.width() - 30.0) / 4.0;
+        let cw = (b.width() - 24.0) / 4.0;
         for (i, (n, v, sub, bar, bad)) in cards.into_iter().enumerate() {
             let (mut c, p) = cx.rise(
                 ui,
@@ -1043,7 +1045,30 @@ impl Hub {
             &t,
         );
         hrule(&p, b.x_range(), b.top() + 153.0, &t);
-        title(&p, c.min + vec2(16.0, 20.0), "Réserve de fichiers", &t);
+        let stash_len = cx.v.stash.len();
+        let stash_title = if stash_len > 3 {
+            format!("Réserve de fichiers · {stash_len}")
+        } else {
+            "Réserve de fichiers".into()
+        };
+        title(&p, c.min + vec2(16.0, 20.0), &stash_title, &t);
+        if stash_len > 0 {
+            let clr = Rect::from_min_size(pos2(c.right() - 56.0, c.top() + 8.0), vec2(46.0, 24.0));
+            let (rc, hc) = hot(ui, clr, "vider-reserve");
+            rr(&p, clr, FULL, t.raised.gamma_multiply(0.6 * hc));
+            text(
+                &p,
+                clr.center(),
+                Align2::CENTER_CENTER,
+                "Vider",
+                regular(12.0),
+                t.dim.lerp_to_gamma(t.text, hc),
+            );
+            if rc.clicked() {
+                cx.s.get().store.stash.clear();
+                cx.s.save_store();
+            }
+        }
         if cx.v.stash.is_empty() {
             text(
                 &p,
@@ -1072,27 +1097,42 @@ impl Hub {
         }
         for (i, f) in cx.v.stash.clone().iter().take(3).enumerate() {
             let q = Rect::from_min_size(
-                c.min + vec2(8.0, 36.0 + i as f32 * 35.0),
-                vec2(cw - 16.0, 33.0),
+                c.min + vec2(8.0, 36.0 + i as f32 * 36.0),
+                vec2(cw - 16.0, 34.0),
             );
             let (resp, h) = hot(ui, q, ("reserve", i));
             rr(&p, q, R_CTRL, t.raised.gamma_multiply(h));
-            text(
-                &p,
-                pos2(q.left() + 18.0, q.center().y),
-                Align2::CENTER_CENTER,
-                kind_icon(f, cx.is_dir(f)),
-                icon(18.0),
-                t.accent,
-            );
+            let pic = Rect::from_center_size(pos2(q.left() + 18.0, q.center().y), vec2(26.0, 26.0));
+            let tex = crate::shelf::previewable(f)
+                .then(|| cx.img.get(&format!("file:{}", f.to_string_lossy()), 128))
+                .flatten();
+            if let Some(tex) = tex {
+                cover(&p, pic, R_CTRL, &tex, ui.opacity());
+                p.rect_stroke(
+                    pic,
+                    CornerRadius::same(R_CTRL as u8),
+                    Stroke::new(1.0, t.line),
+                    StrokeKind::Inside,
+                );
+            } else {
+                rr(&p, pic, R_CTRL, t.surface);
+                text(
+                    &p,
+                    pic.center(),
+                    Align2::CENTER_CENTER,
+                    kind_icon(f, cx.is_dir(f)),
+                    icon(18.0),
+                    t.accent,
+                );
+            }
             text_clip(
                 &p,
-                pos2(q.left() + 36.0 + 3.0 * h, q.center().y),
+                pos2(q.left() + 38.0 + 2.0 * h, q.center().y),
                 Align2::LEFT_CENTER,
                 &f.file_name().unwrap_or_default().to_string_lossy(),
                 regular(13.0),
                 t.text,
-                q.width() - 68.0 - 60.0 * h,
+                q.width() - 70.0 - 60.0 * h,
             );
             let x = Rect::from_center_size(pos2(q.right() - 16.0, q.center().y), vec2(24.0, 24.0));
             let (rx, hx) = hot(ui, x, ("oter", i));
@@ -1120,7 +1160,8 @@ impl Hub {
             );
             // Retire seulement de la réserve : le fichier n'est pas touché.
             if rx.clicked() {
-                cx.s.get().store.stash.retain(|s| s != f)
+                cx.s.get().store.stash.retain(|s| s != f);
+                cx.s.save_store();
             } else if ra.clicked() {
                 crate::shelf::put(cx.s, &mut cx.s.get(), vec![f.clone()], None);
                 cx.ask(Ask::Open(Open::Shelf))
@@ -1130,7 +1171,7 @@ impl Hub {
                 cx.s.act(Action::Reveal(f.clone()))
             }
         }
-        let tw = (b.width() - 30.0) / 4.0;
+        let tw = (b.width() - 24.0) / 4.0;
         let tools: [(&str, &str, char); 4] = if cfg!(target_os = "linux") {
             [
                 (ic::EYEDROPPER, "Pipette", 'G'),
@@ -1295,9 +1336,9 @@ impl Hub {
         // Les icônes de notification viennent ici quand elles n'ont plus de barre.
         let tray = cx.v.cfg.status_in_pill() && !cx.tray_items().is_empty();
         let (th, sh, ch, gap) = if tray {
-            (52.0, 36.0, 30.0, 9.0)
+            (50.0, 34.0, 30.0, 6.0)
         } else {
-            (62.0, 40.0, 36.0, 10.0)
+            (60.0, 40.0, 34.0, 8.0)
         };
         quick::tiles(ui, b.min, b.width(), 3, th, cx);
         let mut y = b.top() + 2.0 * th + 8.0 + gap;
@@ -1335,9 +1376,8 @@ impl Hub {
             } else {
                 "Veille"
             },
-            "Réglages",
         ];
-        let cw = (b.width() - 50.0) / 6.0;
+        let cw = (b.width() - 32.0) / 5.0;
         for (i, n) in names.into_iter().enumerate() {
             if !cx.chip(
                 ui,
@@ -1352,7 +1392,7 @@ impl Hub {
                 1 => cx.go(Open::Studio),
                 2 => cx.key('I'),
                 3 => cx.key('L'),
-                4 => {
+                _ => {
                     cx.go(Open::None);
                     cx.s.act(if cfg!(target_os = "linux") {
                         Action::Power("promptAll")
@@ -1360,15 +1400,71 @@ impl Hub {
                         Action::Suspend
                     })
                 }
-                _ => cx.go(Open::Prefs),
             }
         }
+        let mut fy = y + ch + 8.0;
         if tray {
-            tray::icons(
-                ui,
-                Rect::from_min_max(pos2(b.left() - 6.0, y + ch + 4.0), b.max),
-                cx,
-            )
+            let tr = Rect::from_min_size(pos2(b.left() - 6.0, fy), vec2(b.width() + 12.0, 26.0));
+            tray::icons(ui, tr, cx);
+            fy += 28.0;
+        }
+        let p = ui.painter().clone();
+        hrule(&p, b.x_range(), fy, &t);
+        let foot_y = fy + 8.0;
+        let btn_h = (b.bottom() - foot_y).clamp(28.0, 34.0);
+        // Réglages à gauche, Quitter Lucarne bien lisible à droite (distinct de Éteindre le PC).
+        let mut reg_r = Rect::from_min_size(pos2(b.left(), foot_y), vec2(140.0, btn_h));
+        let (r_reg, h_reg) = tap(ui, &mut reg_r, "hub-reglages");
+        rr(&p, reg_r, R_CTRL, t.raised.lerp_to_gamma(t.line, h_reg));
+        text(
+            &p,
+            pos2(reg_r.left() + 18.0, reg_r.center().y),
+            Align2::CENTER_CENTER,
+            ic::GEAR_SIX,
+            icon(14.0),
+            t.accent,
+        );
+        text(
+            &p,
+            pos2(reg_r.left() + 34.0, reg_r.center().y),
+            Align2::LEFT_CENTER,
+            "Réglages",
+            semi(12.0),
+            t.text,
+        );
+        if r_reg.clicked() {
+            cx.go(Open::Prefs);
+        }
+        let mut quit_r = Rect::from_min_size(pos2(b.right() - 168.0, foot_y), vec2(168.0, btn_h));
+        let (r_quit, h_quit) = tap(ui, &mut quit_r, "hub-quitter");
+        rr(
+            &p,
+            quit_r,
+            R_CTRL,
+            t.warn.gamma_multiply(0.10 + 0.16 * h_quit),
+        );
+        text(
+            &p,
+            pos2(quit_r.left() + 18.0, quit_r.center().y),
+            Align2::CENTER_CENTER,
+            ic::SIGN_OUT,
+            icon(14.0),
+            t.warn,
+        );
+        text(
+            &p,
+            pos2(quit_r.left() + 36.0, quit_r.center().y),
+            Align2::LEFT_CENTER,
+            "Quitter Lucarne",
+            semi(12.0),
+            t.warn.lerp_to_gamma(t.text, 0.2 * (1.0 - h_quit)),
+        );
+        if r_quit.clicked() {
+            cx.go(Open::None);
+            cx.s.update(|d| {
+                d.cmds.push(Cmd::Quit);
+                true
+            });
         }
     }
 }
