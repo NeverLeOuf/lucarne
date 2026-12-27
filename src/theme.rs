@@ -246,12 +246,12 @@ impl Theme {
 
     pub fn apply(&self, ctx: &egui::Context) {
         let mut v = if self.dark { egui::Visuals::dark() } else { egui::Visuals::light() };
-        let r = egui::CornerRadius::same(10);
+        let r = egui::CornerRadius::same(crate::ui::R_CTRL as u8);
         v.override_text_color = Some(self.text);
         v.panel_fill = self.bg;
         v.window_fill = self.surface;
-        v.window_corner_radius = egui::CornerRadius::same(14);
-        v.menu_corner_radius = egui::CornerRadius::same(10);
+        v.window_corner_radius = egui::CornerRadius::same(crate::ui::R_PANEL as u8);
+        v.menu_corner_radius = egui::CornerRadius::same(crate::ui::R_CARD as u8);
         v.window_stroke = egui::Stroke::new(1.0, self.line);
         v.extreme_bg_color = self.surface;
         v.faint_bg_color = self.surface;
@@ -277,8 +277,8 @@ impl Theme {
         ctx.set_theme(if self.dark { egui::Theme::Dark } else { egui::Theme::Light });
         ctx.all_styles_mut(|s| {
             s.visuals = v.clone();
-            s.spacing.button_padding = egui::vec2(10.0, 6.0);
-            s.spacing.item_spacing = egui::vec2(8.0, 6.0);
+            s.spacing.button_padding = egui::vec2(12.0, 8.0);
+            s.spacing.item_spacing = egui::vec2(8.0, 8.0);
             s.spacing.scroll = egui::style::ScrollStyle::floating();
             s.interaction.selectable_labels = false;
             s.text_styles.insert(egui::TextStyle::Body, regular(13.0));

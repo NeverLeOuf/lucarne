@@ -54,6 +54,36 @@ thread_local! { static PACE: std::cell::Cell<Pace> = const { std::cell::Cell::ne
 pub fn set_pace(p: Pace) { PACE.set(p) }
 pub fn pace() -> Pace { PACE.get() }
 
+/// Une valeur qui rejoint `to` en `secs` environ, sans à-coup : un ressort amorti qu'on peut détourner en route, il garde
+/// son élan. Première fois : elle y est déjà. Animations coupées : elle y est toujours.
+pub fn glide(ctx: &Context, id: Id, to: f32, secs: f32) -> f32 {
+    if secs <= 0.0 || pace().kind == Motion::Off { ctx.data_mut(|d| d.insert_temp(id, (Spring::new(to * 100.0), 0u64))); return to }
+    let (n, dt) = (ctx.cumulative_frame_nr(), ctx.input(|i| i.stable_dt).min(0.05));
+    let (mut s, seen) = ctx.data(|d| d.get_temp::<(Spring, u64)>(id)).unwrap_or((Spring::new(to * 100.0), n));
+    s.to = to * 100.0;
+    // Demandée deux fois dans la même image, elle n'avance qu'une fois. 4,7 : à 95 % du chemin au temps dit.
+    if seen != n && !s.done() { s.step(dt, 4.7 / secs, 1.0); }
+    if !s.done() { ctx.request_repaint() }
+    ctx.data_mut(|d| d.insert_temp(id, (s, n)));
+    s.x / 100.0
+}
+/// L'entrée de tout ce qui arrive : part vite, se pose doucement. Au plus près de cubic-bezier(.22, .8, .2, 1).
+pub fn ease(k: f32) -> f32 { 1.0 - (1.0 - k.clamp(0.0, 1.0)).powi(4) }
+/// Ce qui s'allume et s'éteint, de 0 à 1.
+pub fn fade(ctx: &Context, id: Id, on: bool, secs: f32) -> f32 { glide(ctx, id, on as u8 as f32, secs).clamp(0.0, 1.0) }
+/// La sélection qui passe d'un choix à l'autre : le bord de devant part vite, l'autre le rattrape. Elle s'étire en route
+/// et ne quitte jamais l'écran : on voit d'où elle vient.
+pub fn slide(ctx: &Context, id: Id, to: Rangef) -> Rangef {
+    let was = ctx.data(|d| d.get_temp::<f32>(id.with("vers"))).unwrap_or(to.min);
+    let right = ctx.data(|d| d.get_temp::<bool>(id.with("sens"))).unwrap_or(true);
+    let right = if (to.min - was).abs() > 0.5 { to.min > was } else { right };
+    ctx.data_mut(|d| { d.insert_temp(id.with("vers"), to.min); d.insert_temp(id.with("sens"), right) });
+    let (front, back) = (0.13, 0.26);
+    Rangef::new(glide(ctx, id.with("gauche"), to.min, if right { back } else { front }), glide(ctx, id.with("droite"), to.max, if right { front } else { back }))
+}
+/// Part d'une case sous la sélection : son mot s'éclaire quand elle passe dessus, pas avant.
+pub fn under(cell: Rangef, sel: Rangef) -> f32 { ((cell.max.min(sel.max) - cell.min.max(sel.min)) / cell.span().max(1.0)).clamp(0.0, 1.0) }
+
 /// Rectangle animé : centre x, haut, largeur, hauteur.
 #[derive(Clone, Copy, Debug)]
 pub struct SpringRect([Spring; 4]);
@@ -143,7 +173,11 @@ pub fn rim(p: &Painter, r: Rect, cr: CornerRadius, dark: bool) {
 }
 
 /// Rayons emboîtés : panneau 28, carte 14 (posée à 14 du bord), commande 10.
-pub const R_PANEL: f32 = 28.0;
+/// Les rayons, et il n'y en a pas d'autres : ce qu'on presse, ce qui regroupe, ce qui s'ouvre. Le reste est tout rond.
+pub const R_CTRL: f32 = 8.0;
+pub const R_CARD: f32 = 12.0;
+pub const R_PANEL: f32 = 16.0;
+pub const FULL: f32 = 99.0;
 /// Filet entre deux compartiments.
 pub fn sep(p: &Painter, x: f32, y: f32, t: &Theme) { p.vline(x, y - 8.0..=y + 8.0, Stroke::new(1.0, t.line)); }
 
@@ -151,17 +185,19 @@ pub fn sep(p: &Painter, x: f32, y: f32, t: &Theme) { p.vline(x, y - 8.0..=y + 8.
 pub fn hot(ui: &Ui, r: Rect, id: impl std::hash::Hash + std::fmt::Debug) -> (Response, f32) {
     let id = ui.scope_id().with(id);
     let resp = ui.interact(r, id, Sense::click());
-    let h = ui.ctx().animate_bool_with_time(id.with("h"), resp.hovered(), 0.12);
+    let h = fade(ui.ctx(), id.with("h"), resp.hovered(), 0.12);
     if resp.hovered() {
         ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
     }
     (resp, h)
 }
 
-/// Bouton qu'on presse : il rentre d'un point et demi, tout de suite, puis revient.
+/// Bouton qu'on presse : il rentre à 97 % en un dixième de seconde, puis revient.
 fn press(ui: &Ui, resp: &Response, r: Rect) -> Rect {
-    r.shrink(1.5 * ui.ctx().animate_bool_with_time(resp.id.with("appui"), resp.is_pointer_button_down_on(), 0.07))
+    shrunk(r, fade(ui.ctx(), resp.id.with("appui"), resp.is_pointer_button_down_on(), 0.10))
 }
+/// Une zone réduite à 97 %, de quatre points au plus : une longue ligne ne doit pas s'écrouler.
+fn shrunk(r: Rect, k: f32) -> Rect { r.shrink2((r.size() * 0.015).min(Vec2::splat(4.0)).max(Vec2::splat(1.0)) * k) }
 /// Comme `hot`, avec du relief : la zone se soulève au survol, s'enfonce au clic et rebondit en revenant.
 pub fn tap(ui: &Ui, r: &mut Rect, id: impl std::hash::Hash + std::fmt::Debug) -> (Response, f32) {
     let (resp, h) = hot(ui, *r, id);
@@ -174,8 +210,7 @@ pub fn tap(ui: &Ui, r: &mut Rect, id: impl std::hash::Hash + std::fmt::Debug) ->
         ui.data_mut(|d| d.insert_temp(key, s));
     }
     if resp.clicked() { glow(ui, &resp, *r, 14.0) }
-    // Deux points et demi au plus, quelle que soit la taille : net sur une tuile, discret sur une ligne.
-    *r = r.expand(-s.x * 0.025).translate(vec2(0.0, (s.x * 0.03).min(0.0)));
+    *r = shrunk(*r, s.x / 100.0).translate(vec2(0.0, (s.x * 0.03).min(0.0)));
     (resp, h)
 }
 /// Lumière qui part du point touché et se perd dans la zone.
@@ -229,14 +264,14 @@ fn glow_mesh(r: Rect, radius: f32, at: Pos2, reach: f32, c: Color32) -> Mesh {
 pub fn seek(ui: &Ui, r: Rect, pos: f64, len: f64, c: Color32, t: &Theme, id: &str) -> Option<f64> {
     let id = ui.scope_id().with(id);
     let resp = ui.interact(r.expand2(vec2(0.0, 8.0)), id, Sense::click_and_drag());
-    let h = ui.ctx().animate_bool_with_time(id.with("h"), resp.hovered() || resp.dragged(), 0.12);
+    let h = fade(ui.ctx(), id.with("h"), resp.hovered() || resp.dragged(), 0.12);
     let at = resp.interact_pointer_pos().map(|m| ((m.x - r.left()) / r.width()).clamp(0.0, 1.0));
     let k = at.filter(|_| resp.dragged()).unwrap_or((pos / len).clamp(0.0, 1.0) as f32);
     let p = ui.painter();
     let b = r.expand2(vec2(0.0, 1.5 * h));
-    rr(p, b, 5.0, t.raised);
+    rr(p, b, FULL, t.raised);
     let x = egui::lerp(b.left()..=b.right(), k);
-    rr(p, b.with_max_x(x), 5.0, c);
+    rr(p, b.with_max_x(x), FULL, c);
     p.circle_filled(pos2(x, b.center().y), 7.0 * h, t.text);
     if resp.hovered() { ui.ctx().set_cursor_icon(CursorIcon::PointingHand) }
     at.filter(|_| resp.clicked() || resp.drag_stopped()).map(|k| k as f64 * len)
@@ -246,7 +281,7 @@ pub fn icon_btn(ui: &Ui, c: Pos2, size: f32, glyph: &str, t: &Theme, id: impl st
     let r = Rect::from_center_size(c, Vec2::splat(size + 14.0));
     let (resp, h) = hot(ui, r, id);
     let r = press(ui, &resp, r);
-    rr(ui.painter(), r, 99.0, t.raised.gamma_multiply(h));
+    rr(ui.painter(), r, FULL, t.raised.gamma_multiply(h));
     text(ui.painter(), c, Align2::CENTER_CENTER, glyph, icon(size), t.text);
     resp
 }
@@ -259,10 +294,10 @@ pub fn button(ui: &mut Ui, glyph: &str, label: &str, primary: bool, t: &Theme) -
     let gap = if lw > 0.0 && iw > 0.0 { 7.0 } else { 0.0 };
     let (r, resp) = ui.allocate_exact_size(vec2(lw + iw + gap + 22.0, 32.0), Sense::click());
     let r = press(ui, &resp, r);
-    let h = ui.ctx().animate_bool_with_time(resp.id.with("h"), resp.hovered(), 0.12);
+    let h = fade(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.12);
     let (bg, fg) = if primary { (t.fill.lerp_to_gamma(t.text, h * 0.15), t.on_accent) } else { (t.raised.gamma_multiply(0.55 + 0.45 * h), t.text) };
     let p = ui.painter();
-    rr(p, r, 10.0, bg);
+    rr(p, r, R_CTRL, bg);
     if iw > 0.0 {
         text(p, pos2(r.left() + 19.0, r.center().y), Align2::CENTER_CENTER, glyph, icon(18.0), fg);
     }
@@ -278,10 +313,10 @@ pub fn pick(ui: &mut Ui, glyph: &str, label: &str, on: bool, t: &Theme) -> Respo
     let lw = width(ui.painter(), label, f.clone());
     let (r, resp) = ui.allocate_exact_size(vec2(lw + 48.0, 32.0), Sense::click());
     let r = press(ui, &resp, r);
-    let h = ui.ctx().animate_bool_with_time(resp.id.with("h"), resp.hovered(), 0.12);
-    let k = ui.ctx().animate_bool_with_time(resp.id.with("on"), on, 0.16);
+    let h = fade(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.12);
+    let k = fade(ui.ctx(), resp.id.with("on"), on, 0.16);
     let p = ui.painter();
-    rr(p, r, 10.0, t.raised.gamma_multiply(0.45 + 0.45 * h).lerp_to_gamma(t.surface.lerp_to_gamma(t.fill, 0.24 + 0.08 * h), k));
+    rr(p, r, R_CTRL, t.raised.gamma_multiply(0.45 + 0.45 * h).lerp_to_gamma(t.surface.lerp_to_gamma(t.fill, 0.24 + 0.08 * h), k));
     let (c, dim) = (pos2(r.left() + 19.0, r.center().y), t.dim.gamma_multiply(1.0 - k));
     text(p, c, Align2::CENTER_CENTER, if glyph.is_empty() { ic::PLUS } else { glyph }, icon(14.0), dim);
     text(p, c, Align2::CENTER_CENTER, ic::CHECK, icon(14.0), t.text.gamma_multiply(k));
@@ -304,7 +339,7 @@ pub fn gleam(p: &Painter, c: Pos2, w: f32, up: f32, t: &Theme, k: f32) {
     }
     for i in 0..N { let j = i * 2; m.add_triangle(j, j + 1, j + 2); m.add_triangle(j + 1, j + 2, j + 3) }
     p.add(m);
-    rr(p, Rect::from_center_size(c, vec2(w, 2.5)), 1.25, t.fill.gamma_multiply(k));
+    rr(p, Rect::from_center_size(c, vec2(w, 2.5)), FULL, t.fill.gamma_multiply(k));
 }
 /// Filets qui séparent sans enfermer : debout entre deux colonnes, couché entre deux étages.
 pub fn vrule(p: &Painter, x: f32, y: Rangef, t: &Theme) { p.vline(x, y, Stroke::new(1.0, t.line)); }
@@ -318,7 +353,7 @@ pub fn thumb(p: &Painter, r: Rect, radius: f32, t: &Theme) {
 pub fn key(p: &Painter, x: f32, y: f32, s: &str, t: &Theme) -> f32 {
     let w = (width(p, s, semi(12.0)) + 12.0).max(22.0);
     let r = Rect::from_min_size(pos2(x, y - 10.0), vec2(w, 20.0));
-    rr(p, r, 5.0, t.raised);
+    rr(p, r, R_CTRL, t.raised);
     text(p, r.center(), Align2::CENTER_CENTER, s, semi(12.0), t.text);
     r.right()
 }
@@ -339,17 +374,15 @@ pub fn segments(ui: &mut Ui, t: &Theme, opts: &[(&str, bool)], full: bool) -> Op
     let mut x = r.left() + 3.0;
     let cells: Vec<Rect> = ws.iter().map(|w| { let c = Rect::from_min_size(pos2(x, r.top() + 3.0), vec2(w + more, 28.0)); x += w + more; c }).collect();
     let p = ui.painter().clone();
-    rr(&p, r, 12.0, t.raised.gamma_multiply(0.55));
-    if let Some(i) = opts.iter().position(|o| o.1) {
-        let time = if pace().kind == Motion::Off { 0.0 } else { 0.18 };
-        let (l, w) = (ui.ctx().animate_value_with_time(resp.id.with("x"), cells[i].left() - r.left(), time), ui.ctx().animate_value_with_time(resp.id.with("w"), cells[i].width(), time));
-        thumb(&p, Rect::from_min_size(pos2(r.left() + l, r.top() + 3.0), vec2(w, 28.0)), 10.0, t);
-    }
+    rr(&p, r, R_CARD, t.raised.gamma_multiply(0.55));
+    // Comptée depuis la piste : faire défiler la page ne la fait pas glisser.
+    let sel = opts.iter().position(|o| o.1).map(|i| { let s = slide(ui.ctx(), resp.id.with("sel"), Rangef::new(cells[i].left() - r.left(), cells[i].right() - r.left())); Rangef::new(s.min + r.left(), s.max + r.left()) });
+    if let Some(s) = sel { thumb(&p, Rect::from_x_y_ranges(s, cells[0].y_range()), R_CTRL, t) }
     let mut hit = None;
     for (i, (c, o)) in cells.iter().zip(opts).enumerate() {
         let (b, h) = hot(ui, *c, (resp.id, i));
-        let k = ui.ctx().animate_bool_with_time(b.id.with("on"), o.1, 0.18);
-        rr(&p, *c, 10.0, t.raised.gamma_multiply(0.7 * h * (1.0 - k)));
+        let k = sel.map_or(0.0, |s| under(c.x_range(), s));
+        rr(&p, *c, R_CTRL, t.raised.gamma_multiply(0.7 * h * (1.0 - k)));
         text(&p, c.center(), Align2::CENTER_CENTER, o.0, semi(13.0), t.dim.lerp_to_gamma(t.text, k.max(h)));
         if b.clicked() && !o.1 { hit = Some(i) }
     }
@@ -360,12 +393,12 @@ pub fn segments(ui: &mut Ui, t: &Theme, opts: &[(&str, bool)], full: bool) -> Op
 pub fn slider(ui: &Ui, r: Rect, v: f32, glyph: &str, t: &Theme, id: &str) -> Option<f32> {
     let id = ui.scope_id().with(id);
     let resp = ui.interact(r, id, Sense::click_and_drag());
-    let shown = ui.ctx().animate_value_with_time(id.with("v"), v, if resp.dragged() { 0.0 } else { 0.12 });
+    let shown = glide(ui.ctx(), id.with("v"), v, if resp.dragged() { 0.0 } else { 0.12 });
     let p = ui.painter();
-    rr(p, r, 14.0, t.raised.gamma_multiply(0.7));
+    rr(p, r, R_CARD, t.raised.gamma_multiply(0.7));
     let mut fill = r;
     fill.set_width((r.width() * shown.clamp(0.0, 1.0)).max(r.height()));
-    rr(p, fill, 14.0, t.fill);
+    rr(p, fill, R_CARD, t.fill);
     text(p, pos2(r.left() + r.height() / 2.0, r.center().y), Align2::CENTER_CENTER, glyph, icon_fill(18.0), t.on_accent);
     let over = shown > 0.88;
     text(p, r.right_center() - vec2(14.0, 0.0), Align2::RIGHT_CENTER, format!("{:.0}", v * 100.0), semi(12.0), if over { t.on_accent } else { t.dim });
@@ -386,13 +419,13 @@ pub fn slider(ui: &Ui, r: Rect, v: f32, glyph: &str, t: &Theme, id: &str) -> Opt
 /// Curseur fin, pour une ligne parmi d'autres : la piste s'épaissit et le bouton sort au survol.
 pub fn fader(ui: &Ui, r: Rect, v: f32, off: bool, t: &Theme, id: &str) -> Option<f32> {
     let resp = ui.interact(r.expand2(vec2(6.0, 0.0)), ui.scope_id().with(("fin", id)), Sense::click_and_drag());
-    let h = ui.ctx().animate_bool_with_time(resp.id.with("h"), resp.hovered() || resp.dragged(), 0.12);
-    let shown = ui.ctx().animate_value_with_time(resp.id.with("v"), v.clamp(0.0, 1.0), if resp.dragged() { 0.0 } else { 0.12 });
+    let h = fade(ui.ctx(), resp.id.with("h"), resp.hovered() || resp.dragged(), 0.12);
+    let shown = glide(ui.ctx(), resp.id.with("v"), v.clamp(0.0, 1.0), if resp.dragged() { 0.0 } else { 0.12 });
     let (p, c) = (ui.painter(), if off { t.dim.gamma_multiply(0.6) } else { t.fill });
     let b = Rect::from_center_size(r.center(), vec2(r.width(), 5.0 + 2.0 * h));
     let x = egui::lerp(b.left()..=b.right(), shown);
-    rr(p, b, 5.0, t.raised);
-    rr(p, b.with_max_x(x), 5.0, c);
+    rr(p, b, FULL, t.raised);
+    rr(p, b.with_max_x(x), FULL, c);
     p.circle(pos2(x, b.center().y), 5.0 + 3.0 * h, Color32::WHITE, Stroke::new(1.0, Color32::from_black_alpha(40)));
     if resp.hovered() { ui.ctx().set_cursor_icon(CursorIcon::PointingHand) }
     if (resp.dragged() || resp.clicked()) && let Some(m) = resp.interact_pointer_pos() { return Some(((m.x - b.left()) / b.width()).clamp(0.0, 1.0)) }
@@ -405,17 +438,17 @@ pub fn toggle(ui: &mut Ui, on: &mut bool, t: &Theme) -> Response {
         *on = !*on;
         resp.mark_changed();
     }
-    switch(ui.painter(), r, ui.ctx().animate_bool_with_time(resp.id, *on, 0.16), t);
+    switch(ui.painter(), r, fade(ui.ctx(), resp.id, *on, 0.16), t);
     resp
 }
 /// L'interrupteur lui-même, `k` de 0 (coupé) à 1 (allumé).
 pub fn switch(p: &Painter, r: Rect, k: f32, t: &Theme) {
-    rr(p, r, 12.0, t.raised.lerp_to_gamma(t.dim, 0.35).lerp_to_gamma(t.fill, k));
+    rr(p, r, R_CARD, t.raised.lerp_to_gamma(t.dim, 0.35).lerp_to_gamma(t.fill, k));
     // Le bouton s'étire un peu en route, comme poussé du doigt.
     let c = pos2(egui::lerp(r.left() + 12.0..=r.right() - 12.0, k), r.center().y);
     let b = Rect::from_center_size(c, vec2(18.0 + 5.0 * (k * (1.0 - k) * 4.0), 18.0));
-    p.add(epaint::Shadow { offset: [0, 1], blur: 4, spread: 0, color: Color32::from_black_alpha(60) }.as_shape(b, CornerRadius::same(9)));
-    rr(p, b, 9.0, Color32::WHITE);
+    p.add(epaint::Shadow { offset: [0, 1], blur: 4, spread: 0, color: Color32::from_black_alpha(60) }.as_shape(b, CornerRadius::same(12)));
+    rr(p, b, FULL, Color32::WHITE);
 }
 
 /// Courbe remplie, dessinée en un seul maillage. `v` dans 0..=1.
@@ -570,6 +603,60 @@ mod tests {
             }
         }
         assert!(bad.is_empty(), "{bad:#?}");
+    }
+    /// Les arguments d'un appel, découpés à la virgule.
+    fn args(s: &str) -> Vec<&str> {
+        let (mut v, mut deep, mut from) = (vec![], 0, 0);
+        for (i, c) in s.char_indices() {
+            match c {
+                '(' | '[' | '{' => deep += 1,
+                ')' | ']' | '}' if deep == 0 => { v.push(s[from..i].trim()); break }
+                ')' | ']' | '}' => deep -= 1,
+                ',' if deep == 0 => { v.push(s[from..i].trim()); from = i + 1 }
+                _ => {}
+            }
+        }
+        v
+    }
+    /// Rayons, espacements et animations passent par les mêmes règles partout.
+    #[test]
+    fn rayons_espacements_mouvements() {
+        let mut bad = vec![];
+        let mut dirs = vec![std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/src"))];
+        while let Some(d) = dirs.pop() {
+            for f in std::fs::read_dir(d).unwrap().flatten().map(|f| f.path()) {
+                if f.is_dir() { dirs.push(f); continue }
+                let s = std::fs::read_to_string(&f).unwrap();
+                for (n, l) in s.lines().enumerate().take_while(|(_, l)| !l.contains("#[cfg(test)]")) {
+                    let mut no = |why: &str| bad.push(format!("{}:{} {why}", f.display(), n + 1));
+                    // Les vignettes de barres sont un dessin réduit, pas des contrôles.
+                    let sketch = f.ends_with("settings.rs") && (l.contains("* k") || l.contains("k.min") || l.contains("k, 5.0") || l.contains("win"));
+                    for call in ["rr(", "cover(", "thumb("] {
+                        for x in l.split(call).skip(1).filter(|_| !sketch) {
+                            if args(x).get(2).and_then(|r| r.parse::<f32>().ok()).is_some_and(|r| r != 0.0) { no("rayon hors de R_CTRL, R_CARD, R_PANEL, FULL") }
+                        }
+                    }
+                    for call in ["add_space(", "item_spacing.x = ", "item_spacing.y = "] {
+                        for x in l.split(call).skip(1) {
+                            let v = x.split([')', ';', ' ', ',']).next().and_then(|v| v.parse::<f32>().ok());
+                            if v.is_some_and(|v| ![0.0, 4.0, 8.0, 12.0, 16.0, 24.0, 32.0, 48.0].contains(&v)) { no("espacement hors échelle") }
+                        }
+                    }
+                    if l.contains(".animate_") { no("animation d'egui : prendre fade() ou glide(), qui suivent le réglage des animations") }
+                }
+            }
+        }
+        assert!(bad.is_empty(), "{bad:#?}");
+    }
+    /// Une heure qui avance ne fait pas bouger ce qui l'entoure : tous les chiffres ont la même largeur.
+    #[test]
+    fn chiffres_fixes() {
+        let ctx = Context::default();
+        crate::theme::install_fonts(&ctx);
+        ctx.run_ui(Default::default(), |ui| for f in [regular(13.0), semi(13.0), display(20.0)] {
+            let w: Vec<f32> = (0..10).map(|d| width(ui.painter(), &d.to_string().repeat(8), f.clone())).collect();
+            assert!(w.iter().all(|x| (x - w[0]).abs() < 0.01), "{f:?} {w:?}");
+        }).textures_delta.clear();
     }
     #[test]
     fn tailles() {

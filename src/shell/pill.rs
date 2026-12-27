@@ -20,6 +20,9 @@ impl Cell {
     /// Onglet du panneau central qui détaille ce compartiment.
     pub fn tab(self) -> usize { match self { Cell::Clock | Cell::Soon => 0, Cell::Media => 1, Cell::Timer => 2, Cell::Alert => 3, Cell::Controls | Cell::Live | Cell::Guide => 5 } }
 }
+/// Un contenu sort, puis l'autre entre : jamais deux textes l'un sur l'autre.
+const SWAP: f32 = 0.30;
+const OUT: f32 = 0.09;
 /// Largeur maximale de la pilule.
 pub(super) const WIDE: f32 = 440.0;
 
@@ -42,18 +45,21 @@ pub(crate) struct PillState {
     done: Option<(Instant, bool)>,
     pub stash_n: usize,
     pub cell: Option<Cell>,
+    here: Vec<Cell>, // compartiments déjà montrés : un nouveau se glisse parmi eux
     pub typing: bool,
     pub tall: bool,
     pub screen_h: f32,
 }
 impl Default for PillState {
     fn default() -> Self {
-        Self { mode: Mode::Time, prev: None, mix: 1.0, notif_seq: 0, notif_at: None, vol: None, vol_at: None, light: None, light_at: None, mic: None, plug: None, flash: None, swipe: 0.0, dev: None, dev_at: None, done: None, stash_n: usize::MAX, cell: None, typing: false, tall: false, screen_h: HEIGHT }
+        Self { mode: Mode::Time, prev: None, mix: 1.0, notif_seq: 0, notif_at: None, vol: None, vol_at: None, light: None, light_at: None, mic: None, plug: None, flash: None, swipe: 0.0, dev: None, dev_at: None, done: None, stash_n: usize::MAX, cell: None, here: vec![], typing: false, tall: false, screen_h: HEIGHT }
     }
 }
 impl PillState {
     /// Mérite d'apparaître même quand la barre est cachée.
     pub fn alert(&self) -> bool { matches!(self.mode, Mode::Notif | Mode::Done(_) | Mode::Drop | Mode::Toast(_) | Mode::Headset(..)) }
+    /// L'heure est là, et rien ne la remplace.
+    pub fn idle(&self) -> bool { self.mode == Mode::Time && self.prev.is_none() }
     pub fn hoverable(&self) -> bool { !matches!(self.mode, Mode::Notif | Mode::Done(_) | Mode::Drop) }
 
     pub fn update(&mut self, v: &View, now: DateTime<Local>, ctx: &Context, busy: bool, seen: bool) {
@@ -90,7 +96,7 @@ impl PillState {
             self.mix = 0.0;
         }
         let dt = ctx.input(|i| i.stable_dt).min(0.05);
-        if self.mix < 1.0 { self.mix = (self.mix + dt / 0.22).min(1.0); ctx.request_repaint() } else { self.prev = None }
+        if self.mix < 1.0 { self.mix = if pace().kind == Motion::Off { 1.0 } else { (self.mix + dt * pace().speed / SWAP).min(1.0) }; ctx.request_repaint() } else { self.prev = None }
         self.tall = false;
         // Réveils : au plus une image par seconde quand un contenu avance.
         let next = match &self.mode {
@@ -178,17 +184,18 @@ impl Shell {
         let id = ui.scope_id().with("pilule");
         let resp = ui.interact(self.reach(r, Slot::Pill), id, Sense::click());
         let k = self.pill.mix;
-        let e = 1.0 - (1.0 - k).powi(3);
+        let (out, e) = ((k * SWAP / OUT).min(1.0), ease((k * SWAP - OUT) / (SWAP - OUT)));
+        let far = if pace().kind == Motion::Calm { 0.0 } else { 8.0 };
         let base = ui.opacity();
-        if let Some(m) = self.pill.prev.clone() && k < 1.0 {
-            ui.set_opacity(base * (1.0 - e));
-            self.draw_mode(ui, r.translate(vec2(0.0, -12.0 * e)), &m, now);
+        if let Some(m) = self.pill.prev.clone() && out < 1.0 {
+            ui.set_opacity(base * (1.0 - out));
+            self.draw_mode(ui, r.translate(vec2(0.0, -far * out)), &m, now);
         }
         ui.set_opacity(base * e);
-        self.draw_mode(ui, r.translate(vec2(0.0, 12.0 * (1.0 - e))), &self.pill.mode.clone(), now);
+        self.draw_mode(ui, r.translate(vec2(0.0, far * (1.0 - e))), &self.pill.mode.clone(), now);
         ui.set_opacity(base);
         if resp.hovered() { ui.ctx().set_cursor_icon(CursorIcon::PointingHand) }
-        let lit = ui.ctx().animate_bool_with_time(id.with("lueur"), resp.hovered() && self.open == Open::None, 0.14);
+        let lit = fade(ui.ctx(), id.with("lueur"), resp.hovered() && self.open == Open::None, 0.14);
         if lit > 0.0 { let low = self.low(Slot::Pill); gleam(ui.painter(), pos2(r.center().x, if low { r.top() + 2.5 } else { r.bottom() - 2.5 }), 26.0 + 14.0 * lit, if low { -16.0 } else { 16.0 }, &self.t, lit) }
         if resp.clicked() {
             match self.pill.mode.clone() {
@@ -261,9 +268,9 @@ impl Shell {
                 let (v, mute) = if light { (self.v.st.brightness.unwrap_or(0.0), false) } else { (self.v.st.vol, self.v.st.muted) };
                 ico(if light { ic::SUN } else { vol_icon(v, mute) }, t.accent);
                 let bar = Rect::from_min_max(pos2(tx, y - 3.0), pos2(r.right() - 46.0, y + 3.0));
-                rr(&p, bar, 3.0, t.raised);
-                let v2 = ui.ctx().animate_value_with_time(Id::unique(("osd", light)), if mute { 0.0 } else { v }, 0.1);
-                rr(&p, bar.with_max_x(lerp(bar.left()..=bar.right(), v2.min(1.0))), 3.0, t.fill);
+                rr(&p, bar, FULL, t.raised);
+                let v2 = glide(ui.ctx(), Id::unique(("osd", light)), if mute { 0.0 } else { v }, 0.1);
+                rr(&p, bar.with_max_x(lerp(bar.left()..=bar.right(), v2.min(1.0))), FULL, t.fill);
                 text(&p, pos2(r.right() - 16.0, y), Align2::RIGHT_CENTER, format!("{:.0}", v * 100.0), semi(12.0), t.text);
             }
             Mode::Headset(n, b) => {
@@ -282,19 +289,31 @@ impl Shell {
         let cells = self.cells(&p, now);
         let mouse = ui.input(|i| i.pointer.hover_pos()).filter(|m| self.reach(r, Slot::Pill).contains(*m));
         let mut x = r.center().x - cells.iter().map(|c| c.1).sum::<f32>() / 2.0;
+        // Un compartiment arrive ou s'en va : les autres glissent jusqu'à leur nouvelle place, l'heure comprise.
+        let was = std::mem::replace(&mut self.pill.here, cells.iter().map(|c| c.0).collect());
+        let base = ui.opacity();
         for (n, (c, w)) in cells.into_iter().enumerate() {
-            let q = Rect::from_min_size(pos2(x, r.top()), vec2(w, r.height()));
+            let (at, seen) = (ui.scope_id().with(("place", c)), ui.scope_id().with(("là", c)));
+            let new = !was.contains(&c);
+            let left = glide(ui.ctx(), at, x - r.center().x, if new { 0.0 } else { 0.24 });
+            if new { glide(ui.ctx(), seen, if was.is_empty() { 1.0 } else { 0.0 }, 0.0); }
+            ui.set_opacity(base * fade(ui.ctx(), seen, true, 0.24));
+            let p = ui.painter().clone();
+            let q = Rect::from_min_size(pos2(r.center().x + left, r.top()), vec2(w, r.height()));
             x += w;
             let over = mouse.is_some_and(|m| q.x_range().contains(m.x));
             if over { self.pill.cell = Some(c) }
-            let h = ui.ctx().animate_bool_with_time(ui.scope_id().with(("case", c)), over, 0.12);
-            rr(&p, q.shrink(4.0), 14.0, t.raised.gamma_multiply(h * 0.7));
+            let h = fade(ui.ctx(), ui.scope_id().with(("case", c)), over, 0.12);
+            rr(&p, q.shrink(4.0), FULL, t.raised.gamma_multiply(h * 0.7));
             if n > 0 { sep(&p, q.left(), y, &t) }
             let lead = pos2(q.left() + 21.0, y);
             let (tx, right) = (q.left() + 38.0, q.right() - 16.0);
             match c {
                 Cell::Clock => {
-                    let a = text(&p, pos2(right, y), Align2::RIGHT_CENTER, now.format("%H:%M"), semi(13.0), t.text);
+                    // Le panneau s'ouvre : c'est `draw_hinge` qui porte l'heure, d'ici jusqu'à son coin.
+                    let gone = self.body[Slot::Pill].prog > 0.0 && self.body[Slot::Pill].shown == Open::Hub && self.pill.idle();
+                    let a = text(&p, pos2(right, y), Align2::RIGHT_CENTER, now.format("%H:%M"), semi(13.0), if gone { Color32::TRANSPARENT } else { t.text });
+                    if !gone { self.hinge = vec2(a.center().x - r.center().x, if self.low(Slot::Pill) { r.bottom() - y } else { y - r.top() }) }
                     if self.v.cfg.show_date { text(&p, pos2(a.left() - 8.0, y), Align2::RIGHT_CENTER, self.date_label(now), regular(13.0), t.dim); }
                 }
                 Cell::Timer => {
@@ -331,7 +350,7 @@ impl Shell {
                     // Couleur tirée de la pochette.
                     let hue = self.img.tint(&art).map_or(t.accent, |c| vivid(c, t.dark));
                     let lead = pos2(q.left() + 23.0, y);
-                    if let Some(x) = self.img.get(&art, 256) { cover(&p, Rect::from_center_size(lead, Vec2::splat(18.0)), 9.0, &x, 1.0) } else { text(&p, lead, Align2::CENTER_CENTER, ic::MUSIC_NOTE, icon_fill(12.0), hue); }
+                    if let Some(x) = self.img.get(&art, 256) { cover(&p, Rect::from_center_size(lead, Vec2::splat(18.0)), FULL, &x, 1.0) } else { text(&p, lead, Align2::CENTER_CENTER, ic::MUSIC_NOTE, icon_fill(12.0), hue); }
                     if len > 0.0 { ring(&p, lead, 11.0, (pos / len) as f32, 2.0, hue, t.raised) }
                     music_bars(&p, pos2(right - 9.0, y), 5, 14.0, self.now, hue);
                     let (tx, room) = (q.left() + 42.0, right - 18.0 - 12.0 - q.left() - 42.0);
@@ -342,6 +361,7 @@ impl Shell {
                 }
             }
         }
+        ui.set_opacity(base);
     }
 }
 
@@ -350,7 +370,7 @@ pub(super) fn music_bars(p: &Painter, c: Pos2, n: usize, h: f32, t: f64, col: Co
     for i in 0..n {
         let (t, f) = (t as f32, i as f32);
         let k = 0.5 + 0.28 * (t * (5.1 + f * 0.9) + f * 1.7).sin() + 0.22 * (t * (8.3 - f * 1.1) + f * 2.9).sin();
-        rr(p, Rect::from_center_size(pos2(c.x + (f - (n - 1) as f32 / 2.0) * 4.0, c.y), vec2(2.4, (h * k).clamp(3.0, h))), 1.2, col);
+        rr(p, Rect::from_center_size(pos2(c.x + (f - (n - 1) as f32 / 2.0) * 4.0, c.y), vec2(2.4, (h * k).clamp(3.0, h))), FULL, col);
     }
 }
 /// Assez clair sur fond sombre, assez foncé sur fond clair.

@@ -27,12 +27,12 @@ impl Settings {
 fn card(ui: &mut Ui, t: &Theme, title: &str, f: impl FnOnce(&mut Ui)) {
     // Un titre, ses réglages, un filet : la page se lit d'un trait, sans boîtes empilées.
     ui.label(RichText::new(title).font(semi(15.0)).color(t.text));
-    ui.add_space(6.0);
-    ui.scope(|ui| { ui.set_width(ui.available_width()); ui.spacing_mut().item_spacing.y = 14.0; f(ui) });
-    ui.add_space(14.0);
+    ui.add_space(8.0);
+    ui.scope(|ui| { ui.set_width(ui.available_width()); ui.spacing_mut().item_spacing.y = 16.0; f(ui) });
+    ui.add_space(16.0);
     let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
     hrule(ui.painter(), r.x_range(), r.center().y, t);
-    ui.add_space(14.0);
+    ui.add_space(16.0);
 }
 fn line(ui: &mut Ui, t: &Theme, title: &str, sub: &str, f: impl FnOnce(&mut Ui)) {
     ui.horizontal(|ui| {
@@ -41,8 +41,8 @@ fn line(ui: &mut Ui, t: &Theme, title: &str, sub: &str, f: impl FnOnce(&mut Ui))
         let taken = ui.data(|d| d.get_temp::<f32>(id));
         ui.vertical(|ui| {
             ui.set_width(taken.map_or(w * 0.5, |c| (w - c - 28.0).max(w * 0.4)));
-            ui.spacing_mut().item_spacing.y = 2.0;
-            if sub.is_empty() { ui.add_space(6.0) } // centré sur son bouton
+            ui.spacing_mut().item_spacing.y = 4.0;
+            if sub.is_empty() { ui.add_space(8.0) } // centré sur son bouton
             ui.label(RichText::new(title).font(semi(13.0)));
             if !sub.is_empty() { ui.add(Label::new(RichText::new(sub).font(regular(12.0)).color(t.dim)).wrap()); }
         });
@@ -97,7 +97,7 @@ fn desk(p: &Painter, s: Rect, t: &Theme, bits: &[(Bit, f32, bool)], ghost: bool)
             Bit::Menus => { rr(p, r, h / 2.0, glass); for (x, w) in [(-11.0, 10.0), (1.0, 7.0), (12.0, 8.0)] { line(cx + x * k, w * k) } }
         }
     }
-    p.rect_stroke(s, 10.0, Stroke::new(1.0, t.line), StrokeKind::Outside);
+    p.rect_stroke(s, R_CTRL, Stroke::new(1.0, t.line), StrokeKind::Outside);
 }
 /// Les morceaux de chaque disposition, numérotées comme dans `LAYOUTS`.
 fn bits(layout: usize) -> &'static [(Bit, f32, bool)] {
@@ -113,9 +113,9 @@ fn tile(ui: &mut Ui, t: &Theme, size: Vec2, id: impl std::hash::Hash + std::fmt:
     let (mut q, _) = ui.allocate_exact_size(size, Sense::hover());
     let (resp, h) = tap(ui, &mut q, id);
     let p = ui.painter();
-    rr(p, q, 14.0, t.raised.gamma_multiply(0.35 + 0.5 * h));
+    rr(p, q, R_CARD, t.raised.gamma_multiply(0.35 + 0.5 * h));
     draw(p, q);
-    if on { p.rect_stroke(q, CornerRadius::same(14), Stroke::new(2.0, t.fill), StrokeKind::Inside); }
+    if on { p.rect_stroke(q, CornerRadius::same(R_CARD as u8), Stroke::new(2.0, t.fill), StrokeKind::Inside); }
     text(p, pos2(q.center().x, q.bottom() - 15.0), Align2::CENTER_CENTER, name, if on { semi(12.0) } else { regular(12.0) }, if on { t.text } else { t.dim });
     resp
 }
@@ -125,10 +125,10 @@ fn preset_tiles(ui: &mut Ui, t: &Theme, art: &Theme, c: &mut Config, big: bool) 
     let mut seen = now;
     let n = if big && ui.available_width() < 640.0 { 2 } else { 4 };
     let w = (ui.available_width() - 10.0 * (n - 1) as f32) / n as f32;
-    ui.spacing_mut().item_spacing.y = 10.0;
+    ui.spacing_mut().item_spacing.y = 8.0;
     for row in PRESETS.chunks(n) {
         ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 10.0;
+            ui.spacing_mut().item_spacing.x = 8.0;
             for (i, name, ..) in row {
                 let r = tile(ui, t, vec2(w, if big { 146.0 } else { 124.0 }), ("tout prêt", i), name, now == Some(*i), |p, q| preset_art(p, Rect::from_min_max(q.min + vec2(8.0, 8.0), pos2(q.right() - 8.0, q.bottom() - 30.0)), art, *i));
                 if r.hovered() { seen = Some(*i) }
@@ -144,7 +144,7 @@ fn preset_tiles(ui: &mut Ui, t: &Theme, art: &Theme, c: &mut Config, big: bool) 
 fn shade_tiles(ui: &mut Ui, t: &Theme, seed: Seed, c: &mut Config) {
     let w = (ui.available_width() - 20.0) / 3.0;
     ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 10.0;
+        ui.spacing_mut().item_spacing.x = 8.0;
         for (s, name) in [(Shade::Auto, "Comme le système"), (Shade::Light, "Clair"), (Shade::Dark, "Sombre")] {
             let r = tile(ui, t, vec2(w, 112.0), ("clarté", name), name, c.theme == s, |p, q| {
                 let q = Rect::from_min_max(q.min + vec2(8.0, 8.0), pos2(q.right() - 8.0, q.bottom() - 30.0));
@@ -165,7 +165,7 @@ const SIZES: [(f32, &str); 4] = [(1.0, "Petite"), (1.2, "Normale"), (1.4, "Grand
 fn size_tiles(ui: &mut Ui, t: &Theme, c: &mut Config) {
     let w = (ui.available_width() - 30.0) / 4.0;
     ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 10.0;
+        ui.spacing_mut().item_spacing.x = 8.0;
         for (i, (z, name)) in SIZES.into_iter().enumerate() {
             let r = tile(ui, t, vec2(w, 82.0), ("taille", i), name, (c.zoom - z).abs() < 0.05, |p, q| { text(p, pos2(q.center().x, q.top() + 30.0), Align2::CENTER_CENTER, "Aa", display([13.0, 15.0, 20.0, 28.0][i]), t.text); });
             if r.clicked() { c.zoom = z }
@@ -178,10 +178,10 @@ fn theme_tiles(ui: &mut Ui, t: &Theme, seed: Seed, c: &mut Config) {
     let w = (ui.available_width() - 10.0 * (n - 1) as f32) / n as f32;
     let all: Vec<(Colors, &str)> = std::iter::once((Colors::Wall, "Fond d'écran")).chain(PALETTES.iter().map(|p| (Colors::Set(p), p.name))).collect();
     let now = c.palette;
-    ui.spacing_mut().item_spacing.y = 10.0;
+    ui.spacing_mut().item_spacing.y = 8.0;
     for row in all.chunks(n) {
         ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 10.0;
+            ui.spacing_mut().item_spacing.x = 8.0;
             for (id, name) in row {
                 let r = tile(ui, t, vec2(w, 96.0), ("thème", id.id()), name, now == *id, |p, q| {
                     let s = Rect::from_min_max(q.min + vec2(8.0, 8.0), pos2(q.right() - 8.0, q.bottom() - 30.0));
@@ -207,14 +207,14 @@ pub const LAYOUTS: [(usize, &str); 4] = [(0, "Tout en haut"), (1, "Encoche + bar
 pub fn layout_tiles(ui: &mut Ui, t: &Theme, c: &mut Config) {
     let w = (ui.available_width() - 30.0) / 4.0;
     ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 10.0;
+        ui.spacing_mut().item_spacing.x = 8.0;
         for (i, name) in LAYOUTS {
             let (mut q, _) = ui.allocate_exact_size(vec2(w, 150.0), Sense::hover());
             let (resp, h) = tap(ui, &mut q, ("disposition", i));
             let on = c.layout() == i;
             let p = ui.painter();
-            rr(p, q, 14.0, t.surface.lerp_to_gamma(t.raised, h));
-            if on { p.rect_stroke(q, CornerRadius::same(14), Stroke::new(2.0, t.fill), StrokeKind::Inside); }
+            rr(p, q, R_CARD, t.surface.lerp_to_gamma(t.raised, h));
+            if on { p.rect_stroke(q, CornerRadius::same(R_CARD as u8), Stroke::new(2.0, t.fill), StrokeKind::Inside); }
             desk(p, Rect::from_min_max(q.min + vec2(10.0, 10.0), pos2(q.right() - 10.0, q.bottom() - 38.0)), t, bits(i), false);
             text(p, pos2(q.center().x, q.bottom() - 19.0), Align2::CENTER_CENTER, name, semi(13.0), if on { t.text } else { t.dim });
             if resp.clicked() { c.set_layout(i) }
@@ -224,7 +224,7 @@ pub fn layout_tiles(ui: &mut Ui, t: &Theme, c: &mut Config) {
 impl Tool for Settings {
     fn ui(&mut self, ui: &mut Ui) {
         let t = theme(&self.s);
-        CentralPanel::default().frame(Frame::NONE.fill(t.bg).inner_margin(Margin::same(20))).show(ui, |ui| self.body(ui, false));
+        CentralPanel::default().frame(Frame::NONE.fill(t.bg).inner_margin(Margin::same(24))).show(ui, |ui| self.body(ui, false));
     }
 }
 impl Settings {
@@ -275,7 +275,7 @@ impl Settings {
         ui.horizontal(|ui| {
             ui.label(RichText::new("Réglages").font(display(20.0)));
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                ui.spacing_mut().item_spacing.x = 10.0;
+                ui.spacing_mut().item_spacing.x = 8.0;
                 if toggle(ui, &mut all, &t).on_hover_text("Montre tous les réglages, rangés par page").changed() { (self.c.expert, self.deep) = (all, false) }
                 ui.label(RichText::new("Avancé").font(semi(13.0)).color(if all { t.text } else { t.dim }));
             });
@@ -416,7 +416,7 @@ impl Settings {
             let m = &mut self.c.theme;
             line(ui, t, "Clair ou sombre", "Pour Lucarne seulement. Auto suit ton bureau.", |ui| { let o = [Shade::Auto, Shade::Dark, Shade::Light]; if let Some(i) = choice(ui, t, &[("Auto", *m == o[0]), ("Sombre", *m == o[1]), ("Clair", *m == o[2])]) { *m = o[i] } });
             line(ui, t, "Couleur des boutons", "« A » garde celle du thème.", |ui| {
-                ui.spacing_mut().item_spacing.x = 6.0;
+                ui.spacing_mut().item_spacing.x = 8.0;
                 for h in [300, 250, 200, 150, 95, 55, 20].map(Accent::Hue).into_iter().chain([Accent::Auto]) {
                     let on = self.c.accent == h;
                     let (r, resp) = ui.allocate_exact_size(vec2(22.0, 22.0), Sense::click());
@@ -493,7 +493,7 @@ impl Settings {
                 });
             }
             ui.horizontal(|ui| {
-                let e = ui.add(TextEdit::singleline(&mut self.feed).password(true).desired_width(300.0).margin(Margin::symmetric(10, 8)).background_color(t.raised).hint_text("Colle ici l'adresse iCal"));
+                let e = ui.add(TextEdit::singleline(&mut self.feed).password(true).desired_width(300.0).margin(Margin::symmetric(8, 8)).background_color(t.raised).hint_text("Colle ici l'adresse iCal"));
                 let go = button(ui, ic::PLUS, "Ajouter", false, t).clicked() || (e.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)));
                 if go && !self.feed.trim().is_empty() {
                     self.msg = match crate::agendas::add(&s, &self.feed) { Ok(()) => { self.feed.clear(); None } Err(e) => Some((e, true)) };
@@ -544,7 +544,7 @@ impl Settings {
                     if roots.len() > 1 && button(ui, ic::X, "", false, t).clicked() { self.c.roots = roots.iter().filter(|x| *x != r).cloned().collect() } });
             }
             ui.horizontal(|ui| {
-                ui.add(TextEdit::singleline(&mut self.root).desired_width(300.0).margin(Margin::symmetric(10, 8)).background_color(t.raised).hint_text("Autre dossier à indexer"));
+                ui.add(TextEdit::singleline(&mut self.root).desired_width(300.0).margin(Margin::symmetric(8, 8)).background_color(t.raised).hint_text("Autre dossier à indexer"));
                 if button(ui, ic::PLUS, "Ajouter", false, t).clicked() { let p = std::path::PathBuf::from(self.root.trim()); if p.is_dir() && p.is_absolute() { let mut v = roots.clone(); if !v.contains(&p) { v.push(p) } self.c.roots = v; self.root.clear() } else { self.msg = Some(("Dossier introuvable (chemin complet attendu)".into(), true)) } }
             });
         });
@@ -558,7 +558,7 @@ impl Settings {
         self.version_card(ui, t);
         card(ui, t, "Services en ligne", |ui| {
             line(ui, t, "Météo", "Pour l'afficher, Lucarne envoie le nom de ta ville à Open-Meteo.", |ui| { toggle(ui, &mut self.c.weather, t); });
-            if self.c.weather { ui.add(TextEdit::singleline(&mut self.c.city).desired_width(300.0).margin(Margin::symmetric(10, 8)).background_color(t.raised).hint_text("Ta ville")); }
+            if self.c.weather { ui.add(TextEdit::singleline(&mut self.c.city).desired_width(300.0).margin(Margin::symmetric(8, 8)).background_color(t.raised).hint_text("Ta ville")); }
             line(ui, t, "Paroles synchronisées", "Pour les trouver, Lucarne envoie le titre et l'artiste à LRCLIB.", |ui| { toggle(ui, &mut self.c.lyrics, t); });
         });
         card(ui, t, "Sur cet ordinateur seulement", |ui| {

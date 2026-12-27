@@ -20,7 +20,7 @@ impl Tool for Calc {
         let id = Id::unique("expression");
         if ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Enter)) { self.enter(); to_end(ui, id, &self.expr) }
         if ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) { self.expr.clear() }
-        CentralPanel::default().frame(Frame::NONE.fill(t.bg).inner_margin(Margin::same(14))).show(ui, |ui| {
+        CentralPanel::default().frame(Frame::NONE.fill(t.bg).inner_margin(Margin::same(16))).show(ui, |ui| {
             let full = ui.available_rect_before_wrap();
             let gap = 7.0;
             let kh = ((full.height() * 0.56 - 4.0 * gap) / 5.0).clamp(38.0, 74.0);
@@ -31,14 +31,14 @@ impl Tool for Calc {
             let mut u = ui.new_child(UiBuilder::new().max_rect(hr));
             ScrollArea::vertical().stick_to_bottom(true).auto_shrink(false).show(&mut u, |ui| for (e, v) in &self.hist {
                 let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 26.0), Sense::click());
-                if resp.hovered() { rr(ui.painter(), r, 10.0, t.surface) }
+                if resp.hovered() { rr(ui.painter(), r, R_CTRL, t.surface) }
                 let a = text(ui.painter(), pos2(r.right() - 6.0, r.center().y), Align2::RIGHT_CENTER, v, semi(13.0), t.text);
                 text_clip(ui.painter(), pos2(a.left() - 10.0, r.center().y), Align2::RIGHT_CENTER, &format!("{e} ="), regular(13.0), t.dim, a.left() - r.left() - 16.0);
                 if resp.clicked() { take = Some(v.replace('\u{202f}', "")) }
             });
             if let Some(v) = take { self.expr.push_str(&v); to_end(ui, id, &self.expr) }
             let er = Rect::from_min_size(pos2(full.left(), ky - 110.0), vec2(full.width(), 98.0));
-            rr(ui.painter(), er, 14.0, t.surface);
+            rr(ui.painter(), er, R_CARD, t.surface);
             let e = ui.put(Rect::from_min_size(er.min + vec2(16.0, 10.0), vec2(er.width() - 32.0, 32.0)), TextEdit::singleline(&mut self.expr).id(id).frame(Frame::NONE).font(regular(20.0)).align(Align2::RIGHT_CENTER).hint_text(RichText::new("12,5 × 3   ou   5 km en miles").font(regular(15.0)).color(t.dim)));
             if !e.has_focus() { e.request_focus() }
             let v = self.value().unwrap_or_else(|| if self.expr.is_empty() { "0".into() } else { "…".into() });
@@ -52,9 +52,9 @@ impl Tool for Calc {
             for (i, k) in keys.iter().enumerate() {
                 let r = Rect::from_min_size(pos2(full.left() + (i % 4) as f32 * (kw + gap), ky + (i / 4) as f32 * (kh + gap)), vec2(kw, kh));
                 let (resp, h) = hot(ui, r, *k);
-                let press = ui.ctx().animate_bool_with_time(resp.id.with("p"), resp.is_pointer_button_down_on(), 0.07);
+                let press = fade(ui.ctx(), resp.id.with("p"), resp.is_pointer_button_down_on(), 0.07);
                 let (bg, fg) = if *k == "=" { (t.fill, t.on_accent) } else if i % 4 == 3 || i < 3 { (t.raised, t.accent) } else { (t.surface, t.text) };
-                rr(ui.painter(), r.shrink(press * 2.0), 14.0, bg.lerp_to_gamma(t.text, h * 0.08));
+                rr(ui.painter(), r.shrink(press * 2.0), R_CARD, bg.lerp_to_gamma(t.text, h * 0.08));
                 if *k == "⌫" { text(ui.painter(), r.center(), Align2::CENTER_CENTER, ic::ARROW_LEFT, icon(22.0), fg); } else { text(ui.painter(), r.center(), Align2::CENTER_CENTER, k, semi(20.0), fg); }
                 if resp.clicked() {
                     match *k {

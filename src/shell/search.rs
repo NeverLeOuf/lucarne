@@ -71,6 +71,7 @@ pub(crate) struct SearchState {
     spun: (f64, f64), // temps passé à les faire tourner, et dernière image
     tune: bool, // « / » : la liste des réglages de la barre
     to_end: bool, // la frappe a changé d'elle-même : le curseur va au bout
+    rank: f32, turn: f64, from: f32, // filtre en place, depuis quand, et de quel côté il vient
     asked: Option<usize>, // clic droit sur une ligne
     pub sel: i32,
     scroll: usize,
@@ -691,22 +692,35 @@ impl Shell {
         }
         // Les réglages ne se filtrent pas comme des fichiers : cette ligne dit plutôt ce qui va se passer.
         if self.search.tune { text(ui.painter(), pos2(x + 6.0, r.top() + HEAD + 13.0), Align2::LEFT_CENTER, "Régler Lucarne. Entrée change, et la barre suit sous tes yeux.", regular(13.0), t.dim); }
-        for (k, name) in KINDS.into_iter().filter(|_| sub.is_none() && !self.search.tune) {
-            let w = width(ui.painter(), name, semi(12.0)) + 22.0;
-            let c = Rect::from_min_size(pos2(x, r.top() + HEAD), vec2(w, 26.0));
-            let (resp, h) = hot(ui, c, name);
-            let on = ui.ctx().animate_bool_with_time(resp.id.with("on"), k == self.search.kind, 0.15);
-            if on > 0.0 { thumb(&{ let mut p = ui.painter().clone(); p.multiply_opacity(on); p }, c, 13.0, &t) }
-            text(ui.painter(), c.center(), Align2::CENTER_CENTER, name, semi(12.0), t.dim.lerp_to_gamma(t.text, on.max(h)));
-            if resp.clicked() { self.search.kind = k }
-            x += w + 2.0;
+        if sub.is_none() && !self.search.tune {
+            // La sélection passe d'un filtre à l'autre sous les mots, sans disparaître.
+            let cells = KINDS.map(|(k, name)| { let c = Rect::from_min_size(pos2(x, r.top() + HEAD), vec2(width(ui.painter(), name, semi(12.0)) + 24.0, 26.0)); x = c.right() + 4.0; (k, name, c) });
+            let at = cells.iter().find(|c| c.0 == self.search.kind).map_or(cells[0].2, |c| c.2);
+            let s = slide(ui.ctx(), ui.scope_id().with("filtre"), at.x_range());
+            thumb(ui.painter(), Rect::from_x_y_ranges(s, at.y_range()), FULL, &t);
+            for (k, name, c) in cells {
+                let (resp, h) = hot(ui, c, name);
+                text(ui.painter(), c.center(), Align2::CENTER_CENTER, name, semi(12.0), t.dim.lerp_to_gamma(t.text, under(c.x_range(), s).max(h)));
+                if resp.clicked() { self.search.kind = k }
+            }
         }
+        // Un autre filtre : la nouvelle liste vient du côté où l'on va. La frappe, elle, ne fait jamais attendre.
+        let rank = KINDS.iter().position(|k| k.0 == self.search.kind).unwrap_or(0) as f32;
+        if rank != self.search.rank { (self.search.turn, self.search.from, self.search.rank) = (self.now, (rank - self.search.rank).signum(), rank) }
+        let new = if pace().kind == Motion::Off { 1.0 } else { ease((self.now - self.search.turn) as f32 * pace().speed / 0.24) };
+        if new < 1.0 { ui.ctx().request_repaint() }
+        let shift = if pace().kind == Motion::Calm { 0.0 } else { self.search.from * 16.0 * (1.0 - new) };
         self.search.clamp(self.search.items.len());
         let mut list = Rect::from_min_max(pos2(r.left() + 8.0, r.top() + HEAD + 36.0), pos2(r.right() - 8.0, r.bottom() - FOOT));
+        // Le pied suit le bord du verre : rien ne saute pendant que le panneau change de hauteur.
+        let foot_at = self.brim.max(r.top() + HEAD + 36.0 + FOOT);
+        let (base, clip) = (ui.opacity(), ui.clip_rect());
+        ui.set_clip_rect(clip.with_max_y(clip.max.y.min(foot_at - FOOT + 6.0)));
         if self.search.side() {
             self.details(ui, list.with_min_x(list.right() - 262.0));
             list.max.x -= 270.0;
         }
+        ui.set_opacity(base * new);
         if self.search.items.is_empty() {
             let m = if sub.as_ref().is_some_and(|s| s.1) { "Tape le mot, puis Entrée" } else if self.search.q.is_empty() { "Tape pour chercher partout" } else if self.hunt.pending() { "" } else { "Rien trouvé" };
             text(ui.painter(), list.center(), Align2::CENTER_CENTER, m, regular(13.0), t.dim);
@@ -722,27 +736,28 @@ impl Shell {
         let n = self.search.items.len();
         let mut run = None;
         if let Some(i) = self.list(ui, list, n) { run = Some((i, false)) }
+        let list = list.translate(vec2(shift, 0.0));
         for row in 0..self.search.rows().min(n.saturating_sub(self.search.scroll)) {
             let i = self.search.scroll + row;
             let it = self.search.items[i].clone();
             let q = Rect::from_min_size(list.min + vec2(0.0, self.search.y(row)), vec2(list.width(), ROW));
-            if !it.head.is_empty() { text(ui.painter(), pos2(q.left() + 14.0, q.top() - TITLE / 2.0 + 1.0), Align2::LEFT_CENTER, it.head, semi(12.0), t.dim); }
+            if !it.head.is_empty() { text(ui.painter(), pos2(q.left() + 16.0, q.top() - TITLE / 2.0 + 1.0), Align2::LEFT_CENTER, it.head, semi(12.0), t.dim); }
             let ic_r = Rect::from_center_size(pos2(q.left() + 26.0, q.center().y), vec2(28.0, 28.0));
             let p = ui.painter().clone();
             let sign = it.tex.strip_prefix("signe:");
             match (!it.tex.is_empty() && sign.is_none()).then(|| self.img.get(&it.tex, 96)).flatten() {
-                Some(x) if it.tex.starts_with("file:") => cover(&p, ic_r, 10.0, &x, 1.0),
+                Some(x) if it.tex.starts_with("file:") => cover(&p, ic_r, R_CTRL, &x, 1.0),
                 Some(x) => { p.image(x.id(), ic_r, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE); }
                 None => {
                     // Neutres, sauf celle qu'Entrée lancera : la couleur montre où l'on est.
-                    let on = ui.ctx().animate_bool_with_time(ui.scope_id().with(("pastille", row)), i as i32 == self.search.sel, 0.10);
-                    rr(&p, ic_r, 10.0, t.raised.lerp_to_gamma(t.fill, on));
+                    let on = fade(ui.ctx(), ui.scope_id().with(("pastille", row)), i as i32 == self.search.sel, 0.10);
+                    rr(&p, ic_r, R_CTRL, t.raised.lerp_to_gamma(t.fill, on));
                     text(&p, ic_r.center(), Align2::CENTER_CENTER, sign.unwrap_or(it.glyph), if sign.is_some() { semi(15.0) } else { icon_fill(18.0) }, t.text.lerp_to_gamma(t.on_accent, on));
                 }
             }
             let hero = matches!(it.run, Do::Intent(_));
             let tw = width(&p, it.tag, regular(12.0));
-            let w = q.width() - 62.0 - tw - 28.0;
+            let w = q.width() - 62.0 - tw - 32.0;
             if it.sub.is_empty() {
                 text_clip(&p, pos2(q.left() + 52.0, q.center().y), Align2::LEFT_CENTER, &it.title, semi(13.0), t.text, w);
             } else {
@@ -752,22 +767,24 @@ impl Shell {
             // Alt enfoncé : chaque ligne montre son chiffre.
             if ui.input(|i| i.modifiers.alt) {
                 let k = Rect::from_center_size(pos2(q.right() - 24.0, q.center().y), vec2(24.0, 24.0));
-                rr(&p, k, 10.0, t.raised);
+                rr(&p, k, R_CTRL, t.raised);
                 text(&p, k.center(), Align2::CENTER_CENTER, row + 1, semi(12.0), t.text);
             } else if let Some((mode @ (Mode::Flip | Mode::Many), on)) = it.on {
-                let k = ui.ctx().animate_bool_with_time(ui.scope_id().with(("état", &it.title)), on, 0.16);
+                let k = fade(ui.ctx(), ui.scope_id().with(("état", &it.title)), on, 0.16);
                 if mode == Mode::Flip { switch(&p, Rect::from_center_size(pos2(q.right() - 35.0, q.center().y), vec2(42.0, 24.0)), k, &t) }
                 else if k > 0.0 { text(&p, pos2(q.right() - 24.0, q.center().y), Align2::CENTER_CENTER, ic::CHECK, icon(18.0), t.accent.gamma_multiply(k)); }
             } else {
                 // Une même étiquette répétée à chaque ligne ne dit rien : à l'accueil, seule la ligne choisie la porte.
                 let me = i as i32 == self.search.sel;
-                if me || !matches!(it.run, Do::Try(_)) { text(&p, pos2(q.right() - 14.0, q.center().y), Align2::RIGHT_CENTER, it.tag, regular(12.0), if me { t.text } else { t.dim }); }
+                if me || !matches!(it.run, Do::Try(_)) { text(&p, pos2(q.right() - 16.0, q.center().y), Align2::RIGHT_CENTER, it.tag, regular(12.0), if me { t.text } else { t.dim }); }
             }
         }
         if ui.is_enabled() && let Some(k) = (0..MAX).find(|k| ui.input_mut(|i| i.consume_key(Modifiers::ALT, DIGITS[*k]))) && self.search.scroll + k < n { run = Some((self.search.scroll + k, false)) }
+        ui.set_opacity(base);
+        ui.set_clip_rect(clip);
         // Pied : raccourcis et temps réel de la recherche.
-        let fy = r.bottom() - 20.0;
-        ui.painter().hline(r.left() + 1.0..=r.right() - 1.0, r.bottom() - FOOT + 6.0, Stroke::new(1.0, t.line));
+        let fy = foot_at - 20.0;
+        ui.painter().hline(r.left() + 1.0..=r.right() - 1.0, foot_at - FOOT + 6.0, Stroke::new(1.0, t.line));
         let foot: &[(&str, &str)] = match self.search.items.get(self.search.sel as usize) {
             Some(i) if matches!(i.run, Do::Way(..)) => if sub.is_some() { &[("Entrée", "Essayer"), ("Échap", "Revenir")] } else { &[("Entrée", "Essayer")] },
             _ if sub.is_some() => &[("Entrée", "Valider"), ("Échap", "Revenir")],
@@ -782,12 +799,12 @@ impl Shell {
         keys(ui.painter(), r.left() + 16.0, fy, foot, &t);
         if sub.is_none() && n > 0 {
             // Les actions, puis le catalogue : des mots, la touche dessinée à côté.
-            let mut right = r.right() - 10.0;
+            let mut right = r.right() - 8.0;
             let mut link = |ui: &Ui, s: &str, k: &str, id: &str| {
                 let (a, b) = (width(ui.painter(), s, semi(12.0)), if k.is_empty() { 0.0 } else { width(ui.painter(), k, semi(12.0)) + 18.0 });
-                let c = Rect::from_min_max(pos2(right - a - b - 14.0, fy - 14.0), pos2(right, fy + 14.0));
+                let c = Rect::from_min_max(pos2(right - a - b - 16.0, fy - 16.0), pos2(right, fy + 16.0));
                 let (resp, h) = hot(ui, c, id);
-                rr(ui.painter(), c, 10.0, t.raised.gamma_multiply(h * 0.7));
+                rr(ui.painter(), c, R_CTRL, t.raised.gamma_multiply(h * 0.7));
                 let x = text(ui.painter(), pos2(c.left() + 7.0, fy), Align2::LEFT_CENTER, s, semi(12.0), t.text).right();
                 if !k.is_empty() { key(ui.painter(), x + 6.0, fy, k, &t); }
                 right = c.left() - 4.0;
@@ -831,7 +848,7 @@ impl Shell {
             if e < 1.0 { wait = 0.0 }
             let mut c = Rect::from_min_size(pos2(r.left() + i as f32 * (w + 6.0), r.top()), vec2(w, r.height()));
             let (resp, h) = tap(ui, &mut c, ("pilule", i));
-            rr(ui.painter(), c, 15.0, t.raised.gamma_multiply(0.45 + 0.55 * h));
+            rr(ui.painter(), c, FULL, t.raised.gamma_multiply(0.45 + 0.55 * h));
             ui.set_opacity(base * e);
             let p = ui.painter().with_clip_rect(c.intersect(ui.clip_rect()));
             let c = c.translate(vec2(0.0, 8.0 * (1.0 - e)));
@@ -861,14 +878,14 @@ impl Shell {
             let (ctx, p) = (ui.ctx().clone(), path.clone());
             spawn("apercu", move || { let f = Facts::read(&p); *slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(f); ctx.request_repaint() });
         }
-        rr(ui.painter(), r, 14.0, t.surface.gamma_multiply(0.6));
+        rr(ui.painter(), r, FULL, t.surface.gamma_multiply(0.6));
         let p = ui.painter().with_clip_rect(r.shrink(12.0).intersect(ui.clip_rect()));
         let q = Rect::from_min_max(r.min + vec2(12.0, 12.0), pos2(r.right() - 12.0, r.bottom() - 84.0));
         let guard = self.search.facts.as_ref().map(|f| f.1.lock().unwrap_or_else(|e| e.into_inner()));
         let facts = guard.as_ref().and_then(|g| g.as_ref());
         if it.glyph == ic::FILE_IMAGE && let Some(x) = self.img.get(&format!("grand:{}", path.display()), 512) {
             let s = x.resolution_vec2();
-            cover(&p, Rect::from_center_size(q.center(), s * (q.width() / s.x).min(q.height() / s.y)), 10.0, &x, 1.0);
+            cover(&p, Rect::from_center_size(q.center(), s * (q.width() / s.x).min(q.height() / s.y)), R_CTRL, &x, 1.0);
         } else if let Some(f) = facts.filter(|f| !f.head.is_empty()) {
             p.with_clip_rect(q.intersect(p.clip_rect())).text(q.min, Align2::LEFT_TOP, &f.head, regular(12.0), t.dim);
         } else { text(&p, q.center(), Align2::CENTER_CENTER, it.glyph, icon_fill(56.0), t.accent.gamma_multiply(0.7)); }
@@ -906,7 +923,7 @@ impl Shell {
         s.step(ui.input(|i| i.stable_dt).min(0.05), 32.0, 0.9);
         if !s.done() { ui.ctx().request_repaint() }
         let glow = if self.t.dark { self.t.raised } else { Color32::from_white_alpha(175) };
-        rr(ui.painter(), Rect::from_min_size(pos2(r.left(), s.x), vec2(r.width(), ROW)), 14.0, glow);
+        rr(ui.painter(), Rect::from_min_size(pos2(r.left(), s.x), vec2(r.width(), ROW)), R_CARD, glow);
         hit
     }
 
@@ -934,10 +951,10 @@ impl Shell {
         for (i, x) in w.iter().enumerate() {
             let c = Rect::from_min_size(pos2(r.left() + 16.0 + (i % 6) as f32 * 148.0, r.top() + HEAD + (i / 6) as f32 * 132.0), vec2(140.0, 124.0));
             let (resp, h) = hot(ui, c, ("carte", &x.id));
-            let on = ui.ctx().animate_bool_with_time(resp.id.with("on"), i as i32 == self.search.sel, 0.14);
+            let on = fade(ui.ctx(), resp.id.with("on"), i as i32 == self.search.sel, 0.14);
             let p = ui.painter().clone();
-            rr(&p, c, 14.0, t.surface.gamma_multiply(0.5 + 0.5 * h).lerp_to_gamma(t.raised, on));
-            if on > 0.0 { p.rect_stroke(c, CornerRadius::same(14), Stroke::new(2.0, t.accent.gamma_multiply(on)), StrokeKind::Inside); }
+            rr(&p, c, R_CARD, t.surface.gamma_multiply(0.5 + 0.5 * h).lerp_to_gamma(t.raised, on));
+            if on > 0.0 { p.rect_stroke(c, CornerRadius::same(R_CARD as u8), Stroke::new(2.0, t.accent.gamma_multiply(on)), StrokeKind::Inside); }
             let a = find_app(&self.v.apps, &x.app);
             let (key, name) = (x.icon_key(a), a.map_or_else(|| TOOLS.iter().find(|t| x.app.ends_with(&format!("lucarne-{}", t.0))).map_or_else(|| x.app.rsplit(['\\', '/']).next().unwrap_or_default().to_owned(), |t| t.1.into()), |a| a.name.clone()));
             if self.v.cfg.previews && self.thumb(ui.ctx(), &x.id).is_some() { self.window_card(ui, Rect::from_center_size(pos2(c.center().x, c.top() + 43.0), vec2(124.0, 72.0) + Vec2::splat(4.0 * on)), x, &key, &name) }
@@ -989,15 +1006,15 @@ impl Shell {
             let g = if one.starts_with("http") { ic::LINK } else if n > 1 { ic::TEXT_AA } else { ic::QUOTES };
             text(p, pos2(q.left() + 24.0, q.center().y), Align2::CENTER_CENTER, g, icon(18.0), t.accent);
             text_clip(p, pos2(q.left() + 46.0, q.center().y), Align2::LEFT_CENTER, one, regular(13.0), t.text, q.width() - 130.0);
-            if n > 1 { text(p, pos2(q.right() - 14.0, q.center().y), Align2::RIGHT_CENTER, format!("{n} lignes"), regular(12.0), t.dim); }
+            if n > 1 { text(p, pos2(q.right() - 16.0, q.center().y), Align2::RIGHT_CENTER, format!("{n} lignes"), regular(12.0), t.dim); }
         }
-        let fy = r.bottom() - 22.0;
+        let fy = self.brim - 22.0;
         ui.painter().hline(r.left() + 1.0..=r.right() - 1.0, fy - 22.0, Stroke::new(1.0, t.line));
         let x = keys(ui.painter(), r.left() + 16.0, fy, &[("Entrée", "Copier"), ("Ctrl Entrée", "Garder sous un nom")], &t);
         text_clip(ui.painter(), pos2(x, fy), Align2::LEFT_CENTER, "Oublié à l'arrêt", regular(12.0), t.dim, r.right() - 100.0 - x);
         let c = Rect::from_center_size(pos2(r.right() - 50.0, fy), vec2(70.0, 26.0));
         let (resp, h) = hot(ui, c, "vider");
-        rr(ui.painter(), c, 14.0, t.surface.lerp_to_gamma(t.raised, h));
+        rr(ui.painter(), c, FULL, t.surface.lerp_to_gamma(t.raised, h));
         text(ui.painter(), c.center(), Align2::CENTER_CENTER, "Vider", semi(12.0), t.text);
         if resp.clicked() { self.s.get().clips.clear() }
         if let Some(x) = go.and_then(|i| all.get(i)) {

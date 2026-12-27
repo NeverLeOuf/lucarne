@@ -100,7 +100,13 @@ pub fn run(args: &[String]) -> Result<(), String> {
         if (40..60).contains(&f) && let Some(d) = opt("--scroll=").and_then(|d| d.parse::<f32>().ok()) { raw.events.push(egui::Event::MouseWheel { unit: MouseWheelUnit::Point, delta: vec2(0.0, -d / 20.0), phase: TouchPhase::Move, source: MouseWheelSource::Unknown, modifiers: Default::default() }) }
         if f == 2 && tool.is_none() && let Some(c) = Cmd::parse(name) { s.get().cmds.push(c) }
         if f == 30 && tool.is_none() && !arg.is_empty() && arg != "media" && name != "welcome" { raw.events.push(egui::Event::Text(arg.into())) }
-        if name == "hub" { raw.events.push(egui::Event::PointerMoved(pos2(w as f32 / 2.0 / z, 20.0))) }
+        // Arrêt sur image d'un changement : un clic ou une seconde commande à l'image 40.
+        if (40..42).contains(&f) && let Some(m) = opt("--clic=").and_then(|m| m.split_once(',')).and_then(|(x, y)| Some(pos2(x.parse().ok()?, y.parse().ok()?))) {
+            raw.events.push(egui::Event::PointerMoved(m));
+            raw.events.push(egui::Event::PointerButton { pos: m, button: PointerButton::Primary, pressed: f == 40, modifiers: Default::default() });
+        }
+        if f == 40 && tool.is_none() && let Some(c) = opt("--puis=") { if let Some(x) = Cmd::parse(c) { s.get().cmds.push(x) } else { s.toast(c) } }
+        if name == "hub" && opt("--clic=").is_none_or(|_| f < 40) { raw.events.push(egui::Event::PointerMoved(pos2(w as f32 / 2.0 / z, 20.0))) }
         let t0 = Instant::now();
         let mut o = ctx.run_ui(raw, |ui| {
             if let Some(t) = &mut tool { t.ui(ui) } else {
@@ -123,7 +129,9 @@ pub fn run(args: &[String]) -> Result<(), String> {
         painter.paint_and_update_textures([w, h], o.pixels_per_point, &prims, &mut o.textures_delta);
         // Laisse aux threads d'images le temps de livrer.
         std::thread::sleep(std::time::Duration::from_millis(if f < 20 { 12 } else { 2 }));
-        if args.iter().any(|a| a == "--film") && f % 4 == 2 && f < 50 { save(&painter, w, h, &out.replace(".png", &format!("-{f:02}.png")))? }
+        // --film, ou --film=première,dernière,pas
+        let film = opt("--film=").map(|o| o.split(',').filter_map(|n| n.parse::<i32>().ok()).collect::<Vec<_>>()).or(args.iter().any(|a| a == "--film").then(|| vec![2, 50, 4]));
+        if let Some([a, b, n]) = film.as_deref() && f >= *a && f < *b && (f - a) % n.max(&1) == 0 { save(&painter, w, h, &out.replace(".png", &format!("-{f:02}.png")))? }
     }
     save(&painter, w, h, &out)?;
     times.sort_by(f32::total_cmp);
