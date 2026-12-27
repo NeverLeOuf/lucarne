@@ -7,7 +7,9 @@ use crate::{
 use std::time::Duration;
 use windows::{
     Devices::{
-        Bluetooth::{BluetoothConnectionStatus, BluetoothDevice, BluetoothMajorClass},
+        Bluetooth::{
+            BluetoothConnectionStatus, BluetoothDevice, BluetoothMajorClass, BluetoothMinorClass,
+        },
         Enumeration::{DeviceInformation, DeviceInformationUpdate, DeviceWatcher},
     },
     Foundation::{IPropertyValue, TypedEventHandler},
@@ -135,6 +137,7 @@ struct Near {
     addr: String,
     home: Option<GUID>,
     audio: bool,
+    speaker: bool,
 }
 fn near(sel: &HSTRING) -> R<Vec<Near>> {
     let v = DeviceInformation::FindAllAsyncAqsFilterAndAdditionalProperties(
@@ -158,6 +161,18 @@ fn near(sel: &HSTRING) -> R<Vec<Near>> {
                     .ok(),
                 audio: d.ClassOfDevice().and_then(|c| c.MajorClass())
                     == Ok(BluetoothMajorClass::AudioVideo),
+                speaker: d
+                    .ClassOfDevice()
+                    .and_then(|c| c.MinorClass())
+                    .is_ok_and(|m| {
+                        [
+                            BluetoothMinorClass::AudioVideoLoudspeaker,
+                            BluetoothMinorClass::AudioVideoPortableAudio,
+                            BluetoothMinorClass::AudioVideoCarAudio,
+                            BluetoothMinorClass::AudioVideoHifiAudioDevice,
+                        ]
+                        .contains(&m)
+                    }),
             })
         })
         .collect())
@@ -216,6 +231,7 @@ pub(super) fn follow(s: &S) {
             .map(|n| Headset {
                 id: n.addr.clone(),
                 name: n.name.clone(),
+                speaker: n.speaker,
                 level: battery(&n.addr),
                 parts: vec![],
                 // Vide tant que sa sortie n'est pas là : jamais celle d'un autre.

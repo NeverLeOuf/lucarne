@@ -457,6 +457,9 @@ dans `~/.local/share/lucarne/store.json` (en clair : n'y garde pas de mot de pas
   batterie est celui que BlueZ annonce ; gauche, droite et boîtier séparés demandent un BlueZ récent et un appareil qui les donne. Windows : le changement de
   sortie passe par une porte que Microsoft ne documente pas ; si elle est refusée, les réglages de son de Windows s'ouvrent. Appels essayés sur le Windows de GitHub seulement,
   sans casque ; un casque Bluetooth LE Audio sans mode classique n'y est pas reconnu.
+- Carte du casque (0.12.1) : elle descend de l'encoche à la connexion avec le nom, la batterie et un bouton pour rendre le son à la sortie d'avant, puis s'efface au bout
+  de six secondes. Elle ne s'ouvre pas par-dessus un panneau ni sur les onglets d'un navigateur : l'encoche le dit alors en petit. Vérifiée par tests et rendus hors écran, pas
+  encore installée ni vue avec un vrai casque. Un casque déjà connecté au lancement ne prend plus le son.
 - Script KWin unique (0.4.3) : fenêtres, bord et bureaux essayés avec KWin 6.3 et 6.8.4 sans écran, pas encore installé. Si KWin l'arrête, il est rechargé en 25 secondes au plus,
   ou au premier clic qui en a besoin.
 - Linux : la liste des fenêtres demande KDE. Sans layer-shell (GNOME), la barre devient une simple fenêtre X11

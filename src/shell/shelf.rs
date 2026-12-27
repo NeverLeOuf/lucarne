@@ -472,7 +472,7 @@ fn acts(ui: &Ui, r: Rect, names: &[&str], strong: bool, cx: &Look) -> Option<usi
     }
     hit
 }
-fn act(ui: &Ui, mut r: Rect, s: &str, strong: bool, cx: &Look) -> bool {
+pub(super) fn act(ui: &Ui, mut r: Rect, s: &str, strong: bool, cx: &Look) -> bool {
     let t = &cx.t;
     let id = (s, r.top() as i32);
     let (resp, h) = tap(ui, &mut r, id);

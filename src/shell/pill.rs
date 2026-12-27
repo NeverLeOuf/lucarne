@@ -168,6 +168,8 @@ impl Pill {
         if self.dev.is_some()
             && self.dev.as_ref() != Some(&dev)
             && let Some((n, b)) = &v.st.bt_dev
+            // Un casque a sa carte (src/shell/headset.rs) ; reste ici la souris ou la manette.
+            && !v.headsets.iter().any(|h| h.iter().any(|h| h.name == *n))
         {
             self.dev_at = Some((Instant::now(), n.clone(), *b))
         }
@@ -246,6 +248,10 @@ impl Pill {
     }
     pub fn note(&mut self, g: &'static str, s: String) {
         self.flash = Some((Instant::now(), g, s))
+    }
+    /// Un casque arrive alors que sa carte ne peut pas s'ouvrir.
+    pub fn plug(&mut self, name: String, left: Option<u8>) {
+        self.dev_at = Some((Instant::now(), name, left))
     }
     pub fn finish(&mut self, focus: bool) {
         self.done = Some((Instant::now(), focus))
