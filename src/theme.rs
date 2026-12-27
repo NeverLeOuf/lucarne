@@ -10,8 +10,9 @@ pub struct Theme {
     pub raised: Color32,  // tuiles survolées, pistes
     pub text: Color32,
     pub dim: Color32,
-    pub accent: Color32,
-    pub on_accent: Color32,
+    pub accent: Color32,    // mots, icônes et traits fins : lisible sur le fond
+    pub fill: Color32,      // aplats (curseurs, interrupteurs, bouton principal) : la même teinte, franche
+    pub on_accent: Color32, // ce qui est écrit sur `fill`
     pub second: Color32, // seconde teinte du fond d'écran
     pub warn: Color32,
     pub line: Color32,
@@ -146,14 +147,15 @@ impl Theme {
         let [bg, surface, raised, text, dim, accent, second, warn] = if dark { p.dark } else { p.light }.map(|x| Color32::from_rgb((x >> 16) as u8, (x >> 8) as u8, x as u8));
         // Le mot le plus exigeant est posé sur la carte survolée en sombre, sur le fond en clair.
         let (text, dim) = (fit(fit(text, surface, 7.0), raised, 5.0), fit(fit(dim, surface, 4.6), bg, 4.6));
+        let fill = fit(accent, surface, if dark { 3.6 } else { 2.1 });
         let accent = fit(fit(accent, surface, 3.6), bg, 3.6);
-        let on_accent = if ratio(Color32::WHITE, accent) >= 4.0 { Color32::WHITE } else { oklch(0.2, 0.02, 260.0) };
-        Theme { dark, bg, surface, raised, text, dim, accent, on_accent, second: fit(second, surface, 3.0), warn: fit(warn, surface, 3.6), line: raised.lerp_to_gamma(text, 0.08) }
+        Theme { dark, bg, surface, raised, text, dim, accent, fill, on_accent: over(fill), second: fit(second, surface, 3.0), warn: fit(warn, surface, 3.6), line: raised.lerp_to_gamma(text, 0.08) }
     }
     /// Un accent choisi à la main, sur n'importe quel thème.
     pub fn accented(mut self, h: f32) -> Theme {
         self.accent = fit(fit(oklch(if self.dark { 0.82 } else { 0.53 }, if self.dark { 0.13 } else { 0.175 }, h), self.surface, 3.6), self.bg, 3.6);
-        self.on_accent = if self.dark { oklch(0.22, 0.04, h) } else { oklch(0.985, 0.01, h) };
+        self.fill = if self.dark { self.accent } else { vivid(0.18, h) };
+        self.on_accent = over(self.fill);
         self
     }
     pub fn from_seed(s: Seed, dark: bool) -> Theme {
@@ -167,12 +169,14 @@ impl Theme {
                 text: oklch(0.965, 0.008, h),
                 dim: oklch(0.80, 0.022, h),
                 accent: oklch(0.82, s.accent_c, s.accent_h),
+                fill: oklch(0.82, s.accent_c, s.accent_h),
                 on_accent: oklch(0.22, 0.04, s.accent_h),
                 second: oklch(0.75, 0.10, h),
                 warn: oklch(0.72, 0.17, 25.0),
                 line: oklch(0.36, c, h),
             }
         } else {
+            let fill = vivid((s.accent_c * 1.35).min(0.19), s.accent_h);
             Theme {
                 dark,
                 bg: oklch(0.955, c * 0.20, h),
@@ -181,7 +185,8 @@ impl Theme {
                 text: oklch(0.25, 0.025, h),
                 dim: oklch(0.42, 0.03, h),
                 accent: oklch(0.53, (s.accent_c * 1.35).min(0.19), s.accent_h),
-                on_accent: oklch(0.985, 0.01, s.accent_h),
+                fill,
+                on_accent: over(fill),
                 second: oklch(0.55, 0.11, h),
                 warn: oklch(0.56, 0.19, 25.0),
                 line: oklch(0.86, c * 0.4, h),
@@ -200,6 +205,9 @@ impl Theme {
         self
     }
 
+    /// Case choisie d'une piste : plus claire que tout ce qui l'entoure, sans couleur.
+    pub fn thumb(&self) -> Color32 { if self.dark { Color32::from_white_alpha(34) } else { Color32::from_white_alpha(240) } }
+
     pub fn lerp(&self, o: &Theme, t: f32) -> Theme {
         if t >= 1.0 {
             return *o;
@@ -213,6 +221,7 @@ impl Theme {
             text: m(self.text, o.text),
             dim: m(self.dim, o.dim),
             accent: m(self.accent, o.accent),
+            fill: m(self.fill, o.fill),
             on_accent: m(self.on_accent, o.on_accent),
             second: m(self.second, o.second),
             warn: m(self.warn, o.warn),
@@ -278,6 +287,20 @@ pub fn icon(size: f32) -> FontId {
 }
 pub fn icon_fill(size: f32) -> FontId {
     FontId::new(size, FontFamily::Name("icon-fill".into()))
+}
+
+/// Teinte franche d'un aplat en clair. Assombrir un orange pour qu'il se lise en donne un marron : ici, c'est le mot posé dessus qui s'adapte.
+fn vivid(c: f32, h: f32) -> Color32 {
+    let away = ((h - 80.0 + 180.0).rem_euclid(360.0) - 180.0).abs();
+    let k = ((75.0 - away) / 40.0).clamp(0.0, 1.0);
+    let k = k * k * (3.0 - 2.0 * k);
+    oklch(0.57 + 0.195 * k, c * (1.0 - 0.16 * k), h)
+}
+/// Noir teinté ou blanc, selon ce qui se lit le mieux.
+pub fn over(fill: Color32) -> Color32 {
+    let [_, a, b] = to_oklab(fill.r(), fill.g(), fill.b());
+    let ink = oklch(0.22, a.hypot(b).min(0.04), b.atan2(a).to_degrees());
+    if ratio(Color32::WHITE, fill) >= 4.0 { Color32::WHITE } else { ink }
 }
 
 fn first_font(paths: &[&str]) -> Option<Vec<u8>> {
@@ -349,7 +372,7 @@ mod tests {
                 let n = format!("{} sombre={dark}", p.name);
                 assert!(ratio(t.text, t.surface) >= 6.9 && ratio(t.text, t.bg) >= 5.5 && ratio(t.text, t.raised) >= 4.9, "texte {n}");
                 assert!(ratio(t.dim, t.surface) >= 4.5 && ratio(t.dim, t.bg) >= 4.5, "second {n}");
-                assert!(ratio(t.accent, t.surface) >= 3.5 && ratio(t.accent, t.bg) >= 3.5 && ratio(t.on_accent, t.accent) >= 4.0, "accent {n} {:?}", (t.accent, ratio(t.on_accent, t.accent)));
+                assert!(ratio(t.accent, t.surface) >= 3.5 && ratio(t.accent, t.bg) >= 3.5 && ratio(t.on_accent, t.fill) >= 4.0 && ratio(t.fill, t.surface) >= 1.8, "accent {n} {:?}", (t.fill, ratio(t.on_accent, t.fill), ratio(t.fill, t.surface)));
                 assert!(ratio(t.warn, t.surface) >= 3.5, "alerte {n}");
             }
         } }
@@ -358,7 +381,7 @@ mod tests {
                 let t = Theme::from_seed(Seed { base_h: h as f32, base_c: 0.05, accent_h: h as f32, accent_c: 0.15 }, dark);
                 assert!(ratio(t.text, t.surface) > 7.0, "texte h={h} dark={dark}");
                 assert!(ratio(t.dim, t.surface) > 4.0, "secondaire h={h} dark={dark} {}", ratio(t.dim, t.surface));
-                assert!(ratio(t.on_accent, t.accent) > 4.0, "accent h={h} dark={dark} {}", ratio(t.on_accent, t.accent));
+                assert!(ratio(t.on_accent, t.fill) >= 4.0, "accent h={h} dark={dark} {}", ratio(t.on_accent, t.fill));
             }
         }
     }

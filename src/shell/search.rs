@@ -5,6 +5,7 @@ use std::path::PathBuf;
 
 const ROW: f32 = 46.0;
 const HEAD: f32 = 58.0;
+const FOOT: f32 = 46.0; // pied : filet, touches, actions
 const MAX: usize = 9;
 const TITLE: f32 = 26.0; // titre d'un groupe
 const DIGITS: [Key; 9] = [Key::Num1, Key::Num2, Key::Num3, Key::Num4, Key::Num5, Key::Num6, Key::Num7, Key::Num8, Key::Num9];
@@ -72,7 +73,7 @@ pub(crate) struct SearchState {
 impl SearchState {
     pub fn reset(&mut self) { *self = Default::default() }
     pub fn step(&mut self, n: i32) { self.sel += n }
-    pub fn height(&self) -> f32 { HEAD + 34.0 + self.items.len().clamp(if self.side() { 7 } else { 1 }, self.rows()) as f32 * ROW + self.heads() as f32 * TITLE + 34.0 }
+    pub fn height(&self) -> f32 { HEAD + 36.0 + self.items.len().clamp(if self.side() { 7 } else { 1 }, self.rows()) as f32 * ROW + self.heads() as f32 * TITLE + FOOT }
     fn heads(&self) -> usize { self.items.iter().filter(|i| !i.head.is_empty()).count() }
     /// Lignes visibles : les titres de l'accueil prennent la place de l'une d'elles.
     fn rows(&self) -> usize { if self.heads() > 0 { MAX - 1 } else { MAX } }
@@ -557,13 +558,13 @@ impl Shell {
             let c = Rect::from_min_size(pos2(x, r.top() + HEAD), vec2(w, 26.0));
             let (resp, h) = hot(ui, c, name);
             let on = ui.ctx().animate_bool_with_time(resp.id.with("on"), k == self.search.kind, 0.15);
-            rr(ui.painter(), c, 14.0, t.surface.lerp_to_gamma(t.raised, h).lerp_to_gamma(t.accent, on));
-            text(ui.painter(), c.center(), Align2::CENTER_CENTER, name, semi(12.0), t.dim.lerp_to_gamma(t.on_accent, on));
+            if on > 0.0 { thumb(&{ let mut p = ui.painter().clone(); p.multiply_opacity(on); p }, c, 13.0, &t) }
+            text(ui.painter(), c.center(), Align2::CENTER_CENTER, name, semi(12.0), t.dim.lerp_to_gamma(t.text, on.max(h)));
             if resp.clicked() { self.search.kind = k }
-            x += w + 6.0;
+            x += w + 2.0;
         }
         self.search.clamp(self.search.items.len());
-        let mut list = Rect::from_min_max(pos2(r.left() + 8.0, r.top() + HEAD + 34.0), pos2(r.right() - 8.0, r.bottom() - 34.0));
+        let mut list = Rect::from_min_max(pos2(r.left() + 8.0, r.top() + HEAD + 36.0), pos2(r.right() - 8.0, r.bottom() - FOOT));
         if self.search.side() {
             self.details(ui, list.with_min_x(list.right() - 262.0));
             list.max.x -= 270.0;
@@ -586,7 +587,12 @@ impl Shell {
             match (!it.tex.is_empty() && sign.is_none()).then(|| self.img.get(&it.tex, 96)).flatten() {
                 Some(x) if it.tex.starts_with("file:") => cover(&p, ic_r, 10.0, &x, 1.0),
                 Some(x) => { p.image(x.id(), ic_r, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE); }
-                None => { rr(&p, ic_r, 10.0, t.accent.gamma_multiply(0.16)); text(&p, ic_r.center(), Align2::CENTER_CENTER, sign.unwrap_or(it.glyph), if sign.is_some() { semi(15.0) } else { icon_fill(18.0) }, t.accent); }
+                None => {
+                    // Neutres, sauf celle qu'Entrée lancera : la couleur montre où l'on est.
+                    let on = ui.ctx().animate_bool_with_time(ui.scope_id().with(("pastille", row)), i as i32 == self.search.sel, 0.10);
+                    rr(&p, ic_r, 10.0, t.raised.lerp_to_gamma(t.fill, on));
+                    text(&p, ic_r.center(), Align2::CENTER_CENTER, sign.unwrap_or(it.glyph), if sign.is_some() { semi(15.0) } else { icon_fill(18.0) }, t.text.lerp_to_gamma(t.on_accent, on));
+                }
             }
             let hero = matches!(it.run, Do::Intent(_));
             let tw = width(&p, it.tag, regular(12.0));
@@ -594,48 +600,48 @@ impl Shell {
             if it.sub.is_empty() {
                 text_clip(&p, pos2(q.left() + 52.0, q.center().y), Align2::LEFT_CENTER, &it.title, semi(13.0), t.text, w);
             } else {
-                text_clip(&p, pos2(q.left() + 52.0, q.center().y - 8.0), Align2::LEFT_CENTER, &it.title, if hero { display(15.0) } else { semi(13.0) }, t.text, w);
-                text_clip(&p, pos2(q.left() + 52.0, q.center().y + 10.0), Align2::LEFT_CENTER, &it.sub, regular(12.0), t.dim, w);
+                text_clip(&p, pos2(q.left() + 52.0, q.center().y - if hero { 7.0 } else { 8.0 }), Align2::LEFT_CENTER, &it.title, if hero { display(20.0) } else { semi(13.0) }, t.text, w);
+                text_clip(&p, pos2(q.left() + 52.0, q.center().y + if hero { 13.0 } else { 10.0 }), Align2::LEFT_CENTER, &it.sub, regular(12.0), t.dim, w);
             }
             // Alt enfoncé : chaque ligne montre son chiffre.
             if ui.input(|i| i.modifiers.alt) {
                 let k = Rect::from_center_size(pos2(q.right() - 24.0, q.center().y), vec2(24.0, 24.0));
                 rr(&p, k, 10.0, t.raised);
-                text(&p, k.center(), Align2::CENTER_CENTER, row + 1, semi(12.0), t.accent);
-            } else { text(&p, pos2(q.right() - 14.0, q.center().y), Align2::RIGHT_CENTER, it.tag, regular(12.0), if i as i32 == self.search.sel { t.accent } else { t.dim }); }
+                text(&p, k.center(), Align2::CENTER_CENTER, row + 1, semi(12.0), t.text);
+            } else {
+                // Une même étiquette répétée à chaque ligne ne dit rien : à l'accueil, seule la ligne choisie la porte.
+                let me = i as i32 == self.search.sel;
+                if me || !matches!(it.run, Do::Try(_)) { text(&p, pos2(q.right() - 14.0, q.center().y), Align2::RIGHT_CENTER, it.tag, regular(12.0), if me { t.text } else { t.dim }); }
+            }
         }
         if ui.is_enabled() && let Some(k) = (0..MAX).find(|k| ui.input_mut(|i| i.consume_key(Modifiers::ALT, DIGITS[*k]))) && self.search.scroll + k < n { run = Some((self.search.scroll + k, false)) }
         // Pied : raccourcis et temps réel de la recherche.
-        let fy = r.bottom() - 18.0;
-        let foot = match self.search.items.get(self.search.sel as usize) {
-            _ if sub.is_some() => "Entrée  valider     Échap  revenir",
-            Some(i) if i.reveal.is_some() => "Entrée  ouvrir     Ctrl+Entrée  dossier     Tab  filtrer",
-            Some(i) if i.pin.is_some() => "Entrée  ouvrir     Ctrl+Entrée  épingler     Tab  filtrer",
-            Some(i) if matches!(i.run, Do::Try(_)) => "Entrée  essayer     Tab  filtrer",
-            _ if self.search.q.is_empty() => "Entrée  valider     Tab  filtrer",
-            _ => "Entrée  valider     Alt+1 à 9  choisir     Tab  filtrer",
+        let fy = r.bottom() - 20.0;
+        ui.painter().hline(r.left() + 1.0..=r.right() - 1.0, r.bottom() - FOOT + 6.0, Stroke::new(1.0, t.line));
+        let foot: &[(&str, &str)] = match self.search.items.get(self.search.sel as usize) {
+            _ if sub.is_some() => &[("Entrée", "Valider"), ("Échap", "Revenir")],
+            Some(i) if i.reveal.is_some() => &[("Entrée", "Ouvrir"), ("Ctrl Entrée", "Dossier"), ("Tab", "Filtrer")],
+            Some(i) if i.pin.is_some() => &[("Entrée", "Ouvrir"), ("Ctrl Entrée", "Épingler"), ("Tab", "Filtrer")],
+            Some(i) if matches!(i.run, Do::Try(_)) => &[("Entrée", "Essayer"), ("Tab", "Filtrer")],
+            _ if self.search.q.is_empty() => &[("Entrée", "Valider"), ("Tab", "Filtrer")],
+            _ => &[("Entrée", "Valider"), ("Alt 1 à 9", "Choisir"), ("Tab", "Filtrer")],
         };
-        text(ui.painter(), pos2(r.left() + 22.0, fy), Align2::LEFT_CENTER, foot, regular(12.0), t.dim);
+        keys(ui.painter(), r.left() + 16.0, fy, foot, &t);
         if sub.is_none() && n > 0 {
-            let w = width(ui.painter(), "Actions  Ctrl+K", semi(12.0)) + 20.0;
-            let c = Rect::from_min_size(pos2(r.right() - 12.0 - w, fy - 12.0), vec2(w, 24.0));
-            let (resp, h) = hot(ui, c, "actions");
-            rr(ui.painter(), c, 10.0, t.raised.gamma_multiply(h));
-            text(ui.painter(), c.center(), Align2::CENTER_CENTER, "Actions  Ctrl+K", semi(12.0), t.text);
-            if resp.clicked() { self.open_actions(self.search.sel as usize); return }
-            if self.search.q.is_empty() && self.search.kind == Kind::All {
-                let s = "Tout ce que je sais faire  ?";
-                let w = width(ui.painter(), s, semi(12.0)) + 20.0;
-                let c = Rect::from_min_size(pos2(c.left() - 4.0 - w, c.top()), vec2(w, 24.0));
-                let (resp, h) = hot(ui, c, "catalogue");
-                rr(ui.painter(), c, 10.0, t.accent.gamma_multiply(0.12 + 0.12 * h));
-                text(ui.painter(), c.center(), Align2::CENTER_CENTER, s, semi(12.0), t.accent);
-                if resp.clicked() { self.search.fill("?".into()); return }
-            }
-            if !self.search.q.is_empty() && !self.search.q.starts_with(['?', ':', '>']) {
-                let k = self.s.get().index.len();
-                text(ui.painter(), pos2(c.left() - 8.0, fy), Align2::RIGHT_CENTER, format!("{} fichiers en {} ms", query::fmt(k as f64), format!("{:.1}", self.search.took).replace('.', ",")), regular(12.0), t.dim);
-            }
+            // Les actions, puis le catalogue : des mots, la touche dessinée à côté.
+            let mut right = r.right() - 10.0;
+            let mut link = |ui: &Ui, s: &str, k: &str, id: &str| {
+                let (a, b) = (width(ui.painter(), s, semi(12.0)), if k.is_empty() { 0.0 } else { width(ui.painter(), k, semi(12.0)) + 18.0 });
+                let c = Rect::from_min_max(pos2(right - a - b - 14.0, fy - 14.0), pos2(right, fy + 14.0));
+                let (resp, h) = hot(ui, c, id);
+                rr(ui.painter(), c, 10.0, t.raised.gamma_multiply(h * 0.7));
+                let x = text(ui.painter(), pos2(c.left() + 7.0, fy), Align2::LEFT_CENTER, s, semi(12.0), t.text).right();
+                if !k.is_empty() { key(ui.painter(), x + 6.0, fy, k, &t); }
+                right = c.left() - 4.0;
+                resp.clicked()
+            };
+            if link(ui, "Actions", "Ctrl K", "actions") { self.open_actions(self.search.sel as usize); return }
+            if self.search.q.is_empty() && self.search.kind == Kind::All && link(ui, "Tout ce que je sais faire", "?", "catalogue") { self.search.fill("?".into()); return }
         }
         if let Some(i) = self.search.asked.take() { self.open_actions(i); return }
         let ctrl = ui.input(|i| i.modifiers.ctrl);
@@ -705,8 +711,7 @@ impl Shell {
         s.to = y;
         s.step(ui.input(|i| i.stable_dt).min(0.05), 32.0, 0.9);
         if !s.done() { ui.ctx().request_repaint() }
-        // En clair, sur le verre, les gris se confondent : la ligne choisie prend un peu d'accent.
-        let glow = if self.t.dark { self.t.surface.lerp_to_gamma(self.t.raised, 0.5) } else { self.t.accent.gamma_multiply(0.15) };
+        let glow = if self.t.dark { self.t.raised } else { Color32::from_white_alpha(175) };
         rr(ui.painter(), Rect::from_min_size(pos2(r.left(), s.x), vec2(r.width(), ROW)), 14.0, glow);
         hit
     }
@@ -763,6 +768,9 @@ impl Shell {
         self.search.found = Some((key, v.clone()));
         v
     }
+    /// Le panneau a la taille de ce qu'il montre.
+    fn clip_rows(&self) -> usize { let n = self.s.get().clips.len(); if n == 0 { 2 } else { n.clamp(3, 7) } }
+    pub(super) fn clip_size(&self) -> Vec2 { vec2(560.0, HEAD + self.clip_rows() as f32 * ROW + 52.0) }
     pub(super) fn clip_ui(&mut self, ui: &mut Ui, r: Rect) {
         let t = self.t;
         let enter = self.field(ui, Rect::from_min_size(r.min, vec2(r.width(), HEAD)), "Chercher dans le presse-papiers…", ic::CLIPBOARD_TEXT);
@@ -770,7 +778,7 @@ impl Shell {
         let (all, on) = (self.copies(&q), self.v.cfg.clipboard);
         self.search.clamp(all.len());
         self.search.scroll = self.search.scroll.max((self.search.sel as usize + 1).saturating_sub(7));
-        let list = Rect::from_min_size(pos2(r.left() + 8.0, r.top() + HEAD), vec2(r.width() - 16.0, 7.0 * ROW));
+        let list = Rect::from_min_size(pos2(r.left() + 8.0, r.top() + HEAD), vec2(r.width() - 16.0, self.clip_rows() as f32 * ROW));
         if all.is_empty() { text(ui.painter(), list.center(), Align2::CENTER_CENTER, if on { "Rien de copié pour l'instant" } else { "Historique désactivé dans les réglages" }, regular(13.0), t.dim); }
         let mut go = self.list(ui, list, all.len());
         if enter && ui.is_enabled() { go = Some(self.search.sel as usize) }
@@ -790,7 +798,9 @@ impl Shell {
             if n > 1 { text(p, pos2(q.right() - 14.0, q.center().y), Align2::RIGHT_CENTER, format!("{n} lignes"), regular(12.0), t.dim); }
         }
         let fy = r.bottom() - 22.0;
-        text(ui.painter(), pos2(r.left() + 22.0, fy), Align2::LEFT_CENTER, "Oublié à l'arrêt de Lucarne     Ctrl+Entrée  garder sous un nom", regular(12.0), t.dim);
+        ui.painter().hline(r.left() + 1.0..=r.right() - 1.0, fy - 22.0, Stroke::new(1.0, t.line));
+        let x = keys(ui.painter(), r.left() + 16.0, fy, &[("Entrée", "Copier"), ("Ctrl Entrée", "Garder sous un nom")], &t);
+        text_clip(ui.painter(), pos2(x, fy), Align2::LEFT_CENTER, "Oublié à l'arrêt", regular(12.0), t.dim, r.right() - 100.0 - x);
         let c = Rect::from_center_size(pos2(r.right() - 50.0, fy), vec2(70.0, 26.0));
         let (resp, h) = hot(ui, c, "vider");
         rr(ui.painter(), c, 14.0, t.surface.lerp_to_gamma(t.raised, h));

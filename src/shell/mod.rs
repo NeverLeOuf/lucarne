@@ -843,7 +843,7 @@ impl Shell {
         match o {
             Open::Search => vec2(680.0, self.search.height()),
             Open::Switch => self.switch_size(),
-            Open::Clip => vec2(560.0, 460.0),
+            Open::Clip => self.clip_size(),
             Open::Hub => self.hub_size(),
             Open::App => self.app_size(),
             Open::Tray => self.tray_size(),
@@ -853,7 +853,7 @@ impl Shell {
             Open::Guide => self.guide_size(),
             Open::Layout => vec2(800.0, 314.0),
             Open::Quick => vec2(372.0, 362.0 + self.mixer_height() + if self.v.st.brightness.is_some() { 52.0 } else { 0.0 } + if self.v.st.battery.is_some() { 26.0 } else { 0.0 }),
-            Open::Calendar => vec2(344.0, 520.0),
+            Open::Calendar => vec2(344.0, 486.0),
             Open::Prefs => vec2(560.0, 640.0f32.min(self.pill.screen_h - 2.0 * (self.band(true).max(self.band(false)) + 8.0) - BACK)),
             Open::Monitor => vec2(440.0, 520.0),
             Open::None => vec2(10.0, H),
@@ -981,7 +981,7 @@ impl Shell {
             let q = s.rect();
             let cell = Rect::from_min_size(pos2(r.left() + q.left(), r.top()), vec2(q.width(), r.height()));
             rr(ui.painter(), cell.shrink2(vec2(2.0, 3.0)), 10.0, self.t.raised.gamma_multiply(0.8 * k));
-            rr(ui.painter(), Rect::from_center_size(pos2(cell.left() + u / 2.0, r.bottom() - 4.0), vec2(13.0, 3.0)), 2.0, self.t.accent.gamma_multiply(k));
+            rr(ui.painter(), Rect::from_center_size(pos2(cell.left() + u / 2.0, r.bottom() - 4.0), vec2(13.0, 3.0)), 2.0, self.t.fill.gamma_multiply(k));
         }
         for (n, it) in dock.iter().enumerate() {
             let (x, w, grow, near, dy, squash) = place[n];
@@ -1011,7 +1011,7 @@ impl Shell {
                 let q = Rect::from_center_size(pos2(c.x, r.bottom() - 4.0), vec2(24.0, 3.0));
                 rr(p, q, 2.0, self.t.bg);
                 // `max` d'abord : une application peut envoyer un chiffre invalide, que `clamp` laisserait passer.
-                rr(p, q.with_max_x(lerp(q.left()..=q.right(), b.progress.max(0.0).min(1.0))), 2.0, self.t.accent);
+                rr(p, q.with_max_x(lerp(q.left()..=q.right(), b.progress.max(0.0).min(1.0))), 2.0, self.t.fill);
             }
             // Son de l'application : pastille, molette pour le volume, Ctrl + clic du milieu pour couper.
             let (ids, vol, muted, live) = { let v = self.sound(it); (v.iter().map(|s| s.id.clone()).collect::<Vec<_>>(), v.iter().map(|s| s.vol).fold(0.0, f32::max), !v.is_empty() && v.iter().all(|s| s.muted), v.iter().any(|s| s.live)) };
@@ -1019,7 +1019,7 @@ impl Shell {
                 let s = if b.count > 99 { "99+".into() } else { b.count.to_string() };
                 let q = Rect::from_center_size(c + vec2(9.0, -9.0) * z, vec2((width(p, &s, semi(10.0)) + 8.0).max(15.0), 15.0));
                 rr(p, q.expand(1.5), 10.0, self.t.bg);
-                rr(p, q, 10.0, self.t.accent);
+                rr(p, q, 10.0, self.t.fill);
                 text(p, q.center(), Align2::CENTER_CENTER, s, semi(10.0), self.t.on_accent);
             } else if live || muted {
                 let q = c + vec2(9.0, -9.0) * z;
@@ -1159,7 +1159,7 @@ impl Shell {
         if let Some(v) = slider(ui, r.with_max_x(r.right() - r.height() - 8.0), vol.min(1.0), vol_icon(vol, muted), &t, id) { self.set_streams(ids.clone(), Some(v), None) }
         let m = Rect::from_min_size(pos2(r.right() - r.height(), r.top()), Vec2::splat(r.height()));
         let (resp, h) = hot(ui, m, (id, "muet"));
-        rr(ui.painter(), m, 14.0, if muted { t.accent } else { t.surface.lerp_to_gamma(t.raised, h) });
+        rr(ui.painter(), m, 14.0, if muted { t.fill } else { t.surface.lerp_to_gamma(t.raised, h) });
         text(ui.painter(), m.center(), Align2::CENTER_CENTER, ic::SPEAKER_X, icon(18.0), if muted { t.on_accent } else { t.text });
         if resp.clicked() { self.set_streams(ids, None, Some(!muted)) }
     }
@@ -1174,7 +1174,7 @@ impl Shell {
     }
     fn mixer_height(&self) -> f32 {
         let o = self.v.outputs.len().min(7) as f32;
-        self.mixer().len() as f32 * 52.0 + if self.mixer().is_empty() { 0.0 } else { 6.0 } + if o > 1.0 { 42.0 + if self.outs { o * 34.0 } else { 0.0 } } else { 0.0 }
+        self.mixer().len() as f32 * 36.0 + if self.mixer().is_empty() { 0.0 } else { 8.0 } + if o > 1.0 { 42.0 + if self.outs { o * 34.0 } else { 0.0 } } else { 0.0 }
     }
     /// Choix de la sortie ; renvoie la position suivante.
     fn output_ui(&mut self, ui: &mut Ui, l: f32, w: f32, mut y: f32) -> f32 {
@@ -1203,14 +1203,20 @@ impl Shell {
         }
         y
     }
+    fn sound_icon(&self, name: &str) -> String { format!("icon:{}", self.v.apps.iter().find(|a| a.name.eq_ignore_ascii_case(name) || a.id.eq_ignore_ascii_case(name)).or_else(|| find_app(&self.v.apps, name)).map_or(name, |a| &a.icon)) }
     fn mixer_ui(&mut self, ui: &mut Ui, l: f32, w: f32, mut y: f32) {
         let t = self.t;
         let p = ui.painter().clone();
         y = self.output_ui(ui, l, w, y);
         for (name, ids, vol, muted) in self.mixer() {
-            text_clip(&p, pos2(l + 4.0, y + 4.0), Align2::LEFT_CENTER, &name, regular(12.0), t.dim, w - 8.0);
-            self.stream_row(ui, Rect::from_min_size(pos2(l, y + 14.0), vec2(w, 30.0)), ids, vol, muted, &name);
-            y += 52.0;
+            // Une ligne légère par application : le volume général doit rester ce qu'on voit d'abord.
+            let c = y + 16.0;
+            let key = self.sound_icon(&name);
+            app_icon(&p, Rect::from_center_size(pos2(l + 15.0, c), Vec2::splat(22.0)), &mut self.img, &key, &name, &t);
+            text_clip(&p, pos2(l + 36.0, c), Align2::LEFT_CENTER, &name, regular(13.0), if muted { t.dim } else { t.text }, 92.0);
+            if let Some(v) = fader(ui, Rect::from_min_max(pos2(l + 142.0, c - 14.0), pos2(l + w - 46.0, c + 14.0)), vol.min(1.0), muted, &t, &name) { self.set_streams(ids.clone(), Some(v), None) }
+            if icon_btn(ui, pos2(l + w - 18.0, c), 18.0, if muted { ic::SPEAKER_X } else { vol_icon(vol, false) }, &t, (&name, "muet")).on_hover_text(if muted { "Remettre le son" } else { "Couper le son" }).clicked() { self.set_streams(ids, None, Some(!muted)) }
+            y += 36.0;
         }
     }
     pub(crate) fn pin(&mut self, id: &str) {
@@ -1423,7 +1429,7 @@ pub(crate) fn app_icon(p: &Painter, r: Rect, img: &mut Images, key: &str, name: 
     let base = key.split('\u{1f}').next().unwrap_or(key);
     let own = base.rsplit("lucarne-").next().filter(|_| base.contains("lucarne-")).and_then(|k| search::TOOLS.iter().find(|t| t.0 == k));
     if let Some(o) = own {
-        rr(p, r, r.width() * 0.3, t.accent);
+        rr(p, r, r.width() * 0.3, t.fill);
         text(p, r.center(), Align2::CENTER_CENTER, o.3, icon_fill(r.height() * 0.62), t.on_accent);
     } else if let Some(x) = img.get(key, 96) {
         p.image(x.id(), r, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);

@@ -279,7 +279,7 @@ impl Shell {
             let on = win.desks.contains(id);
             let q = Rect::from_min_size(pos2(r.left() + 64.0 + i as f32 * bw, r.top()), vec2(bw - 6.0, r.height()));
             let (resp, h) = hot(ui, q, ("envoyer", id));
-            rr(ui.painter(), q, 10.0, if on { t.accent } else { t.surface.lerp_to_gamma(t.raised, h) });
+            rr(ui.painter(), q, 10.0, if on { t.fill } else { t.surface.lerp_to_gamma(t.raised, h) });
             text(ui.painter(), q.center(), Align2::CENTER_CENTER, format!("{}", i + 1), semi(13.0), if on { t.on_accent } else { t.text });
             if resp.clicked() && !on { self.s.act(Action::DeskMove(win.id.clone(), id.clone())); self.s.toast(format!("Fenêtre envoyée sur le bureau {}", i + 1)) }
         }

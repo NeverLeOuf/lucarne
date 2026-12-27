@@ -4,31 +4,33 @@ use super::*;
 /// Une fonction = une lettre, dans le guide comme avec Meta+Ctrl.
 pub(crate) const KEYS: [(char, &str, &str, &str); 25] = [
     ('R', "Rechercher", "Applis, fichiers…", ic::MAGNIFYING_GLASS),
-    ('W', "Fenêtres", "Changer d'appli", ic::STACK),
-    ('S', "Son", "Volume par appli", ic::SPEAKER_HIGH),
-    ('M', "Musique", "Lecture et paroles", ic::MUSIC_NOTES),
-    ('F', "Fichiers", "Explorateur", ic::FOLDER),
-    ('T', "Tâches", "Ce qui ralentit le PC", ic::GAUGE),
-    ('N', "Notes", "Bloc-notes", ic::NOTE_PENCIL),
-    ('C', "Calculatrice", "Et conversions", ic::CALCULATOR),
-    ('V', "Copies", "Ce que tu as copié", ic::CLIPBOARD_TEXT),
     ('E', "Événements", "Calendrier", ic::CALENDAR_BLANK),
-    ('P', "Panneau", "Wi-Fi, éteindre…", ic::SLIDERS_HORIZONTAL),
-    ('I', "Image d'écran", "Capturer une zone", ic::CAMERA),
     ('D', "Bureau", "Cacher les fenêtres", ic::DESKTOP),
-    ('X', "Couper le son", "De l'appli active", ic::SPEAKER_X),
+    ('V', "Copies", "Ce que tu as copié", ic::CLIPBOARD_TEXT),
     ('O', "Options", "Taille, couleurs…", ic::GEAR_SIX),
-    ('L', "Verrouiller", "Bloquer l'écran", ic::LOCK),
-    ('Y', "Rester éveillé", "Ni veille ni verrou", ic::COFFEE),
-    ('Z', "Silence", "Notifs en attente", ic::BELL_SLASH),
-    ('B', "Tout cacher", "Plein écran total", ic::EYE_SLASH),
-    ('J', "Disposition", "Haut, bas ou séparé", ic::LAYOUT),
+    ('W', "Fenêtres", "Changer d'appli", ic::STACK),
+    ('M', "Musique", "Lecture et paroles", ic::MUSIC_NOTES),
     ('U', "Vue globale", "Toutes les fenêtres", ic::SQUARES_FOUR),
-    ('K', "Focus 25 min", "Lancer le minuteur", ic::TARGET),
+    ('I', "Image d'écran", "Capturer une zone", ic::CAMERA),
+    ('J', "Disposition", "Haut, bas ou séparé", ic::LAYOUT),
+    ('F', "Fichiers", "Explorateur", ic::FOLDER),
+    ('S', "Son", "Volume par appli", ic::SPEAKER_HIGH),
     ('Q', "Place nette", "Un bureau vide", ic::SPARKLE),
     ('G', "Pipette", "Copier une couleur", ic::EYEDROPPER),
+    ('B', "Tout cacher", "Plein écran total", ic::EYE_SLASH),
+    ('N', "Notes", "Bloc-notes", ic::NOTE_PENCIL),
+    ('P', "Panneau", "Wi-Fi, éteindre…", ic::SLIDERS_HORIZONTAL),
     ('H', "Garder devant", "La fenêtre active", ic::ARROW_LINE_UP),
+    ('K', "Focus 25 min", "Lancer le minuteur", ic::TARGET),
+    ('Y', "Rester éveillé", "Ni veille ni verrou", ic::COFFEE),
+    ('C', "Calculatrice", "Et conversions", ic::CALCULATOR),
+    ('T', "Tâches", "Ce qui ralentit le PC", ic::GAUGE),
+    ('X', "Couper le son", "De l'appli active", ic::SPEAKER_X),
+    ('L', "Verrouiller", "Bloquer l'écran", ic::LOCK),
+    ('Z', "Silence", "Notifs en attente", ic::BELL_SLASH),
 ];
+/// Une famille par colonne de `KEYS`.
+const FAMILIES: [&str; 5] = ["Ouvrir", "Suivre", "Fenêtres", "Sous la main", "Barre et PC"];
 /// Ce que fait vraiment chaque fonction, à lire avant de l'essayer.
 fn about(c: char) -> &'static str {
     let kde = cfg!(target_os = "linux");
@@ -73,7 +75,7 @@ fn keycap(p: &Painter, at: Pos2, s: &str, size: f32, t: &Theme, hot: f32) -> f32
     let w = (width(p, s, semi(size)) + size * 0.95).max(size * 1.75);
     let r = Rect::from_min_size(pos2(at.x, at.y - size * 0.9), vec2(w, size * 1.8));
     rr(p, r.translate(vec2(0.0, 2.0)), 10.0, t.line);
-    rr(p, r, 10.0, t.raised.lerp_to_gamma(t.accent, hot));
+    rr(p, r, 10.0, t.raised.lerp_to_gamma(t.fill, hot));
     text(p, r.center(), Align2::CENTER_CENTER, s, semi(size), t.text.lerp_to_gamma(t.on_accent, hot));
     w
 }
@@ -147,8 +149,8 @@ impl Shell {
         if self.open != Open::Guide { self.tour = self.now + 180.0 }
     }
     /// Sur un petit écran, les gestes du bas laissent la place aux fonctions.
-    fn guide_tips(&self) -> bool { self.pill.screen_h >= 650.0 + BACK }
-    pub(super) fn guide_size(&self) -> Vec2 { vec2(1040.0f32.min(self.width - 2.0 * M), if self.guide_tips() { 628.0 } else { 524.0 }) }
+    fn guide_tips(&self) -> bool { self.pill.screen_h >= 674.0 + BACK }
+    pub(super) fn guide_size(&self) -> Vec2 { vec2(1040.0f32.min(self.width - 2.0 * M), if self.guide_tips() { 652.0 } else { 548.0 }) }
     pub(super) fn guide_ui(&mut self, ui: &mut Ui, r: Rect) {
         let t = self.t;
         let p = ui.painter().clone();
@@ -173,20 +175,21 @@ impl Shell {
         let (dx, dy) = (pressed(ui, Key::ArrowRight) as i32 - pressed(ui, Key::ArrowLeft) as i32, pressed(ui, Key::ArrowDown) as i32 - pressed(ui, Key::ArrowUp) as i32);
         let to = self.guide_sel as i32 + dx + 5 * dy;
         if (0..KEYS.len() as i32).contains(&to) { self.guide_sel = to as usize }
-        let (l, top) = (r.left() + 14.0, r.top() + 78.0);
+        let (l, top) = (r.left() + 14.0, r.top() + 104.0);
         let (cw, ch) = ((r.width() - 28.0 - 32.0) / 5.0, 58.0);
         let moved = ui.input(|i| i.pointer.delta() != Vec2::ZERO);
         let mut go = pressed(ui, Key::Enter).then(|| KEYS[self.guide_sel].0);
         let base = ui.opacity();
+        for (i, f) in FAMILIES.into_iter().enumerate() { text(&p, pos2(l + 4.0 + i as f32 * (cw + 8.0), top - 14.0), Align2::LEFT_CENTER, f, semi(12.0), t.dim); }
         for (i, (c, name, sub, g)) in KEYS.into_iter().enumerate() {
             let (mut q, p) = self.rise(ui, base, Rect::from_min_size(pos2(l + (i % 5) as f32 * (cw + 8.0), top + (i / 5) as f32 * (ch + 8.0)), vec2(cw, ch)), i % 5 + i / 5 * 2);
             let (resp, h) = tap(ui, &mut q, ("guide", c));
             if resp.hovered() && moved { self.guide_sel = i }
             let on = match c { 'Y' => self.v.awake, 'Z' => self.v.quiet, 'K' => self.v.timer.is_some(), _ => false };
             rr(&p, q, 14.0, t.surface.lerp_to_gamma(t.raised, h * 0.7));
-            if i == self.guide_sel { p.rect_stroke(q, CornerRadius::same(14), Stroke::new(1.5, t.accent), StrokeKind::Inside); }
+            if i == self.guide_sel { p.rect_stroke(q, CornerRadius::same(14), Stroke::new(1.5, t.fill), StrokeKind::Inside); }
             keycap(&p, pos2(q.left() + 12.0, q.center().y - 1.0), &c.to_string(), 15.0, &t, h.max(on as u8 as f32));
-            text(&p, pos2(q.right() - 18.0, q.top() + 18.0), Align2::CENTER_CENTER, g, icon(18.0), t.accent);
+            text(&p, pos2(q.right() - 18.0, q.top() + 18.0), Align2::CENTER_CENTER, g, icon(18.0), t.dim.lerp_to_gamma(t.accent, if i == self.guide_sel { 1.0 } else { h }));
             if self.v.cfg.tried.contains(c) { text(&p, pos2(q.right() - 18.0, q.bottom() - 16.0), Align2::CENTER_CENTER, ic::CHECK, icon(12.0), t.dim); }
             text_clip(&p, pos2(q.left() + 48.0, q.center().y - 9.0), Align2::LEFT_CENTER, name, semi(15.0), t.text, cw - 80.0);
             text_clip(&p, pos2(q.left() + 48.0, q.center().y + 11.0), Align2::LEFT_CENTER, if on { "Activé" } else { sub }, regular(12.0), if on { t.accent } else { t.dim }, cw - 78.0);
@@ -248,7 +251,7 @@ impl Shell {
     // ---------- son ----------
     pub(super) fn sound_size(&self) -> Vec2 {
         let n = self.mixer().len();
-        vec2(460.0, 56.0 + 76.0 + if self.v.outputs.len() > 1 { 42.0 + if self.outs { self.v.outputs.len().min(7) as f32 * 34.0 } else { 0.0 } } else { 0.0 } + 26.0 + if n == 0 { 60.0 } else { n as f32 * 76.0 } + 36.0)
+        vec2(460.0, 56.0 + 76.0 + if self.v.outputs.len() > 1 { 42.0 + if self.outs { self.v.outputs.len().min(7) as f32 * 34.0 } else { 0.0 } } else { 0.0 } + 26.0 + if n == 0 { 60.0 } else { n as f32 * 76.0 } + 40.0)
     }
     /// Une ligne claire : nom, curseur, bouton écrit en toutes lettres. Renvoie (volume, bascule muet).
     #[allow(clippy::too_many_arguments)]
@@ -257,7 +260,7 @@ impl Shell {
         let base = ui.opacity();
         let (r, p) = self.rise(ui, base, r, ((r.top() - 60.0) / 76.0).max(0.0) as usize);
         rr(&p, r, 14.0, t.surface);
-        if on { p.rect_stroke(r, CornerRadius::same(14), Stroke::new(2.0, t.accent), StrokeKind::Inside); }
+        if on { p.rect_stroke(r, CornerRadius::same(14), Stroke::new(2.0, t.fill), StrokeKind::Inside); }
         let i = Rect::from_center_size(pos2(r.left() + 28.0, r.center().y), Vec2::splat(30.0));
         match icon_key { Some(k) => app_icon(&p, i, &mut self.img, k, name, &t), None => { text(&p, i.center(), Align2::CENTER_CENTER, vol_icon(vol, muted), icon_fill(22.0), t.accent); } }
         let x = r.left() + 54.0;
@@ -268,7 +271,7 @@ impl Shell {
         let v = slider(ui, q, vol.min(1.0), vol_icon(vol, muted), &t, &format!("son {name}"));
         let mut b = Rect::from_min_size(pos2(r.right() - bw - 10.0, q.top()), vec2(bw, q.height()));
         let (resp, h) = tap(ui, &mut b, ("couper", name));
-        rr(&p, b, 14.0, if muted { t.accent } else { t.raised.lerp_to_gamma(t.line, h) });
+        rr(&p, b, 14.0, if muted { t.fill } else { t.raised.lerp_to_gamma(t.line, h) });
         text(&p, b.center(), Align2::CENTER_CENTER, if muted { "Remettre" } else { "Couper" }, semi(13.0), if muted { t.on_accent } else { t.text });
         ui.set_opacity(base);
         (v, resp.clicked())
@@ -297,14 +300,14 @@ impl Shell {
         y += 26.0;
         if apps.is_empty() { text(&p, pos2(r.center().x, y + 24.0), Align2::CENTER_CENTER, "Aucune application ne joue de son", regular(13.0), t.dim); y += 60.0; }
         for (i, (name, ids, vol, muted)) in apps.into_iter().enumerate() {
-            let key = format!("icon:{}", self.v.apps.iter().find(|a| a.name.eq_ignore_ascii_case(&name) || a.id.eq_ignore_ascii_case(&name)).or_else(|| find_app(&self.v.apps, &name)).map_or(&name, |a| &a.icon));
+            let key = self.sound_icon(&name);
             let me = self.sound_sel == i as i32 + 1;
             let (v, m) = self.sound_row(ui, Rect::from_min_size(pos2(l, y), vec2(w, 66.0)), &name, Some(&key), vol, muted, me);
             if let Some(v) = v.or((me && step != 0.0).then(|| (vol + step).clamp(0.0, 1.0))) { self.set_streams(ids.clone(), Some(v), None) }
             if m || (me && mute) { self.set_streams(ids, None, Some(!muted)) }
             y += 76.0;
         }
-        text(&p, pos2(r.center().x, r.bottom() - 20.0), Align2::CENTER_CENTER, "↑ ↓  choisir      ← →  régler      M  couper", regular(12.0), t.dim);
+        keys(&p, l + 6.0, r.bottom() - 22.0, &[("↑ ↓", "choisir"), ("← →", "régler"), ("M", "couper")], &t);
     }
 
     // ---------- musique ----------
@@ -318,7 +321,7 @@ impl Shell {
             text(&p, r.center() + vec2(0.0, 36.0), Align2::CENTER_CENTER, "Lance un titre dans ton lecteur ou ton navigateur.", regular(13.0), t.dim);
             return;
         };
-        let hue = self.img.tint(&m.art).map_or(t.accent, |c| pill::vivid(c, t.dark));
+        let hue = self.img.tint(&m.art).map_or(t.fill, |c| pill::vivid(c, t.dark));
         let (mut prev, mut next, mut play) = (pressed(ui, Key::ArrowLeft), pressed(ui, Key::ArrowRight), pressed(ui, Key::Space));
         let dv = 0.05 * (pressed(ui, Key::ArrowUp) as i32 - pressed(ui, Key::ArrowDown) as i32) as f32;
         if dv != 0.0 { let v = (self.v.st.vol + dv).clamp(0.0, 1.0); self.s.get().status.vol = v; self.s.act(Action::Volume(v)) }
@@ -347,7 +350,7 @@ impl Shell {
         next |= icon_btn(ui, pos2(cx + 62.0, y), 24.0, ic::SKIP_FORWARD, &t, "suiv grand").clicked();
         let (resp, h) = hot(ui, Rect::from_center_size(pos2(cx, y), Vec2::splat(54.0)), "lecture grand");
         p.circle_filled(pos2(cx, y), 25.0 + h * 2.0, hue);
-        text(&p, pos2(cx, y), Align2::CENTER_CENTER, if m.playing { ic::PAUSE } else { ic::PLAY }, icon_fill(22.0), t.on_accent);
+        text(&p, pos2(cx, y), Align2::CENTER_CENTER, if m.playing { ic::PAUSE } else { ic::PLAY }, icon_fill(22.0), over(hue));
         play |= resp.clicked();
         text(&p, pos2(cx, r.bottom() - 18.0), Align2::CENTER_CENTER, "Espace pause   ← → titre   ↑ ↓ son", regular(12.0), t.dim);
         for (on, k) in [(prev, "Previous"), (next, "Next"), (play, "PlayPause")] { if on { self.s.act(Action::Media(k)) } }

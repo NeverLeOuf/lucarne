@@ -15,6 +15,9 @@ fn night_text(n: Option<&crate::state::Night>) -> String {
 const STRIP: f32 = 66.0;
 fn title(p: &Painter, pos: Pos2, s: &str, t: &Theme) { text(p, pos, Align2::LEFT_CENTER, s, semi(12.0), t.dim); }
 
+/// Première lettre en capitale.
+fn cap(s: &str) -> String { let mut c = s.chars(); c.next().map_or(String::new(), |f| f.to_uppercase().chain(c).collect()) }
+
 impl Shell {
     pub(super) fn hub_size(&self) -> Vec2 { vec2(680.0, 14.0 + 36.0 + 10.0 + 230.0 + 14.0 + if self.hub_tab == 0 && self.v.media.is_some() { STRIP } else { 0.0 }) }
     /// Panneau central : un sujet par onglet, toujours la même taille ; la Journée s'allonge quand il y a de la musique.
@@ -27,7 +30,7 @@ impl Shell {
         let names = ["Journée".to_owned(), "Musique".into(), "Outils".into(), "Système".into(), if n > 0 { format!("Notifications  {n}") } else { "Notifications".into() }, "Contrôles".into()];
         let cw = (bar.width() - 8.0) / 6.0;
         let x = ui.ctx().animate_value_with_time(ui.scope_id().with("onglet"), self.hub_tab as f32, 0.16);
-        rr(&p, Rect::from_min_size(pos2(bar.left() + 4.0 + x * cw, bar.top() + 4.0), vec2(cw, 28.0)), 10.0, t.raised);
+        thumb(&p, Rect::from_min_size(pos2(bar.left() + 4.0 + x * cw, bar.top() + 4.0), vec2(cw, 28.0)), 10.0, &t);
         for (i, s) in names.iter().enumerate() {
             let q = Rect::from_min_size(pos2(bar.left() + 4.0 + i as f32 * cw, bar.top()), vec2(cw, 36.0));
             let (resp, h) = hot(ui, q, ("onglet", i));
@@ -49,7 +52,7 @@ impl Shell {
         let (t, Some(m)) = (self.t, self.v.media.clone()) else { return };
         let base = ui.opacity();
         let (r, p) = self.rise(ui, base, r, 8);
-        let hue = self.img.tint(&m.art).map_or(t.accent, |c| pill::vivid(c, t.dark));
+        let hue = self.img.tint(&m.art).map_or(t.fill, |c| pill::vivid(c, t.dark));
         let y = r.center().y;
         let (tx, bx) = (r.left() + 60.0, r.right() - 122.0);
         let mid = r.left() + r.width() * 0.44;
@@ -91,7 +94,7 @@ impl Shell {
             let (mut q, p) = self.rise(ui, base, Rect::from_min_size(pos2(b.left() + i as f32 * (dw + 10.0), b.top()), vec2(dw, 60.0)), i as usize);
             let (resp, h) = tap(ui, &mut q, ("jour", i));
             let on = d == sel;
-            rr(&p, q, 14.0, if on { t.accent } else { t.surface.lerp_to_gamma(t.raised, h) });
+            rr(&p, q, 14.0, if on { t.fill } else { t.surface.lerp_to_gamma(t.raised, h) });
             text(&p, q.center() - vec2(0.0, 12.0), Align2::CENTER_CENTER, day_short(d.weekday()), regular(12.0), if on { t.on_accent } else { t.dim });
             text(&p, q.center() + vec2(0.0, 7.0), Align2::CENTER_CENTER, d.day(), semi(15.0), if on { t.on_accent } else if i == 0 { t.accent } else { t.text });
             if self.v.busy_days.contains(&d) { p.circle_filled(q.center_bottom() - vec2(0.0, 7.0), 2.0, if on { t.on_accent } else { t.accent }); }
@@ -201,7 +204,7 @@ impl Shell {
                 Some(f) => {
                     let f = ui.ctx().animate_value_with_time(ui.scope_id().with(("jauge", i)), f.clamp(0.0, 1.0), 0.5);
                     rr(&p, q, 3.0, t.raised.lerp_to_gamma(t.line, h));
-                    rr(&p, q.with_max_x(q.left() + (q.width() * f).max(6.0)), 3.0, if bad { t.warn } else { t.accent });
+                    rr(&p, q.with_max_x(q.left() + (q.width() * f).max(6.0)), 3.0, if bad { t.warn } else { t.fill });
                 }
                 None => { text(&p, q.left_center(), Align2::LEFT_CENTER, format!("envoi {}/s", human(last(&self.v.up) as u64)), regular(12.0), t.dim); }
             }
@@ -241,7 +244,7 @@ impl Shell {
             text(&p, b.center() + vec2(0.0, 30.0), Align2::CENTER_CENTER, "Lance un titre dans ton lecteur ou ton navigateur.", regular(13.0), t.dim);
             return;
         };
-        let hue = self.img.tint(&m.art).map_or(t.accent, |c| pill::vivid(c, t.dark));
+        let hue = self.img.tint(&m.art).map_or(t.fill, |c| pill::vivid(c, t.dark));
         rr(&p, b, 14.0, t.surface.lerp_to_gamma(hue, 0.12));
         let art = Rect::from_min_size(b.min + vec2(14.0, 14.0), Vec2::splat(b.height() - 28.0));
         if let Some(x) = self.img.get(&m.art, 256) { cover(&p, art, 10.0, &x, 1.0) } else { rr(&p, art, 10.0, t.raised); text(&p, art.center(), Align2::CENTER_CENTER, ic::MUSIC_NOTES, icon_fill(56.0), hue); }
@@ -264,7 +267,7 @@ impl Shell {
         let c = pos2(x + 66.0, y);
         let (resp, h) = hot(ui, Rect::from_center_size(c, Vec2::splat(46.0)), "lecture");
         p.circle_filled(c, 22.0 + h * 1.5, hue);
-        text(&p, c, Align2::CENTER_CENTER, if m.playing { ic::PAUSE } else { ic::PLAY }, icon_fill(22.0), t.on_accent);
+        text(&p, c, Align2::CENTER_CENTER, if m.playing { ic::PAUSE } else { ic::PLAY }, icon_fill(22.0), over(hue));
         if resp.clicked() { self.s.act(Action::Media("PlayPause")) }
         if icon_btn(ui, pos2(x + 116.0, y), 22.0, ic::SKIP_FORWARD, &t, "suiv").clicked() { self.s.act(Action::Media("Next")) }
         if self.chip(ui, Rect::from_center_size(pos2(right - 42.0, y), vec2(84.0, 32.0)), "Paroles", "paroles") { self.set_open(Open::Music) }
@@ -282,7 +285,7 @@ impl Shell {
         if let Some(tm) = self.v.timer.clone() {
             let left = (tm.end - now).num_milliseconds() as f32 / 1000.0;
             let m = c.min + vec2(14.0 + bw / 2.0, 85.0);
-            ring(&p, m, 46.0, left / tm.total.max(1) as f32, 5.0, t.accent, t.raised);
+            ring(&p, m, 46.0, left / tm.total.max(1) as f32, 5.0, t.fill, t.raised);
             text(&p, m - vec2(0.0, 5.0), Align2::CENTER_CENTER, hms(left.ceil() as i64), display(20.0), t.text);
             text(&p, m + vec2(0.0, 14.0), Align2::CENTER_CENTER, if tm.focus { "Focus" } else { "restant" }, regular(12.0), t.dim);
             let add = |s: &Self, m: i64| { let mut d = s.s.get(); if let Some(x) = &mut d.store.timer && x.end + chrono::Duration::minutes(m) > now { x.end += chrono::Duration::minutes(m); x.total = x.total.saturating_add_signed(m * 60).max(60) } drop(d); s.s.save_store() };
@@ -384,9 +387,9 @@ impl Shell {
             let (resp, h) = tap(ui, &mut q, name);
             let k = ui.ctx().animate_bool_with_time(resp.id.with("on"), on, 0.2);
             // Allumé : la pastille prend la couleur d'accent, la tuile s'en teinte à peine.
-            rr(&p, q, 14.0, t.surface.lerp_to_gamma(t.raised, h * 0.7).lerp_to_gamma(t.accent, 0.13 * k));
+            rr(&p, q, 14.0, t.surface.lerp_to_gamma(t.raised, h * 0.7).lerp_to_gamma(t.fill, 0.13 * k));
             let c = pos2(q.left() + 29.0, q.center().y);
-            p.circle_filled(c, 18.0, t.raised.lerp_to_gamma(t.accent, k));
+            p.circle_filled(c, 18.0, t.raised.lerp_to_gamma(t.fill, k));
             text(&p, c, Align2::CENTER_CENTER, g, icon_fill(18.0), t.text.lerp_to_gamma(t.on_accent, k));
             text(&p, pos2(q.left() + 56.0, q.center().y - 9.0), Align2::LEFT_CENTER, name, semi(13.0), t.text);
             text_clip(&p, pos2(q.left() + 56.0, q.center().y + 9.0), Align2::LEFT_CENTER, &sub, regular(12.0), t.dim, cw - 64.0);
@@ -405,7 +408,7 @@ impl Shell {
         if let Some(v) = slider(ui, r.with_max_x(r.right() - r.height() - 10.0), vol.min(1.0), vol_icon(vol, muted), &t, "volume") { self.s.get().status.vol = v; self.s.act(Action::Volume(v)) }
         let m = Rect::from_min_max(pos2(r.right() - r.height(), r.top()), r.max);
         let (resp, h) = hot(ui, m, "muet");
-        rr(ui.painter(), m, 14.0, if muted { t.accent } else { t.surface.lerp_to_gamma(t.raised, h) });
+        rr(ui.painter(), m, 14.0, if muted { t.fill } else { t.surface.lerp_to_gamma(t.raised, h) });
         text(ui.painter(), m.center(), Align2::CENTER_CENTER, ic::SPEAKER_X, icon(18.0), if muted { t.on_accent } else { t.text });
         if resp.clicked() { self.s.get().status.muted ^= true; self.s.act(Action::Mute) }
     }
@@ -466,8 +469,8 @@ impl Shell {
         }
         ui.set_opacity(base);
         if let Some((b, ch)) = st.battery {
-            let g = if ch { ic::BATTERY_CHARGING } else if b > 0.8 { ic::BATTERY_FULL } else if b > 0.5 { ic::BATTERY_HIGH } else if b > 0.2 { ic::BATTERY_MEDIUM } else { ic::BATTERY_LOW };
-            text(&p, pos2(l + 4.0, y + 82.0), Align2::LEFT_CENTER, format!("{g}  {:.0} %{}", b * 100.0, if ch { ", en charge" } else { "" }), regular(12.0), t.dim);
+            text(&p, pos2(l + 6.0, y + 83.0), Align2::LEFT_CENTER, if ch { "Batterie, en charge" } else { "Batterie" }, regular(12.0), t.dim);
+            text(&p, pos2(l + w - 6.0, y + 83.0), Align2::RIGHT_CENTER, format!("{:.0} %", b * 100.0), semi(12.0), if b < 0.15 && !ch { t.warn } else { t.text });
         }
     }
 
@@ -478,7 +481,7 @@ impl Shell {
         let today = now.date_naive();
         let m0 = today.year() * 12 + today.month0() as i32 + self.cal.shift;
         let (y, m) = (m0.div_euclid(12), m0.rem_euclid(12) as u32 + 1);
-        text(&p, r.min + vec2(20.0, 30.0), Align2::LEFT_CENTER, format!("{} {y}", MONTHS[m as usize - 1]), display(20.0), t.text);
+        text(&p, r.min + vec2(20.0, 30.0), Align2::LEFT_CENTER, cap(&format!("{} {y}", MONTHS[m as usize - 1])), display(20.0), t.text);
         if icon_btn(ui, pos2(r.right() - 60.0, r.top() + 30.0), 16.0, ic::CARET_LEFT, &t, "avant").clicked() { self.cal.shift -= 1 }
         if icon_btn(ui, pos2(r.right() - 28.0, r.top() + 30.0), 16.0, ic::CARET_RIGHT, &t, "apres").clicked() { self.cal.shift += 1 }
         let (lead, n) = month_days(y, m);
@@ -491,15 +494,16 @@ impl Shell {
             let Some(date) = NaiveDate::from_ymd_opt(y, m, d) else { continue };
             let (resp, h) = hot(ui, Rect::from_center_size(c, vec2(36.0, 36.0)), ("j", d));
             let (is, on) = (date == today, date == sel);
-            p.circle_filled(c, 17.0, if is { t.accent } else { t.raised.gamma_multiply(if on { 1.0 } else { h * 0.7 }) });
-            if on && is { p.circle_stroke(c, 18.5, Stroke::new(1.5, t.accent)); }
+            p.circle_filled(c, 17.0, if is { t.fill } else { t.raised.gamma_multiply(if on { 1.0 } else { h * 0.7 }) });
             text(&p, c, Align2::CENTER_CENTER, d, if is { semi(13.0) } else { regular(13.0) }, if is { t.on_accent } else { t.text });
             if self.v.busy_days.contains(&date) { p.circle_filled(c + vec2(0.0, 12.0), 2.2, if is { t.on_accent } else { t.accent }); }
             if resp.clicked() { self.cal.day = Some(date) }
         }
-        let y0 = r.top() + 92.0 + 6.0 * 38.0 - 8.0;
+        // La liste monte quand le mois tient en cinq semaines, au lieu de laisser un trou.
+        let weeks = (lead + n).div_ceil(7);
+        let y0 = r.top() + 84.0 + 38.0 * ui.ctx().animate_value_with_time(ui.scope_id().with("semaines"), weeks as f32, 0.18);
         p.hline(r.left() + 20.0..=r.right() - 20.0, y0, Stroke::new(1.0, t.line));
-        title(&p, pos2(r.left() + 20.0, y0 + 20.0), &format!("{} {} {}", DAYS[sel.weekday().num_days_from_monday() as usize], sel.day(), MONTHS[sel.month0() as usize]), &t);
+        title(&p, pos2(r.left() + 20.0, y0 + 20.0), &cap(&format!("{} {} {}", DAYS[sel.weekday().num_days_from_monday() as usize], sel.day(), MONTHS[sel.month0() as usize])), &t);
         let ev: Vec<Event> = self.v.events.iter().filter(|e| e.on(sel)).cloned().collect();
         if ev.is_empty() { text(&p, pos2(r.left() + 20.0, y0 + 52.0), Align2::LEFT_CENTER, "Rien de prévu.", regular(13.0), t.dim); }
         let list = Rect::from_min_max(pos2(r.left() + 14.0, y0 + 36.0), pos2(r.right() - 14.0, r.bottom() - 56.0));
@@ -565,7 +569,7 @@ impl Shell {
             title(&p, q.min + vec2(14.0, 18.0), n, &t);
             text(&p, q.min + vec2(14.0, 40.0), Align2::LEFT_CENTER, v, display(20.0), t.text);
             text(&p, pos2(q.right() - 14.0, q.top() + 18.0), Align2::RIGHT_CENTER, sub, regular(12.0), t.dim);
-            sparkline(&p, Rect::from_min_max(pos2(q.left() + 14.0, q.top() + 56.0), pos2(q.right() - 14.0, q.bottom() - 12.0)), &g, if i % 2 == 0 { t.accent } else { t.second });
+            sparkline(&p, Rect::from_min_max(pos2(q.left() + 14.0, q.top() + 56.0), pos2(q.right() - 14.0, q.bottom() - 12.0)), &g, if i % 2 == 0 { t.fill } else { t.second });
         }
         let mut y = r.top() + 244.0;
         for (m, u, tot) in disks.iter().take(2) {
@@ -574,7 +578,7 @@ impl Shell {
             let b = Rect::from_min_size(pos2(l + 4.0, y + 11.0), vec2(w - 8.0, 5.0));
             rr(&p, b, 3.0, t.raised);
             let f = *u as f32 / (*tot).max(1) as f32;
-            rr(&p, b.with_max_x(lerp(b.left()..=b.right(), f)), 3.0, if f > 0.92 { t.warn } else { t.accent });
+            rr(&p, b.with_max_x(lerp(b.left()..=b.right(), f)), 3.0, if f > 0.92 { t.warn } else { t.fill });
             y += 34.0;
         }
         y += 8.0;

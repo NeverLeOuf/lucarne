@@ -38,9 +38,9 @@ fn graph<'a>(p: &Painter, g: Rect, l: &'a Live, k: Kind, span: f32, hover: Optio
     let age = |s: &Sample| end.duration_since(s.t).as_secs_f32();
     let part: Vec<&Sample> = l.hist.iter().skip_while(|s| age(s) > span).collect();
     let two = matches!(k, Kind::Disk | Kind::Net);
-    let mx = if two { part.iter().map(|s| { let v = values(k, s); v[0].max(v[1]) }).fold(if k == Kind::Disk { 1e6 } else { 64e3 }, f32::max) } else { 1.0 };
+    let mx = if two { part.iter().map(|s| { let v = values(k, s); v[0].max(v[1]) }).fold(if k == Kind::Disk { 1e6 } else { 64e3 }, f32::max) * 1.12 } else { 1.0 };
     let at = |s: &Sample, i: usize| pos2(g.right() - g.width() * age(s) / span, lerp(g.bottom()..=g.top(), (values(k, s)[i] / mx).clamp(0.0, 1.0)));
-    curve(p, &part.iter().map(|s| at(s, 0)).collect::<Vec<_>>(), g.bottom(), t.accent);
+    curve(p, &part.iter().map(|s| at(s, 0)).collect::<Vec<_>>(), g.bottom(), t.fill);
     if two { curve(p, &part.iter().map(|s| at(s, 1)).collect::<Vec<_>>(), g.bottom(), t.second) }
     let m = hover?;
     let s = part.into_iter().min_by(|a, b| (at(a, 0).x - m.x).abs().total_cmp(&(at(b, 0).x - m.x).abs()))?;
@@ -256,14 +256,14 @@ impl Tasks {
             let on = self.focus == Some(k);
             let p = ui.painter().with_clip_rect(q);
             rr(&p, q, 14.0, t.surface.lerp_to_gamma(t.raised, h * 0.6));
-            if on { p.rect_stroke(q, 14.0, Stroke::new(2.0, t.accent), StrokeKind::Inside); }
+            if on { p.rect_stroke(q, 14.0, Stroke::new(2.0, t.fill), StrokeKind::Inside); }
             // Carte étroite : le signe remplace le nom, que l'infobulle donne.
             let slim = cw < 120.0;
             let pad = if slim { 8.0 } else { 14.0 };
             let a = if slim { text(&p, q.min + vec2(pad + 7.0, 19.0), Align2::CENTER_CENTER, KINDS.iter().find(|x| x.0 == k).map_or("", |x| x.2), icon(18.0), t.dim) } else { text(&p, q.min + vec2(pad, 19.0), Align2::LEFT_CENTER, name, semi(12.0), t.dim) };
             text_clip(&p, q.min + vec2(pad, 43.0), Align2::LEFT_CENTER, &big, if slim { semi(13.0) } else { display(20.0) }, t.text, cw - 2.0 * pad);
             if width(&p, &sub, regular(12.0)) < q.right() - a.right() - 24.0 { text_clip(&p, pos2(q.right() - 14.0, q.top() + 19.0), Align2::RIGHT_CENTER, &sub, regular(12.0), t.dim, q.right() - a.right() - 24.0); }
-            let g = Rect::from_min_max(q.min + vec2(14.0, 60.0), q.max - vec2(14.0, 12.0));
+            let g = Rect::from_min_max(q.min + vec2(14.0, 64.0), q.max - vec2(14.0, 12.0));
             let at = graph(&p, g, l, k, if self.long { KEEP } else { 60.0 }, resp.hover_pos(), t);
             if resp.clicked() { self.focus = if on { None } else { Some(k) } }
             // Survol : ce qui se passait à cet instant, et à cause de qui.
@@ -344,12 +344,12 @@ impl Tasks {
                 let (resp, h) = hot(ui, b, ("qui", i));
                 let p = ui.painter().clone();
                 rr(&p, b, 10.0, t.raised.gamma_multiply(h * 0.7));
-                self.icon(&p, pos2(b.left() + 20.0, b.top() + 17.0), &o.icon, o.class, t);
+                self.icon(&p, pos2(b.left() + 20.0, b.top() + 17.0), &o.icon, &o.name, o.class, t);
                 let a = text(&p, pos2(b.right() - 8.0, b.top() + 15.0), Align2::RIGHT_CENTER, amount(k, *v), semi(12.0), t.text);
                 text_clip(&p, pos2(b.left() + 38.0, b.top() + 15.0), Align2::LEFT_CENTER, &o.name, regular(13.0), t.text, a.left() - b.left() - 46.0);
                 let j = Rect::from_min_max(pos2(b.left() + 38.0, b.top() + 29.0), pos2(b.right() - 8.0, b.top() + 33.0));
                 rr(&p, j, 2.0, t.raised);
-                rr(&p, j.with_max_x(j.left() + (j.width() * v / mx).max(4.0)), 2.0, t.accent);
+                rr(&p, j.with_max_x(j.left() + (j.width() * v / mx).max(4.0)), 2.0, t.fill);
                 if resp.on_hover_text("Montrer dans la liste").clicked() { self.go(o.key.clone()) }
             }
         }
@@ -399,20 +399,20 @@ impl Tasks {
                         let q = Rect::from_min_size(pos2(r.left() + i as f32 * cw, r.top()), vec2(cw - 4.0, 34.0));
                         let c = ui.ctx().animate_value_with_time(Id::unique(("coeur", j, i)), *c, 0.4).clamp(0.0, 1.0);
                         rr(ui.painter(), q, 5.0, t.raised);
-                        ui.painter().with_clip_rect(q.with_min_y(q.bottom() - q.height() * c.max(0.05))).rect_filled(q, 5.0, t.accent.gamma_multiply(0.45 + 0.55 * c));
+                        ui.painter().with_clip_rect(q.with_min_y(q.bottom() - q.height() * c.max(0.05))).rect_filled(q, 5.0, t.fill.gamma_multiply(0.45 + 0.55 * c));
                     }
                 }
             }
             Kind::Ram => {
                 let cache = l.total.saturating_sub(l.used + l.free);
                 let f = |v: u64| v as f32 / l.total.max(1) as f32;
-                bar(ui, 14.0, &[(f(l.used), t.accent), (f(cache), t.accent.gamma_multiply(0.35))]);
+                bar(ui, 14.0, &[(f(l.used), t.fill), (f(cache), t.fill.gamma_multiply(0.35))]);
                 ui.add_space(4.0);
                 pairs(ui, &[("Utilisée", human(l.used)), ("Cache, rendue au besoin", human(cache)), ("Libre", human(l.free)), ("Total", human(l.total)), (if l.zram { "Compressée (zram)" } else { "Échangée sur le disque" }, if l.swap.1 > 0 { format!("{} sur {}", human(l.swap.0), human(l.swap.1)) } else { "désactivé".into() }), ("Attente des programmes", wait(1))]);
                 ui.add(Label::new(RichText::new("Une mémoire bien remplie est normale : le système garde en cache ce qui a déjà servi, et le rend dès qu'un programme en a besoin.").font(regular(12.0)).color(t.dim)).wrap());
             }
             Kind::Gpu => if let Some(g) = &l.gpu {
-                if g.total > 0 { bar(ui, 14.0, &[(g.mem as f32 / g.total as f32, t.accent)]); ui.add_space(4.0) }
+                if g.total > 0 { bar(ui, 14.0, &[(g.mem as f32 / g.total as f32, t.fill)]); ui.add_space(4.0) }
                 pairs(ui, &[("Mémoire de la carte", if g.total > 0 { format!("{} sur {}", human(g.mem), human(g.total)) } else if g.mem > 0 { human(g.mem) } else { String::new() }), ("Température", deg(g.temp))]);
             },
             Kind::Disk => {
@@ -422,7 +422,7 @@ impl Tasks {
                     let a = text(ui.painter(), r.right_center(), Align2::RIGHT_CENTER, format!("{} libres sur {}", human(v.total - v.used), human(v.total)), regular(12.0), if full { t.warn } else { t.dim });
                     let b = text_clip(ui.painter(), r.left_center(), Align2::LEFT_CENTER, &v.mount, semi(13.0), t.text, a.left() - r.left() - 12.0);
                     text_clip(ui.painter(), pos2(b.right() + 10.0, r.center().y), Align2::LEFT_CENTER, &format!("{}   lit {}, écrit {}", v.fs, rate(v.read), rate(v.write)), regular(12.0), t.dim, a.left() - b.right() - 24.0);
-                    bar(ui, 8.0, &[(v.used as f32 / v.total.max(1) as f32, if full { t.warn } else { t.accent })]);
+                    bar(ui, 8.0, &[(v.used as f32 / v.total.max(1) as f32, if full { t.warn } else { t.fill })]);
                     ui.add_space(8.0);
                 }
                 pairs(ui, &[("Attente des programmes", wait(2))]);
@@ -441,11 +441,12 @@ impl Tasks {
     }
 
     /// Icône de l'application, ou un signe selon sa nature.
-    fn icon(&mut self, p: &Painter, c: Pos2, name: &str, class: Class, t: &Theme) {
+    fn icon(&mut self, p: &Painter, c: Pos2, name: &str, app: &str, class: Class, t: &Theme) {
         let r = Rect::from_center_size(c, Vec2::splat(22.0));
+        if matches!(class, Class::App) { return crate::shell::app_icon(p, r, &mut self.img, &format!("icon:{name}"), app, t) }
         match if name.is_empty() { None } else { self.img.get(&format!("icon:{name}"), 48) } {
             Some(i) => { p.image(i.id(), r, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE); }
-            None => { text(p, c, Align2::CENTER_CENTER, match class { Class::App => ic::APP_WINDOW, Class::Back => ic::MOON, Class::System => ic::GEAR_SIX }, icon(18.0), t.dim); }
+            None => { text(p, c, Align2::CENTER_CENTER, match class { Class::Back => ic::MOON, _ => ic::GEAR_SIX }, icon(18.0), t.dim); }
         }
     }
 
@@ -554,7 +555,9 @@ impl Tasks {
         let hits_ref = hits.as_ref().map(|h| h.clone().unwrap_or_default());
         let picked = self.sel.as_ref().and_then(|s| self.rows.iter().find(|r| r.key == *s)).filter(|r| r.key != Key::Quiet).cloned();
         let area = ui.available_rect_before_wrap();
-        let area = if picked.is_some() { area.with_max_y(area.bottom() - 62.0) } else { area };
+        let sheet = if picked.is_some() { area.with_max_y(area.bottom() - 62.0) } else { area };
+        rr(ui.painter(), sheet, 14.0, t.surface);
+        let area = sheet.shrink2(vec2(6.0, 6.0));
         // Les colonnes de droite s'effacent une à une quand la place manque.
         let all = [("Processeur", Col::Cpu, 100.0, "Part de tout le processeur : 100 % quand chaque cœur est occupé", true), ("Mémoire", Col::Mem, 90.0, "Mémoire vive ; ce que ses processus partagent n'est compté qu'une fois", true), ("Graphique", Col::Gpu, 90.0, "Part de la carte graphique", l.gpu.is_some() && area.width() > 560.0), ("Disque", Col::Disk, 96.0, "Lu et écrit chaque seconde", area.width() > 460.0), ("PID", Col::Pid, 70.0, "Numéro du processus", self.view == View::Procs && area.width() > 700.0)];
         let mut cols: Vec<(f32, &str, Col, f32, &str)> = vec![];
@@ -603,7 +606,7 @@ impl Tasks {
                 let resp = ui.interact(r, ui.scope_id().with(&p.key), Sense::click());
                 let y = r.center().y;
                 let on = self.sel.as_ref() == Some(&p.key);
-                rr(ui.painter(), r, 10.0, if on { t.accent.gamma_multiply(0.22) } else if resp.hovered() { t.surface } else { Color32::TRANSPARENT });
+                rr(ui.painter(), r, 10.0, if on { t.fill.gamma_multiply(0.22) } else if resp.hovered() { t.raised.gamma_multiply(0.7) } else { Color32::TRANSPARENT });
                 let mut x = r.left() + 6.0 + p.depth.min(12) as f32 * 18.0;
                 if let Some(open) = p.open {
                     let (c, h) = hot(ui, Rect::from_center_size(pos2(x + 9.0, y), vec2(24.0, 30.0)), ("pli", &p.key));
@@ -613,7 +616,7 @@ impl Tasks {
                 x += 20.0;
                 let g = ui.painter().clone();
                 let child = matches!(p.key, Key::Proc(..)) && self.view == View::Apps;
-                if child { x += 14.0 } else { self.icon(&g, pos2(x + 11.0, y), &p.icon, p.class, t); x += 32.0 }
+                if child { x += 14.0 } else { self.icon(&g, pos2(x + 11.0, y), &p.icon, &p.name, p.class, t); x += 32.0 }
                 let paused = self.is_paused(p);
                 if paused { text(&g, pos2(x + 6.0, y), Align2::CENTER_CENTER, ic::PAUSE, icon(12.0), t.warn); x += 18.0 }
                 let a = text_clip(&g, pos2(x, y), Align2::LEFT_CENTER, &p.name, if child { regular(13.0) } else { semi(13.0) }, if paused || child || p.key == Key::Quiet { t.dim } else { t.text }, (name_end - x - 10.0).clamp(20.0, 280.0));
@@ -629,7 +632,7 @@ impl Tasks {
                         Col::Gpu => (if p.sum.gpu >= 0.001 { pct(p.sum.gpu * 100.0) } else { "–".into() }, p.sum.gpu, p.sum.gpu >= 0.001),
                         _ => (p.pid.to_string(), 0.0, false),
                     };
-                    if share > 0.04 && p.key != Key::Quiet { rr(&g, Rect::from_min_max(pos2(x - w + 10.0, r.top() + 4.0), pos2(x + 6.0, r.bottom() - 4.0)), 8.0, t.accent.gamma_multiply(0.06 + 0.34 * share.min(1.0))) }
+                    if share > 0.04 && p.key != Key::Quiet { rr(&g, Rect::from_min_max(pos2(x - w + 10.0, r.top() + 4.0), pos2(x + 6.0, r.bottom() - 4.0)), 8.0, t.fill.gamma_multiply(0.06 + 0.34 * share.min(1.0))) }
                     text(&g, pos2(x, y), Align2::RIGHT_CENTER, s, if c == self.col { semi(12.0) } else { regular(12.0) }, if live { t.text } else { t.dim });
                 }
                 if resp.clicked() { if p.key == Key::Quiet { todo = Some((p.clone(), "flip")) } else { self.sel = if on { None } else { Some(p.key.clone()) } } }
@@ -654,7 +657,7 @@ impl Tasks {
 
         // Actions sur la ligne choisie
         if let Some(p) = &picked {
-            let r = Rect::from_min_max(pos2(area.left(), area.bottom() + 8.0), pos2(area.right(), area.bottom() + 62.0));
+            let r = Rect::from_min_max(pos2(sheet.left(), sheet.bottom() + 8.0), pos2(sheet.right(), sheet.bottom() + 62.0));
             rr(ui.painter(), r, 14.0, t.surface);
             let mut u = ui.new_child(UiBuilder::new().max_rect(r.shrink2(vec2(10.0, 8.0))).layout(Layout::right_to_left(Align::Center)));
             let words = r.width() > 760.0;
@@ -667,7 +670,7 @@ impl Tasks {
             if tip(button(&mut u, if paused { ic::PLAY } else { ic::PAUSE }, label(pause), false, t), pause).clicked() { todo = Some((p.clone(), "pause")) }
             if tip(button(&mut u, ic::FOLDER_OPEN, label("Emplacement"), false, t), "Emplacement").clicked() { todo = Some((p.clone(), "where")) }
             let room = u.available_rect_before_wrap().right() - r.left() - 70.0;
-            self.icon(ui.painter(), pos2(r.left() + 26.0, r.center().y), &p.icon, p.class, t);
+            self.icon(ui.painter(), pos2(r.left() + 26.0, r.center().y), &p.icon, &p.name, p.class, t);
             text_clip(ui.painter(), pos2(r.left() + 48.0, r.top() + 18.0), Align2::LEFT_CENTER, &p.name, semi(13.0), t.text, room);
             let age = (chrono::Local::now().timestamp().max(0) as u64).saturating_sub(p.start);
             let what = if let Key::App(_) = p.key && p.sum.count > 1 { format!("{} processus, ", p.sum.count) } else { format!("PID {}, ", p.pid) };
