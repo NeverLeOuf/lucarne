@@ -12,6 +12,9 @@ pub mod drag;
 #[path = "headset_linux.rs"]
 mod headset;
 #[cfg(target_os = "linux")]
+#[path = "keyring_linux.rs"]
+pub mod keyring;
+#[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "linux")]
 #[path = "phone_linux.rs"]
@@ -58,6 +61,9 @@ pub mod drag;
 #[cfg(windows)]
 #[path = "headset_win.rs"]
 mod headset;
+#[cfg(windows)]
+#[path = "keyring_win.rs"]
+pub mod keyring;
 #[cfg(windows)]
 mod notif_win;
 #[cfg(windows)]

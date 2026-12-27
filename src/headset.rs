@@ -17,6 +17,7 @@ pub enum Part {
 pub struct Headset {
     pub id: String, // adresse, écrite AA_BB_CC_DD_EE_FF
     pub name: String,
+    pub speaker: bool, // enceinte plutôt que casque
     pub level: Option<u8>,
     pub parts: Vec<(Part, u8)>, // chaque écouteur et le boîtier, si l'appareil les détaille
     pub out: Option<String>,    // sa sortie, quand le système la relie lui-même à l'appareil
@@ -32,7 +33,7 @@ impl Headset {
             .or(self.level)
     }
     /// Sous Linux, l'adresse est dans le nom de la sortie, avec des « : » ou des « _ ».
-    fn owns(&self, out: &str) -> bool {
+    pub fn owns(&self, out: &str) -> bool {
         match &self.out {
             Some(o) => o == out,
             None => !self.id.is_empty() && out.replace(':', "_").contains(&self.id),
@@ -122,6 +123,13 @@ impl Turn {
     }
 }
 
+/// La même liste, sans la relire.
+pub fn same(a: &Option<Arc<Vec<Headset>>>, b: &Option<Arc<Vec<Headset>>>) -> bool {
+    match (a, b) {
+        (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+        (a, b) => a.is_none() && b.is_none(),
+    }
+}
 /// Dort jusqu'à ce qu'un casque ou une sortie change.
 pub fn follow(s: &S) {
     let mut t = Turn::default();
@@ -132,22 +140,24 @@ pub fn follow(s: &S) {
         };
         // Avant la première liste de sorties, on ne sait pas encore où est le son.
         if !outs.is_empty()
-            && let Some(o) = t.step(Instant::now(), &heads, &outs, on)
+            && let Some(heads) = &heads
+            && let Some(o) = t.step(Instant::now(), heads, &outs, on)
         {
             s.act(Action::Output(o))
         }
         s.pause(Duration::from_secs(3600), |d| {
-            !Arc::ptr_eq(&d.headsets, &heads) || d.outputs != outs || d.cfg.headset != on
+            !same(&d.headsets, &heads) || d.outputs != outs || d.cfg.headset != on
         });
     }
 }
 /// Ce que le système voit : l'appareil à montrer dans les contrôles, et les casques.
 pub fn seen(s: &S, dev: Option<(String, Option<u8>)>, heads: Vec<Headset>) {
     s.update(|d| {
-        let c = d.status.bt_dev != dev || *d.headsets != heads;
+        let new = d.headsets.as_deref() != Some(&heads);
+        let c = d.status.bt_dev != dev || new;
         d.status.bt_dev = dev;
-        if *d.headsets != heads {
-            d.headsets = Arc::new(heads)
+        if new {
+            d.headsets = Some(Arc::new(heads))
         }
         c
     });
