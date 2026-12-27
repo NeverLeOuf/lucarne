@@ -322,6 +322,32 @@ impl Pill {
 
 impl Island for Pill {
     fn draw(&mut self, ui: &mut Ui, r: Rect, cx: &mut Cx) {
+        // Alignement vertical strict avec les îlots latéraux : quand l'encoche est soudée au bord haut (42 px),
+        // son contenu vit dans les 36 px du bas (même ligne centrale y = 24 px que gauche et droite).
+        let band = if cx.notched && !cx.low(Slot::Pill) && r.height() > H + 1.0 {
+            Rect::from_min_max(pos2(r.left(), r.bottom() - H), r.max)
+        } else {
+            r
+        };
+        if cx.edit_widgets {
+            let t = cx.t;
+            let p = ui.painter().clone();
+            let mut q = band.shrink2(vec2(8.0, 4.0));
+            let (resp, h) = tap(ui, &mut q, "fin-edition-barre");
+            rr(&p, q, FULL, t.fill.lerp_to_gamma(t.text, 0.14 * h));
+            text(
+                &p,
+                q.center(),
+                Align2::CENTER_CENTER,
+                "Terminer",
+                semi(12.0),
+                t.on_accent,
+            );
+            if resp.clicked() {
+                cx.ask(Ask::EditWidgets(false));
+            }
+            return;
+        }
         let id = ui.scope_id().with("pilule");
         let resp = ui.interact(cx.reach(r, Slot::Pill), id, Sense::click());
         let k = self.mix;
@@ -339,12 +365,12 @@ impl Island for Pill {
             && out < 1.0
         {
             ui.set_opacity(base * (1.0 - out));
-            self.show(ui, r.translate(vec2(0.0, -far * out)), &m, cx);
+            self.show(ui, band.translate(vec2(0.0, -far * out)), &m, cx);
         }
         ui.set_opacity(base * e);
         self.show(
             ui,
-            r.translate(vec2(0.0, far * (1.0 - e))),
+            band.translate(vec2(0.0, far * (1.0 - e))),
             &self.mode.clone(),
             cx,
         );
@@ -401,7 +427,7 @@ impl Island for Pill {
                     Some(Cell::Timer) => cx.ask(Ask::Page(2)),
                     Some(Cell::Controls | Cell::Live) => cx.ask(Ask::Page(5)),
                     // Là où l'on coupe, et où se lisent les dernières demandes.
-                    Some(Cell::Mcp) => cx.ask(Ask::Settings("Données")),
+                    Some(Cell::Mcp) => cx.ask(Ask::Ai(Slot::Pill)),
                     Some(Cell::Quiet) => cx.ask(Ask::Hub(0)),
                     _ => cx.go(Open::Calendar),
                 },

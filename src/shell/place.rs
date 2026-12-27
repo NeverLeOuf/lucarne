@@ -36,14 +36,15 @@ pub(super) struct Row {
 /// Ce que demandent les îlots.
 #[derive(Clone, Debug, Default)]
 pub(super) struct Want {
-    pub icons: usize,           // applications, avec ou sans titre
-    pub titled: usize,          // celles qui voudraient un titre
-    pub unit: f32,              // côté d'une icône
-    pub ends: f32,              // recherche et marges de l'îlot des applications
-    pub desks: f32,             // points des bureaux
-    pub words: Vec<(f32, f32)>, // mots des mesures, du plus utile au moins utile, et leur jauge
-    pub buttons: Option<f32>,   // rien : ils vivent dans l'encoche
-    pub tray: usize,            // icônes de notification présentes
+    pub icons: usize,                 // applications, avec ou sans titre
+    pub titled: usize,                // celles qui voudraient un titre
+    pub unit: f32,                    // côté d'une icône
+    pub ends: f32,                    // recherche et marges de l'îlot des applications
+    pub desks: f32,                   // points des bureaux
+    pub words: Vec<(f32, f32, f32)>, // mots à gauche : (largeur normale, largeur compacte, largeur de jauge)
+    pub right_words: Vec<(f32, f32)>, // modules à droite : (largeur normale, largeur compacte)
+    pub buttons: Option<f32>,        // rien : ils vivent dans l'encoche
+    pub tray: usize,                 // icônes de notification présentes
 }
 #[derive(Clone, Copy, Debug, PartialEq, Default)]
 pub(super) struct Span {
@@ -56,6 +57,12 @@ impl Span {
         self.x + self.w
     }
 }
+/// Mode retenu pour un mot / module : caché, compact (icône + chiffre), ou complet (avec jauge éventuelle).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Fit {
+    Compact,
+    Full { gauge: bool },
+}
 /// Ce qu'ils obtiennent.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Plan {
@@ -63,12 +70,13 @@ pub(super) struct Plan {
     pub meters: Span,
     pub buttons: Span,
     pub title: Option<f32>, // largeur d'une application titrée ; rien : les icônes seules
-    pub words: Vec<Option<bool>>, // rien : pas de place ; sinon, avec sa jauge ou sans
-    pub tray: usize,        // icônes de notification qui tiennent
+    pub words: Vec<Option<Fit>>, // rien : pas de place ; sinon compact ou complet
+    pub right_words: Vec<Option<bool>>, // modules à droite : None caché, Some(false) compact, Some(true) complet
+    pub tray: usize,                    // icônes de notification qui tiennent
 }
 
-/// Mêmes demandes, mêmes places. Quand la place manque cèdent, dans l'ordre : les jauges, les mesures en partant de la
-/// dernière, puis les titres. La recherche, les applications et les boutons choisis ne cèdent jamais.
+/// Mêmes demandes, mêmes places. Quand la place manque cèdent, dans l'ordre : les jauges, le passage en mode
+/// compact (icône + chiffre sans jamais tronquer un mot), les modules en partant du dernier, puis les titres.
 pub(super) fn solve(row: Row, want: &Want) -> Plan {
     let (icons, unit) = (want.icons as f32, want.unit);
     // Un coin près de l'encoche s'arrête à sa plus grande largeur : il ne bouge pas quand elle grandit.
@@ -76,18 +84,38 @@ pub(super) fn solve(row: Row, want: &Want) -> Plan {
     let around = want.ends + want.desks;
     let bare = around + icons * unit + if want.icons > 0 { 6.0 } else { 0.0 };
 
-    // Les boutons d'abord. Les icônes de notification prennent ce qui reste : jusqu'à l'encoche, ou jusqu'aux applications.
-    let (tray, bw) = match want.buttons {
-        None => (TRAY_MAX, 0.0),
+    // Les boutons d'abord, puis les modules de droite (adaptatifs), puis les icônes de notification dans la place restante.
+    let (tray, right_words, bw) = match want.buttons {
+        None => {
+            if want.right_words.is_empty() {
+                (TRAY_MAX, vec![], 0.0)
+            } else {
+                let room = if row.buttons_top || !row.split {
+                    corner
+                } else {
+                    row.width - 2.0 * M - GAP - bare
+                };
+                let (rw, r_w) = fit_right(&want.right_words, room);
+                (TRAY_MAX, rw, if r_w > 0.0 { GAP + r_w } else { 0.0 })
+            }
+        }
         Some(b) => {
             let room = if row.buttons_top || !row.split {
                 corner
             } else {
                 row.width - 2.0 * M - GAP - bare
             };
-            let tray = ((room - b - 30.0) / TRAY).clamp(0.0, TRAY_MAX as f32) as usize;
-            let w = b + tray_width(tray.min(want.tray));
-            (tray, if w == 0.0 { 0.0 } else { GAP + w })
+            let sep_w = if want.right_words.is_empty() {
+                0.0
+            } else {
+                12.0
+            };
+            let right_room = (room - GAP - b - sep_w).max(0.0);
+            let (rw, r_w) = fit_right(&want.right_words, right_room);
+            let rw_used = if r_w > 0.0 { r_w + sep_w } else { 0.0 };
+            let tray = ((room - b - rw_used - 30.0) / TRAY).clamp(0.0, TRAY_MAX as f32) as usize;
+            let w = b + rw_used + tray_width(tray.min(want.tray));
+            (tray, rw, if w == 0.0 { 0.0 } else { GAP + w })
         }
     };
     let beside = if row.buttons_top || bw == 0.0 {
@@ -159,32 +187,96 @@ pub(super) fn solve(row: Row, want: &Want) -> Plan {
         },
         title,
         words,
+        right_words,
         tray,
     }
 }
 
-/// Garde les premiers mots qui tiennent, puis les jauges dans la place qui reste : aucun mot n'y perd la sienne.
-fn fit(words: &[(f32, f32)], room: f32) -> (Vec<Option<bool>>, f32) {
+/// Choisit d'abord les largeurs normales ; si tout ne tient pas, passe en mode compact (icône + chiffre)
+/// avant d'en retirer, puis ajoute les jauges s'il reste de la place.
+fn fit(words: &[(f32, f32, f32)], room: f32) -> (Vec<Option<Fit>>, f32) {
+    if words.is_empty() || room <= GAP {
+        return (vec![None; words.len()], 0.0);
+    }
+    let full_sum: f32 = GAP + words.iter().map(|(w, _, _)| *w).sum::<f32>();
     let mut x = GAP;
-    let mut v: Vec<Option<bool>> = words
-        .iter()
-        .map(|(w, _)| {
-            (x + w <= room).then(|| {
-                x += w;
-                false
+    let mut v: Vec<Option<Fit>> = if full_sum <= room {
+        words
+            .iter()
+            .map(|(w, _, _)| {
+                x += *w;
+                Some(Fit::Full { gauge: false })
             })
-        })
-        .collect();
+            .collect()
+    } else {
+        // Place comptée : on garde d'abord chaque élément en mode compact, puis on élargit du premier au dernier.
+        let mut kept: Vec<Option<Fit>> = words
+            .iter()
+            .map(|(w, c, _)| {
+                let cw = c.min(*w);
+                (x + cw <= room).then(|| {
+                    x += cw;
+                    if (cw - *w).abs() < 0.5 {
+                        Fit::Full { gauge: false }
+                    } else {
+                        Fit::Compact
+                    }
+                })
+            })
+            .collect();
+        for (slot, (w, c, _)) in kept.iter_mut().zip(words) {
+            if matches!(slot, Some(Fit::Compact)) {
+                let extra = (*w - c.min(*w)).max(0.0);
+                if x + extra <= room {
+                    x += extra;
+                    *slot = Some(Fit::Full { gauge: false });
+                }
+            }
+        }
+        kept
+    };
     if v.iter().all(Option::is_none) {
         return (v, 0.0);
     }
-    for (kept, (_, g)) in v.iter_mut().zip(words) {
-        if let Some(k) = kept
+    for (kept, (_, _, g)) in v.iter_mut().zip(words) {
+        if let Some(Fit::Full { gauge }) = kept
             && *g > 0.0
             && x + g <= room
         {
             x += g;
-            *k = true
+            *gauge = true;
+        }
+    }
+    (v, x)
+}
+
+/// Même logique adaptative pour les modules à droite : complet si la place le permet, sinon compact (icône + chiffre).
+fn fit_right(words: &[(f32, f32)], room: f32) -> (Vec<Option<bool>>, f32) {
+    if words.is_empty() || room <= 0.0 {
+        return (vec![None; words.len()], 0.0);
+    }
+    let full_sum: f32 = words.iter().map(|(w, _)| *w).sum();
+    if full_sum <= room {
+        return (vec![Some(true); words.len()], full_sum);
+    }
+    let mut x = 0.0;
+    let mut v: Vec<Option<bool>> = words
+        .iter()
+        .map(|(w, c)| {
+            let cw = c.min(*w);
+            (x + cw <= room).then(|| {
+                x += cw;
+                (cw - *w).abs() < 0.5
+            })
+        })
+        .collect();
+    for (slot, (w, c)) in v.iter_mut().zip(words) {
+        if *slot == Some(false) {
+            let extra = (*w - c.min(*w)).max(0.0);
+            if x + extra <= room {
+                x += extra;
+                *slot = Some(true);
+            }
         }
     }
     (v, x)
@@ -200,7 +292,8 @@ mod tests {
             unit: 34.0,
             ends: 36.0,
             desks: 50.0,
-            words: vec![(80.0, 34.0), (80.0, 20.0), (90.0, 0.0)],
+            words: vec![(80.0, 52.0, 34.0), (80.0, 52.0, 20.0), (90.0, 56.0, 0.0)],
+            right_words: vec![(110.0, 54.0), (84.0, 48.0)],
             buttons: Some(200.0),
             tray: 4,
         }
@@ -273,7 +366,7 @@ mod tests {
                 },
                 &want(),
             );
-            if gauge == 0 && p.words[1] == Some(false) {
+            if gauge == 0 && matches!(p.words[1], Some(Fit::Full { gauge: false } | Fit::Compact)) {
                 gauge = width
             }
             if word == 0 && p.words[2].is_none() {

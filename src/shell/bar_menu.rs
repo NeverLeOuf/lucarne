@@ -12,8 +12,8 @@ impl Default for BarMenu {
 
 impl Panel for BarMenu {
     fn size(&self, _: &Look) -> Vec2 {
-        // 3 actions (3×36) + filet (12) + 2 bascules (2×40) + filet (12) + Quitter (48) + marges (24)
-        vec2(264.0, 284.0)
+        // 4 actions (4×36) + filet (12) + 2 bascules (2×40) + filet (12) + Quitter (48) + marges (24)
+        vec2(272.0, 320.0)
     }
     fn from(&self) -> Option<Slot> {
         Some(self.anchor)
@@ -23,6 +23,39 @@ impl Panel for BarMenu {
         let p = ui.painter().clone();
         let (l, w) = (r.left() + 12.0, r.width() - 24.0);
         let mut y = r.top() + 12.0;
+
+        let mut row = Rect::from_min_size(pos2(l, y), vec2(w, 36.0));
+        let (r_ed, h_ed) = tap(ui, &mut row, "menu-reorganiser");
+        rr(&p, row, R_CTRL, t.raised.gamma_multiply(0.7 * h_ed));
+        text(
+            &p,
+            pos2(row.left() + 18.0, row.center().y),
+            Align2::CENTER_CENTER,
+            ic::ARROWS_DOWN_UP,
+            icon(18.0),
+            t.accent,
+        );
+        text(
+            &p,
+            pos2(row.left() + 38.0, row.center().y),
+            Align2::LEFT_CENTER,
+            if cx.edit_widgets {
+                "Terminer la réorganisation"
+            } else {
+                "Réorganiser les widgets"
+            },
+            semi(13.0),
+            t.text,
+        );
+        if r_ed.clicked() {
+            if !cx.edit_widgets && cx.v.cfg.studio.is_empty() {
+                cx.go(Open::Studio);
+            } else {
+                cx.ask(Ask::EditWidgets(!cx.edit_widgets));
+                cx.go(Open::None);
+            }
+        }
+        y += 36.0;
 
         let actions = [
             (

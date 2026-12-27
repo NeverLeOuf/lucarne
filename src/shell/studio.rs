@@ -8,8 +8,23 @@ pub(super) struct Studio {
     drag_pos: Pos2,
 }
 
-/// Valeur en direct d'un widget : (icône, court libellé pour la barre, détail pour le tiroir, alerte).
-pub(super) fn live(w: Module, cx: &Look) -> (&'static str, String, String, bool) {
+/// Coupe proprement à une limite de mot (jamais un mot coupé en deux comme « GP… » ou « Sugar Talking - Li »).
+pub(super) fn clean_cut(s: &str, max: usize) -> String {
+    let chars: Vec<char> = s.trim().chars().collect();
+    if chars.len() <= max {
+        return s.trim().to_owned();
+    }
+    let slice: String = chars[..max].iter().collect();
+    if let Some(i) = slice.rfind(|c: char| c.is_whitespace() || c == '·' || c == '-')
+        && i >= max / 2
+    {
+        return format!("{}…", slice[..i].trim_end_matches([' ', '-', '·', ',']));
+    }
+    format!("{}…", slice.trim_end())
+}
+
+/// Valeur en direct d'un widget : (icône, libellé normal, libellé compact icône+chiffre, détail, alerte).
+pub(super) fn live_modes(w: Module, cx: &Look) -> (&'static str, String, String, String, bool) {
     match w {
         Module::Media => match &cx.v.media {
             Some(m) if !m.title.is_empty() => (
@@ -18,7 +33,8 @@ pub(super) fn live(w: Module, cx: &Look) -> (&'static str, String, String, bool)
                 } else {
                     ic::PAUSE
                 },
-                m.title.chars().take(18).collect(),
+                clean_cut(&m.title, 20),
+                clean_cut(&m.title, 10),
                 if m.artist.is_empty() {
                     if m.playing {
                         "En lecture".into()
@@ -33,6 +49,7 @@ pub(super) fn live(w: Module, cx: &Look) -> (&'static str, String, String, bool)
             _ => (
                 ic::MUSIC_NOTES,
                 "Média".into(),
+                "Média".into(),
                 "Aucune lecture en cours".into(),
                 false,
             ),
@@ -41,17 +58,15 @@ pub(super) fn live(w: Module, cx: &Look) -> (&'static str, String, String, bool)
             let cpu = cx.v.cpu.last().copied().unwrap_or(0.0) * 100.0;
             let ram = cx.v.ram.last().copied().unwrap_or(0.0) * 100.0;
             let gpu = cx.v.gpu.map(|g| g * 100.0);
-            let bar = match gpu {
-                Some(g) => format!("CPU {cpu:.0} % · RAM {ram:.0} % · GPU {g:.0} %"),
-                None => format!("CPU {cpu:.0} % · RAM {ram:.0} %"),
-            };
+            let full = format!("CPU {cpu:.0}% · RAM {ram:.0}%");
+            let compact = format!("{cpu:.0}%");
             let detail = match (cx.s.get().stats.temp, gpu) {
                 (Some(t), Some(g)) => format!("{t:.0} °C · GPU {g:.0} %"),
                 (Some(t), None) => format!("Processeur à {t:.0} °C"),
                 (None, Some(g)) => format!("Carte graphique {g:.0} %"),
                 (None, None) => "Suivi en temps réel".into(),
             };
-            (ic::GAUGE, bar, detail, cpu > 88.0 || ram > 88.0)
+            (ic::GAUGE, full, compact, detail, cpu > 88.0 || ram > 88.0)
         }
         Module::Weather => {
             let (ico, temp) =
@@ -65,14 +80,15 @@ pub(super) fn live(w: Module, cx: &Look) -> (&'static str, String, String, bool)
                     .iter()
                     .filter(|e| !e.all_day && e.at > cx.clock)
                     .min_by_key(|e| e.at);
-            let short = match (temp.is_empty(), next) {
+            let full = match (temp.is_empty(), next) {
                 (false, Some(e)) => format!("{temp} · {}", e.at.format("%H:%M")),
                 (false, None) => temp.clone(),
-                (true, Some(e)) => format!(
-                    "{} {}",
-                    e.at.format("%H:%M"),
-                    e.title.chars().take(12).collect::<String>()
-                ),
+                (true, Some(e)) => format!("{} {}", e.at.format("%H:%M"), clean_cut(&e.title, 10)),
+                (true, None) => "Agenda".into(),
+            };
+            let compact = match (temp.is_empty(), next) {
+                (false, _) => temp.clone(),
+                (true, Some(e)) => e.at.format("%H:%M").to_string(),
                 (true, None) => "Agenda".into(),
             };
             let sub = match next {
@@ -84,11 +100,17 @@ pub(super) fn live(w: Module, cx: &Look) -> (&'static str, String, String, bool)
                 }
                 None => "Aucun rendez-vous prévu".into(),
             };
-            (ico, short, sub, false)
+            (ico, full, compact, sub, false)
         }
         Module::Ai => {
             if let Some(a) = cx.v.mcp.now() {
-                (ic::SPARKLE, a.who.clone(), a.say(), a.what.private())
+                (
+                    ic::SPARKLE,
+                    clean_cut(&a.who, 14),
+                    "IA".into(),
+                    a.say(),
+                    a.what.private(),
+                )
             } else if cx.v.cfg.mcp {
                 let n = cx.v.mcp.log.len();
                 let allowed = cx.v.cfg.mcp_allow.len();
@@ -97,10 +119,11 @@ pub(super) fn live(w: Module, cx: &Look) -> (&'static str, String, String, bool)
                     if n > 0 {
                         format!("IA · {n}")
                     } else {
-                        "IA prête".into()
+                        "IA".into()
                     },
+                    "IA".into(),
                     format!(
-                        "{allowed} accès autorisé{}",
+                        "{allowed} accès MCP actif{}",
                         if allowed > 1 { "s" } else { "" }
                     ),
                     false,
@@ -109,7 +132,8 @@ pub(super) fn live(w: Module, cx: &Look) -> (&'static str, String, String, bool)
                 (
                     ic::SPARKLE,
                     "IA".into(),
-                    "Assistants coupés (Réglages)".into(),
+                    "IA".into(),
+                    "Agents locaux et assistant texte".into(),
                     false,
                 )
             }
@@ -119,6 +143,7 @@ pub(super) fn live(w: Module, cx: &Look) -> (&'static str, String, String, bool)
             let short = format!("{} h {:02}", u / 3600, u / 60 % 60);
             (
                 ic::HOURGLASS,
+                short.clone(),
                 short,
                 "Temps d'écran de la session".into(),
                 false,
@@ -126,14 +151,25 @@ pub(super) fn live(w: Module, cx: &Look) -> (&'static str, String, String, bool)
         }
         Module::Controls => {
             let (_, net) = cx.v.net();
-            let vol = if cx.v.st.muted {
+            let full = if cx.v.st.muted {
                 "Son coupé".into()
             } else {
-                format!("Son {:.0} %", cx.v.st.vol * 100.0)
+                format!("Son {:.0}%", cx.v.st.vol * 100.0)
             };
-            (ic::SLIDERS_HORIZONTAL, vol, net, cx.v.st.muted)
+            let compact = if cx.v.st.muted {
+                "Muet".into()
+            } else {
+                format!("{:.0}%", cx.v.st.vol * 100.0)
+            };
+            (ic::SLIDERS_HORIZONTAL, full, compact, net, cx.v.st.muted)
         }
     }
+}
+
+/// Valeur en direct d'un widget : (icône, court libellé pour la barre, détail pour le tiroir, alerte).
+pub(super) fn live(w: Module, cx: &Look) -> (&'static str, String, String, bool) {
+    let (g, full, _, detail, warn) = live_modes(w, cx);
+    (g, full, detail, warn)
 }
 
 /// Active le mode Îlots Modulaires sans toucher au thème ni aux applications épinglées.
@@ -246,40 +282,41 @@ impl Panel for Studio {
             t.dim,
         );
 
-        // Gauche de l'aperçu : modules actifs glissables/réorganisables.
+        // Gauche de l'aperçu : modules actifs de gauche.
         let left_zone = Rect::from_min_max(
             pos2(strip.left() + 8.0, strip.top() + 8.0),
             pos2(notch_r.left() - 8.0, strip.bottom() - 8.0),
         );
-        let active = cx.v.cfg.studio.clone();
-        let mut chip_centers: Vec<(Module, f32)> = vec![];
-        if active.is_empty() {
+        let left_active = cx.v.cfg.studio_on(Side::Left);
+        let right_active = cx.v.cfg.studio_on(Side::Right);
+        let mut chip_centers: Vec<(Module, Side, f32)> = vec![];
+        if left_active.is_empty() {
             text(
                 &p,
                 left_zone.center(),
                 Align2::CENTER_CENTER,
                 if drag_over_bar {
-                    "Dépose ici pour ajouter"
+                    "Dépose à gauche"
                 } else if cx.v.cfg.app_menu {
-                    "Nom de l'app · Glisse un module ici"
+                    "Nom de l'app · Zone gauche"
                 } else {
-                    "Glisse un module ici"
+                    "Zone gauche (ex. Média)"
                 },
                 regular(12.0),
                 if drag_over_bar { t.accent } else { t.dim },
             );
         } else {
-            let n = active.len();
+            let n = left_active.len();
             let cw = ((left_zone.width() - (n.saturating_sub(1) as f32) * 8.0) / n as f32)
                 .clamp(68.0, 148.0);
             let mut x = left_zone.left();
-            for (idx, &wid) in active.iter().enumerate() {
+            for (idx, &wid) in left_active.iter().enumerate() {
                 if x + cw > left_zone.right() + 2.0 {
                     break;
                 }
                 let q = Rect::from_min_size(pos2(x, left_zone.top() + 4.0), vec2(cw, 32.0));
-                chip_centers.push((wid, q.center().x));
-                let id = ui.scope_id().with(("actif", wid));
+                chip_centers.push((wid, Side::Left, q.center().x));
+                let id = ui.scope_id().with(("actif-g", wid));
                 let resp = ui.interact(q, id, Sense::click_and_drag());
                 let h = fade(ui.ctx(), id.with("h"), resp.hovered(), 0.12);
                 let is_drag = self.dragging.is_some_and(|(d, _)| d == wid);
@@ -293,7 +330,7 @@ impl Panel for Studio {
                         t.raised.lerp_to_gamma(t.line, 0.4 * h)
                     },
                 );
-                let (g, short, _, warn) = live(wid, cx);
+                let (g, _, compact, _, warn) = live_modes(wid, cx);
                 text(
                     &p,
                     pos2(q.left() + 14.0, q.center().y),
@@ -306,15 +343,14 @@ impl Panel for Studio {
                     &p,
                     pos2(q.left() + 26.0, q.center().y),
                     Align2::LEFT_CENTER,
-                    &short,
+                    &compact,
                     semi(12.0),
                     t.text,
                     (cw - 48.0).max(16.0),
                 );
-                // Bouton retirer (×)
                 let xbtn =
                     Rect::from_center_size(pos2(q.right() - 12.0, q.center().y), vec2(20.0, 20.0));
-                let (rx, hx) = hot(ui, xbtn, ("retirer studio", idx));
+                let (rx, hx) = hot(ui, xbtn, ("retirer studio g", idx));
                 text(
                     &p,
                     xbtn.center(),
@@ -324,36 +360,23 @@ impl Panel for Studio {
                     t.dim.lerp_to_gamma(t.warn, hx),
                 );
                 if rx.clicked() {
-                    cx.s.set(|c| c.studio.retain(|x| *x != wid));
+                    cx.s.set(|c| {
+                        c.studio.retain(|x| *x != wid);
+                        c.studio_sides.remove(&wid);
+                    });
                 } else if resp.drag_started() {
                     self.dragging = Some((wid, true));
                 }
-                // Réorganisation en direct en glissant à gauche ou à droite.
                 if resp.dragged()
                     && let Some(m) = resp.interact_pointer_pos()
                 {
                     self.drag_pos = m;
-                    let near = chip_centers
-                        .iter()
-                        .min_by(|a, b| (a.1 - m.x).abs().total_cmp(&(b.1 - m.x).abs()))
-                        .map(|a| a.0);
-                    if let Some(to) = near.filter(|k| *k != wid) {
-                        cx.s.set(|c| {
-                            if let (Some(a), Some(b)) = (
-                                c.studio.iter().position(|k| *k == wid),
-                                c.studio.iter().position(|k| *k == to),
-                            ) {
-                                let item = c.studio.remove(a);
-                                c.studio.insert(b, item);
-                            }
-                        });
-                    }
                 }
                 x += cw + 8.0;
             }
         }
 
-        // Droite de l'aperçu : aperçu des statuts permanents indépendants.
+        // Droite de l'aperçu : modules actifs de droite + statuts permanents indépendants.
         let right_zone = Rect::from_min_max(
             pos2(notch_r.right() + 8.0, strip.top() + 8.0),
             pos2(strip.right() - 8.0, strip.bottom() - 8.0),
@@ -391,7 +414,67 @@ impl Panel for Studio {
                     icon(14.0),
                     t.dim,
                 );
-                rx -= 24.0;
+                rx -= 20.0;
+            }
+        }
+        let rw_room = (rx - right_pill.left() - 8.0).max(0.0);
+        if !right_active.is_empty() && rw_room > 44.0 {
+            let n = right_active.len();
+            let cw = ((rw_room - (n.saturating_sub(1) as f32) * 4.0) / n as f32).clamp(44.0, 92.0);
+            let mut x = right_pill.left() + 4.0;
+            for (idx, &wid) in right_active.iter().enumerate() {
+                if x + cw > rx {
+                    break;
+                }
+                let q = Rect::from_min_size(pos2(x, right_pill.top() + 2.0), vec2(cw, 28.0));
+                chip_centers.push((wid, Side::Right, q.center().x));
+                let id = ui.scope_id().with(("actif-d", wid));
+                let resp = ui.interact(q, id, Sense::click_and_drag());
+                let h = fade(ui.ctx(), id.with("h"), resp.hovered(), 0.12);
+                rr(&p, q, R_CTRL, t.bg.lerp_to_gamma(t.raised, 0.4 + 0.4 * h));
+                let (g, _, compact, _, warn) = live_modes(wid, cx);
+                text(
+                    &p,
+                    pos2(q.left() + 12.0, q.center().y),
+                    Align2::CENTER_CENTER,
+                    g,
+                    icon(12.0),
+                    if warn { t.warn } else { t.accent },
+                );
+                text_clip(
+                    &p,
+                    pos2(q.left() + 22.0, q.center().y),
+                    Align2::LEFT_CENTER,
+                    &compact,
+                    semi(12.0),
+                    t.text,
+                    (cw - 36.0).max(12.0),
+                );
+                let xbtn =
+                    Rect::from_center_size(pos2(q.right() - 10.0, q.center().y), vec2(18.0, 18.0));
+                let (rx_btn, hx) = hot(ui, xbtn, ("retirer studio d", idx));
+                text(
+                    &p,
+                    xbtn.center(),
+                    Align2::CENTER_CENTER,
+                    ic::X,
+                    icon(12.0),
+                    t.dim.lerp_to_gamma(t.warn, hx),
+                );
+                if rx_btn.clicked() {
+                    cx.s.set(|c| {
+                        c.studio.retain(|x| *x != wid);
+                        c.studio_sides.remove(&wid);
+                    });
+                } else if resp.drag_started() {
+                    self.dragging = Some((wid, true));
+                }
+                if resp.dragged()
+                    && let Some(m) = resp.interact_pointer_pos()
+                {
+                    self.drag_pos = m;
+                }
+                x += cw + 4.0;
             }
         }
         y += 68.0;
@@ -584,17 +667,31 @@ impl Panel for Studio {
                 );
                 ui.ctx().request_repaint();
             } else {
-                if !from_bar && strip.expand(8.0).contains(self.drag_pos) {
+                if strip.expand(8.0).contains(self.drag_pos) {
                     let drop_x = self.drag_pos.x;
-                    let idx = chip_centers
+                    let side = if drop_x < strip.center().x {
+                        Side::Left
+                    } else {
+                        Side::Right
+                    };
+                    let before = chip_centers
                         .iter()
-                        .take_while(|(_, cx)| *cx < drop_x)
-                        .count();
+                        .filter(|(m, s, _)| *s == side && *m != wid)
+                        .find(|(_, _, cx)| *cx > drop_x)
+                        .map(|(m, _, _)| *m);
                     cx.s.set(|c| {
+                        c.studio_sides.insert(wid, side);
                         c.studio.retain(|x| *x != wid);
-                        let at = idx.min(c.studio.len());
-                        c.studio.insert(at, wid);
+                        if let Some(target) = before
+                            && let Some(pos) = c.studio.iter().position(|x| *x == target)
+                        {
+                            c.studio.insert(pos, wid);
+                        } else {
+                            c.studio.push(wid);
+                        }
                     });
+                } else if !from_bar {
+                    // Déposé hors de la barre depuis le tiroir : rien à faire.
                 }
                 self.dragging = None;
             }

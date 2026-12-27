@@ -10,14 +10,16 @@ pub enum Who {
     #[default]
     None,
     Claude,
+    Gemini,
     OpenAi,
     Ollama,
     Other,
 }
 impl Who {
-    pub const ALL: [(Who, &'static str); 5] = [
+    pub const ALL: [(Who, &'static str); 6] = [
         (Who::None, "Aucune"),
         (Who::Claude, "Claude"),
+        (Who::Gemini, "Gemini"),
         (Who::OpenAi, "OpenAI"),
         (Who::Ollama, "Ollama"),
         (Who::Other, "Autre"),
@@ -33,6 +35,7 @@ impl Who {
     pub fn keys(self) -> Option<&'static str> {
         match self {
             Who::Claude => Some("https://platform.claude.com/settings/keys"),
+            Who::Gemini => Some("https://aistudio.google.com/apikey"),
             Who::OpenAi => Some("https://platform.openai.com/api-keys"),
             _ => None,
         }
@@ -51,7 +54,7 @@ impl Ai {
     pub fn ready(&self) -> bool {
         match self.who {
             Who::None => false,
-            Who::Claude => !self.key.is_empty(),
+            Who::Claude | Who::Gemini => !self.key.is_empty(),
             Who::OpenAi => !self.key.is_empty() && !self.model.is_empty(),
             Who::Ollama => !self.model.is_empty(),
             Who::Other => !self.model.is_empty() && safe(&self.url),
@@ -64,6 +67,7 @@ impl Ai {
     fn base(&self) -> &str {
         match self.who {
             Who::Claude => "https://api.anthropic.com/v1",
+            Who::Gemini => "https://generativelanguage.googleapis.com/v1beta/openai",
             Who::OpenAi => "https://api.openai.com/v1",
             Who::Ollama => "http://127.0.0.1:11434/v1",
             _ => self.url.trim().trim_end_matches('/'),
@@ -72,12 +76,15 @@ impl Ai {
     fn model(&self) -> &str {
         if self.model.is_empty() && self.who == Who::Claude {
             CLAUDE
+        } else if self.model.is_empty() && self.who == Who::Gemini {
+            GEMINI
         } else {
             &self.model
         }
     }
 }
 const CLAUDE: &str = "claude-opus-5-6";
+const GEMINI: &str = "gemini-2.5-flash";
 const VERSION: &str = "2026-10-21";
 /// Au-delà, la réponse coûterait cher pour un geste d'un clic : on le dit au lieu de couper le texte en silence.
 pub const LONG: usize = 200_000;

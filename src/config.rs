@@ -153,8 +153,18 @@ pub enum Btn {
     Clock,
 }
 
-/// Un module des îlots, réorganisable dans le Widget Studio.
-#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Hash, Debug)]
+/// Côté de la barre où vit un module du Widget Studio.
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
+pub enum Side {
+    #[default]
+    #[serde(rename = "gauche")]
+    Left,
+    #[serde(rename = "droite")]
+    Right,
+}
+
+/// Un module des îlots, réorganisable dans le Widget Studio ou directement sur la barre.
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub enum Module {
     #[serde(rename = "media")]
     Media,
@@ -178,6 +188,15 @@ impl Module {
         Module::ScreenTime,
         Module::Controls,
     ];
+    /// Répartition naturelle : Média à gauche avec l'application active ; Perf, Météo, IA, Temps d'écran et Contrôles à droite.
+    pub fn default_side(self) -> Side {
+        match self {
+            Module::Media => Side::Left,
+            Module::Perf | Module::Weather | Module::Ai | Module::ScreenTime | Module::Controls => {
+                Side::Right
+            }
+        }
+    }
     pub fn title(self) -> &'static str {
         match self {
             Module::Media => "Média",
@@ -457,6 +476,8 @@ pub struct Config {
     pub widgets: Vec<Meter>,
     #[serde(deserialize_with = "known")]
     pub studio: Vec<Module>,
+    #[serde(default)]
+    pub studio_sides: BTreeMap<Module, Side>,
     pub mine: Option<Fields>, // la barre d'avant une barre toute prête
     pub base: Option<usize>,  // la dernière barre toute prête choisie
     pub own: Vec<String>, // goûts réglés à la main, qui suivent d'une barre toute prête à l'autre
@@ -502,10 +523,27 @@ impl Config {
                 _ => false,
             }
     }
-    /// L'îlot de gauche est en haut : les mesures, les widgets modulaires, ou le nom de l'application comme sur Mac.
+    /// Côté effectif d'un module : choix explicite de l'utilisateur, sinon répartition naturelle Gauche/Droite.
+    pub fn module_side(&self, m: Module) -> Side {
+        self.studio_sides
+            .get(&m)
+            .copied()
+            .unwrap_or_else(|| m.default_side())
+    }
+    /// Modules actifs assignés à un côté donné (Gauche ou Droite), dans l'ordre choisi.
+    pub fn studio_on(&self, side: Side) -> Vec<Module> {
+        self.studio
+            .iter()
+            .copied()
+            .filter(|&m| self.module_side(m) == side)
+            .collect()
+    }
+    /// L'îlot de gauche est en haut : les mesures, les widgets modulaires de gauche, ou le nom de l'application comme sur Mac.
     pub fn side_top(&self) -> bool {
         self.info_top()
-            || (self.split && (self.app_menu || !self.studio.is_empty()) && self.info_in_pill())
+            || (self.split
+                && (self.app_menu || !self.studio_on(Side::Left).is_empty())
+                && self.info_in_pill())
     }
     /// La barre pleine passe sous l'encoche : celle-ci s'y fond au lieu d'y dessiner un deuxième fond.
     pub fn fused(&self) -> bool {
@@ -973,6 +1011,7 @@ impl Config {
             files_asked: false,
             widgets: vec![Meter::Cpu, Meter::Ram, Meter::Net],
             studio: vec![],
+            studio_sides: BTreeMap::new(),
             mine: None,
             base: None,
             own: vec![],

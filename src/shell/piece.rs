@@ -77,6 +77,7 @@ panels! {
     Bluetooth bluetooth: bluetooth::Bluetooth, Under(Slot::Status);
     Power power: power::Power, Under(Slot::Status);
     Sound sound: sound::Sound, Under(Slot::Status);
+    Ai ai: ai_panel::AiPanel, Under(Slot::Status);
     BarMenu bar_menu: bar_menu::BarMenu, Under(Slot::Pill);
     Tray tray: tray::TrayMenu, Under(Slot::Status);
     Monitor monitor: monitor::Monitor, Under(Slot::Meters);
@@ -109,7 +110,11 @@ pub(super) enum Ask {
     Day(NaiveDate), // le calendrier sur un jour
     Settings(&'static str), // les réglages à une page
     App(String), // le menu d'une application de la barre
+    Ai(Slot),   // mini-panneau IA ancré sous le widget cliqué
     BarMenu(Slot), // menu clic droit sur un îlot ou la pilule
+    EditWidgets(bool), // mode réorganisation directe sur la barre
+    DragWidget(Option<(Module, Pos2)>), // glisser-déposer d'un widget sur la barre
+    MoveWidget(Module, Side, Option<Module>), // déplace un widget sur un côté ou avant un voisin
     Front,      // celui de l'application au premier plan
     Menu(String), // celui d'une icône de notification
     Fill(String), // la recherche, déjà remplie
@@ -129,16 +134,19 @@ pub(super) struct Scene {
     pub clock: DateTime<Local>,
     pub width: f32, // de l'écran, comme `high`
     pub high: f32,
-    pub band: f32,       // la plus haute des deux bandes de la barre
-    pub brim: f32,       // bas du verre : les pieds de panneau s'y tiennent
-    pub veil: f32,       // rien de la ligne d'onglets ne se montre à gauche d'ici
-    pub hub: bool,       // le panneau central sort de la pilule
-    pub tray: usize,     // icônes de notification qui tiennent
-    pub lead: bool,      // les ordres sont pour cette barre
-    pub held: bool,      // Alt ou Meta tenue
-    pub touring: bool,   // une fonction du guide est à l'essai
-    pub low: [bool; 5],  // îlots du bord bas
-    pub shut: [bool; 5], // îlots sans panneau
+    pub band: f32,                   // la plus haute des deux bandes de la barre
+    pub brim: f32,                   // bas du verre : les pieds de panneau s'y tiennent
+    pub veil: f32,                   // rien de la ligne d'onglets ne se montre à gauche d'ici
+    pub hub: bool,                   // le panneau central sort de la pilule
+    pub tray: usize,                 // icônes de notification qui tiennent
+    pub lead: bool,                  // les ordres sont pour cette barre
+    pub held: bool,                  // Alt ou Meta tenue
+    pub touring: bool,               // une fonction du guide est à l'essai
+    pub notched: bool,               // encoche soudée au bord
+    pub edit_widgets: bool,          // mode édition directe des widgets sur la barre
+    pub drag_widget: Option<Module>, // widget en cours de glissement sur la barre
+    pub low: [bool; 5],              // îlots du bord bas
+    pub shut: [bool; 5],             // îlots sans panneau
 }
 /// Ce qu'une pièce peut lire.
 #[derive(Clone, Copy)]

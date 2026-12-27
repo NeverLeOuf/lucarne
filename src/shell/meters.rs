@@ -3,47 +3,68 @@ use super::*;
 
 #[derive(Default)]
 pub(super) struct Meters {
-    words: Vec<(Word, f32, f32)>, // ce qu'il voudrait montrer, sa largeur, et celle de sa jauge
-    pub shown: Vec<(Word, f32)>,
-    pub lost: Vec<Meter>, // mesures sans place dans la barre
-    gauged: Vec<Meter>,   // mesures qui ont la place pour leur courbe ou leur anneau
+    words: Vec<(Word, f32, f32, f32)>, // ce qu'il voudrait montrer : (mot, largeur normale, largeur compacte, jauge)
+    pub shown: Vec<(Word, f32, bool)>, // (mot, largeur effective, mode compact)
+    pub lost: Vec<Meter>,              // mesures sans place dans la barre
+    gauged: Vec<Meter>,                // mesures qui ont la place pour leur courbe ou leur anneau
+    pub studio_pos: Vec<(Module, f32)>, // centre X des widgets de gauche pour réorganisation en direct
+}
+impl Meters {
+    pub fn x_of_module(&self, m: Module) -> Option<f32> {
+        self.studio_pos
+            .iter()
+            .find(|(k, _)| *k == m)
+            .map(|(_, x)| *x)
+    }
 }
 impl Island for Meters {
     fn want(&mut self, p: &Painter, cx: &Look, w: &mut place::Want) {
         let c = &cx.v.cfg;
         self.words =
             cx.v.front_name()
-                .map(|n| (Word::Front, width(p, &n, semi(13.0)).min(160.0) + 18.0, 0.0))
+                .map(|n| {
+                    let full = width(p, &n, semi(13.0)).min(156.0) + 18.0;
+                    let compact = width(p, &n, semi(13.0)).min(92.0) + 16.0;
+                    (Word::Front, full, compact, 0.0)
+                })
                 .into_iter()
                 .collect();
         if !c.info_in_pill() {
             self.words.extend(c.widgets.iter().filter_map(|n| {
+                let ww = wide(p, *n, cx)?;
                 Some((
                     Word::Meter(*n),
-                    wide(p, *n, cx)?,
+                    ww,
+                    ww,
                     if c.gauges { gauge_w(*n) } else { 0.0 },
                 ))
             }))
         }
-        for &wid in &c.studio {
-            let (_, short, _, _) = studio::live(wid, cx);
-            let sample = short.replace(|ch: char| ch.is_ascii_digit(), "0");
-            let sw = (width(p, &sample, semi(12.0)).min(156.0)) + 34.0;
-            self.words.push((Word::Studio(wid), sw, 0.0));
+        for wid in c.studio_on(Side::Left) {
+            let (_, full, compact, _, _) = studio::live_modes(wid, cx);
+            let sample_f = full.replace(|ch: char| ch.is_ascii_digit(), "0");
+            let sample_c = compact.replace(|ch: char| ch.is_ascii_digit(), "0");
+            let fw = width(p, &sample_f, semi(12.0)) + 34.0;
+            let cw = width(p, &sample_c, semi(12.0)) + 32.0;
+            self.words.push((Word::Studio(wid), fw, cw.min(fw), 0.0));
         }
-        w.words = self.words.iter().map(|w| (w.1, w.2)).collect();
+        w.words = self.words.iter().map(|w| (w.1, w.2, w.3)).collect();
     }
     fn got(&mut self, plan: &place::Plan) {
         self.shown.clear();
         self.lost.clear();
         self.gauged.clear();
-        for ((word, w, g), kept) in self.words.drain(..).zip(&plan.words) {
+        for ((word, fw, cw, g), kept) in self.words.drain(..).zip(&plan.words) {
             match (word, kept) {
-                (_, Some(gauge)) => {
-                    self.shown.push((word, if *gauge { w + g } else { w }));
+                (_, Some(place::Fit::Full { gauge })) => {
+                    self.shown
+                        .push((word, if *gauge { fw + g } else { fw }, false));
                     if *gauge && let Word::Meter(n) = word {
                         self.gauged.push(n)
                     }
+                }
+                (_, Some(place::Fit::Compact)) => {
+                    self.shown.push((word, cw.min(fw), true));
                 }
                 (Word::Meter(n), None) => self.lost.push(n),
                 (Word::Front | Word::Studio(_), None) => {}
@@ -55,7 +76,10 @@ impl Island for Meters {
         let (resp, h) = hot(ui, cx.reach(r, Slot::Meters), "widgets");
         let mut x = r.left() + 16.0;
         let m = ui.input(|i| i.pointer.hover_pos());
-        for (word, w) in self.shown.clone() {
+        let alt = ui.input(|i| i.modifiers.alt);
+        let can_drag = cx.edit_widgets || alt;
+        self.studio_pos.clear();
+        for (word, w, compact) in self.shown.clone() {
             let name = match word {
                 Word::Front => {
                     let q = Rect::from_min_size(pos2(x - 8.0, r.top()), vec2(w, r.height()));
@@ -97,14 +121,49 @@ impl Island for Meters {
                 }
                 Word::Studio(wid) => {
                     let q = Rect::from_min_size(pos2(x - 8.0, r.top()), vec2(w, r.height()));
-                    let (b, h) = hot(ui, cx.reach(q, Slot::Meters), ("studio-ilot", wid));
+                    self.studio_pos.push((wid, q.center().x));
+                    let id = ui.scope_id().with(("studio-ilot", wid));
+                    let b = ui.interact(
+                        cx.reach(q, Slot::Meters),
+                        id,
+                        if can_drag {
+                            Sense::click_and_drag()
+                        } else {
+                            Sense::click()
+                        },
+                    );
+                    let h = fade(ui.ctx(), id.with("h"), b.hovered(), 0.12);
+                    if b.hovered() {
+                        ui.ctx().set_cursor_icon(if b.dragged() {
+                            CursorIcon::Grabbing
+                        } else if can_drag {
+                            CursorIcon::Grab
+                        } else {
+                            CursorIcon::PointingHand
+                        });
+                    }
+                    let pill_r = q.shrink2(vec2(2.0, 4.0));
+                    let dragging = cx.drag_widget == Some(wid);
                     rr(
                         ui.painter(),
-                        q.shrink2(vec2(2.0, 4.0)),
+                        pill_r,
                         R_CTRL,
-                        t.raised.gamma_multiply(0.35 + 0.55 * h),
+                        if dragging {
+                            t.accent.gamma_multiply(0.24)
+                        } else {
+                            t.raised.gamma_multiply(0.35 + 0.55 * h)
+                        },
                     );
-                    let (g, short, detail, warn) = studio::live(wid, cx);
+                    if cx.edit_widgets {
+                        ui.painter().rect_stroke(
+                            pill_r,
+                            CornerRadius::same(R_CTRL as u8),
+                            Stroke::new(1.0, t.accent.gamma_multiply(0.55 + 0.45 * h)),
+                            StrokeKind::Inside,
+                        );
+                    }
+                    let (g, full_s, compact_s, detail, warn) = studio::live_modes(wid, cx);
+                    let shown_s = if compact { &compact_s } else { &full_s };
                     text(
                         ui.painter(),
                         pos2(x + 4.0, r.center().y),
@@ -113,33 +172,42 @@ impl Island for Meters {
                         icon(14.0),
                         if warn { t.warn } else { t.accent },
                     );
-                    text_clip(
+                    text(
                         ui.painter(),
                         pos2(x + 16.0, r.center().y),
                         Align2::LEFT_CENTER,
-                        &short,
+                        shown_s,
                         semi(12.0),
                         if warn { t.warn } else { t.text },
-                        (w - 28.0).max(16.0),
                     );
-                    if b.hovered() {
+                    if b.hovered() && !b.dragged() {
                         cx.peek.hover = Some((
                             format!("widget {wid:?}"),
                             format!(
-                                "{} — {detail}\nClic : ouvrir · Clic droit : menu",
-                                wid.title()
+                                "{} — {detail}\n{}",
+                                wid.title(),
+                                if cx.edit_widgets {
+                                    "Glisse pour réorganiser ou déplacer à droite"
+                                } else {
+                                    "Clic : ouvrir · Alt+glisser : déplacer · Clic droit : menu"
+                                }
                             ),
                             q.center().x,
                         ))
                     }
-                    if b.clicked() {
-                        glow(ui, &b, q.shrink2(vec2(2.0, 4.0)), 10.0);
+                    if b.drag_started() || b.dragged() {
+                        cx.peek.dismiss();
+                        if let Some(pos) = b.interact_pointer_pos() {
+                            cx.ask(Ask::DragWidget(Some((wid, pos))));
+                        }
+                    } else if b.clicked() && !cx.edit_widgets {
+                        glow(ui, &b, pill_r, 10.0);
                         cx.peek.dismiss();
                         match wid {
                             Module::Media => cx.toggle(Open::Music),
                             Module::Perf => cx.toggle(Open::Monitor),
                             Module::Weather => cx.toggle(Open::Calendar),
-                            Module::Ai => cx.ask(Ask::Settings("Données")),
+                            Module::Ai => cx.ask(Ask::Ai(Slot::Meters)),
                             Module::ScreenTime => cx.ask(Ask::Hub(0)),
                             Module::Controls => cx.toggle(Open::Quick),
                         }

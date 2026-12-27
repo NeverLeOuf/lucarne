@@ -6,20 +6,47 @@ use super::*;
 pub(super) struct Status {
     pub tray: usize, // icônes de notification qui tiennent à côté de l'encoche
     pos: Vec<(&'static str, f32)>,
+    wanted_right: Vec<(Module, f32, f32)>, // (module, largeur normale, largeur compacte)
+    pub shown_right: Vec<(Module, f32, bool)>, // (module, largeur, compact)
+    pub studio_pos: Vec<(Module, f32)>,    // centre X des widgets de droite
 }
 impl Status {
-    /// Centre horizontal d'un bouton de statut, pour ancrer son mini-panneau juste dessous.
+    /// Centre horizontal d'un bouton de statut (ou d'un module de droite), pour ancrer son mini-panneau juste dessous.
     pub fn x_of(&self, what: &str) -> Option<f32> {
         self.pos.iter().find(|(k, _)| *k == what).map(|(_, x)| *x)
+    }
+    pub fn x_of_module(&self, m: Module) -> Option<f32> {
+        self.studio_pos
+            .iter()
+            .find(|(k, _)| *k == m)
+            .map(|(_, x)| *x)
     }
 }
 impl Island for Status {
     fn want(&mut self, p: &Painter, cx: &Look, w: &mut place::Want) {
         w.buttons = (!cx.v.cfg.status_in_pill()).then(|| zones(p, cx).iter().map(|z| z.4).sum());
         w.tray = if cx.v.cfg.tray { cx.v.tray.len() } else { 0 };
+        self.wanted_right.clear();
+        for wid in cx.v.cfg.studio_on(Side::Right) {
+            let (_, full, compact, _, _) = studio::live_modes(wid, cx);
+            let sample_f = full.replace(|ch: char| ch.is_ascii_digit(), "0");
+            let sample_c = compact.replace(|ch: char| ch.is_ascii_digit(), "0");
+            let fw = width(p, &sample_f, semi(12.0)) + 34.0;
+            let cw = width(p, &sample_c, semi(12.0)) + 32.0;
+            self.wanted_right.push((wid, fw, cw.min(fw)));
+        }
+        w.right_words = self.wanted_right.iter().map(|x| (x.1, x.2)).collect();
     }
     fn got(&mut self, plan: &place::Plan) {
-        self.tray = plan.tray
+        self.tray = plan.tray;
+        self.shown_right.clear();
+        for ((wid, fw, cw), kept) in self.wanted_right.drain(..).zip(&plan.right_words) {
+            match kept {
+                Some(true) => self.shown_right.push((wid, fw, false)),
+                Some(false) => self.shown_right.push((wid, cw.min(fw), true)),
+                None => {}
+            }
+        }
     }
     fn draw(&mut self, ui: &mut Ui, r: Rect, cx: &mut Cx) {
         let t = cx.t;
@@ -29,7 +56,117 @@ impl Island for Status {
         }
         let mut x = r.left() + tw + 8.0;
         self.pos.clear();
+        self.studio_pos.clear();
         let p = ui.painter().clone();
+        let alt = ui.input(|i| i.modifiers.alt);
+        let can_drag = cx.edit_widgets || alt;
+        let has_right = !self.shown_right.is_empty();
+        for (wid, w, compact) in self.shown_right.clone() {
+            let q = Rect::from_min_size(pos2(x, r.top()), vec2(w, r.height()));
+            self.studio_pos.push((wid, q.center().x));
+            let id = ui.scope_id().with(("studio-droite", wid));
+            let b = ui.interact(
+                cx.reach(q, Slot::Status),
+                id,
+                if can_drag {
+                    Sense::click_and_drag()
+                } else {
+                    Sense::click()
+                },
+            );
+            let h = fade(ui.ctx(), id.with("h"), b.hovered(), 0.12);
+            if b.hovered() {
+                ui.ctx().set_cursor_icon(if b.dragged() {
+                    CursorIcon::Grabbing
+                } else if can_drag {
+                    CursorIcon::Grab
+                } else {
+                    CursorIcon::PointingHand
+                });
+            }
+            let pill_r = q.shrink2(vec2(2.0, 4.0));
+            let dragging = cx.drag_widget == Some(wid);
+            rr(
+                &p,
+                pill_r,
+                R_CTRL,
+                if dragging {
+                    t.accent.gamma_multiply(0.24)
+                } else {
+                    t.raised.gamma_multiply(0.35 + 0.55 * h)
+                },
+            );
+            if cx.edit_widgets {
+                p.rect_stroke(
+                    pill_r,
+                    CornerRadius::same(R_CTRL as u8),
+                    Stroke::new(1.0, t.accent.gamma_multiply(0.55 + 0.45 * h)),
+                    StrokeKind::Inside,
+                );
+            }
+            let (g, full_s, compact_s, detail, warn) = studio::live_modes(wid, cx);
+            let shown_s = if compact { &compact_s } else { &full_s };
+            text(
+                &p,
+                pos2(q.left() + 14.0, r.center().y),
+                Align2::CENTER_CENTER,
+                g,
+                icon(14.0),
+                if warn { t.warn } else { t.accent },
+            );
+            text(
+                &p,
+                pos2(q.left() + 26.0, r.center().y),
+                Align2::LEFT_CENTER,
+                shown_s,
+                semi(12.0),
+                if warn { t.warn } else { t.text },
+            );
+            if b.hovered() && !b.dragged() {
+                cx.peek.hover = Some((
+                    format!("widget {wid:?}"),
+                    format!(
+                        "{} — {detail}\n{}",
+                        wid.title(),
+                        if cx.edit_widgets {
+                            "Glisse pour réorganiser ou déplacer à gauche"
+                        } else {
+                            "Clic : ouvrir · Alt+glisser : déplacer · Clic droit : menu"
+                        }
+                    ),
+                    q.center().x,
+                ))
+            }
+            if b.drag_started() || b.dragged() {
+                cx.peek.dismiss();
+                if let Some(pos) = b.interact_pointer_pos() {
+                    cx.ask(Ask::DragWidget(Some((wid, pos))));
+                }
+            } else if b.clicked() && !cx.edit_widgets {
+                glow(ui, &b, pill_r, 10.0);
+                cx.peek.dismiss();
+                match wid {
+                    Module::Media => cx.toggle(Open::Music),
+                    Module::Perf => cx.toggle(Open::Monitor),
+                    Module::Weather => cx.toggle(Open::Calendar),
+                    Module::Ai => cx.ask(Ask::Ai(Slot::Status)),
+                    Module::ScreenTime => cx.ask(Ask::Hub(0)),
+                    Module::Controls => cx.toggle(Open::Quick),
+                }
+            }
+            if b.secondary_clicked() {
+                cx.peek.dismiss();
+                cx.ask(Ask::BarMenu(Slot::Status));
+            }
+            x += w;
+        }
+        if has_right && !cx.v.cfg.status_in_pill() {
+            sep(&p, x + 6.0, r.center().y, &t);
+            x += 12.0;
+        }
+        if cx.v.cfg.status_in_pill() {
+            return;
+        }
         for (i, (what, g, s, tip, w)) in zones(&p, cx).into_iter().enumerate() {
             let q = Rect::from_min_size(pos2(x, r.top()), vec2(w, r.height()));
             self.pos.push((what, q.center().x));
