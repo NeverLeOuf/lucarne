@@ -1,13 +1,21 @@
-//! L'îlot des boutons : icônes de notification, puis réseau, son, réglages.
+//! L'îlot des statuts permanents à droite : icônes indépendantes (Wi-Fi, Bluetooth, Volume, Batterie, Notifications, Heure),
+//! chacune ouvrant son mini-panneau dédié.
 use super::*;
 
 #[derive(Default)]
 pub(super) struct Status {
-    pub tray: usize,
-} // icônes de notification qui tiennent à côté de l'encoche
+    pub tray: usize, // icônes de notification qui tiennent à côté de l'encoche
+    pos: Vec<(&'static str, f32)>,
+}
+impl Status {
+    /// Centre horizontal d'un bouton de statut, pour ancrer son mini-panneau juste dessous.
+    pub fn x_of(&self, what: &str) -> Option<f32> {
+        self.pos.iter().find(|(k, _)| *k == what).map(|(_, x)| *x)
+    }
+}
 impl Island for Status {
-    fn want(&mut self, _: &Painter, cx: &Look, w: &mut place::Want) {
-        w.buttons = (!cx.v.cfg.status_in_pill()).then(|| zones(cx).iter().map(|z| z.4).sum());
+    fn want(&mut self, p: &Painter, cx: &Look, w: &mut place::Want) {
+        w.buttons = (!cx.v.cfg.status_in_pill()).then(|| zones(p, cx).iter().map(|z| z.4).sum());
         w.tray = if cx.v.cfg.tray { cx.v.tray.len() } else { 0 };
     }
     fn got(&mut self, plan: &place::Plan) {
@@ -20,8 +28,11 @@ impl Island for Status {
             tray::icons(ui, r, cx)
         }
         let mut x = r.left() + tw + 8.0;
-        for (i, (what, g, s, tip, w)) in zones(cx).into_iter().enumerate() {
+        self.pos.clear();
+        let p = ui.painter().clone();
+        for (i, (what, g, s, tip, w)) in zones(&p, cx).into_iter().enumerate() {
             let q = Rect::from_min_size(pos2(x, r.top()), vec2(w, r.height()));
+            self.pos.push((what, q.center().x));
             let (resp, h) = hot(ui, cx.reach(q, Slot::Status), ("etat", i));
             if resp.clicked() {
                 glow(ui, &resp, q.shrink2(vec2(1.0, 4.0)), 10.0)
@@ -37,40 +48,64 @@ impl Island for Status {
                 || g == ic::BATTERY_LOW;
             let c = if warn {
                 t.warn
+            } else if what == "heure" {
+                t.text
             } else {
                 t.dim.lerp_to_gamma(t.text, 0.75 + 0.25 * h)
             };
-            let mid = if s.is_empty() { q.center().x } else { x + 15.0 };
-            if g == "?" {
-                ui.painter()
-                    .circle_stroke(q.center(), 8.5, Stroke::new(1.4, c));
-                text(
+            if what == "heure" {
+                // Date + heure en tabular-nums (zéro saut d'une minute à l'autre).
+                let clk = text(
                     ui.painter(),
-                    q.center(),
-                    Align2::CENTER_CENTER,
-                    "?",
-                    semi(12.0),
-                    c,
+                    pos2(q.right() - 8.0, q.center().y),
+                    Align2::RIGHT_CENTER,
+                    cx.clock.format("%H:%M"),
+                    semi(13.0),
+                    t.text,
                 );
+                if cx.v.cfg.show_date {
+                    text(
+                        ui.painter(),
+                        pos2(clk.left() - 8.0, q.center().y),
+                        Align2::RIGHT_CENTER,
+                        s,
+                        regular(13.0),
+                        t.dim,
+                    );
+                }
             } else {
-                text(
-                    ui.painter(),
-                    pos2(mid, q.center().y),
-                    Align2::CENTER_CENTER,
-                    g,
-                    icon(18.0),
-                    c,
-                );
-            }
-            if !s.is_empty() {
-                text(
-                    ui.painter(),
-                    pos2(x + 28.0, q.center().y),
-                    Align2::LEFT_CENTER,
-                    s,
-                    semi(12.0),
-                    c,
-                );
+                let mid = if s.is_empty() { q.center().x } else { x + 15.0 };
+                if g == "?" {
+                    ui.painter()
+                        .circle_stroke(q.center(), 8.5, Stroke::new(1.4, c));
+                    text(
+                        ui.painter(),
+                        q.center(),
+                        Align2::CENTER_CENTER,
+                        "?",
+                        semi(12.0),
+                        c,
+                    );
+                } else {
+                    text(
+                        ui.painter(),
+                        pos2(mid, q.center().y),
+                        Align2::CENTER_CENTER,
+                        g,
+                        icon(18.0),
+                        c,
+                    );
+                }
+                if !s.is_empty() {
+                    text(
+                        ui.painter(),
+                        pos2(x + 28.0, q.center().y),
+                        Align2::LEFT_CENTER,
+                        s,
+                        semi(12.0),
+                        c,
+                    );
+                }
             }
             if resp.hovered() {
                 cx.peek.hover = Some((format!("etat {i}"), tip, q.center().x))
@@ -80,12 +115,20 @@ impl Island for Status {
                 match what {
                     "fichiers" => cx.s.act(Action::Tool(vec!["files".into()])),
                     "outils" => cx.ask(Ask::Hub(2)),
+                    "reseau" => cx.toggle(Open::Net),
+                    "bluetooth" => cx.toggle(Open::Bluetooth),
+                    "batterie" => cx.toggle(Open::Power),
+                    "heure" => cx.toggle(Open::Calendar),
                     "notifs" => cx.ask(Ask::Hub(4)),
                     "son" => cx.toggle(Open::Sound),
                     "guide" => cx.toggle(Open::Guide),
                     "reglages" => cx.toggle(Open::Prefs),
                     _ => cx.toggle(Open::Quick),
                 }
+            }
+            if resp.secondary_clicked() {
+                cx.peek.dismiss();
+                cx.toggle(Open::Studio);
             }
             // Molette : volume.
             let d = ui.input(|i| i.smooth_scroll_delta().y);
@@ -101,7 +144,7 @@ impl Island for Status {
 }
 /// Zones de l'îlot : (nom, icône, texte, explication, largeur). Les états passagers (micro coupé, silence,
 /// éveil) s'ajoutent aux boutons choisis tant qu'ils durent.
-fn zones(cx: &Look) -> Vec<(&'static str, &'static str, String, String, f32)> {
+fn zones(p: &Painter, cx: &Look) -> Vec<(&'static str, &'static str, String, String, f32)> {
     let s = &cx.v.st;
     let on = |n: Btn| cx.v.cfg.buttons.contains(&n);
     let mut v = vec![];
@@ -126,38 +169,33 @@ fn zones(cx: &Look) -> Vec<(&'static str, &'static str, String, String, f32)> {
     if on(Btn::Net) {
         let (g, net) = cx.v.net();
         v.push((
-            "rapide",
+            "reseau",
             g,
             String::new(),
-            format!("{net}\nClic : réseau, Bluetooth, éteindre"),
+            format!("{net}\nClic : mini-panneau Réseau · Clic droit : Studio"),
             30.0,
         ))
     }
-    if on(Btn::Bluetooth) {
-        if let Some((n, _)) = &s.bt_dev {
-            v.push((
-                "rapide",
-                ic::HEADPHONES,
-                String::new(),
-                format!("{n}\nClic : panneau rapide"),
-                28.0,
-            ))
+    if on(Btn::Bluetooth) && s.bt.is_some() {
+        let (g, tip) = if let Some((n, b)) = &s.bt_dev {
+            let bat = b.map_or(String::new(), |b| format!(" ({b} %)"));
+            (ic::HEADPHONES, format!("{n}{bat}\nClic : Bluetooth"))
         } else if s.bt == Some(true) {
-            v.push((
-                "rapide",
-                ic::BLUETOOTH,
-                String::new(),
-                "Bluetooth activé\nClic : panneau rapide".into(),
-                28.0,
-            ))
-        }
+            (ic::BLUETOOTH, "Bluetooth activé\nClic : Bluetooth".into())
+        } else {
+            (
+                ic::BLUETOOTH_SLASH,
+                "Bluetooth désactivé\nClic : Bluetooth".into(),
+            )
+        };
+        v.push(("bluetooth", g, String::new(), tip, 28.0))
     }
     if cx.v.awake {
         v.push((
             "rapide",
             ic::COFFEE,
             String::new(),
-            "Le PC reste éveillé\nClic : panneau rapide".into(),
+            "Le PC reste éveillé\nClic : contrôles rapides".into(),
             28.0,
         ))
     }
@@ -166,7 +204,7 @@ fn zones(cx: &Look) -> Vec<(&'static str, &'static str, String, String, f32)> {
             "rapide",
             ic::MICROPHONE_SLASH,
             String::new(),
-            "Micro coupé\nClic : panneau rapide".into(),
+            "Micro coupé\nClic : contrôles rapides".into(),
             28.0,
         ))
     }
@@ -174,7 +212,7 @@ fn zones(cx: &Look) -> Vec<(&'static str, &'static str, String, String, f32)> {
         && let Some((b, ch)) = s.battery
     {
         v.push((
-            "rapide",
+            "batterie",
             if ch {
                 ic::BATTERY_CHARGING
             } else if b > 0.5 {
@@ -183,7 +221,10 @@ fn zones(cx: &Look) -> Vec<(&'static str, &'static str, String, String, f32)> {
                 ic::BATTERY_LOW
             },
             format!("{:.0} %", b * 100.0),
-            if ch { "Batterie en charge" } else { "Batterie" }.into(),
+            format!(
+                "{}\nClic : Énergie et autonomie",
+                if ch { "Batterie en charge" } else { "Batterie" }
+            ),
             66.0,
         ))
     }
@@ -196,7 +237,7 @@ fn zones(cx: &Look) -> Vec<(&'static str, &'static str, String, String, f32)> {
             } else {
                 format!("{:.0} %", s.vol * 100.0)
             },
-            "Son\nClic : volume de chaque application · Molette : régler".into(),
+            "Son\nClic : volume par application · Molette : régler".into(),
             if s.muted { 74.0 } else { 68.0 },
         ))
     }
@@ -227,6 +268,22 @@ fn zones(cx: &Look) -> Vec<(&'static str, &'static str, String, String, f32)> {
             } else {
                 30.0
             },
+        ));
+    }
+    if on(Btn::Clock) {
+        let day = format!("{} {}", day_short(cx.clock.weekday()), cx.clock.day());
+        let dw = if cx.v.cfg.show_date {
+            width(p, &day, regular(13.0)) + 8.0
+        } else {
+            0.0
+        };
+        let cw = dw + width(p, "00:00", semi(13.0)) + 16.0;
+        v.push((
+            "heure",
+            "",
+            day,
+            "Date et heure\nClic : calendrier · Clic droit : Widget Studio".into(),
+            cw,
         ));
     }
     if on(Btn::Guide) {

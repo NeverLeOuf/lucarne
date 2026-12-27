@@ -40,7 +40,7 @@ fn name(p: &std::path::Path) -> String {
         .to_string_lossy()
         .into_owned()
 }
-fn face(k: Kind) -> &'static str {
+pub(super) fn face(k: Kind) -> &'static str {
     match k {
         Kind::Phone => ic::DEVICE_MOBILE,
         Kind::Computer => ic::LAPTOP,
@@ -84,7 +84,7 @@ impl Phone {
             c,
             Align2::CENTER_CENTER,
             face(o.kind),
-            icon_fill(20.0),
+            icon_fill(22.0),
             t.on_accent,
         );
         let (x, w) = (r.left() + 56.0, r.width() - 64.0);
@@ -230,7 +230,7 @@ impl Phone {
                 _ if j.out => ic::PAPER_PLANE_TILT,
                 _ => ic::DOWNLOAD_SIMPLE,
             };
-            text(&p, c, Align2::CENTER_CENTER, g, icon(20.0), t.accent);
+            text(&p, c, Align2::CENTER_CENTER, g, icon(22.0), t.accent);
         }
         let head = match (&j.text, &j.files[..]) {
             (Some(m), _) => m.trim().lines().next().unwrap_or_default().to_owned(),
@@ -462,7 +462,7 @@ impl Panel for Phone {
                 let k = fade(ui.ctx(), resp.id.with("on"), on, 0.16);
                 let b =
                     Rect::from_center_size(pos2(q.left() + 24.0, q.center().y), Vec2::splat(18.0));
-                rr(&p, b, 8.0, t.raised.lerp_to_gamma(t.fill, k));
+                rr(&p, b, R_CTRL, t.raised.lerp_to_gamma(t.fill, k));
                 text(
                     &p,
                     b.center(),
@@ -511,7 +511,7 @@ impl Panel for Phone {
                 pos2(q.left() + 24.0, q.center().y),
                 Align2::CENTER_CENTER,
                 face(d.kind),
-                icon(20.0),
+                icon(22.0),
                 t.accent,
             );
             text_clip(

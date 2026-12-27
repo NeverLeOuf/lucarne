@@ -103,6 +103,18 @@ pub struct Share {
     looked: Option<Instant>,
 }
 
+impl Share {
+    /// Ce qui est en route, ou attend une réponse : qui, quoi, et la part faite.
+    pub fn live(&self) -> Option<(&str, Option<f32>)> {
+        if let Some(o) = &self.offer {
+            return Some((&o.who, None));
+        }
+        let j = self.jobs.iter().find(|j| j.stage.live())?;
+        let part = (j.stage == Stage::Going && j.size > 0)
+            .then(|| (j.flow.done() as f32 / j.size as f32).min(1.0));
+        Some((&j.who, part))
+    }
+}
 /// Change le partage : l'état est remplacé en entier, l'interface compare un pointeur.
 fn change<R>(s: &S, f: impl FnOnce(&mut Share) -> R) -> R {
     let r = f(Arc::make_mut(&mut s.get().share));
@@ -230,7 +242,7 @@ pub fn demo(what: &str) -> Share {
             ]
         }
     }
-    if what == "envoi" {
+    if matches!(what, "envoi" | "transfert") {
         x.jobs = vec![
             job(
                 2,
@@ -248,7 +260,8 @@ pub fn demo(what: &str) -> Share {
                 3_200_000,
                 Stage::Done,
             ),
-        ]
+        ];
+        x.jobs.truncate(if what == "envoi" { 2 } else { 1 })
     }
     x
 }

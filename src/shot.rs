@@ -264,6 +264,11 @@ pub fn run(args: &[String]) -> Result<(), String> {
         s.get().cfg.share = arg != "eteint";
         s.get().share = std::sync::Arc::new(crate::share::demo(arg))
     }
+    // Un envoi en route, encoche fermée ; et l'aimant avec des appareils à portée.
+    if name == "transfert" || (name == "aimant" && arg == "telephone") {
+        let what = if name == "aimant" { "" } else { name };
+        s.get().share = std::sync::Arc::new(crate::share::demo(what))
+    }
     if name == "timer" {
         s.get().store.timer = Some(Timer {
             end: chrono::Local::now() + chrono::Duration::seconds(754),
@@ -273,6 +278,12 @@ pub fn run(args: &[String]) -> Result<(), String> {
     }
     if name == "micro" {
         s.get().status.mic_by = vec!["Discord".into()]
+    }
+    if name == "mcp" {
+        crate::mcp::answer(
+            &s,
+            r#"{"who":"claude-code","tool":"presse_papiers","args":{}}"#,
+        );
     }
     if name == "code" {
         let mut d = s.get();
@@ -336,7 +347,8 @@ pub fn run(args: &[String]) -> Result<(), String> {
             .entry(ViewportId::ROOT)
             .or_default()
             .native_pixels_per_point = Some(z);
-        if f >= 30
+        // Après un clic, le curseur attend que le clic soit fini pour prendre sa place.
+        if f >= if opt("--clic=").is_some() { 44 } else { 30 }
             && let Some(m) = mouse
         {
             raw.events.push(egui::Event::PointerMoved(m))
@@ -358,7 +370,42 @@ pub fn run(args: &[String]) -> Result<(), String> {
         {
             s.get().cmds.push(c)
         }
-        if f == 30 && tool.is_none() && !arg.is_empty() && arg != "media" && name != "welcome" {
+        // L'aimant : « aimant » pendant le glisser, « depot:image », « depot:texte », « depot:resume » une fois lâché.
+        if f == 2 && name == "aimant" {
+            let mut d = s.get();
+            d.drag.away = Some(Instant::now());
+            d.drag.over = arg == "dessus";
+            d.drag.kind = crate::shelf::Kind::Image;
+            if arg == "telephone" {
+                (d.drag.over, d.drag.pos) = (true, Some(pos2(640.0, 180.0)))
+            }
+        }
+        if f == 2 && name == "depot" {
+            let (files, text) = match arg {
+                "image" => (vec!["assets/essai-lecture.png".into()], None),
+                _ => (vec![], Some("Bonjour, on se retrouve pour déjeuner demain à 13 h 30 ? Paul apporte les plans du salon, et il faudra choisir la couleur des murs avant vendredi.".to_owned())),
+            };
+            let mut d = s.get();
+            d.ai = std::sync::Arc::new(crate::ai::Ai {
+                who: crate::ai::Who::Ollama,
+                model: "essai".into(),
+                ..Default::default()
+            });
+            d.drag.land(files, text)
+        }
+        if f == 10 && name == "depot" && arg == "resume" {
+            let said = "- Déjeuner demain à 13 h 30, avec Paul et ses plans du salon.\n- Couleur des murs à choisir avant vendredi.";
+            std::sync::Arc::make_mut(&mut s.get().shelf).out =
+                Some(crate::shelf::Out::Text("Résumé", said.into()))
+        }
+        if f == 30
+            && name != "aimant"
+            && name != "depot"
+            && tool.is_none()
+            && !arg.is_empty()
+            && arg != "media"
+            && name != "welcome"
+        {
             raw.events.push(egui::Event::Text(arg.into()))
         }
         // Arrêt sur image d'un changement : un clic ou une seconde commande à l'image 40.

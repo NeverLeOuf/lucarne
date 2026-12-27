@@ -19,7 +19,7 @@ use zbus::{
 
 const NAME: &str = "org.lucarne.Shell";
 pub(super) type Props = HashMap<String, OwnedValue>;
-type Objects = HashMap<OwnedObjectPath, HashMap<String, Props>>;
+pub(super) type Objects = HashMap<OwnedObjectPath, HashMap<String, Props>>;
 
 pub(super) fn session() -> Option<&'static Connection> {
     static C: OnceLock<Option<Connection>> = OnceLock::new();
@@ -95,6 +95,34 @@ impl Bus {
             });
         }
     }
+    /// Une demande qui attend une réponse. Faite à part : le disque peut tarder, et KWin parle par la même porte.
+    async fn ask(&self, line: String) -> String {
+        type Slot = std::sync::Arc<std::sync::Mutex<(Option<String>, Option<std::task::Waker>)>>;
+        let (slot, s) = (Slot::default(), self.0.clone());
+        let out = slot.clone();
+        spawn("demande", move || {
+            let r = crate::mcp::answer(&s, &line);
+            let w = {
+                let mut g = out.lock().unwrap_or_else(|e| e.into_inner());
+                g.0 = Some(r);
+                g.1.take()
+            };
+            if let Some(w) = w {
+                w.wake()
+            }
+        });
+        std::future::poll_fn(move |c| {
+            let mut g = slot.lock().unwrap_or_else(|e| e.into_inner());
+            match g.0.take() {
+                Some(r) => std::task::Poll::Ready(r),
+                None => {
+                    g.1 = Some(c.waker().clone());
+                    std::task::Poll::Pending
+                }
+            }
+        })
+        .await
+    }
     /// Appelé par notre script KWin à chaque changement de fenêtre.
     fn windows(&self, json: &str) {
         super::kwin::windows(&self.0, json)
@@ -106,6 +134,10 @@ impl Bus {
             since: None,
         }
         .await
+    }
+    /// Ce que tient le curseur au début d'un glisser.
+    fn grip(&self, n: &str, tab: bool) {
+        super::kwin::grip(n.parse().unwrap_or(0), tab)
     }
     /// Le script KWin annonce qu'on pousse contre le bord.
     fn edge(&self, low: bool, screen: &str, held: bool) {
@@ -140,6 +172,16 @@ pub fn send(cmd: &str) -> bool {
         gone(c)
     }
     true
+}
+
+/// Pose une question à l'instance en cours. Rien si aucune ne tourne, ou si elle ne connaît pas encore les questions.
+pub fn ask(line: &str) -> Option<String> {
+    session()?
+        .call_method(Some(NAME), "/", Some(NAME), "Ask", &(line,))
+        .ok()?
+        .body()
+        .deserialize()
+        .ok()
 }
 
 /// Attend l'arrêt réel : relancée aussitôt, Lucarne se croirait sinon déjà ouverte. Figée, elle est arrêtée de force.
@@ -243,6 +285,8 @@ pub fn start(s: &S) {
     let c = s.clone();
     crate::guard::service("audio", move || super::sound::follow(&c));
     let c = s.clone();
+    crate::guard::service("bluetooth", move || super::headset::follow(&c));
+    let c = s.clone();
     crate::guard::service("spectre", move || {
         crate::spectrum::run(&c, super::sound::Listen::open)
     });
@@ -260,6 +304,7 @@ pub fn start(s: &S) {
     });
     super::clip_wl::start(s);
     super::appmenu::start(s);
+    super::drag::watch(s);
     super::desk::serve(s);
     let c = s.get().cfg.clone();
     super::kwin::watch(&c, false, &[]);
@@ -510,7 +555,7 @@ fn nm() -> Option<Proxy<'static>> {
         "org.freedesktop.NetworkManager",
     )
 }
-fn bluez() -> Objects {
+pub(super) fn bluez() -> Objects {
     system()
         .and_then(|c| proxy(c, "org.bluez", "/", "org.freedesktop.DBus.ObjectManager"))
         .and_then(|p| p.call("GetManagedObjects", &()).ok())
@@ -520,9 +565,8 @@ fn status_loop(s: &S) {
     let has_wifi = sysfs("net")
         .iter()
         .any(|p| p.join("wireless").exists() || p.join("phy80211").exists());
-    // Le réseau et le Bluetooth passent par D-Bus : lus souvent seulement si le panneau rapide est ouvert.
-    let (mut wifi, mut name, mut bt, mut dev, mut at) =
-        (None, String::new(), None, None, None::<Instant>);
+    // Le réseau passe par D-Bus : lu souvent seulement si le panneau rapide est ouvert.
+    let (mut wifi, mut name, mut at) = (None, String::new(), None::<Instant>);
     loop {
         let open = s.get().want_net;
         if open || at.is_none_or(|t| t.elapsed() > Duration::from_secs(14)) {
@@ -548,37 +592,6 @@ fn status_loop(s: &S) {
                         .unwrap_or_default();
                 }
             }
-            let o = bluez();
-            bt = o
-                .values()
-                .find_map(|i| i.get("org.bluez.Adapter1"))
-                .map(|p| p.get("Powered").is_some_and(|v| b_of(v)));
-            dev = o
-                .values()
-                .filter(|i| {
-                    i.get("org.bluez.Device1")
-                        .and_then(|p| p.get("Connected"))
-                        .is_some_and(|v| b_of(v))
-                })
-                .max_by_key(|i| {
-                    i["org.bluez.Device1"]
-                        .get("Icon")
-                        .and_then(|v| s_of(v))
-                        .is_some_and(|i| i.starts_with("audio"))
-                })
-                .map(|i| {
-                    let n = i["org.bluez.Device1"]
-                        .get("Alias")
-                        .and_then(|v| s_of(v))
-                        .unwrap_or_default();
-                    (
-                        n,
-                        i.get("org.bluez.Battery1")
-                            .and_then(|p| p.get("Percentage"))
-                            .and_then(|v| n_of(v))
-                            .map(|x| x as u8),
-                    )
-                });
         }
         let bat = sysfs("power_supply")
             .into_iter()
@@ -597,15 +610,8 @@ fn status_loop(s: &S) {
             .and_then(|(p, m)| Some(read(p.join("brightness"))?.parse::<f32>().ok()? / m));
         s.update(|d| {
             let mut n = d.status.clone();
-            (
-                n.wifi,
-                n.net_name,
-                n.bt,
-                n.bt_dev,
-                n.battery,
-                n.brightness,
-                n.night,
-            ) = (wifi, name.clone(), bt, dev.clone(), bat, br, night);
+            (n.wifi, n.net_name, n.battery, n.brightness, n.night) =
+                (wifi, name.clone(), bat, br, night);
             let c = n != d.status;
             d.status = n;
             c
@@ -1538,7 +1544,7 @@ pub fn copy(t: &str) -> Result<(), String> {
     x_clip(|c| c.set_text(t))
 }
 /// Sous X11, ou quand le bureau ne partage pas son presse-papiers Wayland. Gardé ouvert : le fermer viderait ce qu'on vient d'y poser.
-fn x_clip<T>(
+pub(super) fn x_clip<T>(
     f: impl FnOnce(&mut arboard::Clipboard) -> Result<T, arboard::Error>,
 ) -> Result<T, String> {
     static C: std::sync::Mutex<Option<arboard::Clipboard>> = std::sync::Mutex::new(None);

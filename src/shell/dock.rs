@@ -193,8 +193,9 @@ impl Dock {
         }
         // Un fichier tenu sur une icône fait venir sa fenêtre, pour l'y déposer.
         let over =
-            cx.v.drag_pos
-                .filter(|_| cx.v.drag)
+            cx.v.drag
+                .pos
+                .filter(|_| cx.v.drag.over)
                 .and_then(|m| self.item_at(m, cx.reach(r, Slot::Dock), cx.v));
         match over {
             Some(i) => {
@@ -329,10 +330,15 @@ impl Dock {
             if b.show_progress {
                 let q = Rect::from_center_size(pos2(c.x, r.bottom() - 4.0), vec2(24.0, 3.0));
                 rr(p, q, FULL, t.bg);
-                // `max` d'abord : une application peut envoyer un chiffre invalide, que `clamp` laisserait passer.
+                // Une application peut envoyer NaN, que `clamp` laisserait passer.
+                let prog = if b.progress.is_nan() {
+                    0.0
+                } else {
+                    b.progress.clamp(0.0, 1.0)
+                };
                 rr(
                     p,
-                    q.with_max_x(lerp(q.left()..=q.right(), b.progress.clamp(0.0, 1.0))),
+                    q.with_max_x(lerp(q.left()..=q.right(), prog)),
                     FULL,
                     t.fill,
                 );

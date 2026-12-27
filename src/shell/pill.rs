@@ -4,7 +4,6 @@ use super::*;
 #[derive(Clone, Debug, PartialEq)]
 enum Mode {
     Time,
-    Drop,
     Notif,
     Toast(String),
     Volume,
@@ -13,9 +12,10 @@ enum Mode {
     Headset(String, Option<u8>),
     Done(bool),
 }
-/// Compartiments permanents : l'heure ne quitte jamais le centre, le reste se range à côté.
+/// Compartiments de l'encoche : activités vivantes en priorité ; l'heure reste ici seulement si elle n'est pas à droite.
 #[derive(Clone, Copy, Debug, PartialEq, Hash)]
 pub(crate) enum Cell {
+    Quiet,
     Clock,
     Media,
     Timer,
@@ -23,17 +23,19 @@ pub(crate) enum Cell {
     Alert,
     Controls,
     Live,
+    Mcp,
+    Phone,
     Guide,
 }
 impl Cell {
     /// Onglet du panneau central qui détaille ce compartiment.
     pub fn tab(self) -> usize {
         match self {
-            Cell::Clock | Cell::Soon => 0,
+            Cell::Quiet | Cell::Clock | Cell::Soon => 0,
             Cell::Media => 1,
             Cell::Timer => 2,
             Cell::Alert => 3,
-            Cell::Controls | Cell::Live | Cell::Guide => 5,
+            Cell::Controls | Cell::Live | Cell::Mcp | Cell::Phone | Cell::Guide => 5,
         }
     }
 }
@@ -65,6 +67,7 @@ pub(super) struct Pill {
     here: Vec<Cell>, // compartiments déjà montrés : un nouveau se glisse parmi eux
     pub tall: bool,
     pub hinge: Vec2, // l'heure dans la pilule, depuis le milieu de son bord
+    read: bool,      // un assistant vient de lire la dernière copie ou les notes
 }
 impl Default for Pill {
     fn default() -> Self {
@@ -90,23 +93,25 @@ impl Default for Pill {
             here: vec![],
             tall: false,
             hinge: vec2(0.0, H / 2.0),
+            read: false,
         }
     }
 }
 impl Pill {
     /// Mérite d'apparaître même quand la barre est cachée.
     pub fn alert(&self) -> bool {
-        matches!(
-            self.mode,
-            Mode::Notif | Mode::Done(_) | Mode::Drop | Mode::Toast(_) | Mode::Headset(..)
-        )
+        self.read
+            || matches!(
+                self.mode,
+                Mode::Notif | Mode::Done(_) | Mode::Toast(_) | Mode::Headset(..)
+            )
     }
     /// L'heure est là, et rien ne la remplace.
     pub fn idle(&self) -> bool {
         self.mode == Mode::Time && self.prev.is_none()
     }
     pub fn hoverable(&self) -> bool {
-        !matches!(self.mode, Mode::Notif | Mode::Done(_) | Mode::Drop)
+        !matches!(self.mode, Mode::Notif | Mode::Done(_))
     }
 
     pub fn update(
@@ -168,14 +173,13 @@ impl Pill {
             self.dev_at = Some((Instant::now(), n.clone(), *b))
         }
         self.dev = Some(dev);
+        self.read = v.mcp.now().is_some_and(|a| a.what.private());
         let code = v.notifs.first().is_some_and(|n| n.code.is_some());
         let soon = v.events.iter().filter(|e| !e.all_day).any(|e| {
             let m = (e.at - now).num_seconds();
             (-300..=1800).contains(&m)
         });
-        let m = if v.drag {
-            Mode::Drop
-        } else if fresh(self.notif_at, if code { 30.0 } else { 6.0 }).is_some() {
+        let m = if fresh(self.notif_at, if code { 30.0 } else { 6.0 }).is_some() {
             Mode::Notif
         } else if let Some((s, _)) = v
             .toast
@@ -230,11 +234,15 @@ impl Pill {
             Mode::Time if v.timer.is_some() => {
                 Some(1.0 - now.timestamp_subsec_millis() as f32 / 1000.0 + 0.01)
             }
+            Mode::Time if seen && v.share.live().is_some_and(|x| x.1.is_some()) => Some(0.5),
             Mode::Time if soon => Some(20.0),
-            Mode::Time | Mode::Drop => None,
+            Mode::Time => None,
             _ => Some(0.25),
         };
         if let Some(n) = next {
+            ctx.request_repaint_after_secs(n)
+        }
+        if let Some(n) = v.mcp.left() {
             ctx.request_repaint_after_secs(n)
         }
     }
@@ -260,7 +268,6 @@ impl Pill {
         let w = |s: &str| width(p, s, semi(13.0));
         (match &self.mode {
             Mode::Time => cells(p, cx).iter().map(|c| c.1).sum(),
-            Mode::Drop => 260.0,
             Mode::Notif => {
                 let n = cx.v.notifs.first();
                 if n.is_some_and(|n| n.code.is_some()) {
@@ -352,9 +359,13 @@ impl Island for Pill {
                 _ => match self.cell {
                     Some(Cell::Guide) if cx.touring => cx.go(Open::Guide),
                     Some(Cell::Media) => cx.go(Open::Music),
+                    Some(Cell::Phone) => cx.go(Open::Phone),
                     Some(Cell::Alert) => cx.ask(Ask::Page(3)),
                     Some(Cell::Timer) => cx.ask(Ask::Page(2)),
                     Some(Cell::Controls | Cell::Live) => cx.ask(Ask::Page(5)),
+                    // Là où l'on coupe, et où se lisent les dernières demandes.
+                    Some(Cell::Mcp) => cx.ask(Ask::Settings("Données")),
+                    Some(Cell::Quiet) => cx.ask(Ask::Hub(0)),
                     _ => cx.go(Open::Calendar),
                 },
             }
@@ -385,7 +396,7 @@ impl Island for Pill {
             cx.s.act(Action::Media("PlayPause"))
         }
         if resp.secondary_clicked() {
-            cx.s.act(Action::Tool(vec!["settings".into()]))
+            cx.toggle(Open::Studio)
         }
     }
 }
@@ -402,17 +413,6 @@ impl Pill {
         let room = r.right() - 16.0 - tx;
         match m {
             Mode::Time => self.draw_cells(ui, r, cx),
-            Mode::Drop => {
-                ico(ic::TRAY, t.accent);
-                text(
-                    &p,
-                    pos2(tx, y),
-                    Align2::LEFT_CENTER,
-                    "Déposer pour garder sous la main",
-                    semi(12.0),
-                    t.text,
-                );
-            }
             Mode::Notif => {
                 let Some(n) = cx.v.notifs.first() else { return };
                 if let Some(c) = &n.code {
@@ -592,6 +592,15 @@ impl Pill {
             let lead = pos2(q.left() + 21.0, y);
             let (tx, right) = (q.left() + 38.0, q.right() - 16.0);
             match c {
+                Cell::Quiet => {
+                    // Encoche vivante au repos : discrète, aucune surcharge permanente.
+                    rr(
+                        &p,
+                        Rect::from_center_size(q.center(), vec2(24.0 + 8.0 * h, 4.0)),
+                        FULL,
+                        t.dim.gamma_multiply(0.55).lerp_to_gamma(t.accent, h),
+                    );
+                }
                 Cell::Clock => {
                     // Le panneau s'ouvre : c'est `draw_hinge` qui porte l'heure, d'ici jusqu'à son coin.
                     let gone = cx.hub && self.idle();
@@ -686,6 +695,51 @@ impl Pill {
                         semi(13.0),
                         t.text,
                         right - tx + 1.0,
+                    );
+                }
+                Cell::Mcp => {
+                    let Some(a) = cx.v.mcp.now() else { continue };
+                    let c = if a.what.private() { t.warn } else { t.accent };
+                    text(&p, lead, Align2::CENTER_CENTER, ic::EYE, icon_fill(18.0), c);
+                    text_clip(
+                        &p,
+                        pos2(tx, y),
+                        Align2::LEFT_CENTER,
+                        &a.say(),
+                        semi(13.0),
+                        t.text,
+                        right - tx + 1.0,
+                    );
+                }
+                Cell::Phone => {
+                    let Some((who, part)) = cx.v.share.live() else {
+                        continue;
+                    };
+                    text(
+                        &p,
+                        lead,
+                        Align2::CENTER_CENTER,
+                        ic::DEVICE_MOBILE,
+                        icon_fill(18.0),
+                        t.accent,
+                    );
+                    let end = match part {
+                        Some(k) => {
+                            let k = format!("{:.0} %", k * 100.0);
+                            let at = pos2(right, y);
+                            text(&p, at, Align2::RIGHT_CENTER, k, regular(13.0), t.dim);
+                            right - width(&p, "100 %", regular(13.0)) - 8.0
+                        }
+                        None => right,
+                    };
+                    text_clip(
+                        &p,
+                        pos2(tx, y),
+                        Align2::LEFT_CENTER,
+                        who,
+                        semi(13.0),
+                        t.text,
+                        end - tx + 1.0,
                     );
                 }
                 Cell::Alert => {
@@ -831,14 +885,19 @@ fn alert_text(a: (&str, f32)) -> String {
     )
 }
 /// Compartiments présents et leur largeur ; le plus long se serre pour que tout tienne.
+/// Quand l'heure vit à droite, l'encoche centrale reste réservée aux activités vivantes et temporaires.
 fn cells(p: &Painter, cx: &Look) -> Vec<(Cell, f32)> {
     let now = cx.clock;
-    let date = if cx.v.cfg.show_date {
-        width(p, &date_label(now), regular(13.0)) + 8.0
-    } else {
-        0.0
-    };
-    let mut v = vec![(Cell::Clock, date + width(p, "00:00", semi(13.0)) + 32.0)];
+    let c = &cx.v.cfg;
+    let mut v = vec![];
+    if !c.clock_in_status() {
+        let date = if c.show_date {
+            width(p, &date_label(now), regular(13.0)) + 8.0
+        } else {
+            0.0
+        };
+        v.push((Cell::Clock, date + width(p, "00:00", semi(13.0)) + 32.0));
+    }
     if cx.touring {
         v.push((Cell::Guide, width(p, "‹  Guide", semi(13.0)) + 32.0))
     }
@@ -867,7 +926,7 @@ fn cells(p: &Painter, cx: &Look) -> Vec<(Cell, f32)> {
                 + 16.0,
         ))
     }
-    if cx.v.cfg.info_in_pill()
+    if c.info_in_pill()
         && let Some(a) = cx.v.alert
     {
         v.push((
@@ -881,9 +940,25 @@ fn cells(p: &Painter, cx: &Look) -> Vec<(Cell, f32)> {
             12.0 + 18.0 + 8.0 + width(p, &s, semi(13.0)).min(130.0) + 16.0,
         ))
     }
-    // Réseau et son, sauf quand leurs boutons sont déjà juste à côté.
-    let c = &cx.v.cfg;
-    if c.pill_status && (c.status_in_pill() || (c.split && !c.status_top())) {
+    if let Some(a) = cx.v.mcp.now() {
+        v.push((
+            Cell::Mcp,
+            12.0 + 18.0 + 8.0 + width(p, &a.say(), semi(13.0)).min(230.0) + 16.0,
+        ))
+    }
+    // Un envoi en route, ou une demande qui attend.
+    if let Some((who, part)) = cx.v.share.live() {
+        v.push((
+            Cell::Phone,
+            12.0 + 18.0
+                + 8.0
+                + width(p, who, semi(13.0)).min(130.0)
+                + part.map_or(0.0, |_| width(p, "100 %", regular(13.0)) + 8.0)
+                + 16.0,
+        ))
+    }
+    // Réseau et son dans l'encoche seulement si tous les boutons y vivent.
+    if c.pill_status && c.status_in_pill() {
         v.push((Cell::Controls, 72.0))
     }
     if cx.v.media.as_ref().is_some_and(|m| m.playing) {
@@ -901,14 +976,22 @@ fn cells(p: &Painter, cx: &Look) -> Vec<(Cell, f32)> {
             + 18.0
             + 16.0;
         let room = WIDE - v.iter().map(|c| c.1).sum::<f32>();
+        let at = if v.first().is_some_and(|x| x.0 == Cell::Clock) {
+            1
+        } else {
+            0
+        };
         // Trop serré pour un titre : la pochette et les barres suffisent.
         v.insert(
-            1,
+            at,
             (
                 Cell::Media,
                 if room < 190.0 { 78.0 } else { want.min(room) },
             ),
         );
+    }
+    if v.is_empty() {
+        v.push((Cell::Quiet, 72.0));
     }
     v
 }

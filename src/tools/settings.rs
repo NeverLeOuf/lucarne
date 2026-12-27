@@ -20,6 +20,7 @@ pub struct Settings {
     msg: Option<(String, bool)>,
     root: String,
     feed: String,
+    brain: super::brain::Brain,
     page: usize,
     deep: bool,
     #[cfg_attr(windows, allow(dead_code))]
@@ -37,6 +38,7 @@ impl Settings {
             msg: None,
             root: String::new(),
             feed: String::new(),
+            brain: Default::default(),
             page: 0,
             deep: false,
             asked: false,
@@ -73,7 +75,7 @@ impl Settings {
         o
     }
 }
-fn card(ui: &mut Ui, t: &Theme, title: &str, f: impl FnOnce(&mut Ui)) {
+pub(super) fn card(ui: &mut Ui, t: &Theme, title: &str, f: impl FnOnce(&mut Ui)) {
     // Un titre, ses réglages, un filet : la page se lit d'un trait, sans boîtes empilées.
     ui.label(RichText::new(title).font(semi(15.0)).color(t.text));
     ui.add_space(8.0);
@@ -87,7 +89,7 @@ fn card(ui: &mut Ui, t: &Theme, title: &str, f: impl FnOnce(&mut Ui)) {
     hrule(ui.painter(), r.x_range(), r.center().y, t);
     ui.add_space(16.0);
 }
-fn line(ui: &mut Ui, t: &Theme, title: &str, sub: &str, f: impl FnOnce(&mut Ui)) {
+pub(super) fn line(ui: &mut Ui, t: &Theme, title: &str, sub: &str, f: impl FnOnce(&mut Ui)) {
     ui.horizontal(|ui| {
         // Le texte prend tout ce que la commande laisse ; sa largeur vient de l'image d'avant.
         let (w, id) = (
@@ -118,7 +120,7 @@ fn line(ui: &mut Ui, t: &Theme, title: &str, sub: &str, f: impl FnOnce(&mut Ui))
         }
     });
 }
-fn choice(ui: &mut Ui, t: &Theme, opts: &[(&str, bool)]) -> Option<usize> {
+pub(super) fn choice(ui: &mut Ui, t: &Theme, opts: &[(&str, bool)]) -> Option<usize> {
     segments(ui, t, opts, false)
 }
 const PAGES: [&str; 4] = ["Barre", "Apparence", "Comportement", "Données"];
@@ -154,7 +156,12 @@ pub fn preset_art(p: &Painter, s: Rect, t: &Theme, i: usize) {
         s,
         t,
         match i {
-            BARE | FLUID => &[(Bit::Notch, 0.5, true), (Bit::Apps, 0.5, false)],
+            BARE => &[(Bit::Notch, 0.5, true), (Bit::Apps, 0.5, false)],
+            FLUID => &[
+                (Bit::Notch, 0.5, true),
+                (Bit::Buttons, 1.0, true),
+                (Bit::Apps, 0.5, false),
+            ],
             MAC => &[
                 (Bit::Menus, 0.0, true),
                 (Bit::Notch, 0.5, true),
@@ -830,6 +837,20 @@ impl Settings {
         card(ui, t, "Taille", |ui| size_tiles(ui, t, &mut self.c));
         card(ui, t, "Démarrage", |ui| self.start_line(ui, t));
         card(ui, t, "Aller plus loin", |ui| {
+            line(
+                ui,
+                t,
+                "Widget Studio",
+                "Ajoute et réorganise tes modules (média, performances, météo, IA, temps d'écran) en direct.",
+                |ui| {
+                    if button(ui, ic::SQUARES_FOUR, "Ouvrir", false, t).clicked() {
+                        self.s.update(|d| {
+                            d.cmds.push(Cmd::Studio);
+                            true
+                        });
+                    }
+                },
+            );
             self.welcome_line(ui, t);
             line(
                 ui,
@@ -1288,6 +1309,19 @@ impl Settings {
                 },
                 |ui| {
                     toggle(ui, &mut self.c.hub_hover, t);
+                },
+            );
+            line(
+                ui,
+                t,
+                "Attire ce que tu glisses",
+                if self.c.magnet {
+                    "Dès que tu glisses un fichier, une image ou du texte, elle s'ouvre pour le recevoir. Pas pour un onglet de navigateur."
+                } else {
+                    "Il faut amener le fichier jusqu'à la barre."
+                },
+                |ui| {
+                    toggle(ui, &mut self.c.magnet, t);
                 },
             );
             line(
@@ -1860,8 +1894,94 @@ impl Settings {
             }
         });
     }
+    /// Ce que les assistants IA de l'ordinateur peuvent demander, comment les brancher, et ce qu'ils ont demandé.
+    fn ai_card(&mut self, ui: &mut Ui, t: &Theme) {
+        card(ui, t, "Assistants IA", |ui| {
+            line(
+                ui,
+                t,
+                "Ouvrir Lucarne aux assistants",
+                "Claude Code, Antigravity et d'autres peuvent demander ce que tu coches, rien de plus. Lucarne n'envoie rien, mais un assistant transmet ce qu'il lit à son propre service.",
+                |ui| {
+                    toggle(ui, &mut self.c.mcp, t);
+                },
+            );
+            if !self.c.mcp {
+                return;
+            }
+            ui.horizontal_wrapped(|ui| {
+                for r in Reach::ALL {
+                    let on = self.c.mcp_allow.contains(&r);
+                    if pick(ui, "", r.label(), on, t).clicked() {
+                        if on {
+                            self.c.mcp_allow.retain(|x| *x != r)
+                        } else {
+                            self.c.mcp_allow.push(r)
+                        }
+                    }
+                }
+            });
+            if self.c.mcp_allow.iter().any(|r| r.private()) {
+                ui.label(
+                    RichText::new("Copies et notes peuvent contenir un mot de passe. Lucarne retient ceux qu'elle reconnaît, pas tous.")
+                        .font(regular(12.0))
+                        .color(t.warn),
+                );
+            }
+            let mut copy = |text: String, say: &str| {
+                self.msg = Some((say.into(), false));
+                crate::services::spawn("copier", move || {
+                    let _ = crate::sys::copy(&text);
+                })
+            };
+            line(
+                ui,
+                t,
+                "Brancher Claude Code",
+                "Copie une commande, à coller une seule fois dans un terminal.",
+                |ui| {
+                    if button(ui, "", "Copier la commande", false, t).clicked() {
+                        copy(crate::mcp::claude_command(), "Commande copiée")
+                    }
+                },
+            );
+            line(
+                ui,
+                t,
+                "Brancher un autre assistant",
+                "Copie un bloc JSON pour son fichier de serveurs MCP. Antigravity : ~/.gemini/config/mcp_config.json.",
+                |ui| {
+                    if button(ui, "", "Copier le bloc", false, t).clicked() {
+                        copy(crate::mcp::json_config(), "Bloc copié")
+                    }
+                },
+            );
+            let m = self.s.get().mcp.clone();
+            if !m.log.is_empty() {
+                ui.label(RichText::new("Dernières demandes").font(semi(13.0)));
+                ui.scope(|ui| {
+                    ui.spacing_mut().item_spacing.y = 4.0;
+                    for a in m.log.iter().take(5) {
+                        ui.label(
+                            RichText::new(format!(
+                                "{}   {} : {}{}",
+                                a.at.format("%H:%M"),
+                                a.who,
+                                a.what.label(),
+                                if a.ok { "" } else { ", sans réponse" }
+                            ))
+                            .font(regular(12.0))
+                            .color(t.dim),
+                        );
+                    }
+                });
+            }
+        });
+    }
     fn data_page(&mut self, ui: &mut Ui, t: &Theme) {
         self.agendas_card(ui, t);
+        self.ai_card(ui, t);
+        self.brain.card(&self.s, ui, t);
         card(ui, t, "Recherche", |ui| {
             let told = self
                 .wait
@@ -2019,6 +2139,15 @@ impl Settings {
                 "Fichiers et liens par LocalSend ou KDE Connect, sur ton réseau seulement. Éteint, Lucarne y est invisible.",
                 |ui| {
                     toggle(ui, &mut self.c.share, t);
+                },
+            );
+            line(
+                ui,
+                t,
+                "Le son suit le casque Bluetooth",
+                "Il y passe quand le casque se connecte, et revient où il était quand il s'en va. Un choix fait à la main reste.",
+                |ui| {
+                    toggle(ui, &mut self.c.headset, t);
                 },
             );
             line(

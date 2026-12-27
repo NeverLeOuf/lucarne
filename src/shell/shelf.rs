@@ -1,0 +1,635 @@
+//! L'aimant : l'encoche s'ouvre dès qu'un glisser commence, prend ce qu'on y lâche, et propose quoi en faire.
+//! Elle ne prend ni le clavier ni les clics d'à côté : cela couperait le glisser en cours.
+use super::*;
+use crate::shelf::{self as desk, Job, Kind, Out, What};
+
+const W: f32 = 460.0;
+const HEAD: f32 = 80.0;
+const ROW: f32 = 40.0;
+const TEXT: f32 = 168.0;
+/// La rangée « Envoyer à », sous la zone de dépôt.
+const SEND: f32 = 92.0;
+/// Le temps de voir qu'on glisse vraiment : un clic un peu tremblé n'ouvre rien.
+const SURE: f32 = 0.12;
+/// Au-delà, la fin du glisser s'est perdue.
+const LOST: f32 = 60.0;
+
+#[derive(Default)]
+pub(super) struct Shelf {
+    pub landed: bool, // un dépôt vient d'arriver
+    called: bool,     // ouvert par un glisser, et non par un clic
+    leave: Option<f64>,
+    /// Les appareils à qui envoyer en lâchant dessus, là où ils sont dessinés.
+    pub aims: Vec<(Rect, String)>,
+}
+/// Les appareils proposés sous la zone de dépôt. Un texte ne part pas comme un fichier.
+fn peers(v: &View) -> &[crate::share::Peer] {
+    let x = &v.share.peers;
+    if v.drag.kind == Kind::Text || !live(&v.drag) {
+        return &[];
+    }
+    &x[..x.len().min(3)]
+}
+/// Un glisser est en cours, et il est temps d'en parler.
+fn live(d: &desk::Drag) -> bool {
+    d.over
+        || d.due.is_some_and(|t| t.elapsed().as_secs_f32() < 25.0)
+        || d.away
+            .is_some_and(|t| (SURE..LOST).contains(&t.elapsed().as_secs_f32()))
+}
+fn job(j: Job) -> &'static str {
+    match j {
+        Job::Light => "Alléger",
+        Job::Png => "En PNG",
+        Job::Webp => "En WebP",
+        Job::Read => "Lire le texte",
+        Job::Sum => "Résumer",
+        Job::Translate => "Traduire",
+    }
+}
+
+impl Panel for Shelf {
+    fn size(&self, cx: &Look) -> Vec2 {
+        let x = &cx.v.shelf;
+        if live(&cx.v.drag) || x.is_empty() {
+            let send = if peers(cx.v).is_empty() { 0.0 } else { SEND };
+            return vec2(400.0, 136.0 + send);
+        }
+        let jobs = if x.jobs().is_empty() { 0.0 } else { ROW };
+        let out = match (&x.busy, &x.out) {
+            (Some(_), _) => 48.0,
+            (_, Some(Out::Files(..))) => 48.0 + ROW,
+            (_, Some(Out::Text(..))) => TEXT + ROW,
+            (_, Some(Out::Bad(_))) => 56.0,
+            _ => 0.0,
+        };
+        vec2(W, HEAD + jobs + ROW + out + 8.0)
+    }
+    fn open(&mut self, cx: &mut Cx) {
+        (self.leave, self.called) = (None, false);
+        self.aims.clear();
+        crate::share::look(cx.s)
+    }
+    fn draw(&mut self, ui: &mut Ui, r: Rect, cx: &mut Cx) {
+        if live(&cx.v.drag) || cx.v.shelf.is_empty() {
+            // Le reçu qui arrive garde les places d'où il a été lâché.
+            let aims = magnet(ui, r, cx);
+            if cx.v.drag.due.is_none() {
+                self.aims = aims
+            }
+        } else {
+            item(ui, r, cx)
+        }
+    }
+}
+
+/// Ce qu'on pourra faire de ce qu'on tient, avant même de lâcher.
+fn magnet(ui: &mut Ui, r: Rect, cx: &mut Cx) -> Vec<(Rect, String)> {
+    let (t, d) = (cx.t, &cx.v.drag);
+    let p = ui.painter().clone();
+    let (mut r, mut aims) = (r, vec![]);
+    let who = peers(cx.v);
+    if !who.is_empty() {
+        let low = r.with_min_y(r.bottom() - SEND);
+        r.max.y -= SEND;
+        title(
+            &p,
+            pos2(low.left() + 16.0, low.top() + 8.0),
+            "Envoyer à",
+            &t,
+        );
+        let n = who.len() as f32;
+        let w = (low.width() - 24.0 - 8.0 * (n - 1.0)) / n;
+        for (i, x) in who.iter().enumerate() {
+            let q = Rect::from_min_size(
+                pos2(low.left() + 12.0 + i as f32 * (w + 8.0), low.top() + 24.0),
+                vec2(w, 56.0),
+            );
+            let on = d.pos.or(d.drop).is_some_and(|m| q.contains(m));
+            let k = fade(ui.ctx(), ui.scope_id().with(("vers", &x.id)), on, 0.12);
+            rr(&p, q, R_CARD, t.raised.lerp_to_gamma(t.fill, k));
+            let c = t.text.lerp_to_gamma(t.on_accent, k);
+            text(
+                &p,
+                q.center() - vec2(0.0, 11.0),
+                Align2::CENTER_CENTER,
+                phone::face(x.kind),
+                icon(18.0),
+                t.accent.lerp_to_gamma(t.on_accent, k),
+            );
+            let room = w - 16.0;
+            let left = (q.center().x - width(&p, &x.name, semi(12.0)) / 2.0).max(q.left() + 8.0);
+            text_clip(
+                &p,
+                pos2(left, q.center().y + 13.0),
+                Align2::LEFT_CENTER,
+                &x.name,
+                semi(12.0),
+                c,
+                room + 1.0,
+            );
+            aims.push((q, x.id.clone()))
+        }
+    }
+    let k = fade(
+        ui.ctx(),
+        ui.scope_id().with("dessus"),
+        (d.over || d.due.is_some())
+            && !d
+                .pos
+                .or(d.drop)
+                .is_some_and(|m| aims.iter().any(|a| a.0.contains(m))),
+        0.14,
+    );
+    let q = r.shrink(12.0);
+    rr(&p, q, R_CARD, t.accent.gamma_multiply(0.06 + 0.12 * k));
+    let edge = Stroke::new(1.5, t.dim.lerp_to_gamma(t.accent, 0.3 + 0.7 * k));
+    // Les coins d'abord, puis des tirets d'un coin à l'autre.
+    let c = R_CARD;
+    for (m, a) in [
+        (q.min + vec2(c, c), 2),
+        (pos2(q.right() - c, q.top() + c), 3),
+        (q.max - vec2(c, c), 0),
+        (pos2(q.left() + c, q.bottom() - c), 1),
+    ] {
+        p.add(Shape::line(
+            (0..=8)
+                .map(|i| {
+                    m + Vec2::angled((a as f32 + i as f32 / 8.0) * std::f32::consts::FRAC_PI_2) * c
+                })
+                .collect(),
+            edge,
+        ));
+    }
+    for (a, b) in [
+        (q.left_top() + vec2(c, 0.0), q.right_top() - vec2(c, 0.0)),
+        (
+            q.right_top() + vec2(0.0, c),
+            q.right_bottom() - vec2(0.0, c),
+        ),
+        (
+            q.right_bottom() - vec2(c, 0.0),
+            q.left_bottom() + vec2(c, 0.0),
+        ),
+        (q.left_bottom() - vec2(0.0, c), q.left_top() + vec2(0.0, c)),
+    ] {
+        p.extend(Shape::dashed_line(&[a, b], edge, 6.0, 5.0));
+    }
+    let empty = !live(d);
+    let (g, say, sub) = match d.kind {
+        _ if d.due.is_some() => (ic::TRAY, "Bien reçu", "Un instant…"),
+        _ if empty => (
+            ic::TRAY,
+            "Glisse quelque chose ici",
+            "Un fichier, une image ou du texte",
+        ),
+        Kind::Image => (
+            ic::IMAGE,
+            "Dépose l'image ici",
+            "Pour l'alléger, la convertir ou en lire le texte",
+        ),
+        Kind::Text => (
+            ic::TEXT_AA,
+            "Dépose le texte ici",
+            "Pour le résumer ou le traduire",
+        ),
+        Kind::File => (
+            ic::TRAY,
+            "Dépose ici",
+            "Pour le garder sous la main, l'alléger, le convertir…",
+        ),
+        Kind::Any => (
+            ic::TRAY,
+            "Dépose ici",
+            "Fichier, image ou texte : choisis ensuite quoi en faire",
+        ),
+    };
+    let m = q.center();
+    text(
+        &p,
+        m - vec2(0.0, 28.0 + 3.0 * k),
+        Align2::CENTER_CENTER,
+        g,
+        icon(28.0),
+        t.accent,
+    );
+    text(
+        &p,
+        m + vec2(0.0, 6.0),
+        Align2::CENTER_CENTER,
+        say,
+        semi(15.0),
+        t.text,
+    );
+    text(
+        &p,
+        m + vec2(0.0, 28.0),
+        Align2::CENTER_CENTER,
+        sub,
+        regular(12.0),
+        t.dim,
+    );
+    aims
+}
+
+fn item(ui: &mut Ui, r: Rect, cx: &mut Cx) {
+    let t = cx.t;
+    let x = cx.v.shelf.clone();
+    let p = ui.painter().clone();
+    let b = r.shrink2(vec2(16.0, 0.0));
+    // Ce que c'est.
+    let pic = Rect::from_min_size(b.min + vec2(0.0, 16.0), Vec2::splat(48.0));
+    let first = x.files.first();
+    let tex = first
+        .filter(|f| desk::picture(f))
+        .and_then(|f| cx.img.get(&format!("file:{}", f.to_string_lossy()), 256));
+    match tex {
+        Some(i) => cover(&p, pic, R_CTRL, &i, ui.opacity()),
+        None => {
+            rr(&p, pic, R_CTRL, t.raised);
+            text(
+                &p,
+                pic.center(),
+                Align2::CENTER_CENTER,
+                first.map_or(ic::TEXT_AA, |f| kind_icon(f, cx.is_dir(f))),
+                icon(22.0),
+                t.accent,
+            );
+        }
+    }
+    let name = first
+        .map(|f| {
+            f.file_name()
+                .unwrap_or(f.as_os_str())
+                .to_string_lossy()
+                .into_owned()
+        })
+        .unwrap_or_else(|| {
+            x.text.as_ref().map_or(String::new(), |t| {
+                t.chars()
+                    .take(200)
+                    .collect::<String>()
+                    .split_whitespace()
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            })
+        });
+    let name = if x.files.len() > 1 {
+        format!(
+            "{name} et {} autre{}",
+            x.files.len() - 1,
+            if x.files.len() > 2 { "s" } else { "" }
+        )
+    } else {
+        name
+    };
+    let left = pic.right() + 12.0;
+    text_clip(
+        &p,
+        pos2(left, pic.center().y - 9.0),
+        Align2::LEFT_CENTER,
+        &name,
+        semi(13.0),
+        t.text,
+        b.right() - left - 36.0,
+    );
+    text_clip(
+        &p,
+        pos2(left, pic.center().y + 10.0),
+        Align2::LEFT_CENTER,
+        &x.about,
+        regular(12.0),
+        t.dim,
+        b.right() - left - 36.0,
+    );
+    if icon_btn(
+        ui,
+        pos2(b.right() - 8.0, pic.center().y),
+        14.0,
+        ic::X,
+        &t,
+        "fermer",
+    )
+    .clicked()
+    {
+        cx.go(Open::None)
+    }
+    let mut y = r.top() + HEAD;
+    let row = |y: f32| Rect::from_min_size(pos2(b.left(), y), vec2(b.width(), 32.0));
+    // Ce qu'on peut en faire.
+    let jobs = x.jobs();
+    let wants_ai = jobs.first().is_some_and(|j| j.needs_ai());
+    if wants_ai && !cx.s.get().ai.ready() {
+        let q = row(y);
+        text_clip(
+            &p,
+            q.left_center(),
+            Align2::LEFT_CENTER,
+            "Résumer, traduire : il faut une IA",
+            regular(13.0),
+            t.dim,
+            q.width() - 140.0,
+        );
+        if act(
+            ui,
+            q.with_min_x(q.right() - 128.0),
+            "Choisir une IA",
+            true,
+            cx,
+        ) {
+            cx.ask(Ask::Settings("Données"))
+        }
+        y += ROW;
+    } else if !jobs.is_empty() {
+        let hit = acts(
+            ui,
+            row(y),
+            &jobs.iter().map(|j| job(*j)).collect::<Vec<_>>(),
+            x.busy.is_none(),
+            cx,
+        );
+        if let Some(i) = hit {
+            desk::start(cx.s, jobs[i])
+        }
+        y += ROW;
+    }
+    // Ce qui vaut pour tout.
+    if let Some(f) = first {
+        match acts(ui, row(y), &["Copier", "Ouvrir", "Montrer"], false, cx) {
+            Some(0) => copy_files(&x.files, cx),
+            Some(1) => cx.s.act(Action::Open(f.clone())),
+            Some(2) => cx.s.act(Action::Reveal(f.clone())),
+            _ => {}
+        }
+    } else if let Some(s) = &x.text
+        && acts(ui, row(y), &["Copier"], false, cx).is_some()
+    {
+        copy(s, cx)
+    }
+    y += ROW;
+    // Ce que ça a donné.
+    if x.busy.is_none() && x.out.is_none() {
+        return;
+    }
+    hrule(&p, b.x_range(), y, &t);
+    y += 8.0;
+    if let Some(j) = x.busy {
+        text(
+            &p,
+            pos2(b.left(), y + 14.0),
+            Align2::LEFT_CENTER,
+            j.doing(),
+            semi(13.0),
+            t.text,
+        );
+        if j.needs_ai() {
+            let ai = cx.s.get().ai.clone();
+            text(
+                &p,
+                pos2(b.right(), y + 14.0),
+                Align2::RIGHT_CENTER,
+                if ai.here() {
+                    "Sur ce PC".into()
+                } else {
+                    format!("Envoyé à {}", ai.who.name())
+                },
+                regular(12.0),
+                t.dim,
+            );
+        }
+        // Une lueur qui passe : le travail avance, sans dire de combien.
+        let bar = Rect::from_min_size(pos2(b.left(), y + 32.0), vec2(b.width(), 3.0));
+        rr(&p, bar, FULL, t.raised);
+        let k = if pace().kind == Motion::Off {
+            0.5
+        } else {
+            ui.ctx().request_repaint_after_secs(0.033);
+            (cx.now / 1.6).fract() as f32
+        };
+        let m = lerp(bar.left() - 60.0..=bar.right() + 60.0, k);
+        let g = Rect::from_x_y_ranges(m - 60.0..=m + 60.0, bar.y_range()).intersect(bar);
+        if g.width() > 3.0 {
+            rr(&p, g, FULL, t.fill)
+        }
+        return;
+    }
+    match x.out.as_ref() {
+        Some(Out::Bad(e)) => {
+            text(
+                &p,
+                pos2(b.left() + 9.0, y + 20.0),
+                Align2::CENTER_CENTER,
+                ic::INFO,
+                icon(18.0),
+                t.warn,
+            );
+            let g = p.layout(e.clone(), regular(13.0), t.text, b.width() - 32.0);
+            p.galley(
+                pos2(b.left() + 28.0, y + 20.0 - g.size().y.min(40.0) / 2.0),
+                g,
+                t.text,
+            );
+        }
+        Some(Out::Files(v, say)) => {
+            text(
+                &p,
+                pos2(b.left() + 9.0, y + 16.0),
+                Align2::CENTER_CENTER,
+                ic::CHECK,
+                icon(18.0),
+                t.accent,
+            );
+            let w = text(
+                &p,
+                pos2(b.right(), y + 16.0),
+                Align2::RIGHT_CENTER,
+                say,
+                regular(12.0),
+                t.dim,
+            );
+            let n = v
+                .first()
+                .and_then(|f| f.file_name())
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into_owned();
+            text_clip(
+                &p,
+                pos2(b.left() + 28.0, y + 16.0),
+                Align2::LEFT_CENTER,
+                &if v.len() > 1 {
+                    format!("{} images prêtes", v.len())
+                } else {
+                    n
+                },
+                semi(13.0),
+                t.text,
+                w.left() - b.left() - 40.0,
+            );
+            match acts(
+                ui,
+                row(y + 40.0),
+                &["Copier le résultat", "Ouvrir", "Montrer"],
+                true,
+                cx,
+            ) {
+                Some(0) => copy_files(v, cx),
+                Some(1) => {
+                    if let Some(f) = v.first() {
+                        cx.s.act(Action::Open(f.clone()))
+                    }
+                }
+                Some(2) => {
+                    if let Some(f) = v.first() {
+                        cx.s.act(Action::Reveal(f.clone()))
+                    }
+                }
+                _ => {}
+            }
+        }
+        Some(Out::Text(say, s)) => {
+            title(&p, pos2(b.left(), y + 10.0), say, &t);
+            let q = Rect::from_min_max(pos2(b.left(), y + 26.0), pos2(b.right(), y + TEXT - 12.0));
+            let mut u = ui.new_child(UiBuilder::new().max_rect(q).id_salt("texte"));
+            u.set_clip_rect(ui.clip_rect().intersect(q));
+            ScrollArea::vertical()
+                .id_salt(x.n)
+                .auto_shrink([false, false])
+                .show(&mut u, |u| {
+                    u.add(
+                        Label::new(RichText::new(&**s).font(regular(13.0)).color(t.text))
+                            .wrap()
+                            .selectable(false),
+                    );
+                });
+            // Un texte lu dans une image se résume ou se traduit à son tour.
+            let more = x.what() == What::Images && cx.s.get().ai.ready();
+            let names: &[&str] = if more {
+                &["Copier ce texte", "Résumer", "Traduire"]
+            } else {
+                &["Copier ce texte"]
+            };
+            match acts(ui, row(y + TEXT - 8.0), names, true, cx) {
+                Some(0) => copy(s, cx),
+                Some(1) => desk::start(cx.s, Job::Sum),
+                Some(2) => desk::start(cx.s, Job::Translate),
+                _ => {}
+            }
+        }
+        None => {}
+    }
+}
+fn copy(s: &str, cx: &mut Cx) {
+    cx.s.act(Action::Copy(s.into()));
+    cx.s.toast("Copié, prêt à coller");
+    cx.go(Open::None)
+}
+fn copy_files(v: &[std::path::PathBuf], cx: &mut Cx) {
+    cx.s.act(Action::CopyFiles(v.to_vec()));
+    cx.go(Open::None)
+}
+/// Des boutons d'égale largeur. `strong` : ce sont eux qu'on propose.
+fn acts(ui: &Ui, r: Rect, names: &[&str], strong: bool, cx: &Look) -> Option<usize> {
+    let w = (r.width() - 8.0 * (names.len() as f32 - 1.0)) / names.len() as f32;
+    let mut hit = None;
+    for (i, name) in names.iter().enumerate() {
+        let q = Rect::from_min_size(r.min + vec2(i as f32 * (w + 8.0), 0.0), vec2(w, r.height()));
+        if act(ui, q, name, strong && i == 0, cx) {
+            hit = Some(i)
+        }
+    }
+    hit
+}
+fn act(ui: &Ui, mut r: Rect, s: &str, strong: bool, cx: &Look) -> bool {
+    let t = &cx.t;
+    let id = (s, r.top() as i32);
+    let (resp, h) = tap(ui, &mut r, id);
+    rr(
+        ui.painter(),
+        r,
+        R_CTRL,
+        if strong {
+            t.fill.lerp_to_gamma(t.text, h * 0.15)
+        } else {
+            t.raised.gamma_multiply(0.55 + 0.45 * h)
+        },
+    );
+    text(
+        ui.painter(),
+        r.center(),
+        Align2::CENTER_CENTER,
+        s,
+        semi(12.0),
+        if strong { t.on_accent } else { t.text },
+    );
+    resp.clicked()
+}
+
+/// Quand il vient et quand il s'en va.
+impl Shell {
+    pub(super) fn shelf_tick(&mut self, ctx: &Context) {
+        let landed = std::mem::take(&mut self.pieces.shelf.landed);
+        if landed {
+            // Déposé pendant qu'on écrit ailleurs dans la barre : il attend dans la réserve, sans couper la frappe.
+            if self.open != Open::Shelf && !self.modal() {
+                self.set_open(Open::Shelf)
+            }
+            self.pieces.shelf.called = false;
+            self.pieces.shelf.leave = None;
+        }
+        let d = self.v.drag.clone();
+        if let Some(t) = d.away {
+            ctx.request_repaint_after_secs(if t.elapsed().as_secs_f32() < SURE {
+                SURE - t.elapsed().as_secs_f32() + 0.005
+            } else {
+                (LOST - t.elapsed().as_secs_f32()).max(0.05)
+            })
+        }
+        // Sur une icône de la barre, c'est elle qu'on vise. Mais le panneau ouvert passe devant.
+        let glass = self.seen(Slot::Pill);
+        let aims = self.open != Open::Shelf
+            && d.pos
+                .is_some_and(|m| !glass.contains(m) && self.item_at(m).is_some());
+        let on = live(&d) && !(d.over && aims && d.away.is_none());
+        if self.open != Open::Shelf {
+            if on && self.lead && !self.v.zen && !self.modal() && !aims {
+                self.set_open(Open::Shelf);
+                self.pieces.shelf.called = true;
+                ctx.request_repaint()
+            }
+            return;
+        }
+        if on {
+            self.pieces.shelf.leave = None;
+            return;
+        }
+        // Lâché ailleurs : l'encoche s'efface aussitôt.
+        if self.pieces.shelf.called {
+            self.set_open(Open::None);
+            ctx.request_repaint();
+            return;
+        }
+        let over = ctx
+            .input(|i| i.pointer.hover_pos())
+            .is_some_and(|m| glass.expand(4.0).contains(m));
+        if over {
+            self.by_key = false
+        }
+        if over || self.by_key || self.v.shelf.busy.is_some() {
+            self.pieces.shelf.leave = None;
+            return;
+        }
+        let wait = if self.v.shelf.out.is_some() {
+            20.0
+        } else {
+            4.0
+        };
+        let since = *self.pieces.shelf.leave.get_or_insert(self.now);
+        if self.now - since > wait {
+            self.set_open(Open::None);
+            ctx.request_repaint()
+        } else {
+            ctx.request_repaint_after_secs((wait - (self.now - since)) as f32 + 0.01)
+        }
+    }
+}

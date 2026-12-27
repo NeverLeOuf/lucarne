@@ -13,6 +13,7 @@ mod status;
 // Les panneaux.
 mod app;
 mod arrange;
+mod bluetooth;
 mod calendar;
 mod clip;
 mod desks;
@@ -20,12 +21,16 @@ pub(crate) mod guide;
 mod hub;
 mod monitor;
 mod music;
+mod net;
 mod phone;
 mod picker;
+mod power;
 mod prefs;
 mod quick;
 pub(crate) mod search;
+mod shelf;
 mod sound;
+mod studio;
 mod switch;
 mod tray;
 mod welcome;
@@ -138,10 +143,11 @@ struct Vis {
     grace: f64,
 }
 
-/// Ce que montre l'îlot de gauche : le nom de l'application au premier plan, ou une mesure.
+/// Ce que montre l'îlot de gauche : le nom de l'application au premier plan, un widget modulaire, ou une mesure.
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Word {
     Front,
+    Studio(Module),
     Meter(Meter),
 }
 
@@ -178,8 +184,9 @@ pub(crate) struct View {
     share: Arc<crate::share::Share>,
     timer: Option<Timer>,
     toast: Option<(String, Instant)>,
-    drag: bool,
-    drag_pos: Option<Pos2>,
+    mcp: Arc<crate::mcp::Mcp>,
+    drag: crate::shelf::Drag,
+    shelf: Arc<crate::shelf::Shelf>,
     awake: bool,
     quiet: bool,
     edge: [bool; 2],
@@ -191,6 +198,8 @@ pub(crate) struct View {
     ram: Vec<f32>,
     down: Vec<f32>,
     up: Vec<f32>,
+    gpu: Option<f32>,
+    uptime: u64,
     alert: Option<(&'static str, f32)>,
     front: String, // dernière fenêtre active
 }
@@ -540,12 +549,32 @@ impl Shell {
             Open::Tray if self.pieces.tray.app.is_some() => {
                 self.body[Slot::Meters].rect.rect().left() + 150.0
             }
+            Open::Net => self
+                .pieces
+                .status
+                .x_of("reseau")
+                .unwrap_or_else(|| self.body[self.anchor(o)].rect.rect().center().x),
+            Open::Bluetooth => self
+                .pieces
+                .status
+                .x_of("bluetooth")
+                .unwrap_or_else(|| self.body[self.anchor(o)].rect.rect().center().x),
+            Open::Sound => self
+                .pieces
+                .status
+                .x_of("son")
+                .unwrap_or_else(|| self.body[self.anchor(o)].rect.rect().center().x),
+            Open::Power => self
+                .pieces
+                .status
+                .x_of("batterie")
+                .unwrap_or_else(|| self.body[self.anchor(o)].rect.rect().center().x),
             _ => self.body[self.anchor(o)].rect.rect().center().x,
         }
     }
     fn modal(&self) -> bool {
         let free = match self.open {
-            Open::None | Open::Hub | Open::Welcome => true,
+            Open::None | Open::Hub | Open::Welcome | Open::Shelf => true,
             Open::Phone => self.pieces.phone.auto,
             _ => false,
         };
@@ -763,13 +792,18 @@ impl Shell {
     fn snapshot(&mut self) {
         let mut d = self.s.get();
         // Déposé sur une icône : ouvrir avec cette application.
+        let open = self.open == Open::Shelf
+            && d.drag
+                .drop
+                .is_some_and(|m| self.seen(Slot::Pill).contains(m));
         if self.lead
-            && !d.drops.is_empty()
-            && let Some(m) = d.drop_pos.take()
+            && !open
+            && !d.drag.files.is_empty()
+            && let Some(m) = d.drag.drop.take()
             && let Some(a) = self.item_at(m).and_then(|i| i.app)
         {
             self.s.act(Action::Launch(Box::new(
-                a.with_files(&std::mem::take(&mut d.drops)),
+                a.with_files(&std::mem::take(&mut d.drag.files)),
             )));
         }
         let v = &mut self.v;
@@ -853,12 +887,10 @@ impl Shell {
         v.share = d.share.clone();
         v.timer = d.store.timer.clone();
         v.toast = d.toast.clone();
-        (v.drag, v.drag_pos, v.awake, v.quiet) = (
-            d.drag_over && self.lead,
-            d.drag_pos.filter(|_| self.lead),
-            d.awake,
-            d.quiet,
-        );
+        if !Arc::ptr_eq(&v.mcp, &d.mcp) {
+            v.mcp = d.mcp.clone()
+        }
+        (v.awake, v.quiet) = (d.awake, d.quiet);
         v.edge = d.edge;
         v.edge_held = [0, 1].map(|i| {
             d.edge_held[i]
@@ -875,33 +907,56 @@ impl Shell {
             d.zen,
         );
         let f = |q: &std::collections::VecDeque<f32>| q.iter().copied().collect::<Vec<_>>();
-        (v.cpu, v.ram, v.down, v.up) = (
+        (v.cpu, v.ram, v.down, v.up, v.gpu, v.uptime) = (
             f(&d.stats.cpu),
             f(&d.stats.ram),
             f(&d.stats.down),
             f(&d.stats.up),
+            d.stats.gpu,
+            d.stats.uptime,
         );
+        let mut send = None;
         // Un raccourci ou un fichier déposé ne concerne qu'une barre.
-        let (drops, cmds, ask) = if self.lead {
+        let (files, words, cmds, ask) = if self.lead {
             (
-                std::mem::take(&mut d.drops),
+                std::mem::take(&mut d.drag.files),
+                d.drag.text.take(),
                 std::mem::take(&mut d.cmds),
                 d.ask_menu.take(),
             )
         } else {
             Default::default()
         };
-        if !drops.is_empty() {
-            for p in drops {
-                if !d.store.stash.contains(&p) {
-                    d.store.stash.insert(0, p)
+        if !files.is_empty() || words.is_some() {
+            // Lâché sur un appareil : ça part, sans passer par la réserve.
+            let aim = d.drag.drop.take().filter(|_| open).and_then(|m| {
+                let x = self.pieces.shelf.aims.iter().find(|a| a.0.contains(m))?;
+                Some(x.1.clone())
+            });
+            if let Some(to) = aim.filter(|_| !files.is_empty()) {
+                send = Some((to, files))
+            } else {
+                for p in files.iter().rev() {
+                    d.store.keep(p.clone())
                 }
+                v.stash = d.store.stash.clone();
+                crate::shelf::put(&self.s, &mut d, files, words);
+                self.pieces.shelf.landed = true;
             }
-            d.store.stash.truncate(24);
-            v.stash = d.store.stash.clone();
         }
+        v.drag = if self.lead {
+            d.drag.clone()
+        } else {
+            Default::default()
+        };
+        v.shelf = d.shelf.clone();
         let saved = v.stash.len();
         drop(d);
+        if let Some((to, files)) = send {
+            crate::share::send(&self.s, &to, files);
+            self.set_open(Open::Phone);
+            self.pieces.phone.auto = true
+        }
         if turned {
             self.s.poke()
         }
@@ -952,6 +1007,7 @@ impl Shell {
                     self.pieces.phone.auto = false
                 }
                 Cmd::Phone => self.toggle(Open::Phone),
+                Cmd::Studio => self.toggle(Open::Studio),
                 Cmd::Do(c) => self.guide_do(c),
                 Cmd::App(n) => {
                     if let Some(it) = self.v.dock(self.v.cfg.labels).get(n - 1).cloned() {
@@ -964,15 +1020,25 @@ impl Shell {
 
     /// Le téléphone envoie quelque chose : l'encoche descend le dire, dès que rien d'autre n'est ouvert.
     fn phone_calls(&mut self) {
-        let Some(id) = self.v.share.offer.as_ref().map(|o| o.id) else {
+        let x = &self.v.share;
+        let seen = self.pieces.phone.seen;
+        let came = |j: &&crate::share::Job| !j.out && j.id > seen;
+        // KDE Connect range sans demander : c'est une fois arrivé qu'on le montre.
+        let done = x.jobs.iter().filter(came).any(|j| !j.stage.live());
+        let last = (x.jobs.iter().filter(came).map(|j| j.id))
+            .chain(x.offer.iter().map(|o| o.id))
+            .max()
+            .unwrap_or(seen);
+        if last <= seen {
             return;
-        };
-        if self.lead && !self.v.zen && self.open == Open::None && self.pieces.phone.seen != id {
+        }
+        let calls = done || x.offer.as_ref().is_some_and(|o| o.id > seen);
+        if calls && self.lead && !self.v.zen && self.open == Open::None {
             self.set_open(Open::Phone);
             self.pieces.phone.auto = true
         }
-        if self.open == Open::Phone {
-            self.pieces.phone.seen = id
+        if !calls || self.open == Open::Phone {
+            self.pieces.phone.seen = last
         }
     }
 
@@ -1027,10 +1093,12 @@ impl Shell {
         });
         let hovering = ctx.input(|i| !i.raw.hovered_files.is_empty());
         if !dropped.is_empty() {
-            self.s.get().drops.extend(dropped);
+            let g = &mut self.s.get().drag;
+            g.away = None;
+            g.land(dropped, None);
             ctx.request_repaint()
         }
-        self.v.drag |= hovering;
+        self.v.drag.over |= hovering;
 
         // Fermetures : Échap, perte de focus, clic à côté, autre fenêtre activée.
         let act = self
@@ -1244,6 +1312,7 @@ impl Shell {
         self.first = false;
 
         self.welcome_tick();
+        self.shelf_tick(&ctx);
         self.hover_logic(&ctx, now);
         // L'îlot ouvert passe au-dessus des autres.
         let mut order = Slot::ALL;
@@ -1307,8 +1376,9 @@ impl Shell {
         let want =
             if self.open == Open::Monitor || (self.open == Open::Hub && self.pieces.hub.tab == 3) {
                 2
-            } else if self.pieces.meters.shown.iter().any(|w| w.0 != Word::Front)
-                && !self.vis_of(Slot::Meters).hidden
+            } else if matches!(self.open, Open::Studio | Open::Net)
+                || (self.pieces.meters.shown.iter().any(|w| w.0 != Word::Front)
+                    && !self.vis_of(Slot::Meters).hidden)
             {
                 1
             } else {
@@ -1503,7 +1573,7 @@ impl Shell {
             Open::None | Open::Welcome
                 if self.v.cfg.hub_hover
                     && over
-                    && !self.v.drag
+                    && !self.v.drag.over
                     && self.pieces.pill.hoverable()
                     && self.pieces.pill.cell != Some(pill::Cell::Guide) =>
             {
@@ -1767,7 +1837,8 @@ impl Shell {
             if self.open != what {
                 u.disable()
             }
-            let lit = self.left.is_none() && self.pieces.pill.idle();
+            let lit =
+                self.left.is_none() && self.pieces.pill.idle() && !self.v.cfg.clock_in_status();
             // Les onglets se découvrent derrière l'heure, à mesure qu'elle va vers son coin : rien ne se lit dessous.
             self.veil = if what == Open::Hub && lit && k < 1.0 {
                 let (at, size, _) = self.hinge_at(root.painter(), r, k);
@@ -1782,7 +1853,11 @@ impl Shell {
             if what == Open::Hub {
                 self.draw_hinge(root, r, clip, k, if lit { 1.0 } else { b })
             }
-        } else if k > 0.0 && self.body[i].shown == Open::Hub && self.pieces.pill.idle() {
+        } else if k > 0.0
+            && self.body[i].shown == Open::Hub
+            && self.pieces.pill.idle()
+            && !self.v.cfg.clock_in_status()
+        {
             self.draw_hinge(root, r, clip, k, 1.0)
         }
     }
@@ -1820,6 +1895,9 @@ impl Shell {
             self.t.text,
         );
         let to = pos2(r.left() + 16.0 + g.size().x / 2.0, r.top() + 34.0);
+        if self.v.cfg.clock_in_status() {
+            return (to, g.size(), g);
+        }
         let (at, size) = if pace().kind == Motion::Calm && k < 1.0 {
             (if k < 0.5 { from } else { to }, k.round())
         } else {
@@ -2334,6 +2412,7 @@ mod mouvement {
                 welcomed: true,
                 hints: false,
                 hub_hover: true,
+                status: Place::Pill,
                 motion,
                 ..Config::default()
             };
@@ -2976,6 +3055,161 @@ mod essais {
             })
             .unwrap();
         assert!(laid.text().len() < 300 && laid.elided && laid.size().x <= 200.0);
+    }
+    /// Un glisser commence loin de la barre : l'encoche s'ouvre sans rien prendre au reste du bureau, puis s'efface s'il finit ailleurs.
+    #[test]
+    fn aimant_s_ouvre_et_s_efface() {
+        let mut b = Banc::au_calme();
+        let begin = |b: &Banc, ago: u64| {
+            b.s.get().drag.away = Instant::now().checked_sub(Duration::from_millis(ago))
+        };
+        begin(&b, 0);
+        b.image(vec![]);
+        assert!(
+            b.shell.open == Open::None && b.next < 0.2,
+            "un clic tremblé n'ouvre rien, mais on y revient"
+        );
+        begin(&b, 200);
+        b.images(40, vec![]);
+        assert_eq!(b.shell.open, Open::Shelf);
+        assert!(
+            !b.shell.modal() && !b.shell.keyboard(),
+            "le glisser en cours continue"
+        );
+        assert!(b.next > 0.5, "immobile, il ne redessine rien : {}", b.next);
+        b.s.get().drag.away = None;
+        b.images(60, vec![]);
+        assert!(b.shell.open == Open::None && b.shell.body[Slot::Pill].prog == 0.0);
+        // On écrit dans la recherche : elle reste.
+        b.shell.set_open(Open::Search);
+        begin(&b, 200);
+        b.images(20, vec![]);
+        assert_eq!(b.shell.open, Open::Search);
+    }
+    /// Lâché dans l'encoche : le texte y reste, avec de quoi en faire quelque chose, puis s'efface quand on n'y touche plus.
+    #[test]
+    fn aimant_recoit_un_depot() {
+        let mut b = Banc::new();
+        {
+            let mut d = b.s.get();
+            (d.drag.over, d.drag.pos) = (true, Some(pos2(800.0, 20.0)));
+        }
+        b.images(40, vec![]);
+        assert_eq!(b.shell.open, Open::Shelf);
+        {
+            let mut d = b.s.get();
+            let g = &mut d.drag;
+            (g.over, g.drop, g.due) = (false, g.pos.take(), Some(Instant::now()));
+        }
+        b.images(5, vec![]);
+        assert_eq!(b.shell.open, Open::Shelf, "le contenu est en route");
+        b.s.get()
+            .drag
+            .land(vec![], Some("Un texte à garder".into()));
+        b.images(60, vec![egui::Event::PointerMoved(pos2(800.0, 60.0))]);
+        assert!(
+            b.shell.open == Open::Shelf
+                && b.s.get().shelf.about == "4 mots"
+                && b.s.get().store.stash.is_empty()
+        );
+        b.images(200, vec![egui::Event::PointerMoved(pos2(800.0, 60.0))]);
+        assert_eq!(b.shell.open, Open::Shelf, "la souris dessus le retient");
+        b.images(300, vec![egui::Event::PointerMoved(pos2(5.0, 700.0))]);
+        assert_eq!(b.shell.open, Open::None);
+    }
+    /// Lâché sur un appareil : ça part, sans rien garder dans la réserve, et le panneau montre l'envoi.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn aimant_envoie_au_telephone() {
+        let mut b = Banc::new();
+        b.s.get().share = Arc::new(crate::share::demo(""));
+        {
+            let mut d = b.s.get();
+            (d.drag.over, d.drag.pos) = (true, Some(pos2(800.0, 20.0)));
+        }
+        b.images(60, vec![]);
+        assert_eq!(b.shell.pieces.shelf.aims.len(), 3);
+        // Le second est tenu par KDE Connect, qui refuse les dossiers : rien ne sort d'ici.
+        let m = b.shell.pieces.shelf.aims[1].0.center();
+        assert!(b.shell.seen(Slot::Pill).contains(m));
+        {
+            let mut d = b.s.get();
+            let g = &mut d.drag;
+            (g.over, g.pos, g.drop, g.due) = (false, None, Some(m), Some(Instant::now()));
+        }
+        b.images(3, vec![]);
+        b.s.get().drag.land(vec![std::env::temp_dir()], None);
+        b.images(5, vec![]);
+        assert_eq!(b.shell.open, Open::Phone);
+        assert!(b.s.get().store.stash.is_empty() && b.s.get().shelf.is_empty());
+        let until = Instant::now() + Duration::from_secs(5);
+        while b.s.get().share.jobs.iter().all(|j| j.stage.live()) && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(5))
+        }
+        let j = b.s.get().share.jobs.first().cloned().unwrap();
+        assert!(j.out && j.who == "Pixel de Sam" && !j.stage.live());
+    }
+    /// Une demande descend une fois ; refermée, elle reste dans l'encoche sans revenir de force.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn telephone_descend_une_fois() {
+        let mut b = Banc::au_calme();
+        b.s.get().share = Arc::new(crate::share::demo("demande"));
+        b.images(40, vec![]);
+        assert_eq!(b.shell.open, Open::Phone);
+        assert!(
+            !b.shell.keyboard(),
+            "on peut être en train d'écrire ailleurs"
+        );
+        b.shell.set_open(Open::None);
+        b.images(60, vec![]);
+        assert_eq!(b.shell.open, Open::None);
+    }
+    /// Sur l'icône d'une application, un fichier s'ouvre avec elle ; ailleurs sur la barre, il va dans l'encoche et la réserve.
+    #[test]
+    fn aimant_laisse_les_icones() {
+        let mut b = Banc::new();
+        let (tx, rx) = std::sync::mpsc::channel();
+        *b.s.tx.lock().unwrap() = Some(tx);
+        b.s.get().apps = Arc::new(vec![App {
+            id: "a".into(),
+            name: "A".into(),
+            hint: String::new(),
+            exec: "a".into(),
+            icon: String::new(),
+            class: "a".into(),
+            terminal: false,
+            acts: vec![],
+        }]);
+        b.images(30, vec![]);
+        let m = b.icone("a");
+        {
+            let mut d = b.s.get();
+            (d.drag.over, d.drag.pos) = (true, Some(m));
+        }
+        b.images(20, vec![]);
+        assert_eq!(b.shell.open, Open::None);
+        {
+            let mut d = b.s.get();
+            (d.drag.over, d.drag.pos, d.drag.drop) = (false, None, Some(m));
+            d.drag.land(vec!["/tmp/a.pdf".into()], None);
+        }
+        b.images(5, vec![]);
+        assert!(
+            rx.try_iter()
+                .any(|a| matches!(a, Action::Launch(x) if x.exec.contains("/tmp/a.pdf")))
+                && b.shell.open == Open::None
+        );
+        {
+            let mut d = b.s.get();
+            d.drag.drop = Some(pos2(800.0, 20.0));
+            d.drag.land(vec!["/tmp/b.pdf".into()], None);
+        }
+        b.images(30, vec![]);
+        assert!(
+            b.shell.open == Open::Shelf
+                && b.s.get().store.stash == [std::path::PathBuf::from("/tmp/b.pdf")]
+        );
     }
     #[test]
     fn au_repos_rien_ne_bouge() {
@@ -3694,6 +3928,31 @@ mod essais {
         b.images(60, vec![]);
         assert!(w(&b) > rest + 60.0);
     }
+    /// Un assistant lit : la pilule s'élargit pour le dire, puis reprend sa taille sans qu'on la réveille.
+    #[test]
+    fn lecture_d_un_assistant_dans_la_pilule() {
+        let mut b = Banc::new();
+        let w = |b: &Banc| b.shell.body[Slot::Pill].rect.rect().width();
+        let rest = w(&b);
+        (b.s.get().cfg.mcp, b.s.get().cfg.mcp_allow) = (true, vec![Reach::Files, Reach::Clip]);
+        let ask = |b: &Banc, tool: &str| {
+            crate::mcp::answer(
+                &b.s,
+                &format!(r#"{{"who":"claude-code","tool":"{tool}","args":{{}}}}"#),
+            )
+        };
+        // Refusé ou sans réponse : rien n'a été lu, rien ne se montre.
+        ask(&b, "notes");
+        b.images(60, vec![]);
+        assert!((w(&b) - rest).abs() < 1.0);
+        b.s.get().clips = ["bonjour"].map(String::from).into();
+        ask(&b, "presse_papiers");
+        b.images(60, vec![]);
+        assert!(w(&b) > rest + 100.0 && b.shell.pieces.pill.alert());
+        std::thread::sleep(std::time::Duration::from_millis(6100));
+        b.images(90, vec![]);
+        assert!((w(&b) - rest).abs() < 1.0 && !b.shell.pieces.pill.alert());
+    }
     #[test]
     fn jeu_steam_sous_son_lanceur() {
         let a = crate::sys::parse_desktop("Wuthering Waves", "[Desktop Entry]\nType=Application\nName=Wuthering Waves\nExec=steam steam://rungameid/3513350\nIcon=steam_icon_3513350\n", "fr").unwrap();
@@ -3720,5 +3979,92 @@ mod essais {
         b.s.get().windows.retain(|w| w.id != "b");
         b.images(30, vec![]);
         assert!(!b.shell.peek.visible());
+    }
+    /// Encoche vivante dégorgée : au repos, l'encoche est discrète ; les statuts permanents (Wi-Fi, Bluetooth, Son,
+    /// Batterie, Heure) vivent indépendamment à droite et ouvrent chacun leur mini-panneau dédié.
+    #[test]
+    fn encoche_vivante_et_statuts_a_droite() {
+        let mut b = Banc::new();
+        {
+            let mut d = b.s.get();
+            d.cfg.choose(crate::config::MAC);
+            d.cfg.welcomed = true;
+            d.status = Status {
+                vol: 0.6,
+                wifi: Some(true),
+                net_name: "Maison".into(),
+                bt: Some(true),
+                battery: Some((0.75, false)),
+                ..Default::default()
+            };
+        }
+        // Laisse passer le flash initial de changement de volume/statut, puis vérifie le repos.
+        b.shell.pieces.pill = Default::default();
+        b.images(60, vec![]);
+        assert!(b.shell.v.cfg.clock_in_status());
+        // Au repos, l'encoche est minimaliste (72 px), sans heure ni contrôles permanents.
+        let rest_w = b.shell.body[Slot::Pill].rect.rect().width();
+        assert!(rest_w <= 73.0, "encoche au repos : {rest_w}");
+        // Chaque statut permanent est présent à droite avec sa position propre.
+        for key in ["reseau", "bluetooth", "batterie", "son", "heure"] {
+            assert!(
+                b.shell.pieces.status.x_of(key).is_some(),
+                "statut manquant à droite : {key}"
+            );
+        }
+        // Une activité vivante (minuteur, musique) fait grandir l'encoche ; à son arrêt, elle redevient calme.
+        b.s.get().store.timer = Some(Timer {
+            end: Local::now() + chrono::Duration::minutes(5),
+            total: 300,
+            focus: false,
+        });
+        b.images(60, vec![]);
+        assert!(b.shell.body[Slot::Pill].rect.rect().width() > rest_w + 10.0);
+        b.s.get().media = Some(Media {
+            player: "spotify".into(),
+            title: "Clair de Lune".into(),
+            artist: "Debussy".into(),
+            playing: true,
+            len: 300.0,
+            art: String::new(),
+        });
+        b.images(60, vec![]);
+        assert!(b.shell.body[Slot::Pill].rect.rect().width() > rest_w + 60.0);
+        {
+            let mut d = b.s.get();
+            d.store.timer = None;
+            d.media = None;
+        }
+        b.images(60, vec![]);
+        assert!((b.shell.body[Slot::Pill].rect.rect().width() - rest_w).abs() < 1.0);
+        // Chaque mini-panneau dédié s'ouvre et s'ancre sans erreur.
+        for o in [Open::Net, Open::Bluetooth, Open::Power, Open::Sound] {
+            b.shell.set_open(o);
+            b.images(40, vec![]);
+            assert_eq!(b.shell.open, o);
+        }
+    }
+    /// Widget Studio : ouverture, activation des îlots modulaires, rendu sans chevauchement et réorganisation.
+    #[test]
+    fn widget_studio_ilots_modulaires() {
+        let mut b = Banc::new();
+        b.s.get().cfg.welcomed = true;
+        b.s.get().stats.gpu = Some(0.32);
+        b.shell.set_open(Open::Studio);
+        b.images(40, vec![]);
+        assert_eq!(b.shell.open, Open::Studio);
+        b.s.set(studio::apply_modular);
+        b.images(40, vec![]);
+        assert!(b.shell.v.cfg.studio.len() >= 3 && b.shell.v.cfg.side_top());
+        // Tous les 6 modules se rendent proprement dans l'îlot de gauche sans chevaucher l'encoche.
+        b.s.set(|c| c.studio = Module::ALL.to_vec());
+        b.shell.set_open(Open::None);
+        b.images(60, vec![]);
+        let left = b.shell.seen(Slot::Meters);
+        let pill = b.shell.seen(Slot::Pill);
+        let right = b.shell.seen(Slot::Status);
+        assert!(left.width() > 40.0);
+        assert!(!left.shrink(0.5).intersects(pill.shrink(0.5)));
+        assert!(!pill.shrink(0.5).intersects(right.shrink(0.5)));
     }
 }
