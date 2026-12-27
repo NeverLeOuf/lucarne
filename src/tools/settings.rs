@@ -2031,6 +2031,19 @@ impl Settings {
             line(
                 ui,
                 t,
+                "Barres de musique en rythme",
+                if cfg!(windows) {
+                    "Elles suivent le son qui sort du PC, jamais le micro. Rien n'est gardé."
+                } else {
+                    "Elles suivent le son qui sort du PC, jamais le micro. Rien n'est gardé. KDE peut afficher son icône de micro pendant ce temps."
+                },
+                |ui| {
+                    toggle(ui, &mut self.c.rhythm, t);
+                },
+            );
+            line(
+                ui,
+                t,
                 "Notifications dans l'encoche",
                 if cfg!(windows) {
                     "Elles s'y affichent et s'y rangent, si Windows l'autorise (Confidentialité, Notifications)."

@@ -247,6 +247,10 @@ pub fn start(s: &S) {
     let c = s.clone();
     crate::guard::service("audio", move || super::sound::follow(&c));
     let c = s.clone();
+    crate::guard::service("spectre", move || {
+        crate::spectrum::run(&c, super::sound::Listen::open)
+    });
+    let c = s.clone();
     crate::guard::service("camera", move || camera_loop(&c));
     let c = s.clone();
     crate::guard::service("mpris", move || media_loop(&c));

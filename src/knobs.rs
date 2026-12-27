@@ -515,6 +515,17 @@ pub fn all(c: &Config) -> Vec<Knob> {
         ],
     );
 
+    add(
+        c.motion != Moves::Off,
+        Flip,
+        A,
+        "rhythm",
+        "Barres de musique en rythme",
+        "son audio visualiseur spectre égaliseur lueur",
+        ic::MUSIC_NOTES,
+        flip(|c| &mut c.rhythm),
+    );
+
     const U: &str = "Comportement";
     add(
         c.mode != Show::Fixed || (c.split && c.pill_mode != Show::Fixed),
