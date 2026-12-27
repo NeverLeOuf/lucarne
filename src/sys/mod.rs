@@ -27,11 +27,21 @@ mod icons;
 #[cfg(target_os = "linux")]
 pub use icons::{icon, window_icon};
 #[cfg(target_os = "linux")]
+mod kwin;
+#[cfg(target_os = "linux")]
+mod sound;
+#[cfg(target_os = "linux")]
 mod tray;
 #[cfg(target_os = "linux")]
 pub use tray::{replace_panel, tray_icon};
 #[cfg(windows)]
 mod win;
+#[cfg(windows)]
+mod sound_win;
+#[cfg(windows)]
+mod notif_win;
+#[cfg(windows)]
+mod tray_win;
 #[cfg(windows)]
 #[path = "probe_win.rs"]
 pub mod probe;
@@ -40,6 +50,20 @@ pub mod probe;
 pub mod desk;
 #[cfg(windows)]
 pub use win::*;
+
+// ---------- notifications ----------
+/// Une notification vient d'arriver sur cet ordinateur.
+fn notified(s: &crate::state::S, app: String, title: String, body: String) {
+    s.update(|d| {
+        if !d.cfg.notifications || title.is_empty() { return false }
+        let code = crate::state::find_code(&format!("{title} {body}"));
+        // En silence, elle attend dans la liste ; un code demandé reste utile tout de suite.
+        if !d.quiet || code.is_some() { d.notif_seq += 1 }
+        d.notifs.insert(0, crate::state::Notif { app, title, body, at: chrono::Local::now(), code });
+        d.notifs.truncate(30);
+        true
+    });
+}
 
 // ---------- repartir après une erreur ----------
 const AGAIN: &str = "LUCARNE_REPRISE";

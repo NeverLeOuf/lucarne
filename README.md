@@ -320,6 +320,8 @@ Les adresses d'agenda valent un mot de passe : elles restent dans `~/.config/luc
 des rendez-vous (`~/.local/share/lucarne/agendas-lus.json`). Lucarne ne parle qu'au serveur de l'agenda, toujours en https.
 L'historique du presse-papiers reste en mémoire vive.
 Les vignettes des photos sont gardées dans `~/.cache/lucarne/vignettes` (100 Mo au plus) et partent avec `lucarne remove`.
+La liste des noms de tes fichiers, sans leur contenu, est gardée dans `~/.cache/lucarne/index.bin` (`%LOCALAPPDATA%\lucarne` sous Windows), lisible par toi seul
+sous Linux : la recherche est prête dès le lancement. Elle ne quitte pas le PC.
 Une recherche web ouvre ton navigateur, rien ne part avant Entrée. Favoris, alias, textes gardés et choix appris restent
 dans `~/.local/share/lucarne/store.json` (en clair : n'y garde pas de mot de passe) ; « Oublier les choix appris » efface l'apprentissage.
 
@@ -332,7 +334,18 @@ dans `~/.local/share/lucarne/store.json` (en clair : n'y garde pas de mot de pas
 - Windows : la barre s'ouvre sur Windows Server 2025, transparence comprise, mais n'a jamais servi sur un vrai PC. Les médias,
   le Wi-Fi, le Bluetooth et le masquage de la barre des tâches y restent à vérifier. Il faut une carte graphique avec OpenGL :
   dans une machine virtuelle sans elle, la barre ne démarre pas.
-- Windows : pas de notifications ni de codes dans la pilule, pas de réglage de luminosité, pas d'icônes de la zone de notification.
+- Windows : pas de réglage de luminosité, de pipette ni d'aperçu des fenêtres ; Windows ne laisse pas gérer ses bureaux virtuels, Win+Tab les montre.
+- Windows, 0.4.3 : bord de l'écran, son, batterie, réseau, musique, presse-papiers et thème suivent les annonces de Windows, au lieu d'être relus
+  sans cesse. Presse-papiers, bord et réglages essayés sur le Windows de GitHub ; son, batterie, radios et musique compilés seulement. Jamais essayé sur un vrai PC.
+- Windows, notifications (0.4.3) : il faut l'accord de Windows, qui peut le refuser à un programme venu d'ailleurs que du Store ; l'encoche reste alors
+  sans notifications. Jamais essayé sur un vrai PC.
+- Windows, petites icônes des applications (0.4.3) : elles passent dans Lucarne quand « Masquer la barre des tâches » est allumé. Clics simples, clic droit et
+  clic du milieu ; pas de molette. Essayé avec une fausse application, jamais sur un vrai PC.
+- Windows, plusieurs écrans : Lucarne sait sur quel écran est chaque fenêtre, mais n'affiche encore qu'une barre, sur l'écran principal.
+- Son sous Linux (0.4.3) : liaison directe avec PipeWire (par sa porte PulseAudio, `pipewire-pulse`) ou PulseAudio, sans `wpctl` ni `pactl`. Sans cette
+  porte, pas de volume ni de son par application. Essayé avec un vrai PipeWire dans le cloud, pas encore installé ni sur ta carte son.
+- Script KWin unique (0.4.3) : fenêtres, bord et bureaux essayés avec KWin 6.3 et 6.8.4 sans écran, pas encore installé. Si KWin l'arrête, il est rechargé en 25 secondes au plus,
+  ou au premier clic qui en a besoin.
 - Linux : la liste des fenêtres demande KDE. Sans layer-shell (GNOME), la barre devient une simple fenêtre X11
   posée en haut ou en bas, découpée au contour des îlots si le bureau n'a pas de transparence ; elle demande `libxkbcommon-x11`.
   Essayé avec KWin X11 et Openbox dans le cloud, jamais sur un vrai PC, et pas encore installé. Pas de bande réservée en mode
@@ -344,7 +357,10 @@ dans `~/.local/share/lucarne/store.json` (en clair : n'y garde pas de mot de pas
 - Échelle 125 et 150 % (0.4.1) : la barre se dessine à la taille exacte de l'écran, donc nette. Vérifié avec KWin 6.3 et Sway sans écran, pas
   encore installé. Un bureau qui ne donne pas l'échelle exacte garde l'ancien rendu, un peu flou.
 - Coller : si l'application qui a copié ne répond pas en 0,8 s, rien n'est collé. Sous Linux, le clic du milieu dans un outil n'a pas ce délai.
-- Windows, 0.4.1 : la barre est prévenue des changements de fenêtre au lieu de les relire sans cesse. Compilé, jamais essayé sur un vrai PC.
+- Windows, 0.4.1 : la barre est prévenue des changements de fenêtre au lieu de les relire. Jamais essayé sur un vrai PC.
+- Recherche de fichiers (0.4.2) : un fichier créé, renommé ou effacé s'y voit en deux secondes environ. Sous Linux, les 16 000 dossiers les plus hauts
+  au plus sont suivis ainsi, moins si le système en accorde peu ; les autres sont revus à l'ouverture de la recherche. Sous Windows, les disques fixes
+  seulement, et jamais essayé sur un vrai PC. Pas encore installé.
 - Fluidité (0.4.1) : mesurée dans le cloud, sans carte graphique, avec 400 000 fichiers ; pas encore installée ni ressentie sur un vrai PC.
 - Devant une application en plein écran, le curseur au bord ne fait pas venir la barre ; le raccourci de recherche, si.
 - Recherche : les textes gardés se copient, à toi de coller ; pas de remplacement automatique dans les autres applications.
@@ -395,7 +411,7 @@ dans `~/.local/share/lucarne/store.json` (en clair : n'y garde pas de mot de pas
 - Windows : pas de flou derrière une fenêtre, donc un fond presque plein dès qu'il y en a une dessous ; le verre liquide y est compilé, jamais essayé ; le clic au bord de l'écran n'y atteint pas les icônes.
 - Logo des jeux et des programmes Windows (Steam, Proton, Wine) : pris dans la fenêtre quand le thème d'icônes n'a rien. Vérifié avec de fausses
   fenêtres de jeu sous KWin 6.3 sans écran, jamais avec un vrai jeu, et pas encore installé. Une fenêtre qui n'a aucun logo garde son initiale.
-- Miniatures, icônes de notification, pastilles et bureaux virtuels : KDE seulement.
+- Miniatures, pastilles et bureaux virtuels : KDE seulement.
 - Bureaux virtuels, panneau « Bureaux » et envoi d'une fenêtre : essayés avec KWin 6.8.4 et 6.3 sans écran, pas encore installés.
   Le panneau montre 12 bureaux au plus, la rangée « Bureau 1 2 3 » les 8 premiers.
 - Pas encore essayé sur un vrai KDE : l'aperçu d'application qui s'efface en entier, Meta+Tab validé en relâchant Meta,
