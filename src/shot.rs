@@ -205,8 +205,9 @@ pub fn run(args: &[String]) -> Result<(), String> {
             artist: "Claude Debussy".into(),
             playing: true,
             len: 300.0,
-            art: String::new(),
+            art: opt("--pochette=").map_or(String::new(), |p| format!("file://{p}")),
         });
+        s.meter.put([0.95, 0.62, 0.78, 0.45, 0.3]);
         d.media_pos = (120.0, Some(Instant::now()));
     }
     if args.iter().any(|a| a == "--agendas") {
