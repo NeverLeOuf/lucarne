@@ -4,6 +4,7 @@ pub(crate) use extras::EAR;
 pub(crate) mod guide;
 mod panels;
 mod pill;
+mod place;
 pub(crate) mod search;
 use crate::{icons as ic, services::*, state::*, theme::*, ui::*};
 pub(crate) use crate::{state::Event, theme::Theme};
@@ -239,9 +240,9 @@ impl Shell {
     }
     /// Contours visibles : sous Windows, le reste de la fenêtre laisse passer les clics.
     pub fn islands(&self) -> Vec<(Rect, f32)> {
-        let mut v: Vec<(Rect, f32)> = Slot::ALL.into_iter().map(|i| (self.fl_h(self.body[i].rect.rect(), self.low(i)), lerp(24.0..=R_PANEL, self.body[i].prog))).collect();
-        v.extend(self.peek.painted().map(|r| (self.fl_h(r, self.peek.low), 18.0)));
-        v.extend(self.strips().into_iter().map(|(r, low)| (self.fl_h(r, low), 0.0)));
+        let mut v: Vec<(Rect, f32)> = Slot::ALL.into_iter().map(|i| (self.seen(i), lerp(24.0..=R_PANEL, self.body[i].prog))).collect();
+        v.extend(self.peek.painted().map(|r| (self.on(r, self.peek.low), 18.0)));
+        v.extend(self.strips().into_iter().map(|(r, low)| (self.on(r, low), 0.0)));
         v.retain(|r| r.0.width() > 2.0 && r.0.height() > 9.0 && r.0.bottom() > 0.0 && r.0.top() < self.pill.screen_h);
         v
     }
@@ -249,14 +250,14 @@ impl Shell {
     /// Zones qui reçoivent la souris ; plein écran quand un panneau attend un clic extérieur.
     pub fn regions(&self) -> Vec<Rect> {
         if self.modal() { return vec![Rect::from_min_size(Pos2::ZERO, vec2(16000.0, 16000.0))] }
-        let mut v: Vec<Rect> = Slot::ALL.into_iter().filter(|i| *i != Slot::Bubble || self.body[Slot::Bubble].prog > 0.0).map(|i| (i, self.fl_h(self.body[i].rect.rect(), self.low(i)))).filter(|(_, r)| r.bottom() > 0.0 && r.top() < self.pill.screen_h).map(|(i, r)| self.reach(r, i)).collect();
-        if let Some(r) = self.peek.area() { v.push(self.fl_h(r.with_min_y(self.band(self.peek.low) - 6.0), self.peek.low)) }
+        let mut v: Vec<Rect> = Slot::ALL.into_iter().filter(|i| *i != Slot::Bubble || self.body[Slot::Bubble].prog > 0.0).map(|i| (i, self.seen(i))).filter(|(_, r)| r.bottom() > 0.0 && r.top() < self.pill.screen_h).map(|(i, r)| self.reach(r, i)).collect();
+        if let Some(r) = self.peek.area() { v.push(self.on(r.with_min_y(self.band(self.peek.low) - 6.0), self.peek.low)) }
         // Barre cachée : deux pixels au bord suffisent à la rappeler.
         // KWin s'en charge s'il le peut : aucun clic volé aux onglets d'un navigateur.
         for (g, i) in [(Band::Main, Slot::Dock), (Band::Top, Slot::Pill)] {
-            if (self.vis[g].hidden && !self.v.edge_kwin && self.v.cfg.edge != Edge::Never) || self.vis[g].summoned { v.push(self.fl_h(Rect::from_min_size(Pos2::ZERO, vec2(16000.0, 2.0)), self.low(i))) }
+            if (self.vis[g].hidden && !self.v.edge_kwin && self.v.cfg.edge != Edge::Never) || self.vis[g].summoned { v.push(self.on(Rect::from_min_size(Pos2::ZERO, vec2(16000.0, 2.0)), self.low(i))) }
         }
-        v.extend(self.strips().into_iter().map(|(r, low)| self.fl_h(r, low)));
+        v.extend(self.strips().into_iter().map(|(r, low)| self.on(r, low)));
         v
     }
     /// Bord d'un îlot. Une bulle sort du même bord que l'îlot qui l'appelle.
@@ -531,50 +532,20 @@ impl Shell {
             if self.open == Open::Tray && self.menu_path.pop().is_some() {} else if self.has_back(self.open) { self.go_back() } else { self.set_open(Open::None) }
         }
 
-        // Dispositions fermées, de gauche à droite.
+        // Places au repos.
         let p = root.painter().clone();
-        let mut closed = Slots([Rect::NOTHING; 5]);
-        let (hb, u, split) = (self.bar_h(), self.unit(), self.v.cfg.split);
+        let (hb, split) = (self.bar_h(), self.v.cfg.split);
         self.width = screen.width();
-        let mk = |x: f32, w: f32, h: f32| Rect::from_min_size(pos2(x, Y), vec2(w, h));
+        self.pill.screen_h = screen.height();
         self.pill.update(&self.v, now, &ctx, self.open != Open::None, !self.vis_of(Slot::Pill).hidden);
         let pw = self.pill_width(&p, now);
-        let mut dock = if self.v.cfg.show_apps { self.dock(self.v.cfg.labels) } else { vec![] };
-        // Les titres se partagent la place libre à gauche de la pilule, à largeur égale.
-        let lw = |d: &[DockItem], w: f32| hb + d.iter().map(|d| d.w).sum::<f32>() + if d.is_empty() { 0.0 } else { 6.0 } + w;
-        // Place d'un coin du haut, jusqu'à la pilule la plus large.
-        let corner = (screen.width() - pill::WIDE) / 2.0 - M - 16.0;
-        let (info_top, status_top) = (self.v.cfg.side_top(), self.v.cfg.status_top());
-        let zones = self.status_zones().iter().map(|z| z.4).sum::<f32>();
-        // Les icônes de notification prennent ce qui reste : jusqu'à la pilule, ou jusqu'aux applications.
-        let room = if status_top || !split { corner } else { screen.width() - 2.0 * M - 16.0 - lw(&dock, self.desks_width()) };
-        self.tray_max = if self.v.cfg.status_in_pill() { 10 } else { ((room - zones - 30.0) / 27.0).clamp(0.0, 10.0) as usize };
-        let sw = if self.v.cfg.status_in_pill() || zones + self.tray_width() == 0.0 { 0.0 } else { 16.0 + zones + self.tray_width() };
-        let mid = split && self.v.cfg.center;
-        // Place de la barre : jusqu'à la pilule en haut, toute la largeur quand elle a le bas pour elle.
-        let beside = if status_top || sw == 0.0 { 0.0 } else { sw + 16.0 };
-        let left = if split { screen.width() - 2.0 * M - beside } else { screen.width() / 2.0 - pill::WIDE / 2.0 - M };
-        // Au centre, sauf si les mesures à gauche ou les boutons à droite n'en laissent pas la place.
-        let place = |w: f32, from: f32| ((screen.width() - w) / 2.0).min(screen.width() - M - beside - w).max(from);
-        let mut titled = dock.iter().filter(|d| d.titled).count() as f32;
-        // Réduits à deux lettres, les titres ne disent plus rien : les icônes seules se lisent mieux.
-        let title_w = |side: f32, n: f32| (left - 8.0 - side - hb - 6.0 - self.desks_width() - (dock.len() as f32 - n) * u) / n;
-        let tight = titled > 0.0 && title_w(0.0, titled) < u + 56.0;
-        if tight { for d in &mut dock { d.titled = false } titled = 0.0 }
-        // Les titres demandés passent avant les mesures : elles prennent ce qu'ils laissent.
-        let base = lw(&dock, self.desks_width()) + titled * 56.0;
-        let ww = self.fit_widgets(&p, if info_top { corner } else if mid { place(base, M) - M - 16.0 } else { left - base - 16.0 });
-        let side = if info_top || ww == 0.0 { 0.0 } else { ww + 16.0 };
-        if titled > 0.0 {
-            let free = left - 8.0 - side - hb - 6.0 - self.desks_width() - (dock.len() as f32 - titled) * u;
-            let w = (free / titled).min(if split { 190.0 } else { 168.0 });
-            for d in &mut dock { if d.titled { d.w = if w < u + 30.0 { u } else { w } } }
-        }
-        let w0 = lw(&dock, self.desks_width());
-        self.tell_squeezed(tight);
-        closed[Slot::Dock] = mk(if mid { place(w0, M + side) } else { M }, w0, hb);
-        closed[Slot::Meters] = mk(if mid || info_top { M } else { closed[Slot::Dock].right() + 8.0 }, ww, self.row_h(self.low(Slot::Meters)));
-        closed[Slot::Status] = mk(screen.right() - M - sw, sw, self.row_h(self.low(Slot::Status)));
+        let (plan, dock) = self.plan(&p);
+        let (ww, sw) = (plan.meters.w, plan.buttons.w);
+        let mk = |x: f32, w: f32, h: f32| Rect::from_min_size(pos2(x, Y), vec2(w, h));
+        let mut closed = Slots([Rect::NOTHING; 5]);
+        closed[Slot::Dock] = mk(plan.apps.x, plan.apps.w, hb);
+        closed[Slot::Meters] = mk(plan.meters.x, ww, self.row_h(self.low(Slot::Meters)));
+        closed[Slot::Status] = mk(plan.buttons.x, sw, self.row_h(self.low(Slot::Status)));
         closed[Slot::Pill] = mk((screen.width() - pw) / 2.0, pw, H);
         // Une bulle naît au ras de la barre, sous l'élément qui l'appelle.
         let pop = if self.opened() == Some(Slot::Bubble) { self.open } else { self.body[Slot::Bubble].shown };
@@ -648,7 +619,7 @@ impl Shell {
         let mut order = Slot::ALL;
         order.sort_by(|a, b| self.body[*a].prog.total_cmp(&self.body[*b].prog));
         for (r, low) in self.strips() {
-            let r = self.fl(&ctx, r, low);
+            let r = self.on(r, low);
             let mut bg = self.t.bg;
             if self.v.cfg.frost {
                 let c = self.clear(&ctx, 6 + low as usize, r);
@@ -670,7 +641,7 @@ impl Shell {
         if want != self.want { self.want = want; self.s.get().look(self.id, |l| l.0 = want); self.s.poke() }
         // Clic à côté d'un panneau.
         if self.modal() && ctx.input(|i| i.pointer.any_pressed()) && let Some(m) = ctx.input(|i| i.pointer.interact_pos()) && let Some(o) = self.opened()
-            && !self.fl(&ctx, targets[o], self.low(o)).contains(m) && !Slot::FIXED.iter().any(|i| self.reach(self.fl(&ctx, closed[*i], self.low(*i)), *i).contains(m)) {
+            && !self.on(targets[o], self.low(o)).contains(m) && !Slot::FIXED.iter().any(|i| self.reach(self.on(closed[*i], self.low(*i)), *i).contains(m)) {
             self.set_open(Open::None);
             ctx.request_repaint();
         }
@@ -682,17 +653,10 @@ impl Shell {
         ctx.request_repaint_after(std::time::Duration::from_millis(ms + 20));
     }
 
-    /// Barre en bas : tout le dessin est calculé en haut puis retourné verticalement.
-    fn fl(&self, ctx: &Context, r: Rect, low: bool) -> Rect {
-        if !low { return r }
-        let h = ctx.viewport_rect().height();
-        Rect::from_min_max(pos2(r.left(), h - r.bottom()), pos2(r.right(), h - r.top()))
-    }
-    fn fl_h(&self, r: Rect, low: bool) -> Rect {
-        if !low { return r }
-        let h = self.pill.screen_h;
-        Rect::from_min_max(pos2(r.left(), h - r.bottom()), pos2(r.right(), h - r.top()))
-    }
+    /// Place sur l'écran de ce qui se compte depuis un bord.
+    fn on(&self, r: Rect, low: bool) -> Rect { place::on_screen(r, low, self.pill.screen_h) }
+    /// Où l'on voit un îlot en ce moment.
+    fn seen(&self, i: Slot) -> Rect { self.on(self.body[i].rect.rect(), self.low(i)) }
 
     /// Décide si la barre se montre : jamais devant une application, sauf appel du curseur au bord.
     fn visibility(&mut self, ctx: &Context, g: Band) {
@@ -715,7 +679,7 @@ impl Shell {
             // Chaque bord ne retient que ce qui en sort : ses îlots, sa bulle, son aperçu.
             let mine = |i: Slot| !split || self.side(self.low(i)) == g;
             let on = t < v.grace || edge || (self.side(self.peek.low) == g && self.peek.on()) || self.opened().is_some_and(mine) || ctx.input(|i| i.pointer.any_down())
-                || m.is_some_and(|m| Slot::ALL.into_iter().any(|i| mine(i) && (i != Slot::Bubble || self.body[Slot::Bubble].prog > 0.0) && self.fl(ctx, self.body[i].rect.rect(), low).expand(6.0).contains(m)) || self.strips().iter().any(|s| s.1 == low && self.fl(ctx, s.0, low).contains(m)));
+                || m.is_some_and(|m| Slot::ALL.into_iter().any(|i| mine(i) && (i != Slot::Bubble || self.body[Slot::Bubble].prog > 0.0) && self.on(self.body[i].rect.rect(), low).expand(6.0).contains(m)) || self.strips().iter().any(|s| s.1 == low && self.on(s.0, low).contains(m)));
             if on { v.away_since = None } else {
                 let st = *v.away_since.get_or_insert(t);
                 if t - st > if self.over_tabs(low) { 0.22 } else { 0.45 } { v.summoned = false; v.away_since = None } else { ctx.request_repaint_after_secs(0.05) }
@@ -733,9 +697,8 @@ impl Shell {
     fn here(&self, w: &Win) -> bool { self.screen.is_empty() || w.out.is_empty() || w.out == self.screen }
 
     fn hover_logic(&mut self, ctx: &Context, _now: DateTime<Local>) {
-        self.pill.screen_h = ctx.viewport_rect().height();
         let t = ctx.input(|i| i.time);
-        let over = ctx.input(|i| i.pointer.hover_pos()).is_some_and(|m| self.reach(self.fl(ctx, self.body[Slot::Pill].rect.rect(), self.low(Slot::Pill)).expand(4.0), Slot::Pill).contains(m));
+        let over = ctx.input(|i| i.pointer.hover_pos()).is_some_and(|m| self.reach(self.seen(Slot::Pill).expand(4.0), Slot::Pill).contains(m));
         if over { self.by_key = false }
         match self.open {
             Open::None if self.v.cfg.hub_hover && over && !self.v.drag && self.pill.hoverable() && self.pill.cell != Some(pill::Cell::Guide) => {
@@ -770,14 +733,14 @@ impl Shell {
 
     fn draw_island(&mut self, root: &mut Ui, i: Slot, target: Rect, dock: &[DockItem], now: DateTime<Local>) {
         let ctx = root.ctx().clone();
-        let (r, k) = (self.fl(&ctx, self.body[i].rect.rect(), self.low(i)), self.body[i].prog);
+        let (r, k) = (self.seen(i), self.body[i].prog);
         let r = r.translate(self.lean(&ctx, i, r) * (1.0 - k));
         let radius = lerp(24.0..=R_PANEL, k);
         // Le panneau central recouvre un îlot voisin : celui-ci s'arrête à son bord, rien ne transparaît sous le verre.
         let mut shown = Rect::EVERYTHING;
         let neighbour = !matches!(i, Slot::Bubble | Slot::Pill);
         if neighbour && self.body[Slot::Pill].prog > 0.0 && self.low(Slot::Pill) == self.low(i) {
-            let c = self.fl(&ctx, self.body[Slot::Pill].rect.rect(), self.low(Slot::Pill));
+            let c = self.seen(Slot::Pill);
             if r.center().x < c.center().x { shown.max.x = c.left() } else { shown.min.x = c.right() }
         }
         let mut skin = self.t;
@@ -794,7 +757,7 @@ impl Shell {
                 // Le flou déborde de l'écran : les deux coins du bord restent droits.
                 let (low, out) = (self.low(Slot::Pill), radius.min(r.height() / 2.0));
                 let body = if low { r.with_max_y(r.bottom() + radius) } else { r.with_min_y(r.top() - radius) };
-                let clear = self.clear(&ctx, i as usize, if self.opened() == Some(Slot::Pill) { self.fl(&ctx, target, low) } else { r });
+                let clear = self.clear(&ctx, i as usize, if self.opened() == Some(Slot::Pill) { self.on(target, low) } else { r });
                 if clear < 1.0 { self.panes.push((body, out)) }
                 if self.glass.ready() {
                     let (p, screen) = (root.painter(), self.whole(&ctx));
@@ -810,7 +773,7 @@ impl Shell {
             let mut p = root.painter().with_clip_rect(shown);
             if i == Slot::Bubble || fused { p.set_opacity((k * 5.0).min(1.0)) }
             // Un panneau qui s'ouvre regarde déjà ce qu'il recouvrira.
-            let to = if self.opened() == Some(i) { self.fl(&ctx, target, self.low(i)) } else { r };
+            let to = if self.opened() == Some(i) { self.on(target, self.low(i)) } else { r };
             self.plate(&p, i as usize, r, to, radius, &skin, k)
         }
         let clip = r.shrink(1.0).intersect(shown);
@@ -834,7 +797,7 @@ impl Shell {
             let what = self.body[i].shown;
             let mut full = if self.open == what { target } else { Rect::from_min_size(self.body[i].rect.rect().min, self.panel_size(what)) };
             if self.open != what { full = Rect::from_center_size(pos2(self.body[i].rect.rect().center().x, full.center().y), full.size()) }
-            let full = self.fl(&ctx, full, self.low(i));
+            let full = self.on(full, self.low(i));
             let mut u = root.new_child(UiBuilder::new().max_rect(full).id_salt(("panneau", i)));
             u.set_clip_rect(clip);
             u.set_opacity(b);
@@ -897,7 +860,7 @@ impl Shell {
 
     /// Case de la barre sous un point.
     fn item_at(&self, m: Pos2) -> Option<DockItem> {
-        let r = self.reach(self.fl_h(self.body[Slot::Dock].rect.rect(), self.low(Slot::Dock)), Slot::Dock);
+        let r = self.reach(self.seen(Slot::Dock), Slot::Dock);
         if !r.contains(m) { return None }
         self.dock(self.v.cfg.labels).into_iter().find(|i| self.anim.get(&i.id()).is_some_and(|a| (a.x.x..a.x.x + a.w.x).contains(&(m.x - r.left()))))
     }
@@ -1302,7 +1265,6 @@ impl Shell {
         };
         if let Some(f) = full { ring(p, at + vec2(7.0, 0.0), 6.0, f, 2.5, c, self.t.raised) }
     }
-    /// Garde les premiers widgets qui tiennent : rien ne passe jamais sous la pilule.
     /// Dit aux réglages ce qui est allumé mais n'a pas trouvé sa place.
     fn tell_squeezed(&mut self, titles: bool) {
         if !self.lead { return }
@@ -1313,31 +1275,37 @@ impl Shell {
         if !self.v.cfg.info_in_pill() { v.extend(WIDGETS.iter().filter(|w| self.lost.contains(&w.0)).map(|w| w.1.to_lowercase())) }
         if v != self.squeezed { self.s.get().squeezed = v.clone(); self.squeezed = v }
     }
-    fn fit_widgets(&mut self, p: &Painter, room: f32) -> f32 {
-        let mut x = 16.0;
+    /// Demande sa part à chaque îlot, puis note ce qu'il a obtenu. Rend aussi les applications, à leur largeur.
+    fn plan(&mut self, p: &Painter) -> (place::Plan, Vec<DockItem>) {
+        let c = &self.v.cfg;
+        let mut dock = if c.show_apps { self.dock(c.labels) } else { vec![] };
+        let mut words: Vec<(Word, f32, f32)> = self.front_name().map(|n| (Word::Front, width(p, &n, semi(13.0)).min(160.0) + 18.0, 0.0)).into_iter().collect();
+        if !c.info_in_pill() { words.extend(c.widgets.iter().filter_map(|n| Some((Word::Meter(*n), self.widget_w(p, *n)?, if c.gauges { Self::gauge_w(*n) } else { 0.0 })))) }
+        let row = place::Row { width: self.width, split: c.split, center: c.center, meters_top: c.side_top(), buttons_top: c.status_top() };
+        let want = place::Want {
+            icons: dock.len(), titled: dock.iter().filter(|d| d.titled).count(), unit: self.unit(), ends: self.bar_h(), desks: self.desks_width(),
+            words: words.iter().map(|w| (w.1, w.2)).collect(),
+            buttons: (!c.status_in_pill()).then(|| self.status_zones().iter().map(|z| z.4).sum()),
+            tray: if c.tray { self.v.tray.len() } else { 0 },
+        };
+        let plan = place::solve(row, &want);
+        for d in dock.iter_mut().filter(|d| d.titled) { match plan.title { Some(w) => d.w = w, None => d.titled = false } }
+        self.tray_max = plan.tray;
         self.shown_w.clear();
         self.lost.clear();
-        if let Some(n) = self.front_name() {
-            let w = width(p, &n, semi(13.0)).min(160.0) + 18.0;
-            if x + w <= room { x += w; self.shown_w.push((Word::Front, w)) }
-        }
-        for n in if self.v.cfg.info_in_pill() { vec![] } else { self.v.cfg.widgets.clone() } {
-            let Some(w) = self.widget_w(p, n) else { continue };
-            if x + w > room { self.lost.push(n); continue }
-            x += w;
-            self.shown_w.push((Word::Meter(n), w));
-        }
-        // Courbe et anneaux dans la place qui reste : aucune mesure n'y perd la sienne.
         self.gauged.clear();
-        for i in 0..self.shown_w.len() {
-            let Word::Meter(n) = self.shown_w[i].0 else { continue };
-            let g = Self::gauge_w(n);
-            if !self.v.cfg.gauges || g == 0.0 || x + g > room { continue }
-            x += g;
-            self.shown_w[i].1 += g;
-            self.gauged.push(n);
+        for ((word, w, g), kept) in words.into_iter().zip(&plan.words) {
+            match (word, kept) {
+                (_, Some(gauge)) => {
+                    self.shown_w.push((word, if *gauge { w + g } else { w }));
+                    if *gauge && let Word::Meter(n) = word { self.gauged.push(n) }
+                }
+                (Word::Meter(n), None) => self.lost.push(n),
+                (Word::Front, None) => {}
+            }
         }
-        if self.shown_w.is_empty() { 0.0 } else { x }
+        self.tell_squeezed(want.titled > 0 && plan.title.is_none());
+        (plan, dock)
     }
     fn draw_widgets(&mut self, ui: &mut Ui, r: Rect) {
         let (resp, h) = hot(ui, self.reach(r, Slot::Meters), "widgets");
@@ -1529,9 +1497,9 @@ mod tests {
                 let sh = run(c, size, Open::None);
                 places += &format!("{w} {layout} {status:?} {info:?} {solid}");
                 // La largeur de l'encoche dépend de l'heure qu'il est : seuls son centre et sa hauteur comptent.
-                for i in Slot::FIXED { let r = sh.fl_h(sh.body[i].rect.rect(), sh.low(i)); places += &if i == Slot::Pill { format!(" {:.1}/{:.1}/{:.1}", r.center().x, r.top(), r.height()) } else { format!(" {:.1}/{:.1}/{:.1}/{:.1}", r.left(), r.top(), r.width(), r.height()) } }
+                for i in Slot::FIXED { let r = sh.seen(i); places += &if i == Slot::Pill { format!(" {:.1}/{:.1}/{:.1}", r.center().x, r.top(), r.height()) } else { format!(" {:.1}/{:.1}/{:.1}/{:.1}", r.left(), r.top(), r.width(), r.height()) } }
                 places += "\n";
-                let v: Vec<Rect> = Slot::FIXED.into_iter().map(|i| sh.fl_h(sh.body[i].rect.rect(), sh.low(i))).filter(|r| r.width() > 2.0).collect();
+                let v: Vec<Rect> = Slot::FIXED.into_iter().map(|i| sh.seen(i)).filter(|r| r.width() > 2.0).collect();
                 for (i, a) in v.iter().enumerate() {
                     assert!(screen.contains_rect(*a), "{a:?} sort de l'écran : {ctx}");
                     for b in &v[i + 1..] { assert!(!a.shrink(0.5).intersects(b.shrink(0.5)), "{a:?} et {b:?} se chevauchent : {ctx}") }
@@ -1542,7 +1510,7 @@ mod tests {
                     let mut c = sh.v.cfg.clone();
                     c.solid = false;
                     let sh = run(c, size, o);
-                    let r = sh.fl_h(sh.body[Slot::Bubble].rect.rect(), sh.low(Slot::Bubble));
+                    let r = sh.seen(Slot::Bubble);
                     places += &format!("{o:?} {:.1}/{:.1}/{:.1}/{:.1}\n", r.left(), r.top(), r.width(), r.height());
                     assert!(screen.contains_rect(r) && r.height() > 100.0, "{o:?} {r:?} : {ctx}");
                     if o == Open::Prefs { assert!((r.center() - screen.center()).length() < 1.0, "réglages hors du centre : {ctx}"); continue }
@@ -1601,7 +1569,7 @@ mod essais {
             let (end, mut due) = (self.n + n, self.n as f32 + self.next * 60.0);
             while self.n < end { if self.n as f32 + 1.0 >= due { self.image(vec![]); due = self.n as f32 + self.next * 60.0 } else { self.n += 1 } }
         }
-        fn icone(&self, key: &str) -> Pos2 { let r = self.shell.fl_h(self.shell.body[Slot::Dock].rect.rect(), self.shell.low(Slot::Dock)); pos2(r.left() + self.shell.anim[key].x.x + self.shell.unit() / 2.0, r.center().y) }
+        fn icone(&self, key: &str) -> Pos2 { let r = self.shell.seen(Slot::Dock); pos2(r.left() + self.shell.anim[key].x.x + self.shell.unit() / 2.0, r.center().y) }
         fn survole(&mut self, key: &str) { let m = self.icone(key); self.images(40, vec![egui::Event::PointerMoved(m)]); }
     }
     /// Le verre dessine le fond d'écran là où rien n'est derrière ; ailleurs, il rend la main au flou du bureau.
@@ -1663,7 +1631,7 @@ mod essais {
             b.survole("a");
             assert!(b.shell.peek.on(), "disposition {layout} : l'aperçu s'ouvre");
             let low = b.shell.low(Slot::Dock);
-            let shown = b.shell.fl_h(b.shell.peek.painted().unwrap(), low);
+            let shown = b.shell.on(b.shell.peek.painted().unwrap(), low);
             let mut first = vec![egui::Event::PointerGone];
             let (mut faded, mut wiped) = (0, false);
             for _ in 0..40 {
@@ -1738,7 +1706,7 @@ mod essais {
         b.images(60, vec![]);
         b.shell.set_open(Open::Desks);
         b.images(60, vec![]);
-        let r = b.shell.fl_h(b.shell.body[Slot::Bubble].rect.rect(), b.shell.low(Slot::Bubble));
+        let r = b.shell.seen(Slot::Bubble);
         assert!(r.height() > 200.0 && Rect::from_min_size(Pos2::ZERO, vec2(1600.0, 900.0)).contains_rect(r), "{r:?}");
         let mut clic = |b: &mut Banc, m: Pos2| { for pressed in [true, false] { b.image(vec![egui::Event::PointerMoved(m), egui::Event::PointerButton { pos: m, button: PointerButton::Primary, pressed, modifiers: Default::default() }]); } b.images(5, vec![]); rx.try_iter().filter(|a| !matches!(a, Action::Shots(_))).collect::<Vec<_>>() };
         let row = |i: f32| r.top() + 68.0 + i * 40.0;
@@ -1920,7 +1888,7 @@ mod essais {
         { let mut d = b.s.get(); d.cfg.set_layout(3); d.cfg.app_menu = true; d.windows[0].active = true; }
         b.images(60, vec![]);
         assert_eq!(b.shell.shown_w.first().map(|w| w.0), Some(Word::Front));
-        let r = b.shell.fl_h(b.shell.body[Slot::Meters].rect.rect(), b.shell.low(Slot::Meters));
+        let r = b.shell.seen(Slot::Meters);
         b.images(60, vec![egui::Event::PointerMoved(pos2(r.left() + 24.0, r.center().y))]);
         assert!(b.shell.peek.on() && !b.shell.peek.low);
     }
@@ -1930,7 +1898,7 @@ mod essais {
         let mut b = Banc::new();
         b.s.get().cfg.set_layout(3);
         b.images(60, vec![]);
-        let top = b.shell.fl_h(b.shell.body[Slot::Status].rect.rect(), b.shell.low(Slot::Status)).center();
+        let top = b.shell.seen(Slot::Status).center();
         for (at, low) in [(b.icone("a"), true), (top, false), (b.icone("a"), true)] {
             b.images(60, vec![egui::Event::PointerMoved(at)]);
             assert!(b.shell.peek.on() && b.shell.peek.low == low, "aperçu en bas : {low}");

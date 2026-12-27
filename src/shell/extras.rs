@@ -91,7 +91,7 @@ impl Shell {
         let low = self.peek.low;
         let mouse = ctx.input(|i| i.pointer.hover_pos());
         // Le passage entre l'icône et l'aperçu compte comme dessus.
-        let over = self.peek.area().is_some_and(|r| mouse.is_some_and(|m| self.fl(&ctx, r.with_min_y(self.band(low) - 8.0), low).expand2(vec2(6.0, 4.0)).contains(m)));
+        let over = self.peek.area().is_some_and(|r| mouse.is_some_and(|m| self.on(r.with_min_y(self.band(low) - 8.0), low).expand2(vec2(6.0, 4.0)).contains(m)));
         if self.open != Open::None || self.vis[self.side(low)].hidden { self.peek.cur = None; self.peek.wait = None }
         else if let Some(h) = hover {
             self.peek.leave = None;
@@ -136,7 +136,7 @@ impl Shell {
             if !s.done() { ctx.request_repaint() }
             s.rect()
         };
-        let r = self.fl(&ctx, r, low);
+        let r = self.on(r, low);
         let th = self.t;
         let mut u = root.new_child(UiBuilder::new().max_rect(r).id_salt("apercu"));
         u.set_opacity(self.peek.a);
@@ -287,12 +287,12 @@ impl Shell {
 
     // ---------- icônes de notification ----------
     pub(super) fn tray_items(&self) -> &[Tray] { if self.v.cfg.tray { &self.v.tray[..self.v.tray.len().min(self.tray_max)] } else { &[] } }
-    pub(super) fn tray_width(&self) -> f32 { let n = self.tray_items().len() as f32; if n > 0.0 { n * 27.0 + 14.0 } else { 0.0 } }
+    pub(super) fn tray_width(&self) -> f32 { place::tray_width(self.tray_items().len()) }
     pub(super) fn draw_tray(&mut self, ui: &mut Ui, r: Rect) {
         let t = self.t;
         let mut x = r.left() + 22.0;
         for i in self.tray_items().to_vec() {
-            let q = Rect::from_center_size(pos2(x, r.center().y), vec2(27.0, r.height()));
+            let q = Rect::from_center_size(pos2(x, r.center().y), vec2(place::TRAY, r.height()));
             let (resp, h) = hot(ui, self.reach(q, Slot::Status), ("zone", &i.id));
             let s = 17.0 + 2.0 * h;
             let ic_r = Rect::from_center_size(q.center(), Vec2::splat(s));
@@ -309,7 +309,7 @@ impl Shell {
             if resp.clicked() { self.peek.dismiss(); if i.only_menu { self.open_menu(&i.id) } else { self.s.act(Action::Tray(i.id.clone(), "Activate")) } }
             if resp.middle_clicked() { self.s.act(Action::Tray(i.id.clone(), "SecondaryActivate")) }
             if resp.secondary_clicked() { self.peek.dismiss(); self.open_menu(&i.id) }
-            x += 27.0;
+            x += place::TRAY;
         }
         if !self.v.cfg.status_in_pill() { ui.painter().vline(x - 7.0, (r.center().y - 7.0)..=(r.center().y + 7.0), Stroke::new(1.0, t.line)); }
     }
