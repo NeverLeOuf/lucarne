@@ -6,9 +6,9 @@ use std::sync::{Arc, Mutex};
 
 /// Le raccourci en place, et ce que le changement demandé a donné.
 type Told = (String, Option<(String, bool)>);
-pub struct Settings { s: S, c: Config, auto: bool, key: String, wait: Option<Arc<Mutex<Option<Told>>>>, msg: Option<(String, bool)>, root: String, feed: String, page: usize, #[cfg_attr(windows, allow(dead_code))] asked: bool }
+pub struct Settings { s: S, c: Config, auto: bool, key: String, wait: Option<Arc<Mutex<Option<Told>>>>, msg: Option<(String, bool)>, root: String, feed: String, page: usize, deep: bool, #[cfg_attr(windows, allow(dead_code))] asked: bool }
 impl Settings {
-    pub fn new(s: &S) -> Settings { let c = s.get().cfg.clone(); Settings { s: s.clone(), c, auto: crate::sys::autostart(None).unwrap_or(false), key: String::new(), wait: None, msg: None, root: String::new(), feed: String::new(), page: 0, asked: false }.ask_key(None) }
+    pub fn new(s: &S) -> Settings { let c = s.get().cfg.clone(); Settings { s: s.clone(), c, auto: crate::sys::autostart(None).unwrap_or(false), key: String::new(), wait: None, msg: None, root: String::new(), feed: String::new(), page: 0, deep: false, asked: false }.ask_key(None) }
     /// KDE peut mettre plusieurs secondes à répondre : la question part à part, la fenêtre reste vive.
     fn ask_key(mut self, take: Option<bool>) -> Settings { self.key_job(take); self }
     fn key_job(&mut self, take: Option<bool>) {
@@ -22,7 +22,7 @@ impl Settings {
         });
     }
     /// Ouvert sur une page : « lucarne settings apparence ».
-    pub fn at(s: &S, page: &str) -> Settings { let mut o = Settings::new(s); o.page = PAGES.iter().position(|p| p.to_lowercase() == page.to_lowercase()).unwrap_or(0); o }
+    pub fn at(s: &S, page: &str) -> Settings { let mut o = Settings::new(s); if let Some(i) = PAGES.iter().position(|p| p.to_lowercase() == page.to_lowercase()) { (o.page, o.deep) = (i, true) } o }
 }
 fn card(ui: &mut Ui, t: &Theme, title: &str, f: impl FnOnce(&mut Ui)) {
     // Un titre, ses réglages, un filet : la page se lit d'un trait, sans boîtes empilées.
@@ -54,11 +54,19 @@ fn choice(ui: &mut Ui, t: &Theme, opts: &[(&str, bool)]) -> Option<usize> { segm
 const PAGES: [&str; 4] = ["Barre", "Apparence", "Comportement", "Données"];
 /// Ce qu'une vignette montre au bord de l'écran.
 #[derive(Clone, Copy)]
-enum Bit { Notch, Apps, Words, Menus, Buttons }
-/// Bureau miniature : fond, fenêtre, et les morceaux de la barre à leur place. `ghost` : cachés, à peine tracés.
-fn desk(p: &Painter, s: Rect, t: &Theme, bits: &[(Bit, f32, bool)], ghost: bool) {
+enum Bit { Notch, Apps, Titles, Words, Menus, Buttons }
+/// Fond d'écran miniature.
+pub fn backdrop(p: &Painter, s: Rect, t: &Theme) {
     let (a, b) = if t.dark { (t.fill.lerp_to_gamma(t.bg, 0.55), t.second.lerp_to_gamma(t.bg, 0.78)) } else { (t.fill.lerp_to_gamma(Color32::WHITE, 0.45), t.second.lerp_to_gamma(Color32::WHITE, 0.62)) };
     wash(p, s, 10.0, a, b);
+}
+/// Une barre toute prête, en image.
+pub fn preset_art(p: &Painter, s: Rect, t: &Theme, i: usize) {
+    desk(p, s, t, match i { BARE | FLUID => &[(Bit::Notch, 0.5, true), (Bit::Apps, 0.5, false)], MAC => &[(Bit::Menus, 0.0, true), (Bit::Notch, 0.5, true), (Bit::Buttons, 1.0, true), (Bit::Apps, 0.5, false)], _ => &[(Bit::Words, 0.0, true), (Bit::Notch, 0.5, true), (Bit::Buttons, 1.0, true), (Bit::Titles, 0.0, false)] }, i == BARE);
+}
+/// Bureau miniature : fond, fenêtre, et les morceaux de la barre à leur place. `ghost` : cachés, à peine tracés.
+fn desk(p: &Painter, s: Rect, t: &Theme, bits: &[(Bit, f32, bool)], ghost: bool) {
+    backdrop(p, s, t);
     let k = (s.width() / 160.0).clamp(0.7, 1.4);
     let win = Rect::from_center_size(s.center(), vec2(s.width() * 0.5, s.height() * 0.44));
     rr(p, win.translate(vec2(0.0, 1.5)).expand(1.0), 6.0, Color32::from_black_alpha(if t.dark { 60 } else { 24 }));
@@ -72,7 +80,7 @@ fn desk(p: &Painter, s: Rect, t: &Theme, bits: &[(Bit, f32, bool)], ghost: bool)
     let (glass, ink) = if ghost { (glass.gamma_multiply(0.3), ink.gamma_multiply(0.35)) } else { (glass, ink) };
     let mute = |c: Color32| if ghost { c.gamma_multiply(0.3) } else { c };
     for &(b, x, top) in bits {
-        let (w, h) = match b { Bit::Notch => (34.0, 9.0), Bit::Apps => (50.0, 11.0), Bit::Words => (30.0, 8.0), Bit::Menus => (40.0, 8.0), Bit::Buttons => (24.0, 8.0) };
+        let (w, h) = match b { Bit::Notch => (34.0, 9.0), Bit::Apps => (50.0, 11.0), Bit::Titles => (112.0, 9.0), Bit::Words => (30.0, 8.0), Bit::Menus => (40.0, 8.0), Bit::Buttons => (24.0, 8.0) };
         let (w, h) = (w * k, h * k);
         let cx = if x == 0.0 { s.left() + 5.0 + w / 2.0 } else if x == 1.0 { s.right() - 5.0 - w / 2.0 } else { s.center().x };
         let y = if top { if matches!(b, Bit::Notch) { s.top() + h / 2.0 } else { s.top() + 4.0 + h / 2.0 } } else { s.bottom() - 4.0 - h / 2.0 };
@@ -83,6 +91,7 @@ fn desk(p: &Painter, s: Rect, t: &Theme, bits: &[(Bit, f32, bool)], ghost: bool)
         match b {
             Bit::Notch => { p.rect_filled(r, CornerRadius { nw: 0, ne: 0, sw: 5, se: 5 }, mute(Color32::from_black_alpha(225))); if !ghost { rr(p, Rect::from_center_size(pos2(cx, y), vec2(w * 0.4, 2.2 * k)), 1.2, Color32::from_white_alpha(210)) } }
             Bit::Apps => { rr(p, r, h / 2.0, glass); dots(cx, 5, &app) }
+            Bit::Titles => { rr(p, r, h / 2.0, glass); for i in 0..4 { let x = r.left() + (9.0 + i as f32 * 26.0) * k; rr(p, Rect::from_center_size(pos2(x, y), Vec2::splat(5.0 * k)), 1.8, mute(app(i))); line(x + 10.0 * k, 11.0 * k) } }
             Bit::Words => { rr(p, r, h / 2.0, glass); line(cx, w * 0.62) }
             Bit::Buttons => { rr(p, r, h / 2.0, glass); for i in -1..=1 { p.circle_filled(pos2(cx + i as f32 * 6.0 * k, y), 1.6 * k, ink); } }
             Bit::Menus => { rr(p, r, h / 2.0, glass); for (x, w) in [(-11.0, 10.0), (1.0, 7.0), (12.0, 8.0)] { line(cx + x * k, w * k) } }
@@ -110,31 +119,58 @@ fn tile(ui: &mut Ui, t: &Theme, size: Vec2, id: impl std::hash::Hash + std::fmt:
     text(p, pos2(q.center().x, q.bottom() - 15.0), Align2::CENTER_CENTER, name, if on { semi(12.0) } else { regular(12.0) }, if on { t.text } else { t.dim });
     resp
 }
-/// Les barres toutes prêtes, en images ; ce que chacune fait s'écrit dessous.
-fn preset_tiles(ui: &mut Ui, t: &Theme, c: &mut Config) {
-    const ALL: [(&str, &str); 4] = [
-        ("Minimaliste", "Rien à l'écran. Le bord du bas fait venir la barre, le milieu du haut l'encoche."),
-        ("Essentiel", "En bas la recherche et tes applications. Le reste dans l'encoche."),
-        ("macOS", if cfg!(target_os = "linux") { "Nom et menus de l'application en haut à gauche, boutons à droite, dock en bas. Les menus quittent les fenêtres : relance les applications ouvertes." } else { "Nom de l'application en haut à gauche, boutons à droite, dock en bas." }),
-        ("Complet", "Infos système en haut à gauche, boutons en haut à droite, applications en bas."),
-    ];
+/// Les barres toutes prêtes, en images ; ce que chacune fait s'écrit dessous. `big` : seules sur leur page, par deux.
+fn preset_tiles(ui: &mut Ui, t: &Theme, art: &Theme, c: &mut Config, big: bool) {
     let now = c.preset_now();
     let mut seen = now;
+    let n = if big && ui.available_width() < 640.0 { 2 } else { 4 };
+    let w = (ui.available_width() - 10.0 * (n - 1) as f32) / n as f32;
+    ui.spacing_mut().item_spacing.y = 10.0;
+    for row in PRESETS.chunks(n) {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 10.0;
+            for (i, name, ..) in row {
+                let r = tile(ui, t, vec2(w, if big { 146.0 } else { 124.0 }), ("tout prêt", i), name, now == Some(*i), |p, q| preset_art(p, Rect::from_min_max(q.min + vec2(8.0, 8.0), pos2(q.right() - 8.0, q.bottom() - 30.0)), art, *i));
+                if r.hovered() { seen = Some(*i) }
+                if r.clicked() && now != Some(*i) { c.choose(*i) }
+            }
+        });
+    }
+    // Toujours deux lignes : rien ne saute dessous quand on passe d'une vignette à l'autre.
+    let say = seen.and_then(|i| PRESETS.iter().find(|p| p.0 == i)).map_or("Ta barre à toi. Un clic sur une vignette l'essaie, « Ma barre » y revient.", |p| p.3);
+    ui.allocate_ui(vec2(ui.available_width(), 32.0), |ui| { ui.set_min_height(32.0); ui.add(Label::new(RichText::new(say).font(regular(12.0)).color(t.dim)).wrap()) });
+}
+/// Clair, sombre ou les deux : ce que Lucarne donnera, dans les couleurs du thème en place.
+fn shade_tiles(ui: &mut Ui, t: &Theme, seed: Seed, c: &mut Config) {
+    let w = (ui.available_width() - 20.0) / 3.0;
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 10.0;
+        for (s, name) in [(Shade::Auto, "Comme le système"), (Shade::Light, "Clair"), (Shade::Dark, "Sombre")] {
+            let r = tile(ui, t, vec2(w, 112.0), ("clarté", name), name, c.theme == s, |p, q| {
+                let q = Rect::from_min_max(q.min + vec2(8.0, 8.0), pos2(q.right() - 8.0, q.bottom() - 30.0));
+                let look = |dark: bool| c.palette.palette().map_or_else(|| Theme::from_seed(seed, dark), |p| Theme::from_palette(p, dark));
+                match s {
+                    Shade::Light => desk(p, q, &look(false), bits(1), false),
+                    Shade::Dark => desk(p, q, &look(true), bits(1), false),
+                    // Une moitié de chaque : le jour à gauche, la nuit à droite.
+                    Shade::Auto => for dark in [false, true] { let h = if dark { q.with_min_x(q.center().x) } else { q.with_max_x(q.center().x) }; desk(&p.with_clip_rect(h.expand2(vec2(0.0, 2.0)).intersect(p.clip_rect())), q, &look(dark), bits(1), false) }
+                }
+            });
+            if r.clicked() { c.theme = s }
+        }
+    });
+}
+const SIZES: [(f32, &str); 4] = [(1.0, "Petite"), (1.2, "Normale"), (1.4, "Grande"), (1.6, "Très grande")];
+/// La taille, montrée par la taille.
+fn size_tiles(ui: &mut Ui, t: &Theme, c: &mut Config) {
     let w = (ui.available_width() - 30.0) / 4.0;
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 10.0;
-        for (i, (name, _)) in ALL.iter().enumerate() {
-            let r = tile(ui, t, vec2(w, 124.0), ("tout prêt", i), name, now == Some(i), |p, q| {
-                let s = Rect::from_min_max(q.min + vec2(8.0, 8.0), pos2(q.right() - 8.0, q.bottom() - 30.0));
-                desk(p, s, t, match i { 0 | 1 => &[(Bit::Notch, 0.5, true), (Bit::Apps, 0.5, false)], 2 => &[(Bit::Menus, 0.0, true), (Bit::Notch, 0.5, true), (Bit::Buttons, 1.0, true), (Bit::Apps, 0.5, false)], _ => bits(3) }, i == 0);
-            });
-            if r.hovered() { seen = Some(i) }
-            if r.clicked() && now != Some(i) { c.choose(i) }
+        for (i, (z, name)) in SIZES.into_iter().enumerate() {
+            let r = tile(ui, t, vec2(w, 82.0), ("taille", i), name, (c.zoom - z).abs() < 0.05, |p, q| { text(p, pos2(q.center().x, q.top() + 30.0), Align2::CENTER_CENTER, "Aa", display([13.0, 15.0, 20.0, 28.0][i]), t.text); });
+            if r.clicked() { c.zoom = z }
         }
     });
-    // Toujours deux lignes : rien ne saute dessous quand on passe d'une vignette à l'autre.
-    let say = seen.map_or("Ta barre à toi. Un clic sur une vignette l'essaie, « Ma barre » y revient.", |i| ALL[i].1);
-    ui.allocate_ui(vec2(ui.available_width(), 32.0), |ui| { ui.set_min_height(32.0); ui.add(Label::new(RichText::new(say).font(regular(12.0)).color(t.dim)).wrap()) });
 }
 /// Les thèmes, chacun montré en clair et en sombre.
 fn theme_tiles(ui: &mut Ui, t: &Theme, seed: Seed, c: &mut Config) {
@@ -234,14 +270,24 @@ impl Settings {
         // Repart toujours de l'état courant : la barre épingle aussi des applications.
         self.c = self.s.get().cfg.clone();
         let before = self.c.clone();
-        ui.label(RichText::new("Réglages").font(display(20.0)));
+        // Deux niveaux : l'essentiel en images, ou tout. Une page demandée par son nom s'ouvre quoi qu'il en soit.
+        let mut all = self.c.expert || self.deep;
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("Réglages").font(display(20.0)));
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.spacing_mut().item_spacing.x = 10.0;
+                if toggle(ui, &mut all, &t).on_hover_text("Montre tous les réglages, rangés par page").changed() { (self.c.expert, self.deep) = (all, false) }
+                ui.label(RichText::new("Avancé").font(semi(13.0)).color(if all { t.text } else { t.dim }));
+            });
+        });
         ui.add_space(4.0);
-        if let Some(i) = segments(ui, &t, &[0, 1, 2, 3].map(|i| (PAGES[i], i == self.page)), true) { self.page = i }
+        if all && let Some(i) = segments(ui, &t, &[0, 1, 2, 3].map(|i| (PAGES[i], i == self.page)), true) { self.page = i }
         if let Some((m, bad)) = &self.msg { ui.add_space(4.0); ui.label(RichText::new(m).color(if *bad { t.warn } else { t.accent })); }
         ui.add_space(8.0);
         // Chaque page garde sa propre hauteur de lecture.
-        ScrollArea::vertical().id_salt(self.page).auto_shrink(false).show(ui, |ui| {
+        ScrollArea::vertical().id_salt((all, self.page)).auto_shrink(false).show(ui, |ui| {
             if panel { ui.set_max_width(ui.available_width() - 8.0) }
+            if !all { return self.first_page(ui, &t) }
             match self.page { 0 => self.bar_page(ui, &t), 1 => self.look_page(ui, &t), 2 => self.use_page(ui, &t), _ => self.data_page(ui, &t) }
         });
         if self.c != before {
@@ -249,25 +295,47 @@ impl Settings {
             ui.ctx().request_repaint();
         }
     }
+    /// Tout ce dont la plupart des gens auront besoin, en images. Le reste attend derrière « Avancé ».
+    fn first_page(&mut self, ui: &mut Ui, t: &Theme) {
+        let seed = self.s.get().seed;
+        #[cfg(windows)]
+        if matches!(self.s.get().update, crate::update::Update::Ready(..)) { self.version_card(ui, t) }
+        card(ui, t, "Style de barre", |ui| {
+            preset_tiles(ui, t, &theme(&self.s), &mut self.c, true);
+            self.mine_lines(ui, t);
+        });
+        self.squeezed_card(ui, t);
+        card(ui, t, "Clair ou sombre", |ui| shade_tiles(ui, t, seed, &mut self.c));
+        card(ui, t, "Taille", |ui| size_tiles(ui, t, &mut self.c));
+        card(ui, t, "Démarrage", |ui| self.start_line(ui, t));
+        card(ui, t, "Aller plus loin", |ui| {
+            self.welcome_line(ui, t);
+            line(ui, t, "Tous les réglages", "Thèmes de couleur, animations, agendas, météo, ce que montre chaque barre…", |ui| if button(ui, "", "Afficher", false, t).clicked() { self.c.expert = true });
+        });
+    }
+    /// Ce que l'utilisateur a changé à la barre toute prête, et le chemin du retour.
+    fn mine_lines(&mut self, ui: &mut Ui, t: &Theme) {
+        let mine = self.c.touched();
+        if !mine.is_empty() { line(ui, t, &format!("Avec tes choix : {}", mine.join(", ")), "Ils te suivent d'une barre toute prête à l'autre.", |ui| if button(ui, "", "Remettre d'origine", false, t).clicked() { self.c.pristine() }) }
+        if self.c.mine.is_some() && self.c.preset_now().is_some() { line(ui, t, "Ma barre", "La tienne, telle qu'elle était avant d'en essayer une autre.", |ui| if button(ui, "", "Reprendre", false, t).clicked() { self.c.back() }) }
+    }
+    fn start_line(&mut self, ui: &mut Ui, t: &Theme) {
+        line(ui, t, "Lancer au démarrage", "Lucarne s'ouvre avec ta session.", |ui| if toggle(ui, &mut self.auto, t).changed() && let Err(e) = crate::sys::autostart(Some(self.auto)) { self.msg = Some((e.to_string(), true)); self.auto = false });
+    }
+    fn welcome_line(&mut self, ui: &mut Ui, t: &Theme) {
+        // La barre voit le réglage changer, même depuis une autre fenêtre, et rouvre l'accueil.
+        line(ui, t, "Revoir l'accueil", "Les styles et les trois gestes à connaître. Les astuces reviennent aussi.", |ui| if button(ui, "", "Revoir", false, t).clicked() { self.c.welcomed = false; self.c.learned.clear() });
+    }
     fn bar_page(&mut self, ui: &mut Ui, t: &Theme) {
         // Les libellés suivent la disposition : « En bas » n'a de sens que s'il y a deux bords.
         let place = |ui: &mut Ui, split: bool, now: usize| if split { choice(ui, t, &[("Encoche", now == 0), ("En haut", now == 1), ("En bas", now == 2)]).map(|i| [Place::Pill, Place::Top, Place::Bar][i]) }
             else { choice(ui, t, &[("Encoche", now == 0), ("Barre", now != 0)]).map(|i| [Place::Pill, Place::Bar][i]) };
         card(ui, t, "Tout prêt", |ui| {
-            preset_tiles(ui, t, &mut self.c);
-            let mine = self.c.touched();
-            if !mine.is_empty() { line(ui, t, &format!("Avec tes choix : {}", mine.join(", ")), "Ils te suivent d'une barre toute prête à l'autre.", |ui| if button(ui, "", "Remettre d'origine", false, t).clicked() { self.c.pristine() }) }
-            if self.c.mine.is_some() && self.c.preset_now().is_some() { line(ui, t, "Ma barre", "La tienne, telle qu'elle était avant d'en essayer une autre.", |ui| if button(ui, "", "Reprendre", false, t).clicked() { self.c.back() }) }
+            preset_tiles(ui, t, &theme(&self.s), &mut self.c, false);
+            self.mine_lines(ui, t);
             line(ui, t, "Économe", "Coupe d'un geste la transparence, les animations et les miniatures. Pour un vieux PC ou la batterie.", |ui| { let mut on = self.c.frugal(); if toggle(ui, &mut on, t).changed() { self.c.set_frugal(on) } });
         });
-        // Un réglage allumé qui ne change rien à l'écran laisse croire à un bug : on dit pourquoi, et quoi faire.
-        let lost = self.s.get().squeezed.clone();
-        if !lost.is_empty() {
-            card(ui, t, "Pas assez de place", |ui| {
-                let say = if self.c.split { "Baisse la taille de l'interface (Apparence), ou mets moins de choses sur le même bord." } else { "La barre partage sa ligne avec l'encoche. « Encoche + barre » ou « Deux barres » donnent toute la largeur." };
-                line(ui, t, &format!("Allumé, mais caché : {}", lost.join(", ")), say, |ui| if !self.c.split && button(ui, "", "Deux barres", true, t).clicked() { self.c.set_layout(3) });
-            });
-        }
+        self.squeezed_card(ui, t);
         card(ui, t, "Disposition", |ui| {
             if let Some(i) = segments(ui, t, &LAYOUTS.map(|l| (l.1, l.0 == self.c.layout())), true) { self.c.set_layout(LAYOUTS[i].0) }
             ui.label(RichText::new(match self.c.layout() {
@@ -332,6 +400,16 @@ impl Settings {
             if cfg!(target_os = "linux") { line(ui, t, "Micro et caméra", "Dit quelle application t'écoute ou te filme, tant que ça dure.", |ui| { toggle(ui, &mut self.c.live, t); }) }
         });
     }
+    fn squeezed_card(&mut self, ui: &mut Ui, t: &Theme) {
+        // Un réglage allumé qui ne change rien à l'écran laisse croire à un bug : on dit pourquoi, et quoi faire.
+        let lost = self.s.get().squeezed.clone();
+        if !lost.is_empty() {
+            card(ui, t, "Pas assez de place", |ui| {
+                let say = if self.c.split { "Baisse la taille de l'interface (Apparence), ou mets moins de choses sur le même bord." } else { "La barre partage sa ligne avec l'encoche. « Encoche + barre » ou « Deux barres » donnent toute la largeur." };
+                line(ui, t, &format!("Allumé, mais caché : {}", lost.join(", ")), say, |ui| if !self.c.split && button(ui, "", "Deux barres", true, t).clicked() { self.c.set_layout(3) });
+            });
+        }
+    }
     fn look_page(&mut self, ui: &mut Ui, t: &Theme) {
         card(ui, t, "Thèmes", |ui| { let seed = self.s.get().seed; theme_tiles(ui, t, seed, &mut self.c) });
         card(ui, t, "Apparence", |ui| {
@@ -349,7 +427,7 @@ impl Settings {
                     if resp.clicked() { self.c.accent = h }
                 }
             });
-            line(ui, t, "Taille", "Textes, icônes et barres, tout ensemble.", |ui| { let z = [1.0, 1.2, 1.4, 1.6]; let on = |i: usize| (self.c.zoom - z[i]).abs() < 0.05; if let Some(i) = choice(ui, t, &[("Petite", on(0)), ("Normale", on(1)), ("Grande", on(2)), ("Très grande", on(3))]) { self.c.zoom = z[i] } });
+            line(ui, t, "Taille", "Textes, icônes et barres, tout ensemble.", |ui| { if let Some(i) = choice(ui, t, &SIZES.map(|(z, n)| (n, (self.c.zoom - z).abs() < 0.05))) { self.c.zoom = SIZES[i].0 } });
             line(ui, t, "Matière", if self.c.frost && self.c.liquid { "Le fond d'écran se courbe sur les bords, comme sous une goutte. Devant une fenêtre, un simple flou." } else if self.c.frost { "Ce qui est derrière se devine, flouté et teinté." } else { "Un fond plein, sans flou : le plus lisible et le plus léger." }, |ui| if let Some(i) = choice(ui, t, &[("Unie", !self.c.frost), ("Dépolie", self.c.frost && !self.c.liquid), ("Liquide", self.c.frost && self.c.liquid)]) { (self.c.frost, self.c.liquid) = (i > 0, if i > 0 { i == 2 } else { self.c.liquid }) });
             if self.c.frost { line(ui, t, "Transparence", "À droite on voit mieux au travers, à gauche on lit mieux.", |ui| { let (r, _) = ui.allocate_exact_size(vec2(170.0, 30.0), Sense::hover()); if let Some(v) = slider(ui, r, 1.0 - self.c.tint, ic::EYE, t, "verre") { self.c.tint = 1.0 - v } }); }
             else { line(ui, t, "Fond de la barre", "À gauche plus discret, à droite plein. Les panneaux restent pleins.", |ui| { let (r, _) = ui.allocate_exact_size(vec2(170.0, 30.0), Sense::hover()); if let Some(v) = slider(ui, r, (self.c.opacity - 0.3) / 0.7, ic::EYE, t, "opacite") { self.c.opacity = 0.3 + 0.7 * v } }); }
@@ -388,7 +466,7 @@ impl Settings {
                 line(ui, t, "Une barre sur chaque écran", if self.c.screens { "Chacune s'efface selon les fenêtres de son écran." } else { "Une seule, sur l'écran actif au lancement." }, |ui| { toggle(ui, &mut self.c.screens, t); });
                 line(ui, t, "Bureaux automatiques", "Un bureau vide t'attend toujours à droite, ceux que tu vides disparaissent. Meta+Ctrl+→ y va ; avec Maj, la fenêtre te suit.", |ui| { toggle(ui, &mut self.c.desks_auto, t); });
             }
-            line(ui, t, "Lancer au démarrage", "Lucarne s'ouvre avec ta session.", |ui| if toggle(ui, &mut self.auto, t).changed() && let Err(e) = crate::sys::autostart(Some(self.auto)) { self.msg = Some((e.to_string(), true)); self.auto = false });
+            self.start_line(ui, t);
         });
     }
     /// Google Agenda et les autres : une adresse à coller, puis plus rien à faire.
@@ -427,6 +505,26 @@ impl Settings {
             line(ui, t, "Les autres", "iCloud, Outlook, Nextcloud… : partage ou publie l'agenda, et colle son lien iCal (webcal:// ou .ics).", |_| {});
         });
     }
+    fn version_card(&mut self, ui: &mut Ui, t: &Theme) {
+        card(ui, t, "Version", |ui| {
+            let title = format!("Lucarne {}", crate::update::VERSION);
+            #[cfg(target_os = "linux")]
+            line(ui, t, &title, if crate::sys::appimage::source().is_some() { "Ton gestionnaire d'AppImage installe les nouvelles versions ; relance ensuite Lucarne." } else { "Compilée sur ce PC : git pull, puis ./install.sh." }, |_| {});
+            #[cfg(windows)]
+            {
+                use crate::update::{self, Update as U};
+                if !update::installed() { line(ui, t, &title, "Lancée sans installation. Lucarne-Setup.exe apporte les mises à jour.", |_| {}); return }
+                let u = self.s.get().update.clone();
+                let say = match &u { U::Idle => String::new(), U::Busy(m) => (*m).into(), U::Latest => "C'est la dernière.".into(), U::Ready(v, _) => format!("La version {v} est disponible. Lucarne se relancera."), U::Failed(e) => e.clone() };
+                line(ui, t, &title, &say, |ui| match u {
+                    U::Busy(_) => {}
+                    U::Ready(_, url) => if button(ui, "", "Installer", true, t).clicked() { update::install(&self.s, url) },
+                    _ => if button(ui, "", "Chercher", false, t).clicked() { update::look(&self.s) },
+                });
+                line(ui, t, "Chercher les mises à jour", "Demande à GitHub une fois par jour, sans rien envoyer sur toi.", |ui| { toggle(ui, &mut self.c.updates, t); });
+            }
+        });
+    }
     fn data_page(&mut self, ui: &mut Ui, t: &Theme) {
         self.agendas_card(ui, t);
         card(ui, t, "Recherche", |ui| {
@@ -457,24 +555,7 @@ impl Settings {
                 if let Err(e) = crate::sys::desk::manager(Some(self.c.files_default)) { self.msg = Some((e, true)); self.c.files_default ^= true }
             }) }
         });
-        card(ui, t, "Version", |ui| {
-            let title = format!("Lucarne {}", crate::update::VERSION);
-            #[cfg(target_os = "linux")]
-            line(ui, t, &title, if crate::sys::appimage::source().is_some() { "Ton gestionnaire d'AppImage installe les nouvelles versions ; relance ensuite Lucarne." } else { "Compilée sur ce PC : git pull, puis ./install.sh." }, |_| {});
-            #[cfg(windows)]
-            {
-                use crate::update::{self, Update as U};
-                if !update::installed() { line(ui, t, &title, "Lancée sans installation. Lucarne-Setup.exe apporte les mises à jour.", |_| {}); return }
-                let u = self.s.get().update.clone();
-                let say = match &u { U::Idle => String::new(), U::Busy(m) => (*m).into(), U::Latest => "C'est la dernière.".into(), U::Ready(v, _) => format!("La version {v} est disponible. Lucarne se relancera."), U::Failed(e) => e.clone() };
-                line(ui, t, &title, &say, |ui| match u {
-                    U::Busy(_) => {}
-                    U::Ready(_, url) => if button(ui, "", "Installer", true, t).clicked() { update::install(&self.s, url) },
-                    _ => if button(ui, "", "Chercher", false, t).clicked() { update::look(&self.s) },
-                });
-                line(ui, t, "Chercher les mises à jour", "Demande à GitHub une fois par jour, sans rien envoyer sur toi.", |ui| { toggle(ui, &mut self.c.updates, t); });
-            }
-        });
+        self.version_card(ui, t);
         card(ui, t, "Services en ligne", |ui| {
             line(ui, t, "Météo", "Pour l'afficher, Lucarne envoie le nom de ta ville à Open-Meteo.", |ui| { toggle(ui, &mut self.c.weather, t); });
             if self.c.weather { ui.add(TextEdit::singleline(&mut self.c.city).desired_width(300.0).margin(Margin::symmetric(10, 8)).background_color(t.raised).hint_text("Ta ville")); }
@@ -483,6 +564,11 @@ impl Settings {
         card(ui, t, "Sur cet ordinateur seulement", |ui| {
             line(ui, t, "Historique du presse-papiers", "Retrouve tes dernières copies. Oublié à l'arrêt ; les gestionnaires de mots de passe sont ignorés.", |ui| { toggle(ui, &mut self.c.clipboard, t); });
             line(ui, t, "Notifications dans l'encoche", if cfg!(windows) { "Elles s'y affichent et s'y rangent, si Windows l'autorise (Confidentialité, Notifications)." } else { "Elles s'y affichent et s'y rangent. Un code de connexion se copie d'un clic." }, |ui| { toggle(ui, &mut self.c.notifications, t); });
+        });
+        card(ui, t, "Aide et fichier de réglages", |ui| {
+            self.welcome_line(ui, t);
+            line(ui, t, "Astuces", "Un mot à la première utilisation d'un panneau, jusqu'à ce qu'il ait servi.", |ui| { toggle(ui, &mut self.c.hints, t); });
+            line(ui, t, "config.json", "Tous les réglages en texte, à modifier à la main pendant que la barre tourne.", |ui| if button(ui, "", "Ouvrir", false, t).clicked() && let Err(e) = crate::sys::open(&crate::config::path()) { self.msg = Some((e, true)) });
         });
     }
 }

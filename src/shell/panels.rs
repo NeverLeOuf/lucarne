@@ -45,7 +45,7 @@ impl Shell {
         // Molette sur les onglets, ou glissement latéral n'importe où.
         let (d, over) = ui.input(|i| (i.smooth_scroll_delta(), i.pointer.hover_pos().is_some_and(|m| bar.contains(m))));
         self.spin = if d == Vec2::ZERO { 0.0 } else { self.spin + d.x + if over { d.y } else { 0.0 } };
-        if self.spin.abs() > 45.0 { let up = self.spin < 0.0; self.spin = 0.0; self.set_tab(if up { self.hub_tab + 1 } else { self.hub_tab.saturating_sub(1) }) }
+        if self.spin.abs() > 45.0 { let up = self.spin < 0.0; self.spin = 0.0; self.learn(Tip::Hub); self.set_tab(if up { self.hub_tab + 1 } else { self.hub_tab.saturating_sub(1) }) }
         let b = Rect::from_min_max(pos2(bar.left(), bar.bottom() + 10.0), pos2(bar.right(), r.bottom() - 14.0));
         let base = ui.opacity();
         match self.hub_tab { 0 => self.hub_day(ui, b, now), 1 => self.hub_music(ui, b), 2 => self.hub_tools(ui, b, now), 3 => self.hub_sys(ui, b), 4 => self.hub_notifs(ui, b), _ => self.hub_controls(ui, b) }

@@ -541,6 +541,7 @@ impl Shell {
         if let (Do::Act(Action::Copy(_)), Some(k)) = (&run, &key) && k.starts_with("sign:") { s.get().store.used(k); s.act(Action::Save) }
         if let Some(id) = Self::skill_of(&run, key.as_deref()) && s.get().store.know(id) { s.act(Action::Save) }
         // Ce qui range la recherche elle-même la laisse ouverte.
+        if !matches!(&run, Do::Act(Action::Launch(a)) if !a.id.is_empty()) { self.learn(Tip::Search) }
         let msg = match &run {
             Do::Fill(q) => { self.search.fill(q.clone()); return }
             Do::Try(x) => { self.search.fill(x.ask.into()); return }
@@ -937,6 +938,7 @@ impl Shell {
         text(ui.painter(), c.center(), Align2::CENTER_CENTER, "Vider", semi(12.0), t.text);
         if resp.clicked() { self.s.get().clips.clear() }
         if let Some(x) = go.and_then(|i| all.get(i)) {
+            self.learn(Tip::Clip);
             self.s.act(Action::Copy(x.clone()));
             self.set_open(Open::None);
             self.s.toast("Copié, prêt à coller");
@@ -959,7 +961,7 @@ mod tests {
             {
                 let mut d = s.get();
                 // Ni guide de bienvenue, ni parcours du disque pendant l'essai.
-                (d.cfg.guide_seen, d.cfg.layout_seen, d.index_at) = (true, true, Some(Instant::now()));
+                (d.cfg.welcomed, d.cfg.hints, d.index_at) = (true, false, Some(Instant::now()));
                 d.apps = Arc::new(vec![app("firefox", "Firefox"), app("files", "Filelight")]);
                 d.clips.push_front("https://example.org/a".into());
             }
