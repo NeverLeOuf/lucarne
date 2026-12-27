@@ -27,6 +27,8 @@ mod icons;
 #[cfg(target_os = "linux")]
 pub use icons::{icon, window_icon};
 #[cfg(target_os = "linux")]
+mod kwin;
+#[cfg(target_os = "linux")]
 mod sound;
 #[cfg(target_os = "linux")]
 mod tray;

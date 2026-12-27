@@ -8,6 +8,7 @@ use std::{
     sync::OnceLock,
     time::{Duration, Instant},
 };
+use serde_json::json;
 use zbus::{blocking::{Connection, MessageIterator, Proxy, connection}, zvariant::{OwnedObjectPath, OwnedValue, Value}};
 
 const NAME: &str = "org.lucarne.Shell";
@@ -68,14 +69,9 @@ impl Bus {
         }
     }
     /// Appelé par notre script KWin à chaque changement de fenêtre.
-    fn windows(&self, json: &str) {
-        #[derive(serde::Deserialize)]
-        struct W { id: String, title: String, app: String, active: bool, #[serde(default)] pid: i64, #[serde(default)] top: bool, #[serde(default)] low: bool, #[serde(default)] urgent: bool, #[serde(default)] desks: Vec<String>, #[serde(default)] bare: bool, #[serde(default)] out: String, #[serde(default)] area: Option<[f64; 4]> }
-        if let Ok(v) = serde_json::from_str::<Vec<W>>(json) {
-            let v: Vec<Win> = v.into_iter().map(|w| Win { id: w.id, title: w.title, app: w.app, active: w.active, pid: w.pid.max(0) as u32, top: w.top, low: w.low, urgent: w.urgent, desks: w.desks, bare: w.bare, out: w.out, area: w.area.map(|a| a.map(|v| v.round() as i32)) }).collect();
-            self.0.update(|d| { let c = d.windows != v; d.windows = v; c });
-        }
-    }
+    fn windows(&self, json: &str) { super::kwin::windows(&self.0, json) }
+    /// Le script demande ce qu'il a à faire ; la réponse attend qu'il y ait quelque chose.
+    async fn orders(&self, turn: &str) -> String { super::kwin::Orders { turn: turn.parse().unwrap_or(0), since: None }.await }
     /// Le script KWin annonce qu'on pousse contre le bord.
     fn edge(&self, low: bool, screen: &str, held: bool) {
         self.0.update(|d| { d.edge_hit[low as usize] = Some(screen.into()); d.edge_held[low as usize] = held.then(|| screen.into()); true })
@@ -167,11 +163,11 @@ pub fn start(s: &S) {
     let c = s.clone();
     spawn("keys", move || { let _ = hotkeys(&c); });
     super::clip_wl::start(s);
-    super::tray::start(s);
     super::appmenu::start(s);
     super::desk::serve(s);
     let c = s.get().cfg.clone();
-    watch(&c, false, &[]);
+    super::kwin::watch(&c, false, &[]);
+    super::tray::start(s); // après : il donne ses ordres au script
     let c = s.clone();
     spawn("bureau", move || { let _ = desktop_loop(&c); });
 }
@@ -187,225 +183,7 @@ fn desktop_loop(s: &S) -> Option<()> {
 pub fn stop() {
     // La barre de KDE revient telle qu'elle était.
     let _ = super::tray::replace_panel(false);
-    kwin("unloadScript", "lucarne-watch");
-    kwin("unloadScript", "lucarne-bureaux");
-}
-
-// ---------- bureaux virtuels automatiques ----------
-const DESKS: &str = r#"
-const used = d => workspace.stackingOrder.some(w => w.normalWindow && !w.skipSwitcher && !w.onAllDesktops && w.desktops.some(x => x.id === d.id));
-"#;
-const DESKS_AUTO: &str = r#"
-function tidy() {
-  let v = workspace.desktops.slice();
-  const cur = workspace.currentDesktop, last = v[v.length - 1];
-  if (used(last)) { if (v.length < 12) workspace.createDesktop(v.length, "Bureau " + (v.length + 1)); }
-  // Le bureau où l'on se trouve vient de se vider juste avant le vide de réserve : un seul suffit.
-  else if (v.length > 1 && v[v.length - 2].id === cur.id && !used(cur)) workspace.removeDesktop(last);
-  v = workspace.desktops.slice();
-  for (let i = v.length - 2; i >= 0; i--) if (v[i].id !== cur.id && !used(v[i])) workspace.removeDesktop(v[i]);
-  // Les numéros restent dans l'ordre ; un nom choisi à la main n'est jamais touché.
-  workspace.desktops.forEach((d, i) => { if (/^(Bureau|Desktop) \d+$/.test(d.name) && d.name !== "Bureau " + (i + 1)) d.name = "Bureau " + (i + 1); });
-}
-// Après l'animation de passage, et une seule fois par rafale d'ouvertures.
-const later = new QTimer(); later.singleShot = true; later.interval = 450; later.timeout.connect(tidy);
-const soon = () => later.start();
-const hook = w => w.desktopsChanged.connect(soon);
-workspace.stackingOrder.forEach(hook);
-workspace.windowAdded.connect(w => { hook(w); soon(); });
-workspace.windowRemoved.connect(soon);
-workspace.currentDesktopChanged.connect(soon);
-tidy();
-"#;
-/// Fonctions communes aux gestes sur les bureaux. Une fenêtre présente sur plusieurs ne perd que celui qui part.
-const DESK_DO: &str = r#"
-const leave = (d, to) => workspace.stackingOrder.forEach(w => { if (!w.onAllDesktops && w.desktops.some(x => x.id === d.id)) { const v = w.desktops.filter(x => x.id !== d.id); w.desktops = v.length ? v : [to]; } });
-const names = () => workspace.desktops.forEach((d, i) => { if (/^(Bureau|Desktop) \d+$/.test(d.name) && d.name !== "Bureau " + (i + 1)) d.name = "Bureau " + (i + 1); });
-"#;
-fn desk_do(js: &str) -> Result<(), String> { kwin_script(&format!("{DESK_DO}{js}"), "lucarne-do", false).then_some(()).ok_or_else(|| "KWin ne répond pas".into()) }
-fn plain_id(id: &str) -> Result<&str, String> { if !id.is_empty() && id.chars().all(|c| c.is_ascii_hexdigit() || "{}-".contains(c)) { Ok(id) } else { Err("identifiant invalide".into()) } }
-fn drop_desk(id: &str) -> Result<(), String> {
-    desk_do(&format!(r#"{{
-  const v = workspace.desktops.slice(), i = v.findIndex(d => d.id === "{}");
-  if (i >= 0 && v.length > 1) {{
-    const to = v[i > 0 ? i - 1 : 1];
-    leave(v[i], to);
-    if (workspace.currentDesktop.id === v[i].id) workspace.currentDesktop = to;
-    workspace.removeDesktop(v[i]);
-    names();
-  }}
-}}"#, plain_id(id)?))
-}
-/// Tout sur le bureau en cours. Les bureaux automatiques en recréeraient un aussitôt : ils se coupent.
-fn gather(s: &S) -> Result<(), String> {
-    let auto = s.get().cfg.desks_auto;
-    if auto { kwin("unloadScript", "lucarne-bureaux"); }
-    desk_do("{ const here = workspace.currentDesktop; workspace.desktops.slice().forEach(d => { if (d.id !== here.id) { leave(d, here); workspace.removeDesktop(d); } }); names(); }")?;
-    if auto {
-        let _ = std::fs::write(data_dir().join("bureaux.json"), "1");
-        let c = { let mut d = s.get(); d.cfg.desks_auto = false; d.cfg.clone() };
-        save_config(&c);
-        s.poke();
-    }
-    s.toast(if auto { "Un seul bureau, bureaux automatiques coupés" } else { "Toutes les fenêtres sont ici" });
-    Ok(())
-}
-/// Allume ou éteint la gestion. À l'arrêt, on retrouve le nombre de bureaux d'avant ; aucune fenêtre n'est touchée.
-pub(super) fn auto_desks(on: bool) {
-    let f = data_dir().join("bureaux.json");
-    if on {
-        if !f.exists() && let Some(n) = super::tray::desk_count() { let _ = std::fs::create_dir_all(data_dir()); let _ = std::fs::write(&f, n.to_string()); }
-        kwin_script(&format!("{DESKS}{DESKS_AUTO}"), "lucarne-bureaux", true);
-        return;
-    }
-    let Some(n) = read(&f).and_then(|t| t.trim().parse::<u32>().ok()) else { return };
-    kwin("unloadScript", "lucarne-bureaux");
-    let n = n.clamp(1, 20);
-    kwin_script(&format!("{DESKS} for (let i = workspace.desktops.length - 1; i >= 0 && workspace.desktops.length > {n}; i--) {{ const d = workspace.desktops[i]; if (!used(d) && d.id !== workspace.currentDesktop.id) workspace.removeDesktop(d); }} while (workspace.desktops.length < {n}) workspace.createDesktop(workspace.desktops.length, \"Bureau \" + (workspace.desktops.length + 1));"), "lucarne-do", false);
-    let _ = std::fs::remove_file(f);
-}
-
-// ---------- fenêtres (KWin) ----------
-/// Suit les fenêtres ; la bande surveillée a la hauteur réelle de la barre.
-pub(super) fn watch(c: &Config, zen: bool, screens: &[String]) {
-    let z = c.zoom();
-    let side = |low: bool| {
-        let (main, pill) = (c.low_main() == low, c.low_pill() == low);
-        // Cachée même sans fenêtre dessous : le bord doit pouvoir l'appeler à tout moment.
-        let always = zen || (main && c.mode == "cachee") || (pill && c.split && c.pill_mode == "cachee");
-        format!("{{ top: {}, on: {}, always: {always}, band: {:.0}, since: 0, from: 0, done: false }}", !low, main || pill, c.band(low) * z)
-    };
-    let js = WATCH.replace("BARRES", &serde_json::to_string(screens).unwrap_or("[]".into())).replace("COTES", &format!("[{}, {}]", side(false), side(true))).replace("CENTRE", &format!("{:.0}", 150.0 * z)).replace("ATTENTE", &format!("{:.0}", c.delay.clamp(0.0, 1.0) * 1000.0))
-        .replace("REGLE", match c.edge.as_str() { "large" => "large", "jamais" => "jamais", _ => "malin" });
-    kwin_script(&js, "lucarne-watch", true);
-}
-const WATCH: &str = r#"
-// Écrans qui portent une barre ; pas encore connus, celui actif au lancement.
-const bars = BARRES, first = workspace.activeScreen;
-function ours(o) { return !!o && (bars.length ? bars.indexOf(o.name) >= 0 : o === first); }
-const seen = {};
-// Vrai quand la dernière chose activée est le fond d'écran. Un panneau ou notre recherche n'y changent rien.
-let desk = false;
-// Une fenêtre recouvre-t-elle la bande de la barre en haut (ou en bas) de l'écran ?
-const sides = COTES;
-function covers(w, top) {
-  if (desk || w.minimized || !ours(w.output)) return false;
-  if (!w.onAllDesktops && w.desktops.length && w.desktops.indexOf(workspace.currentDesktop) < 0) return false;
-  const g = w.frameGeometry, s = w.output.geometry;
-  return top ? g.y < s.y + sides[0].band : g.y + g.height > s.y + s.height - sides[1].band;
-}
-// Sa place sur son écran, si on la voit : le verre liquide a besoin de savoir ce qu'il a derrière lui.
-function area(w) {
-  if (w.minimized || !w.output || (!w.onAllDesktops && w.desktops.length && w.desktops.indexOf(workspace.currentDesktop) < 0)) return null;
-  const g = w.frameGeometry, s = w.output.geometry;
-  return [g.x - s.x, g.y - s.y, g.width, g.height];
-}
-// Navigateurs et applications à onglets : leur contenu touche le bord, sans barre de titre au-dessus.
-function bare(w) { return !!w.noBorder || Math.abs(w.frameGeometry.height - w.clientGeometry.height) < 2; }
-// Le curseur est lu par à-coups, et seulement quand une fenêtre cache la barre : aucune surface
-// ne prend de clic au bord, et KWin n'y dessine pas son halo.
-// Souris immobile et rien à décider : on attend son prochain mouvement, sans réveiller le processeur.
-let watching = false, armed = false, at = null;
-function wake() { sleepless(true); beat.start(); }
-function sleepless(v) { if (armed !== v) return; armed = !v; if (v) workspace.cursorPosChanged.disconnect(wake); else workspace.cursorPosChanged.connect(wake); }
-function push() {
-  for (const e of sides) if (e.on) pushSide(e);
-  const c = workspace.cursorPos, still = at && c.x === at.x && c.y === at.y;
-  at = { x: c.x, y: c.y };
-  if (still && !sides.some(e => e.since && !e.done)) { beat.stop(); sleepless(false); }
-}
-// Tant que la souris reste au bord, la barre reste là : Lucarne ne la voit pas, elle n'y a aucune surface.
-function leave(e) {
-  if (e.held) { e.held = false; callDBus("org.lucarne.Shell", "/", "org.lucarne.Shell", "EdgeLeft", !e.top); }
-  e.since = 0; e.done = false;
-}
-function pushSide(e) {
-  const c = workspace.cursorPos;
-  const o = workspace.screens.find(o => { const g = o.geometry; return ours(o) && c.x >= g.x && c.x < g.x + g.width && c.y >= g.y - 1 && c.y <= g.y + g.height; });
-  if (o !== e.out) { e.out = o; leave(e); }
-  const s = o && o.geometry;
-  if (!o || (e.top ? c.y > s.y + 1 : c.y < s.y + s.height - 2)) { leave(e); return; }
-  let over = null;
-  for (const w of workspace.stackingOrder) if (w.normalWindow && !w.skipSwitcher && w.output === o && covers(w, e.top)) over = w;
-  if (over ? over.fullScreen : !e.always) return;
-  // En bas, pas d'onglets à protéger : un simple temps d'arrêt suffit.
-  const careful = e.top && "REGLE" === "malin" && over && bare(over), now = Date.now();
-  // Viser un onglet fait glisser la souris le long du bord : on repart alors de zéro.
-  if (!e.since || (careful && Math.abs(c.x - e.from) > 24)) { e.since = now; e.from = c.x; }
-  if (e.done || (careful && Math.abs(c.x - s.x - s.width / 2) > CENTRE)) return;
-  if (now - e.since >= ATTENTE + (careful ? 330 : 0)) { e.done = true; e.held = !careful; callDBus("org.lucarne.Shell", "/", "org.lucarne.Shell", "Edge", !e.top, String(o.name), !careful); }
-}
-const beat = new QTimer(); beat.interval = 60;
-beat.timeout.connect(push);
-callDBus("org.lucarne.Shell", "/", "org.lucarne.Shell", "EdgeReady");
-function dump() {
-  const f = workspace.activeWindow;
-  if (f && (f.desktopWindow || (f.normalWindow && !f.skipSwitcher))) desk = f.desktopWindow;
-  const a = [];
-  for (const w of workspace.stackingOrder)
-    if (w.normalWindow && !w.skipSwitcher)
-      a.unshift({ id: String(w.internalId), title: String(w.caption), app: String(w.desktopFileName || w.resourceClass), active: w === workspace.activeWindow, pid: Number(w.pid) || 0, top: covers(w, true), low: covers(w, false), urgent: !!w.demandsAttention, desks: w.onAllDesktops ? [] : w.desktops.map(d => String(d.id)), bare: bare(w), out: w.output ? String(w.output.name) : "", area: area(w) });
-  const need = "REGLE" !== "jamais" && sides.some(e => e.on && (e.always || a.some(w => e.top ? w.top : w.low)));
-  if (need !== watching) { watching = need; sleepless(true); if (need) beat.start(); else { beat.stop(); sides.forEach(leave); } }
-  callDBus("org.lucarne.Shell", "/", "org.lucarne.Shell", "Windows", JSON.stringify(a));
-}
-// Pendant qu'on la déplace, une fenêtre ne donne sa place qu'en touchant ou en quittant une barre.
-function check(w) { const k = covers(w, true) + "/" + covers(w, false) + (w.move || w.resize ? "" : "/" + area(w)); if (seen[w.internalId] !== k) { seen[w.internalId] = k; dump(); } }
-// Un terminal qui anime son titre en change dix fois par seconde : la barre n'en suit que quatre.
-let waiting = false;
-const title = new QTimer(); title.singleShot = true; title.interval = 250; title.timeout.connect(() => { waiting = false; dump(); });
-function titled() { if (!waiting) { waiting = true; title.start(); } }
-function hook(w) {
-  // Le titre change pendant qu'on est au bord : c'est un onglet qu'on visait, pas la barre.
-  w.captionChanged.connect(() => { if (w === workspace.activeWindow) for (const e of sides) if (e.top && e.since) e.done = true; titled(); }); w.frameGeometryChanged.connect(() => check(w)); if (w.interactiveMoveResizeFinished) w.interactiveMoveResizeFinished.connect(() => check(w)); w.minimizedChanged.connect(dump); w.desktopsChanged.connect(dump); w.outputChanged.connect(dump); if (w.demandsAttentionChanged) w.demandsAttentionChanged.connect(dump); }
-workspace.stackingOrder.forEach(hook);
-workspace.windowAdded.connect(w => { hook(w); dump(); });
-workspace.windowRemoved.connect(dump);
-workspace.windowActivated.connect(dump);
-workspace.currentDesktopChanged.connect(dump);
-dump();
-"#;
-fn kwin(method: &str, name: &str) -> bool {
-    session().is_some_and(|c| c.call_method(Some("org.kde.KWin"), "/Scripting", Some("org.kde.kwin.Scripting"), method, &(name,)).is_ok())
-}
-fn kwin_script(js: &str, name: &str, keep: bool) -> bool {
-    static ONE: std::sync::Mutex<u32> = std::sync::Mutex::new(0);
-    let mut n = ONE.lock().unwrap_or_else(|e| e.into_inner());
-    let Some(c) = session() else { return false };
-    let dir = dirs::runtime_dir().unwrap_or_else(data_dir).join("lucarne");
-    let _ = std::fs::create_dir_all(&dir);
-    let f = dir.join(format!("{name}.js"));
-    if std::fs::write(&f, js).is_err() { return false }
-    kwin("unloadScript", name);
-    // KWin numérote un script d'après leur nombre. Dès qu'un ancien est parti, le nouveau peut recevoir le numéro d'un
-    // autre, et ne démarre jamais. Des scripts vides, retirés aussitôt, avancent le compte jusqu'à un numéro libre.
-    let taken = script_ids(c);
-    let load = |f: &Path, name: &str| c.call_method(Some("org.kde.KWin"), "/Scripting", Some("org.kde.kwin.Scripting"), "loadScript", &(f.to_string_lossy().as_ref(), name)).ok().and_then(|m| m.body().deserialize::<i32>().ok()).filter(|i| *i >= 0);
-    let (blank, mut pads) = (dir.join("lucarne-vide.js"), vec![]);
-    let mut id = load(&f, name);
-    while let Some(i) = id && taken.contains(&i) && pads.len() < 40 {
-        // Le script vide prend le numéro occupé à la place du nôtre.
-        kwin("unloadScript", name);
-        *n += 1;
-        let pad = format!("lucarne-vide-{n}");
-        if std::fs::write(&blank, "").is_err() || load(&blank, &pad).is_none() { break }
-        pads.push(pad);
-        id = load(&f, name);
-    }
-    let ok = id.is_some_and(|i| !taken.contains(&i) && c.call_method(Some("org.kde.KWin"), format!("/Scripting/Script{i}").as_str(), Some("org.kde.kwin.Script"), "run", &()).is_ok());
-    if !keep || !ok { kwin("unloadScript", name); }
-    for p in pads { kwin("unloadScript", &p); }
-    ok
-}
-/// Numéros des scripts déjà chargés dans KWin, les nôtres et ceux des autres.
-fn script_ids(c: &Connection) -> Vec<i32> {
-    let x = c.call_method(Some("org.kde.KWin"), "/Scripting", Some("org.freedesktop.DBus.Introspectable"), "Introspect", &()).ok().and_then(|m| m.body().deserialize::<String>().ok()).unwrap_or_default();
-    x.split("\"Script").skip(1).filter_map(|t| t.split('"').next()?.parse().ok()).collect()
-}
-fn win_script(id: &str, js: &str) -> Result<(), String> {
-    if !id.chars().all(|c| c.is_ascii_hexdigit() || "{}-".contains(c)) { return Err("identifiant de fenêtre invalide".into()) }
-    let ok = kwin_script(&format!("for (const w of workspace.stackingOrder) if (String(w.internalId) === '{id}') {{ {js} }}"), "lucarne-do", false);
-    ok.then_some(()).ok_or_else(|| "KWin ne répond pas".into())
+    super::kwin::stop();
 }
 
 // ---------- raccourcis globaux ----------
@@ -786,9 +564,9 @@ pub fn act(s: &S, a: Action) -> Result<(), String> {
             proxy(system().ok_or("D-Bus")?, "org.freedesktop.login1", "/org/freedesktop/login1/session/auto", "org.freedesktop.login1.Session").ok_or("logind")?
                 .call_method("SetBrightness", &("backlight", n, (v.clamp(0.02, 1.0) * m) as u32)).map(|_| ()).map_err(z)
         }
-        Action::Focus(id) => win_script(&id, "w.minimized = false; workspace.activeWindow = w;"),
-        Action::CloseWin(id) => win_script(&id, "w.closeWindow();"),
-        Action::Minimize(id) => win_script(&id, "w.minimized = true;"),
+        Action::Focus(id) => super::kwin::order(json!(["focus", id])),
+        Action::CloseWin(id) => super::kwin::order(json!(["close", id])),
+        Action::Minimize(id) => super::kwin::order(json!(["minimize", id])),
         Action::StreamVolume(v, x) => super::sound::stream_volume(&v, x),
         Action::StreamMute(v, on) => super::sound::stream_mute(&v, on),
         Action::Output(n) => super::sound::output(&n),
@@ -802,11 +580,11 @@ pub fn act(s: &S, a: Action) -> Result<(), String> {
         Action::TrayMenu(id, path) => super::tray::tray_menu(s, &id, &path),
         Action::TrayPick(id, path, n) => super::tray::tray_pick(&id, &path, n),
         Action::DeskNew => super::tray::add_desktop(),
-        Action::DeskDrop(id) => drop_desk(&id),
-        Action::DeskGather => gather(s),
-        Action::DeskMove(w, d) => { let d = plain_id(&d)?; win_script(&w, &format!("const d = workspace.desktops.find(x => x.id === \"{d}\"); if (d) w.desktops = [d];")) }
+        Action::DeskDrop(id) => super::kwin::order(json!(["drop", id])),
+        Action::DeskGather => super::kwin::gather(s),
+        Action::DeskMove(w, d) => super::kwin::order(json!(["move", w, d])),
         Action::Desktop(id) => super::tray::set_desktop(&id),
-        Action::Fresh => kwin_script(&format!("{DESKS} let d = workspace.desktops.slice().reverse().find(d => !used(d)); if (!d) {{ workspace.createDesktop(workspace.desktops.length, \"Bureau \" + (workspace.desktops.length + 1)); d = workspace.desktops[workspace.desktops.length - 1]; }} workspace.currentDesktop = d;"), "lucarne-do", false).then_some(()).ok_or_else(|| "KWin ne répond pas".into()),
+        Action::Fresh => super::kwin::order(json!(["fresh"])),
         Action::Shots(ids) => {
             let s = s.clone();
             // À part : une capture ne doit retarder ni un clic ni le volume.
