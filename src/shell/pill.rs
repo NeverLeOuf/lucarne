@@ -243,7 +243,7 @@ impl Shell {
                 let Some(n) = self.v.notifs.first() else { return };
                 if let Some(c) = &n.code {
                     let left = 1.0 - self.pill.notif_at.map_or(1.0, |t| t.elapsed().as_secs_f32() / 30.0);
-                    ring(&p, lead, 8.0, left, 2.5, t.accent, t.raised);
+                    ring(&p, lead, 8.0, left, 2.5, t.fill, t.raised);
                     text(&p, pos2(tx, y), Align2::LEFT_CENTER, c, display(15.0), t.text);
                     text(&p, pos2(r.right() - 16.0, y), Align2::RIGHT_CENTER, "Cliquer pour copier", regular(12.0), t.dim);
                 } else {
@@ -261,7 +261,7 @@ impl Shell {
                 let bar = Rect::from_min_max(pos2(tx, y - 3.0), pos2(r.right() - 46.0, y + 3.0));
                 rr(&p, bar, 3.0, t.raised);
                 let v2 = ui.ctx().animate_value_with_time(Id::unique(("osd", light)), if mute { 0.0 } else { v }, 0.1);
-                rr(&p, bar.with_max_x(lerp(bar.left()..=bar.right(), v2.min(1.0))), 3.0, t.accent);
+                rr(&p, bar.with_max_x(lerp(bar.left()..=bar.right(), v2.min(1.0))), 3.0, t.fill);
                 text(&p, pos2(r.right() - 16.0, y), Align2::RIGHT_CENTER, format!("{:.0}", v * 100.0), semi(12.0), t.text);
             }
             Mode::Headset(n, b) => {
@@ -298,7 +298,7 @@ impl Shell {
                 Cell::Timer => {
                     let Some(tm) = &self.v.timer else { continue };
                     let left = (tm.end - now).num_milliseconds() as f32 / 1000.0;
-                    ring(&p, lead, 8.0, left / tm.total.max(1) as f32, 2.5, t.accent, t.raised);
+                    ring(&p, lead, 8.0, left / tm.total.max(1) as f32, 2.5, t.fill, t.raised);
                     text(&p, pos2(tx, y), Align2::LEFT_CENTER, hms(left.ceil() as i64), semi(13.0), t.text);
                 }
                 Cell::Guide => { text(&p, q.center(), Align2::CENTER_CENTER, "‹  Guide", semi(13.0), t.accent.lerp_to_gamma(t.text, h)); }

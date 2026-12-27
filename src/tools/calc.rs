@@ -53,7 +53,7 @@ impl Tool for Calc {
                 let r = Rect::from_min_size(pos2(full.left() + (i % 4) as f32 * (kw + gap), ky + (i / 4) as f32 * (kh + gap)), vec2(kw, kh));
                 let (resp, h) = hot(ui, r, *k);
                 let press = ui.ctx().animate_bool_with_time(resp.id.with("p"), resp.is_pointer_button_down_on(), 0.07);
-                let (bg, fg) = if *k == "=" { (t.accent, t.on_accent) } else if i % 4 == 3 || i < 3 { (t.raised, t.accent) } else { (t.surface, t.text) };
+                let (bg, fg) = if *k == "=" { (t.fill, t.on_accent) } else if i % 4 == 3 || i < 3 { (t.raised, t.accent) } else { (t.surface, t.text) };
                 rr(ui.painter(), r.shrink(press * 2.0), 14.0, bg.lerp_to_gamma(t.text, h * 0.08));
                 if *k == "⌫" { text(ui.painter(), r.center(), Align2::CENTER_CENTER, ic::ARROW_LEFT, icon(22.0), fg); } else { text(ui.painter(), r.center(), Align2::CENTER_CENTER, k, semi(20.0), fg); }
                 if resp.clicked() {

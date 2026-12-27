@@ -183,7 +183,8 @@ impl Tool for Notes {
             });
             let y = full.bottom() - 10.0;
             let words = d.text.split_whitespace().count();
-            text(ui.painter(), pos2(full.left() + 8.0, y), Align2::LEFT_CENTER, format!("{} lignes   ·   {} mots   ·   {} caractères", d.text.lines().count(), words, d.text.chars().count()), regular(12.0), t.dim);
+            let many = |n: usize, s: &str| format!("{n} {s}{}", if n > 1 { "s" } else { "" });
+            if words > 0 { text(ui.painter(), pos2(full.left() + 8.0, y), Align2::LEFT_CENTER, format!("{}   ·   {}   ·   {}", many(words, "mot"), many(d.text.lines().count(), "ligne"), many(d.text.chars().count(), "caractère")), regular(12.0), t.dim); }
             if let Some((m, bad, at)) = &self.msg && at.elapsed().as_secs() < 5 { text_clip(ui.painter(), pos2(full.right() - 8.0, y), Align2::RIGHT_CENTER, m, semi(12.0), if *bad { t.warn } else { t.accent }, full.width() * 0.6); ui.ctx().request_repaint_after_secs(1.0) }
         });
         let z = c.input(|i| if i.modifiers.command { i.smooth_scroll_delta().y } else { 0.0 });
