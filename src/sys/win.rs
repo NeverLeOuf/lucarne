@@ -1,5 +1,5 @@
 //! Couche système Windows : fenêtres, raccourcis, audio, médias, radios, barre des tâches.
-use super::{AGAIN, again, next_try, note_crash};
+use super::{AGAIN, again, next_try};
 use crate::{services::{detach, spawn}, state::*, theme::Seed};
 use std::{collections::{HashMap, HashSet}, os::windows::ffi::OsStrExt, path::{Path, PathBuf}, process::Command, sync::{Arc, Condvar, Mutex, OnceLock, atomic::{AtomicBool, AtomicIsize, Ordering::Relaxed}}, time::{Duration, Instant}};
 use windows::{
@@ -169,7 +169,7 @@ pub fn shape(v: &[(egui::Rect, f32)], ppp: f32) {
     if h == 0 { return }
     let m = if super::sheet::live() { 26.0 } else { 0.0 };
     let q: Vec<[i32; 5]> = v.iter().map(|(r, c)| { let r = r.expand(m); [(r.left() * ppp).floor() as i32, (r.top() * ppp).floor() as i32, (r.right() * ppp).ceil() as i32 + 1, (r.bottom() * ppp).ceil() as i32 + 1, ((c + m) * 2.0 * ppp) as i32] }).collect();
-    let mut last = LAST.lock().unwrap();
+    let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
     if *last == q { return }
     unsafe {
         let all = CreateRectRgn(0, 0, 0, 0);
@@ -205,15 +205,12 @@ pub(super) fn taskbar(hide: bool) {
 pub fn start(s: &S) {
     let _ = STATE.set(s.clone());
     // Quoi qu'il arrive, la barre des tâches revient. Puis Lucarne repart, sauf si les erreurs s'enchaînent.
-    let (old, born, once) = (std::panic::take_hook(), Instant::now(), AtomicBool::new(false));
+    let born = Instant::now();
     if again() > 0 { s.toast("Lucarne est repartie après une erreur") }
-    std::panic::set_hook(Box::new(move |i| {
-        if once.swap(true, Relaxed) { loop { std::thread::park() } }
+    crate::guard::install(move || {
         taskbar(false);
-        old(i);
-        note_crash(i);
         if let Some(k) = next_try(again(), born.elapsed()) && let Ok(exe) = std::env::current_exe() { let _ = Command::new(exe).env(AGAIN, k.to_string()).spawn(); }
-    }));
+    });
     spawn("keys", keys);
     for (n, f) in [("windows", win_loop as fn(&S)), ("status", super::sound_win::status_loop), ("notifs", super::notif_win::notif_loop), ("radios", radio_loop), ("media", media_loop), ("clipboard", clip_loop)] {
         let s = s.clone();
@@ -455,14 +452,14 @@ impl Follow {
     pub fn cover(&self, roots: &[PathBuf], _: impl Iterator<Item = PathBuf>) {
         for r in roots {
             let disk: PathBuf = r.components().take(1).map(|c| c.as_os_str().to_owned()).collect::<PathBuf>().join("\\");
-            if unsafe { GetDriveTypeW(&HSTRING::from(disk.as_path())) } != 3 || !self.on.lock().unwrap().insert(r.clone()) { continue }
+            if unsafe { GetDriveTypeW(&HSTRING::from(disk.as_path())) } != 3 || !self.on.lock().unwrap_or_else(|e| e.into_inner()).insert(r.clone()) { continue }
             let (r, tx, on) = (r.clone(), self.tx.clone(), self.on.clone());
-            spawn("veille", move || { follow(&r, &tx); on.lock().unwrap().remove(&r); });
+            spawn("veille", move || { follow(&r, &tx); on.lock().unwrap_or_else(|e| e.into_inner()).remove(&r); });
         }
     }
     /// Dort jusqu'au prochain changement, et rend les dossiers touchés. None : trop de changements d'un coup, il faut tout revoir.
     pub fn wait(&self) -> Option<HashSet<PathBuf>> {
-        let rx = self.rx.lock().unwrap();
+        let rx = self.rx.lock().unwrap_or_else(|e| e.into_inner());
         let first = rx.recv().ok()?;
         // Une archive qui se déplie ne compte que pour une fois.
         std::thread::sleep(Duration::from_millis(700));

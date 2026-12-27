@@ -55,7 +55,6 @@ windows = { version = "0.101", features = [
 opt-level = 3
 lto = "fat"
 codegen-units = 1
-panic = "abort"
 strip = true
 
 [profile.dev.package."*"]

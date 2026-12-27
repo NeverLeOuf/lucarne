@@ -75,7 +75,7 @@ fn keep(h: isize) -> Option<PathBuf> {
 }
 fn key(i: &Icon) -> String { format!("{}/{}", i.hwnd, i.id) }
 fn show() {
-    let v: Vec<Tray> = ICONS.lock().unwrap().iter().filter(|i| !i.hidden && !i.file.is_empty()).map(|i| Tray { id: key(i), name: i.tip.clone(), icon: format!("file:{}", i.file), alert: false, menu: String::new(), only_menu: false }).collect();
+    let v: Vec<Tray> = ICONS.lock().unwrap_or_else(|e| e.into_inner()).iter().filter(|i| !i.hidden && !i.file.is_empty()).map(|i| Tray { id: key(i), name: i.tip.clone(), icon: format!("file:{}", i.file), alert: false, menu: String::new(), only_menu: false }).collect();
     if let Some(s) = STATE.get() { s.update(|d| { let c = d.tray != v; d.tray = v; c }) }
 }
 /// La vraie barre des tâches, celle d'un autre programme.
@@ -93,7 +93,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
             let c = &*(l.0 as *const COPYDATASTRUCT);
             if c.dwData == 1 && !c.lpData.is_null() && let Some(mut n) = parse(std::slice::from_raw_parts(c.lpData.cast::<u8>(), c.cbData as usize)) {
                 if let News::Set(i, _) = &mut n && i.image != 0 { i.file = keep(i.image).map(|f| f.display().to_string()).unwrap_or_default() }
-                merge(&mut ICONS.lock().unwrap(), n);
+                merge(&mut ICONS.lock().unwrap_or_else(|e| e.into_inner()), n);
                 show();
             }
         }
@@ -130,7 +130,7 @@ fn window() -> bool {
         let mut msg = MSG::default();
         while GetMessageW(&mut msg, None, 0, 0).as_bool() { DispatchMessageW(&msg); }
         MINE.store(0, Relaxed);
-        ICONS.lock().unwrap().clear();
+        ICONS.lock().unwrap_or_else(|e| e.into_inner()).clear();
         show();
     }
     true
@@ -146,7 +146,7 @@ pub(super) fn tend(on: bool) {
     if !on { if was { unsafe { let _ = PostMessageW(Some(hw(h)), WM_CLOSE, WPARAM(0), LPARAM(0)); } } return }
     if unsafe { FindWindowW(TRAY, None) }.is_ok_and(|h| h.0 as isize != MINE.load(Relaxed)) { front() }
     // Une application plantée ne retire pas son icône.
-    let gone = { let mut v = ICONS.lock().unwrap(); let n = v.len(); v.retain(|i| unsafe { IsWindow(Some(hw(i.hwnd))) }.as_bool()); v.len() != n };
+    let gone = { let mut v = ICONS.lock().unwrap_or_else(|e| e.into_inner()); let n = v.len(); v.retain(|i| unsafe { IsWindow(Some(hw(i.hwnd))) }.as_bool()); v.len() != n };
     if gone { show() }
 }
 /// Les messages qu'une application attend pour un clic, selon la version qu'elle a annoncée.
@@ -155,7 +155,7 @@ fn clicks(i: &Icon, how: &str, at: (i32, i32)) -> Vec<(usize, isize)> {
     v.iter().filter(|m| i.version >= 3 || !matches!(**m, NIN_SELECT | WM_CONTEXTMENU)).map(|m| if i.version >= 4 { (((at.1 as u16 as usize) << 16) | at.0 as u16 as usize, ((i.id as u16 as isize) << 16) | *m as isize) } else { (i.id as usize, *m as isize) }).collect()
 }
 pub(super) fn act(id: &str, how: &str) -> Result<(), String> {
-    let i = ICONS.lock().unwrap().iter().find(|i| key(i) == id).cloned().ok_or("Cette icône n'est plus là")?;
+    let i = ICONS.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|i| key(i) == id).cloned().ok_or("Cette icône n'est plus là")?;
     if i.call == 0 { return Err("Cette application n'attend pas de clic".into()) }
     unsafe {
         let mut p = POINT::default();

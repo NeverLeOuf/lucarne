@@ -261,7 +261,7 @@ pub fn run(l: &Mutex<Live>, tap: &Tap, c: &Context) {
         };
         let press = probe::pressure();
         {
-            let mut g2 = l.lock().unwrap();
+            let mut g2 = l.lock().unwrap_or_else(|e| e.into_inner());
             // La toute première lecture ne connaît pas encore les pourcentages.
             if !first {
                 g2.hist.push_back(s);
