@@ -67,12 +67,12 @@ impl Shell {
     /// Image d'une fenêtre dans un cadre, ou l'icône de l'application en attendant.
     pub(super) fn window_card(&mut self, ui: &Ui, q: Rect, w: &Win, icon_key: &str, name: &str) {
         let (p, t) = (ui.painter().clone(), self.t);
-        rr(&p, q, 10.0, t.surface);
+        rr(&p, q, R_CTRL, t.surface);
         if let Some(x) = self.thumb(ui.ctx(), &w.id) {
             let s = x.resolution_vec2();
             let k = (q.width() / s.x).min(q.height() / s.y);
             let r = Rect::from_center_size(q.center(), s * k);
-            egui::Image::new((x.id(), r.size())).corner_radius(8).paint_at(ui, r);
+            egui::Image::new((x.id(), r.size())).corner_radius(R_CTRL as u8).paint_at(ui, r);
             app_icon(&p, Rect::from_center_size(q.left_bottom() + vec2(16.0, -14.0), Vec2::splat(22.0)), &mut self.img, icon_key, name, &t);
         } else {
             app_icon(&p, Rect::from_center_size(q.center(), Vec2::splat(44.0)), &mut self.img, icon_key, name, &t);
@@ -162,9 +162,9 @@ impl Shell {
         for (i, w) in wins.iter().enumerate() {
             let q = Rect::from_min_size(r.min + vec2(10.0 + i as f32 * (CARD.x + 8.0), 32.0), CARD);
             let (resp, h) = hot(&u, q, ("vignette", &w.id));
-            rr(u.painter(), q, 14.0, th.raised.gamma_multiply(h.max(if w.active { 0.55 } else { 0.0 })));
+            rr(u.painter(), q, R_CARD, th.raised.gamma_multiply(h.max(if w.active { 0.55 } else { 0.0 })));
             self.window_card(&u, Rect::from_min_size(q.min + vec2(6.0, 6.0), vec2(CARD.x - 12.0, 120.0)), w, &ik, &it.name);
-            text_clip(u.painter(), pos2(q.left() + 10.0, q.bottom() - 15.0), Align2::LEFT_CENTER, &w.title, regular(12.0), th.text, CARD.x - 20.0);
+            text_clip(u.painter(), pos2(q.left() + 8.0, q.bottom() - 15.0), Align2::LEFT_CENTER, &w.title, regular(12.0), th.text, CARD.x - 20.0);
             let x = pos2(q.right() - 18.0, q.top() + 18.0);
             let near = mouse.is_some_and(|m| q.contains(m));
             if near {
@@ -198,7 +198,7 @@ impl Shell {
     }
 
     // ---------- bureaux virtuels ----------
-    pub(super) fn desks_width(&self) -> f32 { if self.v.desks.len() > 1 { self.v.desks.len() as f32 * 14.0 + 22.0 } else { 0.0 } }
+    pub(super) fn desks_width(&self) -> f32 { if self.v.desks.len() > 1 { self.v.desks.len() as f32 * 16.0 + 22.0 } else { 0.0 } }
     /// Un bureau porte le nom de ce qu'on y fait : « 2 : Firefox, Fichiers ».
     pub(super) fn desk_label(&self, i: usize) -> String {
         let Some((id, name, _)) = self.v.desks.get(i) else { return String::new() };
@@ -218,11 +218,11 @@ impl Shell {
         let mut x = right - w + 4.0;
         let mut go = None;
         for (i, (id, _, on)) in self.v.desks.clone().iter().enumerate() {
-            let k = ui.ctx().animate_bool_with_time(Id::unique(("bureau", id)), *on, 0.2);
-            let cw = 14.0 + 10.0 * k;
+            let k = fade(ui.ctx(), Id::unique(("bureau", id)), *on, 0.2);
+            let cw = 16.0 + 8.0 * k;
             let q = Rect::from_center_size(pos2(x + cw / 2.0, y), vec2(cw, self.bar_h()));
             let (resp, h) = hot(ui, self.reach(q, Slot::Dock), ("bureau", i));
-            rr(ui.painter(), Rect::from_center_size(q.center(), vec2(7.0 + 10.0 * k + 1.5 * h, 7.0 + 1.5 * h)), 5.0, self.t.dim.gamma_multiply(0.5 + 0.5 * h).lerp_to_gamma(self.t.accent, k));
+            rr(ui.painter(), Rect::from_center_size(q.center(), vec2(7.0 + 8.0 * k + 1.5 * h, 7.0 + 1.5 * h)), FULL, self.t.dim.gamma_multiply(0.5 + 0.5 * h).lerp_to_gamma(self.t.accent, k));
             if resp.clicked() { go = Some(i) }
             if resp.secondary_clicked() { self.peek.dismiss(); self.toggle(Open::Desks) }
             if resp.hovered() { self.peek.hover = Some((format!("bureau {i}"), format!("{}\n{}", self.desk_label(i), if *on { "Tu es ici" } else { "Clic : y aller" }) + " · Clic droit : gérer les bureaux", q.center().x)); if let d @ (1 | -1) = notch(ui) { go = Some((self.v.desks.iter().position(|d| d.2).unwrap_or(0) as i32 - d).clamp(0, n as i32 - 1) as usize) } }
@@ -237,7 +237,7 @@ impl Shell {
     /// Aller sur un bureau, en retirer un, tout réunir : les fenêtres ne sont jamais fermées.
     pub(super) fn desks_ui(&mut self, ui: &mut Ui, r: Rect) {
         let t = self.t;
-        let (l, w, base) = (r.left() + 14.0, r.width() - 28.0, ui.opacity());
+        let (l, w, base) = (r.left() + 16.0, r.width() - 32.0, ui.opacity());
         text(ui.painter(), pos2(l + 4.0, r.top() + 27.0), Align2::LEFT_CENTER, "Bureaux", semi(15.0), t.text);
         let desks = self.v.desks.clone();
         if desks.is_empty() { text(ui.painter(), pos2(r.right() - 18.0, r.top() + 27.0), Align2::RIGHT_CENTER, "KDE ne répond pas", regular(12.0), t.dim); return }
@@ -247,8 +247,8 @@ impl Shell {
             let (spare, only) = (self.spare(i), desks.len() < 2);
             let bin = Rect::from_min_max(pos2(q.right() - 92.0, q.top()), q.max);
             let (resp, h) = hot(ui, if spare || only { q } else { q.with_max_x(bin.left()) }, ("aller", id));
-            rr(&p, q, 10.0, t.surface.lerp_to_gamma(t.raised, h));
-            if *on { rr(&p, Rect::from_min_size(q.min + vec2(5.0, 10.0), vec2(3.0, 16.0)), 2.0, t.accent) }
+            rr(&p, q, R_CTRL, t.surface.lerp_to_gamma(t.raised, h));
+            if *on { rr(&p, Rect::from_min_size(q.min + vec2(5.0, 10.0), vec2(3.0, 16.0)), FULL, t.accent) }
             text_clip(&p, pos2(q.left() + 16.0, q.center().y), Align2::LEFT_CENTER, &self.desk_label(i), if *on { semi(13.0) } else { regular(13.0) }, t.text, bin.left() - q.left() - 22.0);
             if resp.clicked() && !on { self.s.act(Action::Desktop(id.clone())) }
             if spare { text(&p, pos2(q.right() - 12.0, q.center().y), Align2::RIGHT_CENTER, "toujours prêt", regular(12.0), t.dim); }
@@ -265,7 +265,7 @@ impl Shell {
         }
         ui.set_opacity(base);
         let mut u = ui.new_child(UiBuilder::new().max_rect(Rect::from_min_size(pos2(l, y + 6.0), vec2(w, 34.0))).layout(Layout::left_to_right(Align::Center)));
-        u.spacing_mut().item_spacing.x = 6.0;
+        u.spacing_mut().item_spacing.x = 8.0;
         if !self.v.cfg.desks_auto && button(&mut u, ic::PLUS, "Nouveau", false, &t).clicked() { self.s.act(Action::DeskNew) }
         if desks.len() > 1 && button(&mut u, ic::STACK, "Tout réunir ici", false, &t).clicked() { self.s.act(Action::DeskGather); self.set_open(Open::None) }
     }
@@ -279,7 +279,7 @@ impl Shell {
             let on = win.desks.contains(id);
             let q = Rect::from_min_size(pos2(r.left() + 64.0 + i as f32 * bw, r.top()), vec2(bw - 6.0, r.height()));
             let (resp, h) = hot(ui, q, ("envoyer", id));
-            rr(ui.painter(), q, 10.0, if on { t.fill } else { t.surface.lerp_to_gamma(t.raised, h) });
+            rr(ui.painter(), q, R_CTRL, if on { t.fill } else { t.surface.lerp_to_gamma(t.raised, h) });
             text(ui.painter(), q.center(), Align2::CENTER_CENTER, format!("{}", i + 1), semi(13.0), if on { t.on_accent } else { t.text });
             if resp.clicked() && !on { self.s.act(Action::DeskMove(win.id.clone(), id.clone())); self.s.toast(format!("Fenêtre envoyée sur le bureau {}", i + 1)) }
         }
@@ -373,7 +373,7 @@ impl Shell {
         text_clip(ui.painter(), head.left_center() + vec2(50.0, 2.0), Align2::LEFT_CENTER, &i.name, semi(13.0), t.text, r.width() - 70.0);
         let Some(rows) = self.menu_rows() else { text(ui.painter(), r.center() + vec2(0.0, 18.0), Align2::CENTER_CENTER, "Ouverture…", regular(13.0), t.dim); return };
         if rows.is_empty() { text(ui.painter(), r.center() + vec2(0.0, 18.0), Align2::CENTER_CENTER, "Aucune action proposée", regular(13.0), t.dim); }
-        let list = Rect::from_min_max(pos2(r.left() + 8.0, head.bottom()), pos2(r.right() - 8.0, r.bottom() - 10.0));
+        let list = Rect::from_min_max(pos2(r.left() + 8.0, head.bottom()), pos2(r.right() - 8.0, r.bottom() - 8.0));
         let mut u = ui.new_child(UiBuilder::new().max_rect(list).id_salt(("menu", &self.menu_path)));
         let mut hit: Option<MenuItem> = None;
         ScrollArea::vertical().auto_shrink(false).show(&mut u, |ui| {
@@ -381,9 +381,9 @@ impl Shell {
             for m in &rows {
                 if m.sep { let (q, _) = ui.allocate_exact_size(vec2(list.width(), 11.0), Sense::hover()); ui.painter().hline(q.x_range().shrink(10.0), q.center().y, Stroke::new(1.0, t.line)); continue }
                 let (q, resp) = ui.allocate_exact_size(vec2(list.width(), 34.0), if m.enabled { Sense::click() } else { Sense::hover() });
-                let h = ui.ctx().animate_bool_with_time(resp.id.with("h"), m.enabled && resp.hovered(), 0.1);
+                let h = fade(ui.ctx(), resp.id.with("h"), m.enabled && resp.hovered(), 0.1);
                 let p = ui.painter();
-                rr(p, q, 10.0, t.raised.gamma_multiply(h));
+                rr(p, q, R_CTRL, t.raised.gamma_multiply(h));
                 let c = if m.enabled { t.text } else { t.dim.gamma_multiply(0.6) };
                 if m.on == Some(true) { text(p, q.left_center() + vec2(18.0, 0.0), Align2::CENTER_CENTER, ic::CHECK, icon(14.0), t.accent); }
                 text_clip(p, q.left_center() + vec2(34.0, 0.0), Align2::LEFT_CENTER, &m.label, regular(13.0), c, q.width() - 64.0);

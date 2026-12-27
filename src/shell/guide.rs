@@ -74,8 +74,8 @@ const TIPS: [(&str, &str); 6] = [
 fn keycap(p: &Painter, at: Pos2, s: &str, size: f32, t: &Theme, hot: f32) -> f32 {
     let w = (width(p, s, semi(size)) + size * 0.95).max(size * 1.75);
     let r = Rect::from_min_size(pos2(at.x, at.y - size * 0.9), vec2(w, size * 1.8));
-    rr(p, r.translate(vec2(0.0, 2.0)), 10.0, t.line);
-    rr(p, r, 10.0, t.raised.lerp_to_gamma(t.fill, hot));
+    rr(p, r.translate(vec2(0.0, 2.0)), R_CTRL, t.line);
+    rr(p, r, R_CTRL, t.raised.lerp_to_gamma(t.fill, hot));
     text(p, r.center(), Align2::CENTER_CENTER, s, semi(size), t.text.lerp_to_gamma(t.on_accent, hot));
     w
 }
@@ -173,20 +173,20 @@ impl Shell {
         let (dx, dy) = (pressed(ui, Key::ArrowRight) as i32 - pressed(ui, Key::ArrowLeft) as i32, pressed(ui, Key::ArrowDown) as i32 - pressed(ui, Key::ArrowUp) as i32);
         let to = self.guide_sel as i32 + dx + 5 * dy;
         if (0..KEYS.len() as i32).contains(&to) { self.guide_sel = to as usize }
-        let (l, top) = (r.left() + 14.0, r.top() + 104.0);
-        let (cw, ch) = ((r.width() - 28.0 - 32.0) / 5.0, 58.0);
+        let (l, top) = (r.left() + 16.0, r.top() + 104.0);
+        let (cw, ch) = ((r.width() - 32.0 - 32.0) / 5.0, 58.0);
         let moved = ui.input(|i| i.pointer.delta() != Vec2::ZERO);
         let mut go = pressed(ui, Key::Enter).then(|| KEYS[self.guide_sel].0);
         let base = ui.opacity();
         for i in 1..5 { vrule(&p, l + i as f32 * (cw + 8.0) - 4.0, Rangef::new(top - 20.0, top + 5.0 * (ch + 8.0) - 12.0), &t) }
-        for (i, f) in FAMILIES.into_iter().enumerate() { text(&p, pos2(l + 4.0 + i as f32 * (cw + 8.0), top - 14.0), Align2::LEFT_CENTER, f, semi(12.0), t.dim); }
+        for (i, f) in FAMILIES.into_iter().enumerate() { text(&p, pos2(l + 4.0 + i as f32 * (cw + 8.0), top - 16.0), Align2::LEFT_CENTER, f, semi(12.0), t.dim); }
         for (i, (c, name, sub, g)) in KEYS.into_iter().enumerate() {
             let (mut q, p) = self.rise(ui, base, Rect::from_min_size(pos2(l + (i % 5) as f32 * (cw + 8.0), top + (i / 5) as f32 * (ch + 8.0)), vec2(cw, ch)), i % 5 + i / 5 * 2);
             let (resp, h) = tap(ui, &mut q, ("guide", c));
             if resp.hovered() && moved { self.guide_sel = i }
             let on = match c { 'Y' => self.v.awake, 'Z' => self.v.quiet, 'K' => self.v.timer.is_some(), _ => false };
-            let me = ui.ctx().animate_bool_with_time(resp.id.with("on"), i == self.guide_sel, 0.12);
-            rr(&p, q, 14.0, t.raised.gamma_multiply(0.75 * me));
+            let me = fade(ui.ctx(), resp.id.with("on"), i == self.guide_sel, 0.12);
+            rr(&p, q, R_CARD, t.raised.gamma_multiply(0.75 * me));
             keycap(&p, pos2(q.left() + 12.0, q.center().y - 1.0), &c.to_string(), 15.0, &t, h.max(on as u8 as f32));
             text(&p, pos2(q.right() - 18.0, q.top() + 18.0), Align2::CENTER_CENTER, g, icon(18.0), t.dim.lerp_to_gamma(t.accent, if i == self.guide_sel { 1.0 } else { h }));
             if self.v.cfg.tried.contains(c) { text(&p, pos2(q.right() - 18.0, q.bottom() - 16.0), Align2::CENTER_CENTER, ic::CHECK, icon(12.0), t.dim); }
@@ -198,7 +198,7 @@ impl Shell {
         // La fonction choisie, expliquée : on lit ici, on essaie, on y revient.
         let (c, name, _, g) = KEYS[self.guide_sel];
         let y = top + 5.0 * (ch + 8.0) + 4.0;
-        let d = Rect::from_min_size(pos2(l, y), vec2(r.width() - 28.0, 90.0));
+        let d = Rect::from_min_size(pos2(l, y), vec2(r.width() - 32.0, 90.0));
         hrule(&p, d.x_range(), d.top(), &t);
         gleam(&p, pos2(d.left() + 32.0, d.top()), 26.0, 14.0, &t, 1.0);
         text(&p, pos2(d.left() + 32.0, d.center().y), Align2::CENTER_CENTER, g, icon(28.0), t.accent);
@@ -220,7 +220,7 @@ impl Shell {
         if self.guide_tips() {
             let y = d.bottom() + 22.0;
             text(&p, pos2(l + 6.0, y), Align2::LEFT_CENTER, "Sans passer par ici", semi(13.0), t.dim);
-            let w3 = (r.width() - 28.0) / 3.0;
+            let w3 = (r.width() - 32.0) / 3.0;
             for (i, (k, what)) in TIPS.into_iter().enumerate() {
                 let at = pos2(l + 6.0 + (i % 3) as f32 * w3, y + 28.0 + (i / 3) as f32 * 32.0);
                 let w = keycap(&p, at, k, 12.0, &t, 0.0);
@@ -238,7 +238,7 @@ impl Shell {
         text(&p, r.min + vec2(20.0, 57.0), Align2::LEFT_CENTER, "Clique pour l'essayer tout de suite. Tu pourras changer dans les réglages.", regular(13.0), t.dim);
         let mut c = self.s.get().cfg.clone();
         let old = c.layout();
-        let mut u = ui.new_child(UiBuilder::new().max_rect(Rect::from_min_size(r.min + vec2(14.0, 78.0), vec2(r.width() - 28.0, 160.0))));
+        let mut u = ui.new_child(UiBuilder::new().max_rect(Rect::from_min_size(r.min + vec2(16.0, 78.0), vec2(r.width() - 32.0, 160.0))));
         crate::tools::layout_tiles(&mut u, &t, &mut c);
         let d = pressed(ui, Key::ArrowRight) as i32 - pressed(ui, Key::ArrowLeft) as i32;
         if d != 0 { let l = crate::tools::LAYOUTS; let i = l.iter().position(|x| x.0 == c.layout()).unwrap_or(0) as i32; c.set_layout(l[(i + d).rem_euclid(4) as usize].0) }
@@ -259,19 +259,19 @@ impl Shell {
         let t = self.t;
         let base = ui.opacity();
         let (r, p) = self.rise(ui, base, r, ((r.top() - 60.0) / 76.0).max(0.0) as usize);
-        let me = ui.ctx().animate_bool_with_time(ui.scope_id().with(("son", name)), on, 0.12);
-        rr(&p, r, 14.0, t.raised.gamma_multiply(0.55 * me));
+        let me = fade(ui.ctx(), ui.scope_id().with(("son", name)), on, 0.12);
+        rr(&p, r, R_CARD, t.raised.gamma_multiply(0.55 * me));
         let i = Rect::from_center_size(pos2(r.left() + 28.0, r.center().y), Vec2::splat(30.0));
         match icon_key { Some(k) => app_icon(&p, i, &mut self.img, k, name, &t), None => { text(&p, i.center(), Align2::CENTER_CENTER, vol_icon(vol, muted), icon_fill(22.0), t.accent); } }
         let x = r.left() + 54.0;
         let bw = 92.0;
         text_clip(&p, pos2(x, r.top() + 17.0), Align2::LEFT_CENTER, name, semi(13.0), t.text, r.right() - x - bw - 20.0);
         let q = Rect::from_min_max(pos2(x, r.top() + 30.0), pos2(r.right() - bw - 20.0, r.bottom() - 8.0));
-        rr(&p, q, 14.0, t.raised);
+        rr(&p, q, R_CARD, t.raised);
         let v = slider(ui, q, vol.min(1.0), vol_icon(vol, muted), &t, &format!("son {name}"));
-        let mut b = Rect::from_min_size(pos2(r.right() - bw - 10.0, q.top()), vec2(bw, q.height()));
+        let mut b = Rect::from_min_size(pos2(r.right() - bw - 8.0, q.top()), vec2(bw, q.height()));
         let (resp, h) = tap(ui, &mut b, ("couper", name));
-        rr(&p, b, 14.0, if muted { t.fill } else { t.raised.lerp_to_gamma(t.line, h) });
+        rr(&p, b, R_CARD, if muted { t.fill } else { t.raised.lerp_to_gamma(t.line, h) });
         text(&p, b.center(), Align2::CENTER_CENTER, if muted { "Remettre" } else { "Couper" }, semi(13.0), if muted { t.on_accent } else { t.text });
         ui.set_opacity(base);
         (v, resp.clicked())
@@ -279,7 +279,7 @@ impl Shell {
     pub(super) fn sound_ui(&mut self, ui: &mut Ui, r: Rect) {
         let t = self.t;
         let p = ui.painter().clone();
-        let (l, w) = (r.left() + 14.0, r.width() - 28.0);
+        let (l, w) = (r.left() + 16.0, r.width() - 32.0);
         text(&p, r.min + vec2(20.0, 30.0), Align2::LEFT_CENTER, "Son", display(20.0), t.text);
         let apps = self.mixer();
         // Clavier : haut et bas choisissent, gauche et droite règlent, M coupe.
@@ -326,12 +326,12 @@ impl Shell {
         let dv = 0.05 * (pressed(ui, Key::ArrowUp) as i32 - pressed(ui, Key::ArrowDown) as i32) as f32;
         if dv != 0.0 { let v = (self.v.st.vol + dv).clamp(0.0, 1.0); self.s.get().status.vol = v; self.s.act(Action::Volume(v)) }
         // À gauche : pochette, titre, commandes.
-        let a = Rect::from_min_size(r.min + vec2(14.0, 14.0), vec2(230.0, 230.0));
+        let a = Rect::from_min_size(r.min + vec2(16.0, 16.0), vec2(230.0, 230.0));
         let art = Rect::from_center_size(a.center(), Vec2::splat(230.0));
-        if let Some(x) = self.img.get(&m.art, 256) { cover(&p, art, 14.0, &x, 1.0) } else { rr(&p, art, 14.0, t.surface); text(&p, art.center(), Align2::CENTER_CENTER, ic::MUSIC_NOTES, icon_fill(56.0), hue); }
+        if let Some(x) = self.img.get(&m.art, 256) { cover(&p, art, R_CARD, &x, 1.0) } else { rr(&p, art, R_CARD, t.surface); text(&p, art.center(), Align2::CENTER_CENTER, ic::MUSIC_NOTES, icon_fill(56.0), hue); }
         if m.playing {
             let b = Rect::from_min_size(art.left_bottom() + vec2(10.0, -36.0), vec2(38.0, 26.0));
-            rr(&p, b, 10.0, Color32::from_black_alpha(170));
+            rr(&p, b, R_CTRL, Color32::from_black_alpha(170));
             pill::music_bars(&p, b.center(), 5, 16.0, self.now, if t.dark { hue } else { hue.lerp_to_gamma(Color32::WHITE, 0.6) });
             ui.ctx().request_repaint_after_secs(0.033);
         }
@@ -356,8 +356,8 @@ impl Shell {
         for (on, k) in [(prev, "Previous"), (next, "Next"), (play, "PlayPause")] { if on { self.s.act(Action::Media(k)) } }
 
         // À droite : les paroles défilent, la ligne chantée au centre.
-        let b = Rect::from_min_max(pos2(a.right() + 14.0, r.top() + 14.0), r.max - vec2(14.0, 14.0));
-        rr(&p, b, 14.0, t.surface.lerp_to_gamma(hue, 0.10));
+        let b = Rect::from_min_max(pos2(a.right() + 16.0, r.top() + 16.0), r.max - vec2(16.0, 16.0));
+        rr(&p, b, R_CARD, t.surface.lerp_to_gamma(hue, 0.10));
         let ly = self.v.lyrics.clone();
         if ly.is_empty() {
             let (one, two) = if !self.v.cfg.lyrics { ("Afficher les paroles ?", "Le titre et l'artiste seront envoyés à LRCLIB.") } else {
@@ -385,14 +385,14 @@ impl Shell {
             // Un clic sur une ligne y emmène la musique.
             let zone = Rect::from_center_size(pos2(b.center().x, b.center().y + d * 40.0), vec2(b.width() - 24.0, 38.0)).intersect(b.shrink(6.0));
             let (resp, h) = if zone.is_positive() { let x = hot(ui, zone, ("ligne", n)); (Some(x.0), x.1) } else { (None, 0.0) };
-            rr(&q, zone, 10.0, t.raised.gamma_multiply(h * 0.7));
+            rr(&q, zone, R_CTRL, t.raised.gamma_multiply(h * 0.7));
             if resp.is_some_and(|r| r.clicked()) { self.s.act(Action::Seek(*at)) }
             let near = (1.0 - d.abs()).clamp(0.0, 1.0).max(h * 0.6);
             let c = t.dim.gamma_multiply((1.0 - d.abs() * 0.17).clamp(0.12, 1.0)).lerp_to_gamma(t.text, near);
             let s = if line.is_empty() { "♪" } else { line };
             // Une ligne trop longue rétrécit avant d'être coupée.
             let size = (15.0 + 5.0 * near).min((15.0 + 5.0 * near) * (b.width() - 36.0) / width(&q, s, semi(15.0 + 5.0 * near)).max(1.0)).max(13.0);
-            text_clip(&q, pos2(b.center().x, b.center().y + d * 40.0), Align2::CENTER_CENTER, s, semi(size), c, b.width() - 28.0);
+            text_clip(&q, pos2(b.center().x, b.center().y + d * 40.0), Align2::CENTER_CENTER, s, semi(size), c, b.width() - 32.0);
         }
     }
 }

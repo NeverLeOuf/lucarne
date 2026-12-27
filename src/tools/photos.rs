@@ -75,7 +75,7 @@ impl Tool for Photos {
                 let lim = ((sz - view.size()) * 0.5).max(Vec2::ZERO);
                 self.pan = self.pan.clamp(-lim, lim);
                 let q = Rect::from_center_size(view.center() + self.pan, sz);
-                let a = c.animate_value_with_time(Id::unique(("fondu", &p)), 1.0, 0.18);
+                let a = glide(&c, Id::unique(("fondu", &p)), 1.0, 0.18);
                 cover(&ui.painter().with_clip_rect(view), q, if self.shown > 1.01 { 0.0 } else { 10.0 }, x, a);
             } else { text(ui.painter(), view.center(), Align2::CENTER_CENTER, "Chargement… ou format non pris en charge", regular(13.0), t.dim); }
             if self.zoom > 1.01 && resp.hovered() { c.set_cursor_icon(if resp.dragged() { CursorIcon::Grabbing } else { CursorIcon::Grab }) }
@@ -89,7 +89,7 @@ impl Tool for Photos {
                 if icon_btn(ui, pos2(view.left() + 28.0, view.center().y), 22.0, ic::CARET_LEFT, &t, "g").clicked() { self.step(-1) }
                 if icon_btn(ui, pos2(view.right() - 28.0, view.center().y), 22.0, ic::CARET_RIGHT, &t, "d").clicked() { self.step(1) }
                 // Pellicule centrée, glissante
-                let pos = c.animate_value_with_time(Id::unique("pellicule"), self.cur as f32, 0.2);
+                let pos = glide(&c, Id::unique("pellicule"), self.cur as f32, 0.2);
                 let half = (r.width() / 2.0 / 78.0).ceil() as i32 + 1;
                 let mut pick = None;
                 for i in (self.cur as i32 - half - 2).max(0)..(self.cur as i32 + half + 3).min(n as i32) {
@@ -97,8 +97,8 @@ impl Tool for Photos {
                     if q.right() < r.left() || q.left() > r.right() { continue }
                     let (resp, h) = hot(ui, q, ("v", i));
                     let on = i as usize == self.cur;
-                    if let Some(x) = self.img.get(&format!("file:{}", self.list[i as usize].display()), 192) { cover(ui.painter(), q, 10.0, &x, if on { 1.0 } else { 0.55 + 0.35 * h }) } else { rr(ui.painter(), q, 10.0, t.surface) }
-                    if on { ui.painter().rect_stroke(q, CornerRadius::same(10), Stroke::new(2.0, t.accent), StrokeKind::Outside); }
+                    if let Some(x) = self.img.get(&format!("file:{}", self.list[i as usize].display()), 192) { cover(ui.painter(), q, R_CTRL, &x, if on { 1.0 } else { 0.55 + 0.35 * h }) } else { rr(ui.painter(), q, R_CTRL, t.surface) }
+                    if on { ui.painter().rect_stroke(q, CornerRadius::same(R_CTRL as u8), Stroke::new(2.0, t.accent), StrokeKind::Outside); }
                     if resp.clicked() { pick = Some(i as usize) }
                 }
                 if let Some(i) = pick { self.cur = i; self.reset() }

@@ -235,6 +235,10 @@ sombre, du fond noir au fond blanc, à toutes les transparences.
 Sur le verre, pas de cartes : le contenu y est posé directement, séparé par des filets, et une zone n'apparaît qu'au survol. Un fil de lumière
 souligne ce qui est en cours : l'onglet ouvert, l'application active, la mesure choisie dans le moniteur.
 
+Une seule échelle partout, tenue par un test (`rayons_espacements_mouvements`) : rayons de 8 (ce qu'on presse), 12 (ce qui regroupe), 16 (ce qui
+s'ouvre) ou tout rond ; écarts entre éléments de 4, 8, 12, 16, 24, 32 ou 48. Tous les chiffres ont la même largeur : une heure ou une vitesse qui
+change ne fait rien bouger autour.
+
 ### Thèmes
 
 Réglages, Avancé, Apparence : douze thèmes, chacun en clair et en sombre, montrés tels quels. **Fond d'écran** (par défaut) tire ses couleurs
@@ -267,7 +271,14 @@ d'origine, notés dans `~/.local/share/lucarne/jour-nuit.json` avant le premier 
 Rappelée par le bord, la barre sort depuis la souris : l'îlot le plus proche part d'abord et avec le plus d'élan. Un clic
 éclaire la tuile depuis le point touché, un bouton s'enfonce sous le doigt, une application lancée fait bondir son icône. Réglages, Animations : **Vives**,
 **Calmes** (sans rebond ni lumière, et les îlots ne se penchent plus) ou **Aucune**, et trois vitesses. Tant qu'on n'a rien choisi, Lucarne suit le système :
-animations coupées dans KDE ou Windows, coupées ici aussi.
+animations coupées dans KDE ou Windows, coupées ici aussi, jusqu'au moindre survol.
+
+Trois règles pour tout ce qui bouge :
+
+- **Une pièce reste, le reste change.** L'heure va de la pilule au coin du panneau en grandissant, sans jamais s'éteindre. Un clic dessus ouvre le calendrier.
+- **Ce qui part laisse la place, sans vide.** L'ancien contenu sort en un dixième de seconde pendant que le nouveau arrive ; le pied du panneau suit le bord
+  du verre ; la sélection glisse d'un choix à l'autre au lieu de s'éteindre ici pour s'allumer là. Dans l'encoche, une alerte attend que l'heure soit sortie.
+- **Tout se détourne en route.** Ce sont des ressorts : changer d'avis au milieu repart de là où l'on est. Un bouton pressé rentre à 97 % en 0,1 s.
 
 En bas, icônes et boutons répondent jusqu'au bord de l'écran : il suffit d'y lancer la souris. Pas en haut, où le bord
 appartient aux onglets des navigateurs.
@@ -400,6 +411,9 @@ dans `~/.local/share/lucarne/store.json` (en clair : n'y garde pas de mot de pas
   posée en haut ou en bas, découpée au contour des îlots si le bureau n'a pas de transparence ; elle demande `libxkbcommon-x11`.
   Essayé avec KWin X11 et Openbox dans le cloud, jamais sur un vrai PC, et pas encore installé. Pas de bande réservée en mode
   fixe, et une seule barre. `lucarne` lancé dans un terminal dit « mode fenêtre » dans ce cas. Le `.exe` n'est pas fait pour Wine.
+- Mouvements et échelles (0.9.0) : vérifiés image par image hors écran, avec des tests, pas encore installés ni vus sur un vrai écran. Le calcul d'une image prend
+  au plus 10 ms dans le cloud, sans carte graphique ; le dessin par la carte reste à mesurer sur un vrai PC. Passer à la recherche, au presse-papiers ou aux
+  fenêtres depuis un autre panneau change le contenu d'un coup : ils repartent de zéro. L'échelle des écarts porte sur les pages et les marges, pas sur chaque détail dessiné.
 - Accueil à essayer, pilules de la recherche, encoche au survol et monnaies (0.8.0) : essayés par des tests, des captures et un premier lancement cliqué de bout en bout sur un bureau X11 virtuel, pas encore installés ni vus sur
   un vrai KDE, sous Windows ou par un débutant. Avec plusieurs écrans, le raccourci pressé pendant l'accueil peut ouvrir la recherche sur l'autre écran au lieu
   d'allumer les touches. Les cours sont ceux du dernier jour ouvré ; sans connexion, les derniers lus servent, avec leur date.
@@ -505,4 +519,4 @@ Plusieurs idées (barre qui sort depuis la souris, îlots qui se penchent vers e
 
 L'idée du menu des applications dans la barre vient de [Lickintosh](https://github.com/kelian-4/lickintosh), sans code repris.
 
-Polices : Inter (OFL) et Phosphor (MIT). Noms des émojis : Emojibase (MIT), licences dans `assets/`.
+Polices : Inter (OFL, modifiée : ses chiffres de largeur fixe servent d'office) et Phosphor (MIT). Noms des émojis : Emojibase (MIT), licences dans `assets/`.

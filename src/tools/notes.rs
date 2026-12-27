@@ -126,8 +126,8 @@ impl Tool for Notes {
                 let (mut pick, mut close) = (None, None);
                 for (i, d) in self.st.docs.iter().enumerate() {
                     let (r, resp) = ui.allocate_exact_size(vec2(w, 32.0), Sense::click());
-                    let on = ui.ctx().animate_bool_with_time(resp.id, i == self.st.cur, 0.15);
-                    rr(ui.painter(), r, 10.0, t.surface.gamma_multiply(if resp.hovered() { 1.0 } else { 0.4 }).lerp_to_gamma(t.raised, on));
+                    let on = fade(ui.ctx(), resp.id, i == self.st.cur, 0.15);
+                    rr(ui.painter(), r, R_CTRL, t.surface.gamma_multiply(if resp.hovered() { 1.0 } else { 0.4 }).lerp_to_gamma(t.raised, on));
                     text_clip(ui.painter(), pos2(r.left() + 12.0, r.center().y), Align2::LEFT_CENTER, &title(d), semi(12.0), t.dim.lerp_to_gamma(t.text, on), w - 44.0);
                     if d.dirty && d.path.is_some() && !resp.hovered() { ui.painter().circle_filled(pos2(r.right() - 16.0, r.center().y), 3.5, t.accent); }
                     else if icon_btn(ui, pos2(r.right() - 16.0, r.center().y), 11.0, ic::X, &t, ("x", i)).clicked() || resp.middle_clicked() { close = Some(i) }
@@ -142,10 +142,10 @@ impl Tool for Notes {
                 if icon_btn(ui, pos2(r.right() - 50.0, y), 17.0, ic::FOLDER_OPEN, &t, "open").on_hover_text("Ouvrir (Ctrl+O)").clicked() { self.ask = Some((false, dirs::document_dir().unwrap_or_default().display().to_string() + std::path::MAIN_SEPARATOR_STR)) }
                 if icon_btn(ui, pos2(r.right() - 84.0, y), 17.0, ic::TEXT_AA, &t, "mono").on_hover_text("Chasse fixe").clicked() { self.st.mono ^= true; self.pending = true }
             });
-            ui.add_space(6.0);
+            ui.add_space(8.0);
             // Saisie d'un chemin (ouvrir / enregistrer) ou recherche
             if let Some((sv, mut p)) = self.ask.take() {
-                let e = ui.add(TextEdit::singleline(&mut p).desired_width(f32::INFINITY).font(regular(13.0)).margin(Margin::symmetric(12, 9)).hint_text(if sv { "Enregistrer sous…" } else { "Fichier à ouvrir…" }));
+                let e = ui.add(TextEdit::singleline(&mut p).desired_width(f32::INFINITY).font(regular(13.0)).margin(Margin::symmetric(12, 8)).hint_text(if sv { "Enregistrer sous…" } else { "Fichier à ouvrir…" }));
                 let ok = ui.input(|i| i.key_pressed(Key::Enter));
                 if ok {
                     let q = PathBuf::from(p.trim());
@@ -154,7 +154,7 @@ impl Tool for Notes {
             }
             if let Some(mut q) = self.find.take() {
                 let area_id = Id::unique(("texte", self.st.docs[self.st.cur].uid));
-                let e = ui.add(TextEdit::singleline(&mut q).desired_width(f32::INFINITY).font(regular(13.0)).margin(Margin::symmetric(12, 9)).hint_text("Chercher, Entrée pour le suivant"));
+                let e = ui.add(TextEdit::singleline(&mut q).desired_width(f32::INFINITY).font(regular(13.0)).margin(Margin::symmetric(12, 8)).hint_text("Chercher, Entrée pour le suivant"));
                 if ui.input(|i| i.key_pressed(Key::Enter)) && !q.is_empty() {
                     // Recherche caractère par caractère : les positions egui sont en caractères.
                     let low = |s: &str| s.chars().map(|c| c.to_lowercase().next().unwrap_or(c)).collect::<Vec<_>>();
@@ -173,12 +173,12 @@ impl Tool for Notes {
             let area_id = Id::unique(("texte", self.st.docs[self.st.cur].uid));
             let full = ui.available_rect_before_wrap();
             let body = full.with_max_y(full.bottom() - 26.0);
-            rr(ui.painter(), body, 14.0, t.surface);
+            rr(ui.painter(), body, R_CARD, t.surface);
             let font = if self.st.mono { FontId::monospace(self.st.size) } else { regular(self.st.size) };
             let mut u = ui.new_child(UiBuilder::new().max_rect(body.shrink2(vec2(20.0, 16.0))));
             let d = &mut self.st.docs[self.st.cur];
             ScrollArea::vertical().id_salt(d.uid).auto_shrink(false).show(&mut u, |ui| {
-                let e = ui.add_sized(ui.available_size(), TextEdit::multiline(&mut d.text).id(area_id).frame(Frame::NONE).font(font).margin(Margin::symmetric(14, 8)).desired_width(f32::INFINITY).lock_focus(true).hint_text(RichText::new("Écris ici. Tout est gardé automatiquement.").color(t.dim)));
+                let e = ui.add_sized(ui.available_size(), TextEdit::multiline(&mut d.text).id(area_id).frame(Frame::NONE).font(font).margin(Margin::symmetric(16, 8)).desired_width(f32::INFINITY).lock_focus(true).hint_text(RichText::new("Écris ici. Tout est gardé automatiquement.").color(t.dim)));
                 if e.changed() { d.dirty = true; d.touched = true; self.pending = true }
                 // Une note qui s'affiche est prête à écrire, sans clic.
                 if self.shown != d.uid && self.find.is_none() && self.ask.is_none() { self.shown = d.uid; e.request_focus() }

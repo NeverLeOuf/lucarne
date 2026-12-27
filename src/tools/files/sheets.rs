@@ -56,7 +56,7 @@ const HELP: [(&str, &str, &str); 14] = [
 ];
 
 fn name(p: &Path) -> String { if Some(p) == dirs::home_dir().as_deref() { return "Dossier personnel".into() } p.file_name().map_or(p.display().to_string(), |n| n.to_string_lossy().into_owned()) }
-pub fn boxed(id: &str, t: &Theme) -> Modal { Modal::new(Id::unique(id)).frame(Frame::NONE.fill(t.surface).stroke(Stroke::new(1.0, t.line)).corner_radius(18).inner_margin(Margin::same(20))) }
+pub fn boxed(id: &str, t: &Theme) -> Modal { Modal::new(Id::unique(id)).frame(Frame::NONE.fill(t.surface).stroke(Stroke::new(1.0, t.line)).corner_radius(R_PANEL as u8).inner_margin(Margin::same(24))) }
 fn dim(ui: &mut Ui, t: &Theme, s: impl Into<String>) { ui.add(Label::new(RichText::new(s).font(regular(12.0)).color(t.dim)).wrap()); }
 
 impl Pane {
@@ -96,7 +96,7 @@ impl Pane {
                 let m = boxed("aide", t).show(ui, |ui| {
                     ui.set_width(600.0);
                     ui.label(RichText::new("Tout ce qu'on peut faire ici").font(semi(15.0)));
-                    ui.add_space(6.0);
+                    ui.add_space(8.0);
                     for (g, s, k) in HELP {
                         let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 26.0), Sense::hover());
                         text(ui.painter(), pos2(r.left() + 10.0, r.center().y), Align2::CENTER_CENTER, g, icon(18.0), t.accent);
@@ -118,7 +118,7 @@ impl Pane {
             ui.set_width(440.0);
             ui.label(RichText::new(format!("Ouvrir « {} » avec", name(&w.path))).font(semi(15.0)));
             ui.add_space(4.0);
-            let e = ui.add(TextEdit::singleline(&mut w.q).desired_width(f32::INFINITY).margin(Margin::symmetric(10, 8)).background_color(t.raised).hint_text("Chercher une application"));
+            let e = ui.add(TextEdit::singleline(&mut w.q).desired_width(f32::INFINITY).margin(Margin::symmetric(8, 8)).background_color(t.raised).hint_text("Chercher une application"));
             if std::mem::take(&mut w.fresh) { e.request_focus() }
             let Some((kind, fit, rest)) = &w.data else { dim(ui, t, "Lecture des applications…"); return };
             let f = crate::index::fold(w.q.trim());
@@ -130,7 +130,7 @@ impl Pane {
             ScrollArea::vertical().max_height(320.0).auto_shrink([false, true]).show_rows(ui, 38.0, all.len(), |ui, rows| for i in rows {
                 let app = all[i];
                 let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width() - 6.0, 38.0), Sense::click());
-                rr(ui.painter(), r, 10.0, t.raised.gamma_multiply(if resp.hovered() { 1.0 } else { 0.0 }));
+                rr(ui.painter(), r, R_CTRL, t.raised.gamma_multiply(if resp.hovered() { 1.0 } else { 0.0 }));
                 let q = Rect::from_center_size(pos2(r.left() + 22.0, r.center().y), Vec2::splat(24.0));
                 match self.img.get(&format!("icon:{}", app.icon), 64) { Some(x) => cover(ui.painter(), q, 0.0, &x, 1.0), None => { text(ui.painter(), q.center(), Align2::CENTER_CENTER, ic::APP_WINDOW, icon(18.0), t.dim); } }
                 let a = text_clip(ui.painter(), pos2(r.left() + 44.0, r.center().y), Align2::LEFT_CENTER, &app.name, if i < n { semi(13.0) } else { regular(13.0) }, t.text, r.width() * 0.5);
@@ -138,7 +138,7 @@ impl Pane {
                 if resp.clicked() { pick = Some(app.clone()) }
             });
             if all.is_empty() { dim(ui, t, "Aucune application de ce nom") }
-            ui.add_space(6.0);
+            ui.add_space(8.0);
             ui.horizontal(|ui| { toggle(ui, &mut w.always, t); ui.label(RichText::new("Toujours, pour ce type de fichier").font(regular(13.0))).on_hover_text(kind); });
         });
         let Some(a) = pick else { return !m.should_close() };
@@ -248,7 +248,7 @@ impl Pane {
             let e = &items[i];
             let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width() - 4.0, 34.0), Sense::click());
             let r = r.with_max_y(r.bottom() - 2.0);
-            rr(ui.painter(), r, 10.0, if b.sel.contains(&i) { t.accent.gamma_multiply(0.22) } else { t.surface.gamma_multiply(resp.hovered() as u8 as f32) });
+            rr(ui.painter(), r, R_CTRL, if b.sel.contains(&i) { t.accent.gamma_multiply(0.22) } else { t.surface.gamma_multiply(resp.hovered() as u8 as f32) });
             let y = r.center().y;
             text(ui.painter(), pos2(r.left() + 22.0, y), Align2::CENTER_CENTER, kind_icon(Path::new(&e.name), e.dir), if e.dir { icon_fill(18.0) } else { icon(18.0) }, if e.dir { t.accent } else { t.dim });
             let end = r.right() - if wide { 260.0 } else { 90.0 };

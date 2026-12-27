@@ -255,9 +255,9 @@ impl Tasks {
             let (resp, h) = hot(ui, q, ("carte", i));
             let on = self.focus == Some(k);
             let p = ui.painter().with_clip_rect(q);
-            rr(&p, q, 14.0, t.raised.gamma_multiply(0.5 * h));
+            rr(&p, q, R_CARD, t.raised.gamma_multiply(0.5 * h));
             if i > 0 { vrule(ui.painter(), q.left() - 4.0, Rangef::new(q.top() + 12.0, q.bottom() - 12.0), t) }
-            gleam(&p, pos2(q.center().x, q.bottom() - 2.0), 34.0, 26.0, t, ui.ctx().animate_bool_with_time(resp.id.with("on"), on, 0.16));
+            gleam(&p, pos2(q.center().x, q.bottom() - 2.0), 34.0, 26.0, t, fade(ui.ctx(), resp.id.with("on"), on, 0.16));
             // Carte étroite : le signe remplace le nom, que l'infobulle donne.
             let slim = cw < 120.0;
             let pad = if slim { 8.0 } else { 14.0 };
@@ -289,7 +289,7 @@ impl Tasks {
         let v = verdict(l);
         let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 40.0), Sense::hover());
         let c = if v.level == 2 { t.warn } else { t.accent };
-        if v.level == 2 { rr(ui.painter(), r, 14.0, t.warn.gamma_multiply(0.16)) } else { hrule(ui.painter(), r.x_range(), r.top(), t) }
+        if v.level == 2 { rr(ui.painter(), r, R_CARD, t.warn.gamma_multiply(0.16)) } else { hrule(ui.painter(), r.x_range(), r.top(), t) }
         let g = match (v.level, v.kind) { (0, _) | (_, None) => ic::CHECK_CIRCLE, (_, Some(k)) => KINDS.iter().find(|x| x.0 == k).map_or(ic::INFO, |x| x.2) };
         text(ui.painter(), pos2(r.left() + 22.0, r.center().y), Align2::CENTER_CENTER, g, icon_fill(18.0), c);
         let mut u = ui.new_child(UiBuilder::new().max_rect(r.shrink2(vec2(4.0, 4.0))).layout(Layout::right_to_left(Align::Center)));
@@ -308,7 +308,7 @@ impl Tasks {
         if button(&mut u, ic::CARET_LEFT, "Retour à la liste", false, t).clicked() { self.focus = None }
         let name = KINDS.iter().find(|x| x.0 == k).map_or("", |x| x.1);
         let sub = match k { Kind::Cpu => l.brand.clone(), Kind::Net => l.links.first().map_or(String::new(), |l| l.name.clone()), _ => String::new() };
-        u.add_space(6.0);
+        u.add_space(8.0);
         u.label(RichText::new(name).font(semi(15.0)).color(t.text));
         u.add(Label::new(RichText::new(sub).font(regular(12.0)).color(t.dim)).truncate());
         let mut u = ui.new_child(UiBuilder::new().max_rect(Rect::from_min_size(r.min, vec2(r.width(), 36.0))).layout(Layout::right_to_left(Align::Center)));
@@ -322,7 +322,7 @@ impl Tasks {
         let right = r.right() - if side > 0.0 { side + 10.0 } else { 0.0 };
         // Grande courbe
         let c = Rect::from_min_max(pos2(r.left(), top), pos2(right, top + ((r.bottom() - top) * 0.46).clamp(110.0, 240.0)));
-        rr(ui.painter(), c, 14.0, t.surface);
+        rr(ui.painter(), c, R_CARD, t.surface);
         let g = Rect::from_min_max(c.min + vec2(14.0, 38.0), c.max - vec2(14.0, 14.0));
         for f in [0.0, 0.5, 1.0] { ui.painter().hline(g.x_range(), lerp(g.top()..=g.bottom(), f), Stroke::new(1.0, t.line.gamma_multiply(0.6))); }
         let resp = ui.interact(c, ui.scope_id().with("grande"), Sense::hover());
@@ -334,7 +334,7 @@ impl Tasks {
         // Qui s'en sert, à l'instant montré
         if side > 0.0 {
             let q = Rect::from_min_max(pos2(right + 10.0, top), r.max);
-            rr(ui.painter(), q, 14.0, t.surface);
+            rr(ui.painter(), q, R_CARD, t.surface);
             text(ui.painter(), q.min + vec2(14.0, 20.0), Align2::LEFT_CENTER, "Qui s'en sert", semi(12.0), t.dim);
             let list = chosen(k, s);
             if list.is_empty() { text(ui.painter(), q.min + vec2(14.0, 50.0), Align2::LEFT_CENTER, "Personne en ce moment", regular(13.0), t.dim); }
@@ -344,13 +344,13 @@ impl Tasks {
                 if b.bottom() > q.bottom() { break }
                 let (resp, h) = hot(ui, b, ("qui", i));
                 let p = ui.painter().clone();
-                rr(&p, b, 10.0, t.raised.gamma_multiply(h * 0.7));
+                rr(&p, b, R_CTRL, t.raised.gamma_multiply(h * 0.7));
                 self.icon(&p, pos2(b.left() + 20.0, b.top() + 17.0), &o.icon, &o.name, o.class, t);
                 let a = text(&p, pos2(b.right() - 8.0, b.top() + 15.0), Align2::RIGHT_CENTER, amount(k, *v), semi(12.0), t.text);
                 text_clip(&p, pos2(b.left() + 38.0, b.top() + 15.0), Align2::LEFT_CENTER, &o.name, regular(13.0), t.text, a.left() - b.left() - 46.0);
                 let j = Rect::from_min_max(pos2(b.left() + 38.0, b.top() + 29.0), pos2(b.right() - 8.0, b.top() + 33.0));
-                rr(&p, j, 2.0, t.raised);
-                rr(&p, j.with_max_x(j.left() + (j.width() * v / mx).max(4.0)), 2.0, t.fill);
+                rr(&p, j, FULL, t.raised);
+                rr(&p, j.with_max_x(j.left() + (j.width() * v / mx).max(4.0)), FULL, t.fill);
                 if resp.on_hover_text("Montrer dans la liste").clicked() { self.go(o.key.clone()) }
             }
         }
@@ -358,7 +358,7 @@ impl Tasks {
         // Chiffres
         let q = Rect::from_min_max(pos2(r.left(), c.bottom() + 10.0), pos2(right, r.bottom()));
         if q.height() < 40.0 { return }
-        rr(ui.painter(), q, 14.0, t.surface);
+        rr(ui.painter(), q, R_CARD, t.surface);
         let mut u = ui.new_child(UiBuilder::new().max_rect(q.shrink2(vec2(14.0, 10.0))).id_salt("chiffres"));
         u.set_clip_rect(q.intersect(ui.clip_rect()));
         ScrollArea::vertical().auto_shrink(false).show(&mut u, |ui| self.facts(ui, l, k, t));
@@ -398,9 +398,9 @@ impl Tasks {
                     let cw = (w + 4.0) / per as f32;
                     for (i, c) in line.iter().enumerate() {
                         let q = Rect::from_min_size(pos2(r.left() + i as f32 * cw, r.top()), vec2(cw - 4.0, 34.0));
-                        let c = ui.ctx().animate_value_with_time(Id::unique(("coeur", j, i)), *c, 0.4).clamp(0.0, 1.0);
-                        rr(ui.painter(), q, 5.0, t.raised);
-                        ui.painter().with_clip_rect(q.with_min_y(q.bottom() - q.height() * c.max(0.05))).rect_filled(q, 5.0, t.fill.gamma_multiply(0.45 + 0.55 * c));
+                        let c = glide(ui.ctx(), Id::unique(("coeur", j, i)), *c, 0.4).clamp(0.0, 1.0);
+                        rr(ui.painter(), q, R_CTRL, t.raised);
+                        ui.painter().with_clip_rect(q.with_min_y(q.bottom() - q.height() * c.max(0.05))).rect_filled(q, R_CTRL, t.fill.gamma_multiply(0.45 + 0.55 * c));
                     }
                 }
             }
@@ -459,7 +459,7 @@ impl Tasks {
             if self.boot.is_empty() { ui.label(RichText::new("Rien ne se lance tout seul.").color(t.dim)); }
             for (i, e) in self.boot.iter().enumerate() {
                 let (r, _) = ui.allocate_exact_size(vec2(ui.available_width() - 6.0, 52.0), Sense::hover());
-                rr(ui.painter(), r, 14.0, t.surface);
+                rr(ui.painter(), r, R_CARD, t.surface);
                 text_clip(ui.painter(), r.min + vec2(16.0, 18.0), Align2::LEFT_CENTER, &e.name, semi(13.0), if e.on { t.text } else { t.dim }, r.width() - 100.0);
                 text_clip(ui.painter(), r.min + vec2(16.0, 36.0), Align2::LEFT_CENTER, &e.cmd, regular(12.0), t.dim, r.width() - 100.0);
                 let mut u = ui.new_child(UiBuilder::new().max_rect(Rect::from_min_size(pos2(r.right() - 58.0, r.center().y - 12.0), vec2(42.0, 24.0))).id_salt(i));
@@ -494,7 +494,7 @@ impl Tasks {
             let q = u.available_rect_before_wrap();
             let sr = q.with_max_x(q.right() - 4.0).with_min_x(q.left().max(q.right() - 264.0));
             if sr.width() > 70.0 {
-                rr(ui.painter(), sr, 10.0, t.surface);
+                rr(ui.painter(), sr, R_CTRL, t.surface);
                 text(ui.painter(), pos2(sr.left() + 18.0, sr.center().y), Align2::CENTER_CENTER, ic::MAGNIFYING_GLASS, icon(14.0), t.dim);
                 let f = ui.put(Rect::from_min_max(sr.min + vec2(32.0, 4.0), sr.max - vec2(34.0, 4.0)), TextEdit::singleline(&mut self.q).id(Id::unique("filtre")).frame(Frame::NONE).font(regular(13.0)).align(Align2::LEFT_CENTER).hint_text(RichText::new("Nom, :port ou /fichier").color(t.dim)));
                 if f.changed() { self.stale = true }
@@ -509,14 +509,14 @@ impl Tasks {
                 let name = name.clone();
                 ui.add_space(4.0);
                 let (r, _) = ui.allocate_exact_size(vec2(w, 40.0), Sense::hover());
-                rr(ui.painter(), r, 14.0, t.warn.gamma_multiply(0.16));
+                rr(ui.painter(), r, R_CARD, t.warn.gamma_multiply(0.16));
                 text_clip(ui.painter(), pos2(r.left() + 16.0, r.center().y), Align2::LEFT_CENTER, &format!("« {name} » n'a pas encore quitté. Il attend peut-être une réponse de ta part."), regular(13.0), t.text, w - 240.0);
                 let mut u = ui.new_child(UiBuilder::new().max_rect(r.shrink(4.0)).layout(Layout::right_to_left(Align::Center)));
                 if button(&mut u, "", "Forcer…", true, t).clicked() { self.confirm = Some((left, name, true)); self.asked = None }
                 else if button(&mut u, "", "Laisser", false, t).clicked() { self.asked = None }
             }
         }
-        if let Some((m, at)) = &self.msg && at.elapsed().as_secs() < 5 { ui.add_space(2.0); ui.label(RichText::new(m).color(t.accent).font(regular(12.0))); }
+        if let Some((m, at)) = &self.msg && at.elapsed().as_secs() < 5 { ui.add_space(4.0); ui.label(RichText::new(m).color(t.accent).font(regular(12.0))); }
     }
 
     fn keys(&mut self, ui: &Ui) {
@@ -557,7 +557,7 @@ impl Tasks {
         let picked = self.sel.as_ref().and_then(|s| self.rows.iter().find(|r| r.key == *s)).filter(|r| r.key != Key::Quiet).cloned();
         let area = ui.available_rect_before_wrap();
         let sheet = if picked.is_some() { area.with_max_y(area.bottom() - 62.0) } else { area };
-        rr(ui.painter(), sheet, 14.0, t.surface);
+        rr(ui.painter(), sheet, R_CARD, t.surface);
         let area = sheet.shrink2(vec2(6.0, 6.0));
         // Les colonnes de droite s'effacent une à une quand la place manque.
         let all = [("Processeur", Col::Cpu, 100.0, "Part de tout le processeur : 100 % quand chaque cœur est occupé", true), ("Mémoire", Col::Mem, 90.0, "Mémoire vive ; ce que ses processus partagent n'est compté qu'une fois", true), ("Graphique", Col::Gpu, 90.0, "Part de la carte graphique", l.gpu.is_some() && area.width() > 560.0), ("Disque", Col::Disk, 96.0, "Lu et écrit chaque seconde", area.width() > 460.0), ("PID", Col::Pid, 70.0, "Numéro du processus", self.view == View::Procs && area.width() > 700.0)];
@@ -607,7 +607,7 @@ impl Tasks {
                 let resp = ui.interact(r, ui.scope_id().with(&p.key), Sense::click());
                 let y = r.center().y;
                 let on = self.sel.as_ref() == Some(&p.key);
-                rr(ui.painter(), r, 10.0, if on { t.fill.gamma_multiply(0.22) } else if resp.hovered() { t.raised.gamma_multiply(0.7) } else { Color32::TRANSPARENT });
+                rr(ui.painter(), r, R_CTRL, if on { t.fill.gamma_multiply(0.22) } else if resp.hovered() { t.raised.gamma_multiply(0.7) } else { Color32::TRANSPARENT });
                 let mut x = r.left() + 6.0 + p.depth.min(12) as f32 * 18.0;
                 if let Some(open) = p.open {
                     let (c, h) = hot(ui, Rect::from_center_size(pos2(x + 9.0, y), vec2(24.0, 30.0)), ("pli", &p.key));
@@ -633,7 +633,7 @@ impl Tasks {
                         Col::Gpu => (if p.sum.gpu >= 0.001 { pct(p.sum.gpu * 100.0) } else { "–".into() }, p.sum.gpu, p.sum.gpu >= 0.001),
                         _ => (p.pid.to_string(), 0.0, false),
                     };
-                    if share > 0.04 && p.key != Key::Quiet { rr(&g, Rect::from_min_max(pos2(x - w + 10.0, r.top() + 4.0), pos2(x + 6.0, r.bottom() - 4.0)), 8.0, t.fill.gamma_multiply(0.06 + 0.34 * share.min(1.0))) }
+                    if share > 0.04 && p.key != Key::Quiet { rr(&g, Rect::from_min_max(pos2(x - w + 10.0, r.top() + 4.0), pos2(x + 6.0, r.bottom() - 4.0)), R_CTRL, t.fill.gamma_multiply(0.06 + 0.34 * share.min(1.0))) }
                     text(&g, pos2(x, y), Align2::RIGHT_CENTER, s, if c == self.col { semi(12.0) } else { regular(12.0) }, if live { t.text } else { t.dim });
                 }
                 if resp.clicked() { if p.key == Key::Quiet { todo = Some((p.clone(), "flip")) } else { self.sel = if on { None } else { Some(p.key.clone()) } } }
@@ -659,7 +659,7 @@ impl Tasks {
         // Actions sur la ligne choisie
         if let Some(p) = &picked {
             let r = Rect::from_min_max(pos2(sheet.left(), sheet.bottom() + 8.0), pos2(sheet.right(), sheet.bottom() + 62.0));
-            rr(ui.painter(), r, 14.0, t.surface);
+            rr(ui.painter(), r, R_CARD, t.surface);
             let mut u = ui.new_child(UiBuilder::new().max_rect(r.shrink2(vec2(10.0, 8.0))).layout(Layout::right_to_left(Align::Center)));
             let words = r.width() > 760.0;
             let paused = self.is_paused(p);
@@ -690,7 +690,7 @@ impl Tool for Tasks {
         self.img.poll(ui.ctx());
         let live = self.live.clone();
         let l = live.lock().unwrap_or_else(|e| e.into_inner());
-        CentralPanel::default().frame(Frame::NONE.fill(t.bg).inner_margin(Margin::same(14))).show(ui, |ui| {
+        CentralPanel::default().frame(Frame::NONE.fill(t.bg).inner_margin(Margin::same(16))).show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 8.0;
             self.cards(ui, &l, &t);
             if let Some(k) = self.focus {

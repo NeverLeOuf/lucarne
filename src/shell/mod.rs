@@ -20,6 +20,8 @@ const H: f32 = 36.0;
 const M: f32 = 10.0;
 /// Bandeau du bouton de retour, au-dessus d'un panneau ouvert depuis l'encoche.
 const BACK: f32 = 40.0;
+/// Le temps de partir : plus court que celui d'arriver, on regarde déjà ailleurs.
+const LEAVE: f32 = 0.10;
 
 /// Un groupe d'îlots qui se montre et se cache ensemble : la barre des tâches, ou le haut quand il vit à part.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -38,6 +40,7 @@ struct Body {
     shown: Open,       // panneau ouvert, ou qui se referme
     prog: f32,         // 0 fermé, 1 panneau ouvert
     low: bool,         // bord à l'image précédente
+    set: bool,         // panneau arrivé : son contenu suit ensuite les bords du verre
     gone: bool,        // hors de l'écran à l'image précédente
     due: f64,          // instant où il part à son tour
     near: Option<f32>, // arrivée en cours : 1 sous la souris, 0 au loin
@@ -46,7 +49,7 @@ struct Body {
     back: f64,         // après une erreur, instant où il se montre de nouveau
 }
 impl Body {
-    fn new() -> Body { Body { rect: SpringRect::new(Rect::from_center_size(Pos2::ZERO, vec2(1.0, 1.0))), shown: Open::None, prog: 0.0, low: false, gone: false, due: 0.0, near: None, lift: [Spring::new(0.0); 2], falls: Retry::new(), back: 0.0 } }
+    fn new() -> Body { Body { rect: SpringRect::new(Rect::from_center_size(Pos2::ZERO, vec2(1.0, 1.0))), shown: Open::None, prog: 0.0, low: false, set: false, gone: false, due: 0.0, near: None, lift: [Spring::new(0.0); 2], falls: Retry::new(), back: 0.0 } }
 }
 
 /// Présence d'un bord : caché, appelé, et depuis quand.
@@ -153,7 +156,12 @@ pub struct Shell {
     outs: bool,
     anim: std::collections::HashMap<String, extras::Anim>,
     gen_: u64,
-    hub_light: Option<Spring>, glide: Option<SpringRect>,
+    brim: f32,                      // bas du verre à cet instant : les pieds de panneau s'y tiennent
+    hinge: Vec2,                    // l'heure dans la pilule, depuis le milieu de son bord
+    veil: f32,                      // rien de la ligne d'onglets ne se montre à gauche d'ici
+    left: Option<(Open, f64)>,      // panneau quitté pour un autre, et quand
+    left_tab: Option<(usize, f64, f32)>, // onglet quitté, quand, et de quel côté il sort
+    glide: Option<SpringRect>,
     pub(crate) peek: extras::Peek,
     hello: welcome::Hello, // l'accueil et les astuces
     now: f64,
@@ -205,7 +213,7 @@ impl Shell {
             img: Images::new(ctx), hunt: Latest::new(ctx), s, t, from: t, to: t, fade: 1.0, v: View::default(), open: Open::None, body: Slots(std::array::from_fn(|_| Body::new())),
             first: true, hover_since: None, leave_since: None, pill: Default::default(), search: Default::default(), cal: Default::default(), todo_input: String::new(),
             id: 0, screen: String::new(), lead: true, super_held: false, held_open: false, held_until: 0.0, active: None, focus_seen: false, quit: false, prefs: None, vis: Default::default(), app_key: String::new(), vol_ring: None, outs: false,
-            anim: Default::default(), gen_: 0, hub_light: None, glide: None, peek: Default::default(), hello: Default::default(), now: 0.0, menu_id: String::new(), menu_app: None, front: String::new(), menu_path: vec![], shown_w: vec![], sound_sel: 0, hub_tab: 0, back: Open::None, trail: vec![], guide_sel: 0, tour: 0.0, trying: false, squeezed: vec![], lost: vec![], wave: -9.0, wave_from: Vec2::ZERO, day_sel: None, ticked: None, recents: Default::default(), drag_app: None, spin: 0.0, width: 1280.0, want: 0, panes: vec![], glass: Default::default(), full: None, tray_max: 10, by_key: false, dial: 0.0, lyric_at: None,
+            anim: Default::default(), gen_: 0, brim: 0.0, veil: f32::NEG_INFINITY, hinge: vec2(0.0, H / 2.0), left: None, left_tab: None, glide: None, peek: Default::default(), hello: Default::default(), now: 0.0, menu_id: String::new(), menu_app: None, front: String::new(), menu_path: vec![], shown_w: vec![], sound_sel: 0, hub_tab: 0, back: Open::None, trail: vec![], guide_sel: 0, tour: 0.0, trying: false, squeezed: vec![], lost: vec![], wave: -9.0, wave_from: Vec2::ZERO, day_sel: None, ticked: None, recents: Default::default(), drag_app: None, spin: 0.0, width: 1280.0, want: 0, panes: vec![], glass: Default::default(), full: None, tray_max: 10, by_key: false, dial: 0.0, lyric_at: None,
             was: (Open::None, 0), fallen: Open::None, gauged: vec![],
         }
     }
@@ -238,7 +246,7 @@ impl Shell {
         if !self.glass.ready() { return 0.0 }
         let (o, z) = (self.whole(ctx).min, self.v.cfg.zoom());
         let over = self.v.windows.iter().filter(|w| self.here(w)).any(|w| w.area.is_some_and(|[x, y, w, h]| Rect::from_min_size(o + vec2(x as f32, y as f32) / z, vec2(w as f32, h as f32) / z).intersects(r)));
-        ctx.animate_bool_with_time(Id::unique(("verre", n)), !over, 0.25)
+        fade(ctx, Id::unique(("verre", n)), !over, 0.25)
     }
     /// Contours visibles : sous Windows, le reste de la fenêtre laisse passer les clics.
     pub fn islands(&self) -> Vec<(Rect, f32)> {
@@ -330,7 +338,12 @@ impl Shell {
         self.hover_since = None;
         self.pill.typing = false;
         if o != Open::None { self.greet(o) }
-        if let Some(i) = o.slot() { self.body[i].shown = o; (self.wave, self.wave_from) = (self.now + 0.05, vec2(0.0, 16.0)) }
+        if let Some(i) = o.slot() {
+            // La recherche, le presse-papiers et les fenêtres repartent de zéro : ce qu'ils montraient n'existe déjà plus.
+            let was = self.body[i].shown;
+            self.left = (was != Open::None && was != o && self.body[i].prog > 0.3 && !matches!(o, Open::Search | Open::Switch | Open::Clip)).then_some((was, self.now));
+            self.body[i].shown = o; (self.wave, self.wave_from) = (self.now + 0.02, vec2(0.0, 16.0));
+        }
         match o {
             Open::Search | Open::Switch | Open::Clip => {
                 self.search.reset();
@@ -364,14 +377,22 @@ impl Shell {
     fn rise(&self, ui: &mut Ui, base: f32, r: Rect, n: usize) -> (Rect, Painter) {
         let pace = pace();
         let k = if pace.kind == Motion::Off { 1.0 } else { (((self.now - self.wave) as f32 * pace.speed - n as f32 * 0.022) / 0.30).clamp(0.0, 1.0) };
-        let e = 1.0 - (1.0 - k).powi(4);
+        let e = ease(k);
         if k < 1.0 { ui.ctx().request_repaint() }
         ui.set_opacity(base * e);
         (if pace.kind == Motion::Calm { r } else { r.translate(self.wave_from * (1.0 - e)) }, ui.painter().clone())
     }
+    /// Ce qui part, de 0 (encore là) à 1 (parti). Rien d'autre ne commence tant qu'il n'a pas presque fini.
+    fn leaving(&self, ui: &Ui, since: f64) -> f32 {
+        let k = if pace().kind == Motion::Off { 1.0 } else { ((self.now - since) as f32 * pace().speed / LEAVE).clamp(0.0, 1.0) };
+        if k < 1.0 { ui.ctx().request_repaint() }
+        k
+    }
     fn set_tab(&mut self, i: usize) {
         if i == self.hub_tab || i > 5 { return }
-        (self.wave, self.wave_from) = (self.now, vec2(if i > self.hub_tab { 34.0 } else { -34.0 }, 0.0));
+        let side = if i > self.hub_tab { 1.0 } else { -1.0 };
+        self.left_tab = Some((self.hub_tab, self.now, side));
+        (self.wave, self.wave_from) = (self.now + 0.07, vec2(32.0 * side, 0.0));
         self.hub_tab = i;
         // Le champ de saisie appartient à l'onglet quitté.
         self.pill.typing = false;
@@ -606,6 +627,10 @@ impl Shell {
             let full = if opened { targets[i].height() } else { self.panel_size(self.body[i].shown).y };
             let base = closed[i].height();
             self.body[i].prog = if self.body[i].shown == Open::None { 0.0 } else { ((h - base) / (full - base).max(1.0)).clamp(0.0, 1.0) };
+            // Une fois ouvert, il l'est : changer de taille ou de contenu n'est pas s'ouvrir à nouveau.
+            let b = &mut self.body[i];
+            b.set = opened && (b.set || b.prog > 0.97);
+            if b.set { b.prog = 1.0 }
             if self.body[i].prog == 0.0 && !opened { self.body[i].shown = Open::None }
         }
         self.first = false;
@@ -784,7 +809,8 @@ impl Shell {
         }
         let clip = r.shrink(1.0).intersect(shown);
         // Contenu fermé : s'efface dès que l'îlot grandit.
-        let a = (1.0 - k * 3.0).clamp(0.0, 1.0);
+        // L'heure qui part vers son coin passe sur la date : celle-ci lui laisse la place aussitôt.
+        let a = (1.0 - k * if self.body[i].shown == Open::Hub { 6.0 } else { 3.0 }).clamp(0.0, 1.0);
         if a > 0.0 {
             let mut u = root.new_child(UiBuilder::new().max_rect(r).id_salt(("ilot", i)));
             u.set_clip_rect(self.reach(clip, i));
@@ -794,7 +820,8 @@ impl Shell {
                 Slot::Meters => self.draw_widgets(&mut u, r),
                 Slot::Status => self.draw_status(&mut u, r),
                 Slot::Bubble => {}
-                Slot::Pill => self.draw_pill(&mut u, r, now),
+                // Le verre grandit, la ligne reste où elle est : elle s'efface sur place au lieu de tomber avec lui.
+                Slot::Pill => { let h = 2.0 * self.hinge.y; self.draw_pill(&mut u, if k == 0.0 { r } else if self.low(i) { r.with_min_y(r.bottom() - h) } else { r.with_max_y(r.top() + h) }, now) }
             } });
             if drawn.is_none() { self.island_fell(&ctx, i) }
         }
@@ -804,44 +831,96 @@ impl Shell {
             let what = self.body[i].shown;
             let mut full = if self.open == what { target } else { Rect::from_min_size(self.body[i].rect.rect().min, self.panel_size(what)) };
             if self.open != what { full = Rect::from_center_size(pos2(self.body[i].rect.rect().center().x, full.center().y), full.size()) }
-            let full = self.on(full, self.low(i));
+            // Arrivé, il se tient aux bords du verre pendant que celui-ci change de taille : ni saut ni vide.
+            let live = |full: Rect| if self.body[i].set { full.translate(vec2(0.0, r.top() - full.top())) } else { full };
+            let full = live(self.on(full, self.low(i)));
+            let brim = if self.body[i].set { r.bottom() } else { full.bottom() };
+            let mut b = b;
+            if let Some((old, at)) = self.left.filter(|l| l.0.slot() == Some(i) && self.open == what) {
+                let out = self.leaving(root, at);
+                if out < 1.0 {
+                    let size = self.panel_size(old);
+                    let was = Rect::from_min_size(pos2(r.center().x - size.x / 2.0, r.top()), size);
+                    let mut u = root.new_child(UiBuilder::new().max_rect(was).id_salt(("sortie", i)));
+                    u.set_clip_rect(clip);
+                    u.set_opacity(b * (1.0 - out).powi(2));
+                    u.disable();
+                    let (wave, typing) = (std::mem::replace(&mut self.wave, -9.0), self.pill.typing);
+                    // Celui qui s'en va peut être celui qui vient de tomber : il part alors sans fondu.
+                    if guard::catch(|| self.panel(&mut u, old, was, r.bottom(), clip, now)).is_none() { self.left = None }
+                    (self.wave, self.pill.typing) = (wave, typing);
+                    if old == Open::Hub { self.draw_hinge(root, was, clip, 1.0, b * (1.0 - out)) }
+                } else { self.left = None }
+                b *= ((self.now - at) as f32 * pace().speed / 0.16 - 0.35).clamp(0.0, 1.0).max((pace().kind == Motion::Off) as u8 as f32);
+            }
             let mut u = root.new_child(UiBuilder::new().max_rect(full).id_salt(("panneau", i)));
             u.set_clip_rect(clip);
             u.set_opacity(b);
             if self.open != what { u.disable() }
-            let mut full = full;
-            if self.has_back(what) {
-                if self.chip(&u, Rect::from_min_size(full.min + vec2(14.0, 12.0), vec2(92.0, 28.0)), if self.trail.last() == Some(&Open::Guide) { "‹  Guide" } else { "‹  Encoche" }, "retour") { self.go_back() }
-                full.min.y += BACK;
-            }
-            if self.tip_h(what) > 0.0 {
-                full.max.y -= welcome::TIP;
-                self.tip_ui(&u, Rect::from_min_max(full.left_bottom(), full.max + vec2(0.0, welcome::TIP)));
-            }
-            let drawn = guard::catch(|| { #[cfg(test)] guard::trap::here(&format!("{what:?}")); match what {
-                Open::Search => self.search_ui(&mut u, full, now),
-                Open::Switch => self.switch_ui(&mut u, full),
-                Open::Clip => self.clip_ui(&mut u, full),
-                Open::Hub => self.hub_ui(&mut u, full, now),
-                Open::Quick => self.quick_ui(&mut u, full),
-                Open::Prefs => if let Some(p) = &mut self.prefs {
-                    let mut c = u.new_child(UiBuilder::new().max_rect(full.shrink2(vec2(18.0, 16.0))));
-                    c.set_clip_rect(clip);
-                    p.body(&mut c, true);
-                },
-                Open::Calendar => self.calendar_ui(&mut u, full, now),
-                Open::Monitor => self.monitor_ui(&mut u, full),
-                Open::App => self.app_ui(&mut u, full),
-                Open::Tray => self.tray_ui(&mut u, full),
-                Open::Desks => self.desks_ui(&mut u, full),
-                Open::Sound => self.sound_ui(&mut u, full),
-                Open::Music => self.music_ui(&mut u, full),
-                Open::Guide => self.guide_ui(&mut u, full),
-                Open::Layout => self.layout_ui(&mut u, full),
-                Open::Welcome => self.welcome_ui(&mut u, full),
-                Open::None => {}
-            } });
-            if drawn.is_none() { self.panel_fell(what) }
+            let lit = self.left.is_none() && self.pill.idle();
+            // Les onglets se découvrent derrière l'heure, à mesure qu'elle va vers son coin : rien ne se lit dessous.
+            self.veil = if what == Open::Hub && lit && k < 1.0 { let (at, size, _) = self.hinge_at(root.painter(), r, k); at.x + size.x / 2.0 + 12.0 } else { f32::NEG_INFINITY };
+            if guard::catch(|| self.panel(&mut u, what, full, brim, clip, now)).is_none() { self.panel_fell(what) }
+            // Partie de la pilule, l'heure reste allumée tout le long ; venue d'ailleurs, elle arrive avec le reste.
+            if what == Open::Hub { self.draw_hinge(root, r, clip, k, if lit { 1.0 } else { b }) }
+        } else if k > 0.0 && self.body[i].shown == Open::Hub && self.pill.idle() { self.draw_hinge(root, r, clip, k, 1.0) }
+    }
+    /// L'heure est la charnière de l'encoche : la même, de la pilule jusqu'au coin du panneau, sans jamais s'éteindre.
+    fn draw_hinge(&self, root: &Ui, r: Rect, clip: Rect, k: f32, alpha: f32) {
+        let p = root.painter().with_clip_rect(clip);
+        let (at, size, g) = self.hinge_at(&p, r, k);
+        let zoom = size.y / g.size().y;
+        let mut s = epaint::TextShape::new(Pos2::ZERO, g, self.t.text);
+        if zoom < 1.0 { s.transform(emath::TSTransform::from_scaling(zoom)) }
+        s.pos = at - size / 2.0;
+        s.opacity_factor = alpha * if pace().kind == Motion::Calm { (2.0 * k - 1.0).abs() } else { 1.0 };
+        p.add(s);
+    }
+    /// Son milieu, sa taille et son texte à ce point du trajet.
+    fn hinge_at(&self, p: &Painter, r: Rect, k: f32) -> (Pos2, Vec2, std::sync::Arc<Galley>) {
+        let from = pos2(r.center().x + self.hinge.x, if self.low(Slot::Pill) { r.bottom() - self.hinge.y } else { r.top() + self.hinge.y });
+        let g = p.layout_no_wrap(Local::now().format("%H:%M").to_string(), display(20.0), self.t.text);
+        let to = pos2(r.left() + 16.0 + g.size().x / 2.0, r.top() + 34.0);
+        let (at, size) = if pace().kind == Motion::Calm && k < 1.0 { (if k < 0.5 { from } else { to }, k.round()) } else { (from + (to - from) * k, k) };
+        (at, g.size() * lerp(13.0 / 20.0..=1.0, size), g)
+    }
+    /// Contenu d'un panneau. `brim` : bas du verre à cet instant.
+    fn panel(&mut self, u: &mut Ui, what: Open, mut full: Rect, brim: f32, clip: Rect, now: DateTime<Local>) {
+        self.brim = brim;
+        if self.has_back(what) {
+            if self.chip(u, Rect::from_min_size(full.min + vec2(16.0, 12.0), vec2(92.0, 28.0)), if self.trail.last() == Some(&Open::Guide) { "‹  Guide" } else { "‹  Encoche" }, "retour") { self.go_back() }
+            full.min.y += BACK;
+        }
+        if self.tip_h(what) > 0.0 {
+            full.max.y -= welcome::TIP;
+            self.brim -= welcome::TIP;
+            self.tip_ui(u, Rect::from_min_size(pos2(full.left(), self.brim), vec2(full.width(), welcome::TIP)));
+            u.set_clip_rect(clip.with_max_y(clip.max.y.min(self.brim)));
+        }
+        #[cfg(test)]
+        guard::trap::here(&format!("{what:?}"));
+        match what {
+            Open::Search => self.search_ui(u, full, now),
+            Open::Switch => self.switch_ui(u, full),
+            Open::Clip => self.clip_ui(u, full),
+            Open::Hub => self.hub_ui(u, full, now),
+            Open::Quick => self.quick_ui(u, full),
+            Open::Prefs => if let Some(p) = &mut self.prefs {
+                let mut c = u.new_child(UiBuilder::new().max_rect(full.shrink2(vec2(18.0, 16.0))));
+                c.set_clip_rect(clip);
+                p.body(&mut c, true);
+            },
+            Open::Calendar => self.calendar_ui(u, full, now),
+            Open::Monitor => self.monitor_ui(u, full),
+            Open::App => self.app_ui(u, full),
+            Open::Tray => self.tray_ui(u, full),
+            Open::Desks => self.desks_ui(u, full),
+            Open::Sound => self.sound_ui(u, full),
+            Open::Music => self.music_ui(u, full),
+            Open::Guide => self.guide_ui(u, full),
+            Open::Layout => self.layout_ui(u, full),
+            Open::Welcome => self.welcome_ui(u, full),
+            Open::None => {}
         }
     }
     /// Trois erreurs de suite : l'îlot reste éteint jusqu'au prochain lancement, les autres continuent.
@@ -990,7 +1069,7 @@ impl Shell {
         if moving { ui.ctx().request_repaint() }
         // Une seule surbrillance, qui glisse d'une fenêtre à l'autre.
         let act = dock.iter().position(|d| d.wins.iter().any(|w| w.active));
-        let k = ui.ctx().animate_bool_with_time(ui.scope_id().with("actif"), act.is_some(), 0.15);
+        let k = fade(ui.ctx(), ui.scope_id().with("actif"), act.is_some(), 0.15);
         if let Some(i) = act {
             let to = Rect::from_min_size(pos2(place[i].0, 0.0), vec2(place[i].1, 1.0));
             let s = self.glide.get_or_insert_with(|| SpringRect::new(to));
@@ -1001,7 +1080,7 @@ impl Shell {
         if let Some(s) = &self.glide && k > 0.0 {
             let q = s.rect();
             let cell = Rect::from_min_size(pos2(r.left() + q.left(), r.top()), vec2(q.width(), r.height()));
-            rr(ui.painter(), cell.shrink2(vec2(2.0, 3.0)), 10.0, self.t.raised.gamma_multiply(0.8 * k));
+            rr(ui.painter(), cell.shrink2(vec2(2.0, 3.0)), R_CTRL, self.t.raised.gamma_multiply(0.8 * k));
             gleam(ui.painter(), pos2(cell.left() + u / 2.0, r.bottom() - 3.5), 14.0, 18.0, &self.t, k);
         }
         for (n, it) in dock.iter().enumerate() {
@@ -1010,13 +1089,13 @@ impl Shell {
             let c = pos2(cell.left() + u / 2.0, r.center().y);
             let id = ui.scope_id().with(("app", it.id()));
             let resp = ui.interact(self.reach(cell, Slot::Dock), id, Sense::click_and_drag());
-            let h = ui.ctx().animate_bool_with_time(id.with("h"), resp.hovered(), 0.12);
-            let press = ui.ctx().animate_bool_with_time(id.with("p"), resp.is_pointer_button_down_on(), 0.07);
+            let h = fade(ui.ctx(), id.with("h"), resp.hovered(), 0.12);
+            let press = fade(ui.ctx(), id.with("p"), resp.is_pointer_button_down_on(), 0.07);
             let active = act == Some(n);
-            let ak = ui.ctx().animate_bool_with_time(id.with("a"), active, 0.18);
+            let ak = fade(ui.ctx(), id.with("a"), active, 0.18);
             let p = ui.painter();
-            if !active { rr(p, cell.shrink2(vec2(2.0, 3.0)), 10.0, self.t.raised.gamma_multiply(0.6 * h)); }
-            if self.drag_app.as_ref().is_some_and(|d| d.0 == it.id()) { p.rect_stroke(cell.shrink2(vec2(1.0, 2.0)), CornerRadius::same(10), Stroke::new(2.0, self.t.accent), StrokeKind::Inside); }
+            if !active { rr(p, cell.shrink2(vec2(2.0, 3.0)), R_CTRL, self.t.raised.gamma_multiply(0.6 * h)); }
+            if self.drag_app.as_ref().is_some_and(|d| d.0 == it.id()) { p.rect_stroke(cell.shrink2(vec2(1.0, 2.0)), CornerRadius::same(R_CTRL as u8), Stroke::new(2.0, self.t.accent), StrokeKind::Inside); }
             let s = (21.0 * z + 5.0 * near) * grow * (1.0 - 0.14 * press);
             let at = c + vec2(0.0, dy - 1.0);
             let flat = vec2(s * (1.0 + 0.08 * squash), s * (1.0 - 0.12 * squash));
@@ -1030,17 +1109,17 @@ impl Shell {
             let b = self.badge(it).cloned().unwrap_or_default();
             if b.show_progress {
                 let q = Rect::from_center_size(pos2(c.x, r.bottom() - 4.0), vec2(24.0, 3.0));
-                rr(p, q, 2.0, self.t.bg);
+                rr(p, q, FULL, self.t.bg);
                 // `max` d'abord : une application peut envoyer un chiffre invalide, que `clamp` laisserait passer.
-                rr(p, q.with_max_x(lerp(q.left()..=q.right(), b.progress.max(0.0).min(1.0))), 2.0, self.t.fill);
+                rr(p, q.with_max_x(lerp(q.left()..=q.right(), b.progress.max(0.0).min(1.0))), FULL, self.t.fill);
             }
             // Son de l'application : pastille, molette pour le volume, Ctrl + clic du milieu pour couper.
             let (ids, vol, muted, live) = { let v = self.sound(it); (v.iter().map(|s| s.id.clone()).collect::<Vec<_>>(), v.iter().map(|s| s.vol).fold(0.0, f32::max), !v.is_empty() && v.iter().all(|s| s.muted), v.iter().any(|s| s.live)) };
             if b.show_count && b.count > 0 {
                 let s = if b.count > 99 { "99+".into() } else { b.count.to_string() };
                 let q = Rect::from_center_size(c + vec2(9.0, -9.0) * z, vec2((width(p, &s, semi(10.0)) + 8.0).max(15.0), 15.0));
-                rr(p, q.expand(1.5), 10.0, self.t.bg);
-                rr(p, q, 10.0, self.t.fill);
+                rr(p, q.expand(1.5), R_CTRL, self.t.bg);
+                rr(p, q, R_CTRL, self.t.fill);
                 text(p, q.center(), Align2::CENTER_CENTER, s, semi(10.0), self.t.on_accent);
             } else if live || muted {
                 let q = c + vec2(9.0, -9.0) * z;
@@ -1120,8 +1199,8 @@ impl Shell {
             let (q, p) = self.rise(ui, base, Rect::from_min_size(pos2(l, y), vec2(w, 36.0)), row);
             row += 1;
             let (resp, h) = hot(ui, q.with_max_x(q.right() - 36.0), ("fen", &x.id));
-            rr(&p, q, 10.0, t.surface.lerp_to_gamma(t.raised, h));
-            if x.active { rr(&p, Rect::from_min_size(q.min + vec2(5.0, 10.0), vec2(3.0, 16.0)), 2.0, t.accent) }
+            rr(&p, q, R_CTRL, t.surface.lerp_to_gamma(t.raised, h));
+            if x.active { rr(&p, Rect::from_min_size(q.min + vec2(5.0, 10.0), vec2(3.0, 16.0)), FULL, t.accent) }
             text_clip(&p, pos2(q.left() + 16.0, q.center().y), Align2::LEFT_CENTER, &x.title, regular(13.0), t.text, w - 60.0);
             if icon_btn(ui, pos2(q.right() - 18.0, q.center().y), 12.0, ic::X, &t, ("fermer", &x.id)).clicked() { self.s.act(Action::CloseWin(x.id.clone())) }
             if resp.clicked() { self.s.act(Action::Focus(x.id.clone())); self.set_open(Open::None) }
@@ -1134,7 +1213,7 @@ impl Shell {
             for (i, (g, name, act)) in acts.into_iter().enumerate() {
                 let (mut q, p) = self.rise(ui, base, Rect::from_min_size(pos2(l + i as f32 * (bw + 10.0), y + 6.0), vec2(bw, 58.0)), row + i);
                 let (resp, h) = tap(ui, &mut q, ("ranger", i));
-                rr(&p, q, 14.0, t.surface.lerp_to_gamma(t.raised, h));
+                rr(&p, q, R_CARD, t.surface.lerp_to_gamma(t.raised, h));
                 text(&p, q.center() - vec2(0.0, 9.0), Align2::CENTER_CENTER, g, icon(18.0), t.text);
                 text(&p, q.center() + vec2(0.0, 14.0), Align2::CENTER_CENTER, name, regular(12.0), t.dim);
                 if resp.clicked() { self.set_open(Open::None); self.s.act(Action::Focus(x.id.clone())); self.s.act(Action::Kwin(act)) }
@@ -1157,7 +1236,7 @@ impl Shell {
                 row += 1;
                 let (q, p) = self.rise(ui, base, Rect::from_min_size(pos2(l, y), vec2(w, 32.0)), row);
                 let (resp, h) = hot(ui, q, (title, i));
-                rr(&p, q, 10.0, t.raised.gamma_multiply(h));
+                rr(&p, q, R_CTRL, t.raised.gamma_multiply(h));
                 text(&p, pos2(q.left() + 18.0, q.center().y), Align2::CENTER_CENTER, g, icon(14.0), t.accent);
                 text_clip(&p, pos2(q.left() + 36.0 + 3.0 * h, q.center().y), Align2::LEFT_CENTER, &name, regular(13.0), t.text, w - 50.0);
                 if resp.clicked() { self.s.act(Action::Launch(Box::new(a))); self.set_open(Open::None) }
@@ -1167,7 +1246,7 @@ impl Shell {
         ui.set_opacity(base);
         let pinned = self.v.cfg.pinned.contains(&it.key);
         let mut u = ui.new_child(UiBuilder::new().max_rect(Rect::from_min_size(pos2(l, y + 4.0), vec2(w, 34.0))).layout(Layout::left_to_right(Align::Center)));
-        u.spacing_mut().item_spacing.x = 6.0;
+        u.spacing_mut().item_spacing.x = 8.0;
         if let Some(a) = &it.app {
             if button(&mut u, ic::PLUS, if it.wins.is_empty() { "Ouvrir" } else { "Nouvelle" }, false, &t).clicked() { self.s.act(Action::Launch(Box::new(a.clone()))); self.set_open(Open::None) }
             if button(&mut u, ic::PUSH_PIN, if pinned { "Retirer" } else { "Épingler" }, pinned, &t).clicked() { self.pin(&a.id.clone()); if it.wins.is_empty() { self.set_open(Open::None) } }
@@ -1180,7 +1259,7 @@ impl Shell {
         if let Some(v) = slider(ui, r.with_max_x(r.right() - r.height() - 8.0), vol.min(1.0), vol_icon(vol, muted), &t, id) { self.set_streams(ids.clone(), Some(v), None) }
         let m = Rect::from_min_size(pos2(r.right() - r.height(), r.top()), Vec2::splat(r.height()));
         let (resp, h) = hot(ui, m, (id, "muet"));
-        rr(ui.painter(), m, 14.0, if muted { t.fill } else { t.surface.lerp_to_gamma(t.raised, h) });
+        rr(ui.painter(), m, R_CARD, if muted { t.fill } else { t.surface.lerp_to_gamma(t.raised, h) });
         text(ui.painter(), m.center(), Align2::CENTER_CENTER, ic::SPEAKER_X, icon(18.0), if muted { t.on_accent } else { t.text });
         if resp.clicked() { self.set_streams(ids, None, Some(!muted)) }
     }
@@ -1204,7 +1283,7 @@ impl Shell {
         if self.v.outputs.len() > 1 {
             let q = Rect::from_min_size(pos2(l, y - 4.0), vec2(w, 32.0)).translate(vec2(0.0, 4.0));
             let (resp, h) = hot(ui, q, "sortie");
-            rr(&p, q, 10.0, t.raised.gamma_multiply(0.45 + 0.45 * h));
+            rr(&p, q, R_CTRL, t.raised.gamma_multiply(0.45 + 0.45 * h));
             text(&p, pos2(q.left() + 18.0, q.center().y), Align2::CENTER_CENTER, ic::HEADPHONES, icon(14.0), t.accent);
             let cur = self.v.outputs.iter().find(|o| o.2).map_or("Choisir une sortie", |o| o.1.as_str());
             text_clip(&p, pos2(q.left() + 36.0, q.center().y), Align2::LEFT_CENTER, cur, semi(12.0), t.text, w - 70.0);
@@ -1214,7 +1293,7 @@ impl Shell {
             if self.outs { for (id, name, on) in self.v.outputs.clone().into_iter().take(7) {
                 let q = Rect::from_min_size(pos2(l + 8.0, y), vec2(w - 8.0, 32.0));
                 let (resp, h) = hot(ui, q, ("sortie", &id));
-                rr(&p, q, 10.0, t.raised.gamma_multiply(h));
+                rr(&p, q, R_CTRL, t.raised.gamma_multiply(h));
                 if on { text(&p, pos2(q.left() + 14.0, q.center().y), Align2::CENTER_CENTER, ic::CHECK, icon(14.0), t.accent); }
                 text_clip(&p, pos2(q.left() + 28.0, q.center().y), Align2::LEFT_CENTER, &name, regular(12.0), t.text, w - 50.0);
                 if resp.clicked() { self.s.act(Action::Output(id)); self.outs = false }
@@ -1342,7 +1421,7 @@ impl Shell {
             let Word::Meter(name) = word else {
                 let q = Rect::from_min_size(pos2(x - 8.0, r.top()), vec2(w, r.height()));
                 let (b, h) = hot(ui, self.reach(q, Slot::Meters), "menu-application");
-                rr(ui.painter(), q.shrink2(vec2(1.0, 4.0)), 10.0, self.t.raised.gamma_multiply(h));
+                rr(ui.painter(), q.shrink2(vec2(1.0, 4.0)), R_CTRL, self.t.raised.gamma_multiply(h));
                 let s = self.front_name().unwrap_or_default();
                 text_clip(ui.painter(), pos2(x, r.center().y), Align2::LEFT_CENTER, &s, semi(13.0), self.t.text, w - 16.0);
                 if b.hovered() { self.peek.hover = Some(("widget menu".into(), format!("{s}\nClic : ses menus"), q.center().x)) }
@@ -1405,7 +1484,7 @@ impl Shell {
             let q = Rect::from_min_size(pos2(x, r.top()), vec2(w, r.height()));
             let (resp, h) = hot(ui, self.reach(q, Slot::Status), ("etat", i));
             if resp.clicked() { glow(ui, &resp, q.shrink2(vec2(1.0, 4.0)), 10.0) }
-            rr(ui.painter(), q.shrink2(vec2(1.0, 4.0)), 10.0, self.t.raised.gamma_multiply(h));
+            rr(ui.painter(), q.shrink2(vec2(1.0, 4.0)), R_CTRL, self.t.raised.gamma_multiply(h));
             let warn = (what == "son" && self.v.st.muted) || g == ic::MICROPHONE_SLASH || g == ic::BATTERY_LOW;
             let c = if warn { self.t.warn } else { self.t.dim.lerp_to_gamma(self.t.text, 0.75 + 0.25 * h) };
             let cx = if s.is_empty() { q.center().x } else { x + 15.0 };
@@ -1561,6 +1640,110 @@ mod tests {
     }
     #[test]
     fn durees() { assert_eq!((hms(59), hms(3661)), ("00:59".into(), "1:01:01".into())) }
+}
+/// Arrêts sur image : ce qu'on lit à chaque instant d'un mouvement.
+#[cfg(test)]
+mod mouvement {
+    use super::*;
+    struct Film { ctx: Context, sh: Shell, n: u32 }
+    /// Un texte à l'écran : ses mots, son milieu, son opacité.
+    type Seen = (String, Pos2, f32);
+    fn read(shape: &Shape, v: &mut Vec<Seen>) {
+        match shape {
+            Shape::Vec(l) => l.iter().for_each(|s| read(s, v)),
+            Shape::Text(t) => {
+                let a = t.galley.rows.iter().flat_map(|r| &r.visuals.mesh.vertices).map(|x| if x.color == Color32::PLACEHOLDER { t.fallback_color.a() } else { x.color.a() }).max().unwrap_or(0);
+                let a = t.override_text_color.map_or(a, |c| c.a()) as f32 / 255.0 * t.opacity_factor;
+                if a > 0.02 { v.push((t.galley.text().into(), t.visual_bounding_rect().center(), a)) }
+            }
+            _ => {}
+        }
+    }
+    impl Film {
+        fn new(motion: Moves) -> Film {
+            let (ctx, s) = (Context::default(), Shared::demo());
+            s.get().cfg = Config { welcomed: true, hints: false, hub_hover: true, motion, ..Config::default() };
+            s.get().store.todos = vec![Todo { text: "Relire le devis".into(), done: false }];
+            let mut f = Film { sh: Shell::new(&ctx, s), ctx, n: 0 };
+            for _ in 0..30 { f.next(); }
+            f
+        }
+        fn next(&mut self) -> Vec<Seen> {
+            self.n += 1;
+            let raw = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1600.0, 900.0))), time: Some(self.n as f64 / 60.0), focused: true, ..Default::default() };
+            let mut o = self.ctx.run_ui(raw, |ui| self.sh.ui(ui));
+            o.textures_delta.clear();
+            let mut v = vec![];
+            for s in &o.shapes { read(&s.shape, &mut v) }
+            v
+        }
+    }
+    fn clock(v: &[Seen]) -> Vec<&Seen> { v.iter().filter(|t| t.0.len() == 5 && t.0.as_bytes()[2] == b':').collect() }
+
+    /// De la pilule au coin du panneau et retour, on lit toujours l'heure, une seule fois, et elle ne saute pas.
+    #[test]
+    fn heure_charniere() {
+        let mut f = Film::new(Moves::Lively);
+        let mut at = clock(&f.next())[0].1;
+        for step in 0..120 {
+            if step == 1 { f.sh.hub_at(0) }
+            if step == 60 { f.sh.set_open(Open::None) }
+            let v = f.next();
+            let c = clock(&v);
+            assert!(c.len() == 1 && c[0].2 > 0.8, "image {step} : {c:?}");
+            assert!(c[0].1.distance(at) < 80.0, "image {step} : de {at:?} à {:?}", c[0].1);
+            at = c[0].1;
+            if step == 59 { assert!(at.x < 600.0 && at.y > 20.0, "arrivée en {at:?}") }
+        }
+        assert!((at.x - 800.0).abs() < 120.0);
+    }
+    /// D'un onglet ou d'un panneau à l'autre, le verre n'est jamais vide plus de trois images.
+    #[test]
+    fn jamais_vide() {
+        for to in 0..7 {
+            let mut f = Film::new(Moves::Lively);
+            f.sh.hub_at(0);
+            for _ in 0..60 { f.next(); }
+            if to == 0 { f.sh.set_open(Open::Calendar) } else { f.sh.set_tab(to % 6) }
+            let mut void = 0;
+            for step in 0..40 {
+                let v = f.next();
+                let glass = f.sh.seen(Slot::Pill);
+                let best = v.iter().filter(|t| glass.contains(t.1) && t.1.y > glass.top() + 60.0).map(|t| t.2).fold(0.0, f32::max);
+                void = if best < 0.12 { void + 1 } else { 0 };
+                assert!(void <= 3, "vers {to}, image {step}");
+            }
+        }
+    }
+    /// Une alerte attend que l'heure soit sortie : deux textes ne se lisent jamais l'un sur l'autre.
+    #[test]
+    fn alerte_sans_superposition() {
+        let mut f = Film::new(Moves::Lively);
+        f.sh.s.toast("Copié, prêt à coller");
+        let mut seen = false;
+        for step in 0..60 {
+            let v = f.next();
+            let of = |t: Option<&&Seen>| t.map_or(0.0, |t| t.2);
+            let (a, b) = (of(clock(&v).first()), v.iter().find(|t| t.0.starts_with("Copié")).map_or(0.0, |t| t.2));
+            assert!(a.min(b) < 0.1, "image {step} : heure {a}, alerte {b}");
+            seen |= b > 0.9;
+        }
+        assert!(seen);
+    }
+    /// Animations coupées : tout est en place dès la deuxième image.
+    #[test]
+    fn animations_coupees() {
+        let mut f = Film::new(Moves::Off);
+        for act in 0..4 {
+            match act { 0 => f.sh.hub_at(0), 1 => f.sh.set_tab(1), 2 => f.sh.set_open(Open::Calendar), _ => f.sh.set_open(Open::None) }
+            f.next();
+            let a = f.next();
+            for _ in 0..30 { f.next(); }
+            let b = f.next();
+            assert_eq!(a.len(), b.len(), "étape {act}");
+            for (a, b) in a.iter().zip(&b) { assert!(a.1.distance(b.1) < 0.5 && (a.2 - b.2).abs() < 0.02, "étape {act} : {a:?} puis {b:?}") }
+        }
+    }
 }
 #[cfg(all(test, target_os = "linux"))]
 mod essais {
@@ -1951,6 +2134,16 @@ mod essais {
         b.shell.set_open(Open::Quick);
         b.images(60, vec![]);
         assert!(b.shell.open == Open::Quick && b.shell.body[Slot::Bubble].prog == 1.0, "les autres s'ouvrent toujours");
+        // Un autre panneau prend sa place pendant qu'il est encore à l'écran : celui qui s'en va retombe, sans plus de dégâts.
+        ON.set("");
+        b.shell.set_open(Open::Quick);
+        b.images(60, vec![]);
+        ON.set("Quick");
+        b.shell.set_open(Open::Sound);
+        b.images(60, vec![]);
+        assert!(b.shell.open == Open::Sound, "celui qui arrive reste ouvert");
+        b.shell.set_open(Open::None);
+        b.images(60, vec![]);
         ON.set("");
         b.shell.set_open(Open::Sound);
         b.images(60, vec![]);

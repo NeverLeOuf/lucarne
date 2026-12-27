@@ -178,11 +178,11 @@ impl Shell {
         let y = r.bottom() - 38.0;
         let mut x = q.left();
         for i in 0..3 {
-            let k = ui.ctx().animate_bool_with_time(ui.scope_id().with(("étape", i)), i == self.hello.step, 0.2);
+            let k = fade(ui.ctx(), ui.scope_id().with(("étape", i)), i == self.hello.step, 0.2);
             let w = 7.0 + 15.0 * k;
             let c = Rect::from_min_size(pos2(x, y - 3.5), vec2(w, 7.0));
             let (resp, h) = hot(ui, c.expand2(vec2(3.0, 12.0)), ("point", i));
-            rr(&p, c, 3.5, t.raised.lerp_to_gamma(t.dim, 0.6 * h).lerp_to_gamma(t.fill, k));
+            rr(&p, c, FULL, t.raised.lerp_to_gamma(t.dim, 0.6 * h).lerp_to_gamma(t.fill, k));
             if resp.clicked() && i != self.hello.step { self.welcome_step(i) }
             x += w + 6.0;
         }
@@ -201,12 +201,12 @@ impl Shell {
     fn big(&self, ui: &Ui, mut r: Rect, s: &str, main: bool) -> bool {
         let t = &self.t;
         let (resp, h) = tap(ui, &mut r, ("accueil", s));
-        rr(ui.painter(), r, 10.0, if main { t.fill.lerp_to_gamma(t.text, h * 0.15) } else { t.raised.gamma_multiply(0.55 + 0.45 * h) });
+        rr(ui.painter(), r, R_CTRL, if main { t.fill.lerp_to_gamma(t.text, h * 0.15) } else { t.raised.gamma_multiply(0.55 + 0.45 * h) });
         text(ui.painter(), r.center(), Align2::CENTER_CENTER, s, semi(13.0), if main { t.on_accent } else { t.text });
         resp.clicked()
     }
     /// La `i`-ème de trois colonnes.
-    fn third(b: Rect, i: usize, h: f32) -> Rect { let w = (b.width() - 28.0) / 3.0; Rect::from_min_size(pos2(b.left() + i as f32 * (w + 14.0), b.top()), vec2(w, h)) }
+    fn third(b: Rect, i: usize, h: f32) -> Rect { let w = (b.width() - 32.0) / 3.0; Rect::from_min_size(pos2(b.left() + i as f32 * (w + 16.0), b.top()), vec2(w, h)) }
 
     fn styles(&mut self, ui: &mut Ui, b: Rect, base: f32) {
         let t = self.t;
@@ -219,19 +219,19 @@ impl Shell {
             let (mut c, p) = self.rise(ui, base, Self::third(b, i, 232.0), i);
             let (resp, h) = tap(ui, &mut c, ("style", id));
             let on = now == Some(id);
-            rr(&p, c, 14.0, t.raised.gamma_multiply(0.35 + 0.4 * h.max(on as u8 as f32)));
+            rr(&p, c, R_CARD, t.raised.gamma_multiply(0.35 + 0.4 * h.max(on as u8 as f32)));
             let s = Rect::from_min_size(c.min + vec2(10.0, 10.0), vec2(c.width() - 20.0, 142.0));
             crate::tools::preset_art(&p, s, &art, id);
-            if on { p.rect_stroke(c, CornerRadius::same(14), Stroke::new(2.0, t.fill), StrokeKind::Inside); }
+            if on { p.rect_stroke(c, CornerRadius::same(R_CARD as u8), Stroke::new(2.0, t.fill), StrokeKind::Inside); }
             let g = match id { FLUID => ic::SPARKLE, PRO => ic::LIGHTNING, _ => ic::FEATHER };
             let w = width(&p, name, semi(15.0));
             text(&p, pos2(c.center().x - w / 2.0 - 4.0, c.bottom() - 52.0), Align2::CENTER_CENTER, g, icon_fill(18.0), t.accent);
             text(&p, pos2(c.center().x + 11.0, c.bottom() - 52.0), Align2::CENTER_CENTER, name, semi(15.0), t.text);
-            text(&p, pos2(c.center().x, c.bottom() - 28.0), Align2::CENTER_CENTER, promise, regular(12.0), t.dim);
+            text(&p, pos2(c.center().x, c.bottom() - 32.0), Align2::CENTER_CENTER, promise, regular(12.0), t.dim);
             if id == FLUID {
-                let w = width(&p, "Recommandé", semi(10.0)) + 14.0;
+                let w = width(&p, "Recommandé", semi(10.0)) + 16.0;
                 let g = Rect::from_min_size(s.min + vec2(6.0, 6.0), vec2(w, 18.0));
-                rr(&p, g, 9.0, t.fill);
+                rr(&p, g, FULL, t.fill);
                 text(&p, g.center(), Align2::CENTER_CENTER, "Recommandé", semi(10.0), t.on_accent);
             }
             if resp.hovered() { seen = Some(id) }
@@ -295,8 +295,8 @@ impl Shell {
         for (i, (g, what, how)) in ideas.into_iter().enumerate() {
             let (mut c, p) = self.rise(ui, base, Self::third(b.with_min_y(b.top() + 92.0), i, 168.0), i * 3);
             let (resp, h) = tap(ui, &mut c, ("idée", i));
-            let ok = ui.ctx().animate_bool_with_time(resp.id.with("fait"), self.hello.tried[i], 0.25);
-            rr(&p, c, 14.0, t.raised.gamma_multiply(0.4 + 0.45 * h));
+            let ok = fade(ui.ctx(), resp.id.with("fait"), self.hello.tried[i], 0.25);
+            rr(&p, c, R_CARD, t.raised.gamma_multiply(0.4 + 0.45 * h));
             let m = pos2(c.center().x, c.top() + 52.0);
             p.circle_filled(m, 28.0 + 2.0 * h, t.fill.gamma_multiply(if t.dark { 0.22 } else { 0.16 }));
             text(&p, m, Align2::CENTER_CENTER, g, icon_fill(28.0), t.accent);
@@ -325,16 +325,16 @@ impl Shell {
         let (mut c, p) = self.rise(ui, base, Rect::from_center_size(pos2(b.center().x, b.top() + 126.0), vec2(width(ui.painter(), say, semi(15.0)) + 74.0, 44.0)), 3);
         let (resp, h) = tap(ui, &mut c, "démarrage");
         if resp.clicked() { self.hello.manual = !self.hello.manual }
-        let k = ui.ctx().animate_bool_with_time(resp.id.with("coché"), !self.hello.manual, 0.16);
-        rr(&p, c, 14.0, t.raised.gamma_multiply(0.6 * h));
+        let k = fade(ui.ctx(), resp.id.with("coché"), !self.hello.manual, 0.16);
+        rr(&p, c, R_CARD, t.raised.gamma_multiply(0.6 * h));
         let m = Rect::from_center_size(pos2(c.left() + 26.0, c.center().y), Vec2::splat(24.0));
-        rr(&p, m, 7.0, t.raised.lerp_to_gamma(t.fill, k));
-        if k < 1.0 { p.rect_stroke(m, CornerRadius::same(7), Stroke::new(1.5, t.dim.gamma_multiply(1.0 - k)), StrokeKind::Inside); }
+        rr(&p, m, R_CTRL, t.raised.lerp_to_gamma(t.fill, k));
+        if k < 1.0 { p.rect_stroke(m, CornerRadius::same(R_CTRL as u8), Stroke::new(1.5, t.dim.gamma_multiply(1.0 - k)), StrokeKind::Inside); }
         text(&p, m.center(), Align2::CENTER_CENTER, ic::CHECK, icon(14.0), t.on_accent.gamma_multiply(k));
         text(&p, pos2(c.left() + 50.0, c.center().y), Align2::LEFT_CENTER, say, semi(15.0), t.text);
         let (mut c, p) = self.rise(ui, base, Rect::from_center_size(pos2(b.center().x, b.top() + 206.0), vec2(220.0, 52.0)), 6);
         let (resp, h) = tap(ui, &mut c, "c'est parti");
-        rr(&p, c, 16.0, t.fill.lerp_to_gamma(t.text, h * 0.15));
+        rr(&p, c, R_CARD, t.fill.lerp_to_gamma(t.text, h * 0.15));
         text(&p, c.center(), Align2::CENTER_CENTER, "C'est parti", semi(15.0), t.on_accent);
         if !resp.clicked() { return false }
         let (s, want) = (self.s.clone(), !self.hello.manual);
