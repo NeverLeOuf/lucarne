@@ -394,7 +394,8 @@ extern "C" fn on_signal(_sig: libc::c_int) {
     }
 }
 
-/// Intercepte SIGTERM, SIGINT et SIGHUP pour quitter proprement et restaurer la barre KDE à chaque fois.
+/// Intercepte SIGTERM et SIGINT pour quitter proprement et restaurer la barre KDE à chaque fois.
+/// Ignore SIGHUP pour que fermer le terminal ayant lancé Lucarne ne ferme jamais la barre.
 pub fn install_signals(s: &S) {
     let mut fds = [-1i32; 2];
     if unsafe { libc::pipe(fds.as_mut_ptr()) } != 0 {
@@ -408,11 +409,16 @@ pub fn install_signals(s: &S) {
     }
     SIG_PIPE_WR.store(fds[1], std::sync::atomic::Ordering::SeqCst);
     unsafe {
+        let mut ign: libc::sigaction = std::mem::zeroed();
+        ign.sa_sigaction = libc::SIG_IGN;
+        libc::sigemptyset(&mut ign.sa_mask);
+        libc::sigaction(libc::SIGHUP, &ign, std::ptr::null_mut());
+
         let mut act: libc::sigaction = std::mem::zeroed();
         act.sa_sigaction = on_signal as *const () as usize;
         libc::sigemptyset(&mut act.sa_mask);
         act.sa_flags = libc::SA_RESTART;
-        for sig in [libc::SIGTERM, libc::SIGINT, libc::SIGHUP] {
+        for sig in [libc::SIGTERM, libc::SIGINT] {
             libc::sigaction(sig, &act, std::ptr::null_mut());
         }
     }

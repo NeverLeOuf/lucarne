@@ -272,9 +272,155 @@ fn stream(x: &SinkInputInfo, clients: &[ClientInfo]) -> Option<Stream> {
         live: !x.corked,
     })
 }
+/// Noms techniques de moteurs audio (PipeWire/WebRTC/Chromium) à remplacer par l'application réelle.
+fn technical_name(s: &str) -> bool {
+    let low = s.trim().to_ascii_lowercase();
+    low.is_empty()
+        || low.contains("webrtc")
+        || low.contains("voiceengine")
+        || low.starts_with("alsa plug-in")
+        || matches!(
+            low.as_str(),
+            "chromium"
+                | "chrome input"
+                | "electron"
+                | "libwebrtc"
+                | "pipewire"
+                | "pulseaudio"
+                | "bwrap"
+                | "flatpak"
+                | "xdg-dbus-proxy"
+                | "zygote"
+        )
+}
+/// Rend lisible un nom de binaire ou d'identifiant desktop (« helium-browser » → « Helium », « discord » → « Discord »).
+fn prettify_app(raw: &str) -> Option<String> {
+    let base = std::path::Path::new(raw.trim())
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or(raw.trim())
+        .trim_end_matches(".desktop")
+        .rsplit('.')
+        .next()
+        .unwrap_or(raw.trim());
+    let low = base.to_ascii_lowercase();
+    if technical_name(&low)
+        || matches!(
+            low.as_str(),
+            "sh" | "bash" | "zsh" | "fish" | "env" | "python" | "python3" | "node" | "systemd"
+        )
+    {
+        return None;
+    }
+    let known = match low.as_str() {
+        s if s.contains("helium") => Some("Helium"),
+        s if s.contains("discord") || s.contains("vesktop") => Some("Discord"),
+        s if s.contains("firefox") => Some("Firefox"),
+        s if s.contains("brave") => Some("Brave"),
+        s if s.contains("vivaldi") => Some("Vivaldi"),
+        s if s.contains("zen") => Some("Zen"),
+        s if s.contains("google-chrome") || s == "chrome" => Some("Chrome"),
+        s if s.contains("telegram") => Some("Telegram"),
+        s if s.contains("slack") => Some("Slack"),
+        s if s.contains("teams") => Some("Teams"),
+        s if s.contains("zoom") => Some("Zoom"),
+        s if s.contains("obs") => Some("OBS"),
+        s if s.contains("obsidian") => Some("Obsidian"),
+        s if s.contains("element") => Some("Element"),
+        s if s.contains("signal") => Some("Signal"),
+        _ => None,
+    };
+    if let Some(k) = known {
+        return Some(k.to_owned());
+    }
+    let clean = base
+        .trim_end_matches("-bin")
+        .trim_end_matches("-browser")
+        .trim_end_matches("-desktop");
+    let mut chars = clean.chars();
+    let first = chars.next()?;
+    Some(format!("{}{}", first.to_uppercase(), chars.as_str()))
+}
+fn proc_cmdline_bin(pid: u32) -> Option<String> {
+    if pid == 0 {
+        return None;
+    }
+    let raw = std::fs::read(format!("/proc/{pid}/cmdline")).ok()?;
+    let arg0 = raw.split(|b| *b == 0).next()?;
+    let s = String::from_utf8_lossy(arg0);
+    prettify_app(&s).or_else(|| {
+        let comm = std::fs::read_to_string(format!("/proc/{pid}/comm")).ok()?;
+        prettify_app(comm.trim())
+    })
+}
+fn human_recorder(
+    x: &SourceOutputInfo,
+    clients: &[ClientInfo],
+    windows: &[Win],
+    apps: &[App],
+) -> Option<String> {
+    let p = &x.props;
+    let raw_name = prop(p, "application.name");
+    let binary = prop(p, "application.process.binary");
+    let node = prop(p, "node.name");
+    let owner_pid = || {
+        let c = &clients
+            .iter()
+            .find(|c| Some(c.index) == x.client_index)?
+            .props;
+        prop(c, "application.process.id")
+            .parse::<u32>()
+            .ok()
+            .or_else(|| prop(c, "pipewire.sec.pid").parse().ok())
+    };
+    let pid = prop(p, "application.process.id")
+        .parse::<u32>()
+        .ok()
+        .or_else(owner_pid)
+        .unwrap_or(0);
+
+    // 1. Si le nom déclaré est déjà humain (ex. « OBS Studio », « Audacity »), on le garde tel quel.
+    if !technical_name(&raw_name) {
+        return Some(raw_name);
+    }
+    // 2. Remonter la lignée des processus vers une fenêtre ouverte et son application desktop.
+    if pid != 0 {
+        let anc = probe::ancestors(pid);
+        if let Some(w) = windows.iter().find(|w| w.pid != 0 && anc.contains(&w.pid)) {
+            if let Some(a) = apps
+                .iter()
+                .find(|a| a.id == w.app || a.class.eq_ignore_ascii_case(&w.app))
+            {
+                return Some(a.name.clone());
+            }
+            if let Some(nice) = prettify_app(&w.app) {
+                return Some(nice);
+            }
+        }
+        // 3. Sinon, regarder le binaire des processus parents dans /proc.
+        for &a_pid in &anc {
+            if let Some(nice) = proc_cmdline_bin(a_pid) {
+                return Some(nice);
+            }
+        }
+    }
+    // 4. Binaire déclaré par PipeWire, ou nom de nœud, puis repli sur le nom brut.
+    prettify_app(&binary)
+        .or_else(|| prettify_app(&node))
+        .or_else(|| (!raw_name.is_empty()).then_some(raw_name))
+        .or_else(|| (!binary.is_empty()).then_some(binary))
+        .or_else(|| (!node.is_empty()).then_some(node))
+}
+
 /// Applications qui enregistrent un vrai micro. Écouter la sortie du PC (visualiseurs) ou mesurer un niveau
 /// (curseur de volume du bureau) ne compte pas.
-fn recorders(outputs: &[SourceOutputInfo], sources: &[SourceInfo]) -> Vec<String> {
+fn recorders(
+    outputs: &[SourceOutputInfo],
+    sources: &[SourceInfo],
+    clients: &[ClientInfo],
+    windows: &[Win],
+    apps: &[App],
+) -> Vec<String> {
     let mut v: Vec<String> = outputs
         .iter()
         .filter_map(|x| {
@@ -295,14 +441,7 @@ fn recorders(outputs: &[SourceOutputInfo], sources: &[SourceInfo]) -> Vec<String
             {
                 return None;
             }
-            [
-                "application.name",
-                "application.process.binary",
-                "node.name",
-            ]
-            .iter()
-            .map(|k| prop(p, k))
-            .find(|n| !n.is_empty())
+            human_recorder(x, clients, windows, apps)
         })
         .collect();
     v.sort();
@@ -314,7 +453,13 @@ fn read_recorders(s: &S, l: &mut Link) -> Res<()> {
     let v = if o.is_empty() {
         vec![]
     } else {
-        recorders(&o, &l.ask::<SourceInfoList>(Command::GetSourceInfoList)?)
+        let sources: SourceInfoList = l.ask(Command::GetSourceInfoList)?;
+        let clients: ClientInfoList = l.ask(Command::GetClientInfoList).unwrap_or_default();
+        let (windows, apps) = {
+            let d = s.get();
+            (d.windows.clone(), d.apps.clone())
+        };
+        recorders(&o, &sources, &clients, &windows, &apps)
     };
     s.update(|d| {
         let c = d.status.mic_by != v;
@@ -572,8 +717,44 @@ mod tests {
                 ],
             ),
             o(9, false, &[("application.name", "perdu")]),
+            o(
+                1,
+                false,
+                &[
+                    ("application.name", "WEBRTC VoiceEngine"),
+                    ("application.process.binary", "helium-browser"),
+                ],
+            ),
         ];
-        assert_eq!(recorders(&v, &src), ["Discord"]);
+        assert_eq!(recorders(&v, &src, &[], &[], &[]), ["Discord", "Helium"]);
+        // Un nom technique résolu via la fenêtre parente (ex. PID du navigateur).
+        let me = std::process::id();
+        let me_s = me.to_string();
+        let webrtc = [o(
+            1,
+            false,
+            &[
+                ("application.name", "WEBRTC VoiceEngine"),
+                ("application.process.id", &me_s),
+            ],
+        )];
+        let wins = [Win {
+            id: "1".into(),
+            app: "org.helium.browser".into(),
+            pid: me,
+            ..Default::default()
+        }];
+        let apps = [App {
+            id: "org.helium.browser".into(),
+            name: "Helium".into(),
+            hint: String::new(),
+            exec: String::new(),
+            icon: String::new(),
+            class: "helium".into(),
+            terminal: false,
+            acts: vec![],
+        }];
+        assert_eq!(recorders(&webrtc, &src, &[], &wins, &apps), ["Helium"]);
     }
     #[test]
     fn volume_garde_l_equilibre() {

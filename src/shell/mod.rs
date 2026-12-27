@@ -12,6 +12,7 @@ mod pill;
 mod status;
 // Les panneaux.
 mod agents;
+mod ai_panel;
 mod app;
 mod arrange;
 mod bar_menu;
@@ -264,6 +265,8 @@ pub struct Shell {
     heard: bool,            // elles se montrent : le son est écouté
     was: (Open, usize),     // panneau et onglet de l'image précédente
     fallen: Open,           // panneau tombé sur une erreur : il se referme sans être redessiné
+    edit_widgets: bool,     // mode réorganisation directe des widgets sur la barre
+    drag_widget: Option<(Module, Pos2)>, // widget en cours de glissement direct sur la barre
 }
 
 impl Drop for Shell {
@@ -326,6 +329,8 @@ impl Shell {
             heard: false,
             was: (Open::None, 0),
             fallen: Open::None,
+            edit_widgets: false,
+            drag_widget: None,
         }
     }
     pub(crate) fn target(s: &S) -> Theme {
@@ -579,6 +584,12 @@ impl Shell {
                 .status
                 .x_of("batterie")
                 .unwrap_or_else(|| self.body[self.anchor(o)].rect.rect().center().x),
+            Open::Ai => self
+                .pieces
+                .status
+                .x_of_module(Module::Ai)
+                .or_else(|| self.pieces.meters.x_of_module(Module::Ai))
+                .unwrap_or_else(|| self.body[self.anchor(o)].rect.rect().center().x),
             _ => self.body[self.anchor(o)].rect.rect().center().x,
         }
     }
@@ -739,6 +750,9 @@ impl Shell {
             lead: self.lead,
             held: self.super_held,
             touring: self.touring(),
+            notched: self.notched(),
+            edit_widgets: self.edit_widgets,
+            drag_widget: self.drag_widget.map(|(m, _)| m),
             low: Slot::ALL.map(|i| self.low(i)),
             shut: Slot::ALL.map(|i| self.body[i].prog == 0.0),
         }
@@ -782,6 +796,35 @@ impl Shell {
                     self.pieces.bar_menu.anchor = slot;
                     self.set_open(Open::BarMenu);
                 }
+            }
+            Ask::Ai(slot) => {
+                if self.open == Open::Ai && self.pieces.ai.anchor == slot {
+                    self.set_open(Open::None);
+                } else {
+                    self.set_open(Open::None);
+                    self.pieces.ai.anchor = slot;
+                    self.set_open(Open::Ai);
+                }
+            }
+            Ask::EditWidgets(on) => {
+                self.edit_widgets = on;
+                if !on {
+                    self.drag_widget = None;
+                }
+            }
+            Ask::DragWidget(d) => self.drag_widget = d,
+            Ask::MoveWidget(wid, side, before) => {
+                self.s.set(|c| {
+                    c.studio_sides.insert(wid, side);
+                    c.studio.retain(|x| *x != wid);
+                    if let Some(target) = before
+                        && let Some(pos) = c.studio.iter().position(|x| *x == target)
+                    {
+                        c.studio.insert(pos, wid);
+                    } else {
+                        c.studio.push(wid);
+                    }
+                });
             }
             Ask::Day(d) => {
                 self.set_open(Open::Calendar);
@@ -1178,7 +1221,10 @@ impl Shell {
         if ctx.input(|i| i.key_pressed(Key::Escape))
             && !self.pieces.panel_mut(self.open).is_some_and(|p| p.back())
         {
-            if self.open == Open::Welcome {
+            if self.edit_widgets {
+                self.edit_widgets = false;
+                self.drag_widget = None;
+            } else if self.open == Open::Welcome {
                 self.welcome_end()
             } else if self.has_back(self.open) {
                 self.go_back()
@@ -1370,9 +1416,21 @@ impl Shell {
         self.welcome_tick();
         self.shelf_tick(&ctx);
         self.hover_logic(&ctx, now);
-        // L'îlot ouvert passe au-dessus des autres.
+        // L'îlot ouvert (encoche centrale / bulle) passe strictement au-dessus des îlots latéraux.
         let mut order = Slot::ALL;
-        order.sort_by(|a, b| self.body[*a].prog.total_cmp(&self.body[*b].prog));
+        order.sort_by(|a, b| {
+            let z = |s: Slot| {
+                let p = self.body[s].prog;
+                if p > 0.0 {
+                    2.0 + p
+                } else if s == Slot::Pill {
+                    1.0
+                } else {
+                    0.0
+                }
+            };
+            z(*a).total_cmp(&z(*b))
+        });
         for (r, low) in self.strips() {
             let r = self.on(r, low);
             let mut bg = self.t.bg;
@@ -1425,6 +1483,46 @@ impl Shell {
             }
             self.draw_island(root, i, targets[i]);
         }
+        // Glisser-déposer direct d'un widget sur la barre : fantôme visuel et dépôt Gauche/Droite.
+        if let Some((wid, mut pos)) = self.drag_widget {
+            if let Some(m) = ctx.input(|i| i.pointer.latest_pos()) {
+                pos = m;
+                self.drag_widget = Some((wid, pos));
+            }
+            if ctx.input(|i| i.pointer.any_down()) {
+                let p = root.painter();
+                let ghost = Rect::from_center_size(pos, vec2(120.0, 32.0));
+                rr(p, ghost, R_CTRL, self.t.fill);
+                text(
+                    p,
+                    ghost.center(),
+                    Align2::CENTER_CENTER,
+                    wid.title(),
+                    semi(12.0),
+                    self.t.on_accent,
+                );
+                ctx.request_repaint();
+            } else {
+                let side = if pos.x < self.width / 2.0 {
+                    Side::Left
+                } else {
+                    Side::Right
+                };
+                let peers = if side == Side::Left {
+                    &self.pieces.meters.studio_pos
+                } else {
+                    &self.pieces.status.studio_pos
+                };
+                let before = peers
+                    .iter()
+                    .filter(|(m, _)| *m != wid)
+                    .find(|(_, cx)| *cx > pos.x)
+                    .map(|(m, _)| *m);
+                self.obey(Ask::MoveWidget(wid, side, before));
+                self.drag_widget = None;
+                ctx.request_repaint();
+            }
+        }
         let dock = std::mem::take(&mut self.pieces.dock.items);
         self.peek_ui(root, &dock);
         self.pieces.dock.items = dock;
@@ -1432,9 +1530,10 @@ impl Shell {
         let want =
             if self.open == Open::Monitor || (self.open == Open::Hub && self.pieces.hub.tab == 3) {
                 2
-            } else if matches!(self.open, Open::Studio | Open::Net)
+            } else if matches!(self.open, Open::Studio | Open::Net | Open::Ai)
                 || (self.pieces.meters.shown.iter().any(|w| w.0 != Word::Front)
                     && !self.vis_of(Slot::Meters).hidden)
+                || (!self.pieces.status.shown_right.is_empty() && !self.vis_of(Slot::Status).hidden)
             {
                 1
             } else {
@@ -1704,11 +1803,19 @@ impl Shell {
         let (r, k) = (self.seen(i), self.body[i].prog);
         let r = r.translate(self.lean(&ctx, i, r) * (1.0 - k));
         let radius = lerp(24.0..=R_PANEL, k);
-        // Le panneau central recouvre un îlot voisin : celui-ci s'arrête à son bord, rien ne transparaît sous le verre.
+        // Le panneau central recouvre un îlot voisin : au lieu de le trancher au milieu d'un mot ou de le laisser
+        // transparaître sous le verre, l'îlot voisin s'efface proprement pendant l'ouverture du panneau central.
         let mut shown = Rect::EVERYTHING;
         let neighbour = !matches!(i, Slot::Bubble | Slot::Pill);
+        let mut fade_side = 1.0f32;
         if neighbour && self.body[Slot::Pill].prog > 0.0 && self.low(Slot::Pill) == self.low(i) {
             let c = self.seen(Slot::Pill);
+            if r.intersects(c.expand2(vec2(12.0, 0.0))) {
+                fade_side = (1.0 - self.body[Slot::Pill].prog * 2.5).clamp(0.0, 1.0);
+                if fade_side <= 0.01 {
+                    return;
+                }
+            }
             if r.center().x < c.center().x {
                 shown.max.x = c.left()
             } else {
@@ -1785,6 +1892,8 @@ impl Shell {
             let mut p = root.painter().with_clip_rect(shown);
             if i == Slot::Bubble || fused {
                 p.set_opacity((k * 5.0).min(1.0))
+            } else if fade_side < 1.0 {
+                p.set_opacity(fade_side)
             }
             // Un panneau qui s'ouvre regarde déjà ce qu'il recouvrira.
             let to = if self.opened() == Some(i) {
@@ -1803,7 +1912,8 @@ impl Shell {
             } else {
                 3.0
             })
-        .clamp(0.0, 1.0);
+        .clamp(0.0, 1.0)
+            * fade_side;
         if a > 0.0 {
             let mut u = root.new_child(UiBuilder::new().max_rect(r).id_salt(("ilot", i)));
             u.set_clip_rect(self.see().reach(clip, i));
@@ -1879,7 +1989,7 @@ impl Shell {
                         self.left = None
                     }
                     (self.wave.0, self.typing) = (wave, typing);
-                    if old == Open::Hub {
+                    if old == Open::Hub && !self.v.cfg.clock_in_status() {
                         self.draw_hinge(root, was, clip, 1.0, b * (1.0 - out))
                     }
                 } else {
@@ -1907,8 +2017,8 @@ impl Shell {
             if guard::catch(|| self.panel(&mut u, what, full, brim, clip)).is_none() {
                 self.panel_fell(what)
             }
-            // Partie de la pilule, l'heure reste allumée tout le long ; venue d'ailleurs, elle arrive avec le reste.
-            if what == Open::Hub {
+            // Partie de la pilule, l'heure reste allumée tout le long ; si l'heure vit déjà à droite, jamais de doublon.
+            if what == Open::Hub && !self.v.cfg.clock_in_status() {
                 self.draw_hinge(root, r, clip, k, if lit { 1.0 } else { b })
             }
         } else if k > 0.0
@@ -4470,5 +4580,38 @@ mod essais {
         b.images(20, vec![]);
         assert_eq!(b.shell.pieces.clip.copies("webp", &b.s).len(), 1);
         assert_eq!(b.shell.pieces.clip.copies("1920", &b.s).len(), 1);
+    }
+    /// Répartition Gauche/Droite adaptative, réorganisation directe sur la barre et mini-panneau IA.
+    #[test]
+    fn repartition_widgets_edition_et_panneau_ia() {
+        let mut b = Banc::new();
+        b.s.get().cfg.welcomed = true;
+        b.s.set(|c| {
+            studio::apply_modular(c);
+            c.studio = Module::ALL.to_vec();
+        });
+        b.images(60, vec![]);
+        // Média à gauche, Perf/Météo/IA/etc. répartis à droite sans chevauchement avec l'encoche.
+        assert_eq!(b.shell.v.cfg.studio_on(Side::Left), vec![Module::Media]);
+        assert!(b.shell.v.cfg.studio_on(Side::Right).contains(&Module::Perf));
+        assert!(!b.shell.pieces.status.shown_right.is_empty());
+        let left = b.shell.seen(Slot::Meters);
+        let pill = b.shell.seen(Slot::Pill);
+        let right = b.shell.seen(Slot::Status);
+        assert!(!left.shrink(0.5).intersects(pill.shrink(0.5)));
+        assert!(!pill.shrink(0.5).intersects(right.shrink(0.5)));
+        // Mode édition directe + déplacement d'un widget vers la gauche.
+        b.shell.obey(Ask::EditWidgets(true));
+        b.images(10, vec![]);
+        assert!(b.shell.edit_widgets);
+        b.shell
+            .obey(Ask::MoveWidget(Module::Perf, Side::Left, None));
+        b.images(10, vec![]);
+        assert!(b.shell.v.cfg.studio_on(Side::Left).contains(&Module::Perf));
+        b.shell.obey(Ask::EditWidgets(false));
+        // Ouverture du mini-panneau ✨ IA à 2 onglets.
+        b.shell.obey(Ask::Ai(Slot::Status));
+        b.images(30, vec![]);
+        assert_eq!(b.shell.open, Open::Ai);
     }
 }

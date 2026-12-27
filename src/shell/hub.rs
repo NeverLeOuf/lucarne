@@ -58,7 +58,7 @@ impl Panel for Hub {
             },
             "Contrôles".into(),
         ];
-        // L'heure tient le coin, posée par `draw_hinge` ; un clic mène au calendrier, comme sur la pilule.
+        // Si l'heure vit déjà à droite, un bouton Calendrier discret évite tout doublon ; sinon l'heure tient le coin.
         let when =
             Rect::from_min_size(bar.min, vec2(width(&p, "00:00", display(20.0)) + 4.0, 36.0));
         let (resp, h) = hot(ui, when, "heure");
@@ -68,6 +68,24 @@ impl Panel for Hub {
             R_CTRL,
             t.raised.gamma_multiply(0.7 * h),
         );
+        if cx.v.cfg.clock_in_status() {
+            text(
+                &p,
+                pos2(when.left() + 10.0, when.center().y),
+                Align2::CENTER_CENTER,
+                ic::CALENDAR_BLANK,
+                icon(18.0),
+                t.accent,
+            );
+            text(
+                &p,
+                pos2(when.left() + 24.0, when.center().y),
+                Align2::LEFT_CENTER,
+                format!("{} {}", day_short(cx.clock.weekday()), cx.clock.day()),
+                semi(12.0),
+                t.text,
+            );
+        }
         if resp.clicked() {
             cx.go(Open::Calendar)
         }
