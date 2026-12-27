@@ -135,6 +135,10 @@ impl Bus {
         }
         .await
     }
+    /// Ce que tient le curseur au début d'un glisser.
+    fn grip(&self, n: &str, tab: bool) {
+        super::kwin::grip(n.parse().unwrap_or(0), tab)
+    }
     /// Le script KWin annonce qu'on pousse contre le bord.
     fn edge(&self, low: bool, screen: &str, held: bool) {
         self.0.update(|d| {
@@ -300,6 +304,7 @@ pub fn start(s: &S) {
     });
     super::clip_wl::start(s);
     super::appmenu::start(s);
+    super::drag::watch(s);
     super::desk::serve(s);
     let c = s.get().cfg.clone();
     super::kwin::watch(&c, false, &[]);
@@ -1539,7 +1544,7 @@ pub fn copy(t: &str) -> Result<(), String> {
     x_clip(|c| c.set_text(t))
 }
 /// Sous X11, ou quand le bureau ne partage pas son presse-papiers Wayland. Gardé ouvert : le fermer viderait ce qu'on vient d'y poser.
-fn x_clip<T>(
+pub(super) fn x_clip<T>(
     f: impl FnOnce(&mut arboard::Clipboard) -> Result<T, arboard::Error>,
 ) -> Result<T, String> {
     static C: std::sync::Mutex<Option<arboard::Clipboard>> = std::sync::Mutex::new(None);

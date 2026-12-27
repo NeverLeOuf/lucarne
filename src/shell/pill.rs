@@ -4,7 +4,6 @@ use super::*;
 #[derive(Clone, Debug, PartialEq)]
 enum Mode {
     Time,
-    Drop,
     Notif,
     Toast(String),
     Volume,
@@ -102,7 +101,7 @@ impl Pill {
         self.read
             || matches!(
                 self.mode,
-                Mode::Notif | Mode::Done(_) | Mode::Drop | Mode::Toast(_) | Mode::Headset(..)
+                Mode::Notif | Mode::Done(_) | Mode::Toast(_) | Mode::Headset(..)
             )
     }
     /// L'heure est là, et rien ne la remplace.
@@ -110,7 +109,7 @@ impl Pill {
         self.mode == Mode::Time && self.prev.is_none()
     }
     pub fn hoverable(&self) -> bool {
-        !matches!(self.mode, Mode::Notif | Mode::Done(_) | Mode::Drop)
+        !matches!(self.mode, Mode::Notif | Mode::Done(_))
     }
 
     pub fn update(
@@ -178,9 +177,7 @@ impl Pill {
             let m = (e.at - now).num_seconds();
             (-300..=1800).contains(&m)
         });
-        let m = if v.drag {
-            Mode::Drop
-        } else if fresh(self.notif_at, if code { 30.0 } else { 6.0 }).is_some() {
+        let m = if fresh(self.notif_at, if code { 30.0 } else { 6.0 }).is_some() {
             Mode::Notif
         } else if let Some((s, _)) = v
             .toast
@@ -236,7 +233,7 @@ impl Pill {
                 Some(1.0 - now.timestamp_subsec_millis() as f32 / 1000.0 + 0.01)
             }
             Mode::Time if soon => Some(20.0),
-            Mode::Time | Mode::Drop => None,
+            Mode::Time => None,
             _ => Some(0.25),
         };
         if let Some(n) = next {
@@ -268,7 +265,6 @@ impl Pill {
         let w = |s: &str| width(p, s, semi(13.0));
         (match &self.mode {
             Mode::Time => cells(p, cx).iter().map(|c| c.1).sum(),
-            Mode::Drop => 260.0,
             Mode::Notif => {
                 let n = cx.v.notifs.first();
                 if n.is_some_and(|n| n.code.is_some()) {
@@ -412,17 +408,6 @@ impl Pill {
         let room = r.right() - 16.0 - tx;
         match m {
             Mode::Time => self.draw_cells(ui, r, cx),
-            Mode::Drop => {
-                ico(ic::TRAY, t.accent);
-                text(
-                    &p,
-                    pos2(tx, y),
-                    Align2::LEFT_CENTER,
-                    "Déposer pour garder sous la main",
-                    semi(12.0),
-                    t.text,
-                );
-            }
             Mode::Notif => {
                 let Some(n) = cx.v.notifs.first() else { return };
                 if let Some(c) = &n.code {

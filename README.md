@@ -145,7 +145,7 @@ Sous Windows, Meta+Ctrl+Q envoie seulement Win+Ctrl+D.
 
 - Clic droit sur une icône : fenêtres, ranger à gauche / à droite / agrandir / garder devant (KDE), son, actions propres à
   l'application, derniers fichiers (historique partagé du bureau, lu sur place).
-- Fichier déposé sur une icône : l'ouvrir avec. Tenu dessus : sa fenêtre vient devant. Déposé au centre : la réserve.
+- Fichier déposé sur une icône : l'ouvrir avec. Tenu dessus : sa fenêtre vient devant. Déposé sur l'encoche : voir l'aimant, juste après.
 - Molette sur une icône : son volume, ou la fenêtre suivante si elle ne joue rien.
 - Un panneau ouvert depuis l'encoche porte un bouton « Encoche », en haut à gauche, qui y ramène ; Échap aussi. Les réglages
   s'ouvrent toujours au centre de l'écran.
@@ -153,6 +153,23 @@ Sous Windows, Meta+Ctrl+Q envoie seulement Win+Ctrl+D.
 - Panneau central : molette sur les onglets, clic sur un jour, molette sur le minuteur (une minute par cran).
 - Meta+Ctrl+Y rester éveillé, Z silence, G pipette, H garder devant, U vue globale, K focus de 25 minutes. Pipette, « garder devant » et vue globale : KDE seulement.
   Éveillé et Silence prennent fin si Lucarne s'arrête.
+
+## L'aimant
+
+Commence à glisser un fichier, une image ou du texte, où que ce soit : l'encoche s'ouvre et l'attend. Lâche ailleurs, elle se referme.
+Une fois déposé, elle propose ce qui va avec :
+
+![L'encoche après le dépôt d'une image](docs/aimant.png)
+
+- **Image** : alléger (moins de 10 Mo, pour un message ou un site qui refuse les gros fichiers), passer en PNG ou en WebP, lire le texte qu'elle contient. La copie
+  se range à côté de l'original, qui n'est jamais modifié.
+- **Texte ou code** : résumer, traduire (en français, ou en anglais s'il l'est déjà).
+- **Tout** : copier, ouvrir, montrer dans son dossier. Les fichiers restent dans la réserve ; « Actions », au survol d'une ligne, rouvre ce panneau.
+
+Lire une image se fait sur le PC, sans rien installer. Résumer et traduire demandent une IA, à choisir dans Réglages, Données : Claude ou OpenAI avec ta clé, Ollama
+sur ton PC, ou une autre adresse compatible. Sans choix, rien d'autre ne change.
+
+Un onglet de navigateur qu'on détache n'ouvre pas l'aimant. Réglages, « L'encoche attire ce que tu glisses », le coupe : le dépôt sur l'encoche marche toujours.
 
 ## Quatre dispositions
 
@@ -410,6 +427,9 @@ Les vignettes des photos sont gardées dans `~/.cache/lucarne/vignettes` (100 Mo
 La liste des noms de tes fichiers, sans leur contenu, est gardée dans `~/.cache/lucarne/index.bin` (`%LOCALAPPDATA%\lucarne` sous Windows), lisible par toi seul
 sous Linux : la recherche est prête dès le lancement. Elle ne quitte pas le PC.
 Les barres de musique écoutent le son qui sort du PC, jamais le micro, et seulement pendant que ça joue et qu'elles se voient. Rien n'est enregistré ni envoyé.
+L'IA est coupée d'origine. Une fois choisie, un texte lui est envoyé seulement quand tu cliques sur Résumer ou Traduire, jamais une image ni le nom d'un fichier. Le service
+choisi peut garder ce texte un temps (30 jours avec Claude Opus 5.6, le modèle proposé d'office) ; avec Ollama, il ne quitte pas le PC. La clé reste dans
+`~/.config/lucarne/ia.json`, en clair mais lisible par toi seul sous Linux. Une image glissée depuis une page web peut être téléchargée depuis cette page.
 Une recherche web ouvre ton navigateur, rien ne part avant Entrée. Favoris, alias, textes gardés et choix appris restent
 dans `~/.local/share/lucarne/store.json` (en clair : n'y garde pas de mot de passe) ; « Oublier les choix appris » efface l'apprentissage.
 
@@ -443,6 +463,13 @@ dans `~/.local/share/lucarne/store.json` (en clair : n'y garde pas de mot de pas
   posée en haut ou en bas, découpée au contour des îlots si le bureau n'a pas de transparence ; elle demande `libxkbcommon-x11`.
   Essayé avec KWin X11 et Openbox dans le cloud, jamais sur un vrai PC, et pas encore installé. Pas de bande réservée en mode
   fixe, et une seule barre. `lucarne` lancé dans un terminal dit « mode fenêtre » dans ce cas. Le `.exe` n'est pas fait pour Wine.
+- Aimant et actions au dépôt (0.12.0) : pas encore installés ni essayés sur un vrai PC. Essayés avec de vrais glisser-déposer sous KWin 6.8.4 et 6.3 sans écran, depuis
+  une application Wayland et une application X11. Sous Windows, essayés seulement sur le Windows de GitHub. L'ouverture dès le début du glisser demande KDE
+  avec Xwayland, ou Windows ; ailleurs, l'encoche réagit quand on arrive dessus. Avec un KWin d'avant sa réécriture (6.3 par exemple), elle peut rester ouverte six
+  secondes après un glisser abandonné. Glisser hors de l'encoche vers une autre application n'existe pas encore.
+- Lire le texte d'une image : français et anglais sous Linux, langues installées dans Windows sous Windows. Fait pour des captures et des documents nets, pas pour
+  l'écriture à la main. L'AppImage emporte le lecteur ; installé depuis les sources, il lui faut `tesseract` et ses données françaises.
+- Résumer et traduire : essayés avec un faux service, jamais avec une vraie clé. Au-delà de 200 000 caractères, le texte est refusé.
 - Assistants IA (0.11.0) : pas encore installé. Le protocole (versions de novembre 2024 à juillet 2026) et le témoin sont essayés par des tests, et l'aller-retour
   complet avec une vraie barre sous Linux, dans le cloud ; jamais avec Claude Code ou Antigravity eux-mêmes, ni sur un vrai KDE. Sous Windows, le tube entre l'assistant
   et la barre n'est essayé que par un test, chez GitHub. Le nom de l'assistant est celui qu'il se donne. `focus` lance la session de concentration actuelle (le compte à rebours),
@@ -550,7 +577,7 @@ dans `~/.local/share/lucarne/store.json` (en clair : n'y garde pas de mot de pas
 
     cargo build --release
     cargo build --release --target x86_64-pc-windows-msvc    (sous Windows ; compilé avec MinGW, il s'arrête au lancement)
-    ./packaging/appimage.sh dist
+    ./packaging/lecteur.sh && ./packaging/appimage.sh dist
 
 Publier une version : changer `version` dans `Cargo.toml` et fusionner dans `main`. GitHub teste, fabrique l'AppImage et le
 setup, puis les publie. Sans nouveau numéro, rien n'est publié.

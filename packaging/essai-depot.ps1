@@ -1,0 +1,70 @@
+# Un vrai glisser-déposer sous Windows : l'encoche s'ouvre dès qu'il commence, reçoit le fichier, et s'efface s'il finit ailleurs.
+# Une fenêtre d'essai donne un fichier ou du texte ; la souris est simulée, jamais au-dessus d'un bouton de Lucarne.
+param([Parameter(Mandatory)][string]$Exe, [string]$Out = "$PWD")
+$ErrorActionPreference = 'Stop'
+$Exe = (Resolve-Path $Exe).Path
+Add-Type -AssemblyName System.Drawing, System.Windows.Forms
+Add-Type @'
+using System; using System.Runtime.InteropServices;
+public static class Souris {
+    [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
+    [DllImport("user32.dll")] static extern void mouse_event(uint f, int x, int y, uint d, IntPtr e);
+    static int X, Y;
+    public static void To(int x, int y) {
+        for (int i = 1; i <= 25; i++) { SetCursorPos(X + (x - X) * i / 25, Y + (y - Y) * i / 25); mouse_event(1, 0, 0, 0, IntPtr.Zero); System.Threading.Thread.Sleep(16); }
+        X = x; Y = y;
+    }
+    public static void Down() { mouse_event(2, 0, 0, 0, IntPtr.Zero); }
+    public static void Up() { mouse_event(4, 0, 0, 0, IntPtr.Zero); }
+}
+'@
+$dir = "$env:APPDATA\lucarne"; $null = New-Item -ItemType Directory -Force $dir
+'{"welcomed":true,"hints":false,"split":false,"mode":"fixe","theme":"clair","hub_hover":false}' | Set-Content "$dir\config.json"
+$image = Join-Path ([IO.Path]::GetTempPath()) 'photo.png'
+Copy-Item assets\essai-lecture.png $image -Force
+# La source : le bouton gauche enfoncé donne le fichier à gauche, du texte à droite.
+$form = @'
+Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+$f = New-Object Windows.Forms.Form; $f.StartPosition = 'Manual'; $f.Bounds = '100,400,600,300'; $f.Text = 'Source'
+$f.Add_MouseDown({
+    $d = New-Object Windows.Forms.DataObject
+    if ($_.X -lt 300) { $l = New-Object Collections.Specialized.StringCollection; [void]$l.Add('IMAGE'); $d.SetFileDropList($l) } else { $d.SetText('Un texte glissé') }
+    $b = New-Object Drawing.Bitmap 48, 48
+    [void]$f.DoDragDrop($d, 'Copy', $b, (New-Object Drawing.Point 8, 8), $true)
+})
+[void]$f.ShowDialog()
+'@.Replace('IMAGE', $image)
+$source = Start-Process pwsh -PassThru -WindowStyle Hidden -ArgumentList '-NoProfile', '-STA', '-EncodedCommand', ([Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($form)))
+$p = Start-Process $Exe -PassThru
+Start-Sleep 8
+$r = [Windows.Forms.Screen]::PrimaryScreen.Bounds
+$mid = [int]($r.Width / 2)
+$bad = 0
+function Say($ok, $what) { Write-Host ("{0} : {1}" -f $(if ($ok) { 'OK' } else { 'RATÉ' }), $what); if (-not $ok) { $script:bad++ } }
+function Shot($name) {
+    $b = New-Object Drawing.Bitmap $r.Width, $r.Height
+    [Drawing.Graphics]::FromImage($b).CopyFromScreen(0, 0, 0, 0, $b.Size)
+    $b.Save("$Out\depot-$name.png")
+    $b
+}
+# Points qui diffèrent sous la barre, là où l'encoche s'ouvre.
+function Moved($a, $b) { $n = 0; for ($y = 70; $y -lt 130; $y += 2) { for ($x = $mid - 190; $x -lt $mid + 190; $x += 2) { if ($a.GetPixel($x, $y) -ne $b.GetPixel($x, $y)) { $n++ } } }; $n }
+[Souris]::To(250, 560); Start-Sleep 1
+$rest = Shot 'repos'
+[Souris]::Down(); [Souris]::To(300, 620); Start-Sleep 2
+$n = Moved $rest (Shot 'commence'); Say ($n -gt 1500) "un glisser commence loin d'elle, l'encoche s'ouvre ($n points)"
+[Souris]::Up(); Start-Sleep 3
+$n = Moved $rest (Shot 'annule'); Say ($n -lt 100) "lâché ailleurs, elle s'efface ($n points)"
+[Souris]::To(250, 560); [Souris]::Down(); [Souris]::To($mid, 90); Start-Sleep 1
+$null = Shot 'dessus'
+[Souris]::Up(); Start-Sleep 3
+$null = Shot 'image'
+$store = Get-ChildItem $env:APPDATA, $env:LOCALAPPDATA -Recurse -Filter '*.json' -ErrorAction SilentlyContinue | Where-Object { $_.FullName -match 'lucarne' -and (Select-String -Path $_ -SimpleMatch 'photo.png' -Quiet) }
+Say ([bool]$store) 'le fichier lâché rejoint la réserve'
+[Souris]::To(650, 700); [Souris]::To(600, 560); Start-Sleep 6
+[Souris]::Down(); [Souris]::To($mid, 90); Start-Sleep 1; [Souris]::Up(); Start-Sleep 2
+$n = Moved $rest (Shot 'texte'); Say ($n -gt 1500) "le texte lâché reste dans l'encoche ($n points)"
+[Souris]::To(650, 700)
+& $Exe quit; Start-Sleep 2
+foreach ($x in $p, $source) { if (-not $x.HasExited) { $x.Kill() } }
+if ($bad) { throw "Raté : $bad essais" }

@@ -1,6 +1,6 @@
 #!/bin/sh
 # Emballe target/release/lucarne en AppImage : ./packaging/appimage.sh [dossier de sortie]
-# Demande curl et zsync. À lancer sur un système ancien : l'AppImage ne marche pas avec une glibc plus vieille.
+# Demande curl, zsync, et ./packaging/lecteur.sh lancé avant. À lancer sur un système ancien : l'AppImage ne marche pas avec une glibc plus vieille.
 set -eu
 cd "$(dirname "$0")/.."
 out="$(mkdir -p "${1:-dist}" && cd "${1:-dist}" && pwd)"
@@ -19,6 +19,10 @@ dir="$tmp/Lucarne.AppDir"
 install -Dm755 target/release/lucarne "$dir/usr/bin/lucarne"
 install -Dm644 assets/lucarne.svg "$dir/lucarne.svg"
 for f in assets/*-LICENSE.txt; do install -Dm644 "$f" "$dir/usr/share/licenses/lucarne/$(basename "$f")"; done
+# Le lecteur de texte dans les images, fait par lecteur.sh.
+install -Dm755 target/lecteur/tesseract "$dir/usr/bin/tesseract"
+for f in target/lecteur/tessdata/*; do install -Dm644 "$f" "$dir/usr/share/tessdata/$(basename "$f")"; done
+install -Dm644 target/lecteur/tesseract-LICENSE.txt "$dir/usr/share/licenses/lucarne/tesseract-LICENSE.txt"
 ln -s usr/bin/lucarne "$dir/AppRun"
 ln -s lucarne.svg "$dir/.DirIcon"
 {

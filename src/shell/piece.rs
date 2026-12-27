@@ -69,6 +69,7 @@ panels! {
     Music music: music::Music, Pill;
     Guide guide: guide::Guide, Pill;
     Layout arrange: arrange::Arrange, Pill;
+    Shelf shelf: shelf::Shelf, Pill;
     Quick quick: quick::Quick, Under(Slot::Status);
     Sound sound: sound::Sound, Under(Slot::Status);
     Tray tray: tray::TrayMenu, Under(Slot::Status);

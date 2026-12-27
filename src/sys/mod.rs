@@ -3,20 +3,25 @@ pub mod appimage;
 #[cfg(target_os = "linux")]
 mod clip_wl;
 #[cfg(target_os = "linux")]
-pub mod damage;
-#[cfg(target_os = "linux")]
 #[path = "desk_linux.rs"]
 pub mod desk;
 #[cfg(target_os = "linux")]
+#[path = "drag_linux.rs"]
+pub mod drag;
+#[cfg(target_os = "linux")]
 #[path = "headset_linux.rs"]
 mod headset;
-#[cfg(target_os = "linux")]
-pub mod layer;
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "linux")]
 #[path = "probe_linux.rs"]
 pub mod probe;
+#[cfg(target_os = "linux")]
+pub use drag::{copy_files, read_text};
+#[cfg(target_os = "linux")]
+pub mod damage;
+#[cfg(target_os = "linux")]
+pub mod layer;
 #[cfg(target_os = "linux")]
 pub mod x11;
 #[cfg(target_os = "linux")]
@@ -45,6 +50,9 @@ pub use ask_win::ask;
 #[path = "desk_win.rs"]
 pub mod desk;
 #[cfg(windows)]
+#[path = "drag_win.rs"]
+pub mod drag;
+#[cfg(windows)]
 #[path = "headset_win.rs"]
 mod headset;
 #[cfg(windows)]
@@ -59,6 +67,8 @@ pub mod sheet;
 mod sound_win;
 #[cfg(windows)]
 mod tray_win;
+#[cfg(windows)]
+pub use drag::{copy_files, read_text};
 #[cfg(windows)]
 mod win;
 #[cfg(windows)]

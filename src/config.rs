@@ -361,6 +361,7 @@ pub struct Config {
     pub show_apps: bool,
     pub show_date: bool,
     pub hub_hover: bool,
+    pub magnet: bool, // l'encoche s'ouvre dès qu'un glisser-déposer commence
     pub hide_taskbar: bool,
     pub city: String,
     pub weather: bool,
@@ -856,6 +857,7 @@ impl Config {
             show_apps: true,
             show_date: true,
             hub_hover: true,
+            magnet: true,
             hide_taskbar: false,
             city: String::new(),
             weather: false,

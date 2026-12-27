@@ -193,8 +193,9 @@ impl Dock {
         }
         // Un fichier tenu sur une icône fait venir sa fenêtre, pour l'y déposer.
         let over =
-            cx.v.drag_pos
-                .filter(|_| cx.v.drag)
+            cx.v.drag
+                .pos
+                .filter(|_| cx.v.drag.over)
                 .and_then(|m| self.item_at(m, cx.reach(r, Slot::Dock), cx.v));
         match over {
             Some(i) => {

@@ -377,6 +377,16 @@ pub fn all(c: &Config) -> Vec<Knob> {
         ic::TARGET,
         flip(|c| &mut c.hub_hover),
     );
+    add(
+        true,
+        Flip,
+        B,
+        "magnet",
+        "L'encoche attire ce que tu glisses",
+        "aimant glisser déposer fichier image texte",
+        ic::TRAY,
+        flip(|c| &mut c.magnet),
+    );
 
     const A: &str = "Apparence";
     add(

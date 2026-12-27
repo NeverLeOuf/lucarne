@@ -324,6 +324,7 @@ pub fn host_window(f: &eframe::Frame, bottom: bool, fixed: bool, px: f32) {
     };
     let h = h.hwnd.get();
     HWND_BAR.store(h, Relaxed);
+    super::drag::accept(hw(h));
     // Réserve la bande d'écran, comme la barre des tâches.
     let key = px as isize * 4 + fixed as isize * 2 + bottom as isize;
     if DONE.swap(key, Relaxed) == key {
@@ -537,7 +538,7 @@ pub fn exe_of_pid(pid: u32) -> String {
 /// Windows prévient dès qu'une fenêtre s'ouvre, change ou passe devant, et quand la souris bouge : la barre suit tout de suite, et dort le reste du temps.
 unsafe extern "system" fn stir(
     _: HWINEVENTHOOK,
-    _: u32,
+    e: u32,
     h: HWND,
     what: i32,
     child: i32,
@@ -546,6 +547,9 @@ unsafe extern "system" fn stir(
 ) {
     if what == OBJID_CURSOR.0 {
         return edge();
+    }
+    if what == OBJID_WINDOW.0 && [EVENT_OBJECT_CREATE, EVENT_OBJECT_SHOW].contains(&e) {
+        super::drag::born(h)
     }
     // Les boutons bougent sans cesse : seules les fenêtres entières comptent.
     if what != OBJID_WINDOW.0 || child != 0 || unsafe { GetAncestor(h, GA_ROOT) } != h {
@@ -1363,7 +1367,8 @@ pub fn act(s: &S, a: Action) -> Result<(), String> {
         | Action::Terminal(_)
         | Action::Save
         | Action::Tool(_)
-        | Action::Copy(_) => Err("Action mal aiguillée".into()),
+        | Action::Copy(_)
+        | Action::CopyFiles(_) => Err("Action mal aiguillée".into()),
     }
 }
 pub fn open(p: &Path) -> Result<(), String> {

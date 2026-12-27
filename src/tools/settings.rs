@@ -20,6 +20,7 @@ pub struct Settings {
     msg: Option<(String, bool)>,
     root: String,
     feed: String,
+    brain: super::brain::Brain,
     page: usize,
     deep: bool,
     #[cfg_attr(windows, allow(dead_code))]
@@ -37,6 +38,7 @@ impl Settings {
             msg: None,
             root: String::new(),
             feed: String::new(),
+            brain: Default::default(),
             page: 0,
             deep: false,
             asked: false,
@@ -73,7 +75,7 @@ impl Settings {
         o
     }
 }
-fn card(ui: &mut Ui, t: &Theme, title: &str, f: impl FnOnce(&mut Ui)) {
+pub(super) fn card(ui: &mut Ui, t: &Theme, title: &str, f: impl FnOnce(&mut Ui)) {
     // Un titre, ses réglages, un filet : la page se lit d'un trait, sans boîtes empilées.
     ui.label(RichText::new(title).font(semi(15.0)).color(t.text));
     ui.add_space(8.0);
@@ -87,7 +89,7 @@ fn card(ui: &mut Ui, t: &Theme, title: &str, f: impl FnOnce(&mut Ui)) {
     hrule(ui.painter(), r.x_range(), r.center().y, t);
     ui.add_space(16.0);
 }
-fn line(ui: &mut Ui, t: &Theme, title: &str, sub: &str, f: impl FnOnce(&mut Ui)) {
+pub(super) fn line(ui: &mut Ui, t: &Theme, title: &str, sub: &str, f: impl FnOnce(&mut Ui)) {
     ui.horizontal(|ui| {
         // Le texte prend tout ce que la commande laisse ; sa largeur vient de l'image d'avant.
         let (w, id) = (
@@ -118,7 +120,7 @@ fn line(ui: &mut Ui, t: &Theme, title: &str, sub: &str, f: impl FnOnce(&mut Ui))
         }
     });
 }
-fn choice(ui: &mut Ui, t: &Theme, opts: &[(&str, bool)]) -> Option<usize> {
+pub(super) fn choice(ui: &mut Ui, t: &Theme, opts: &[(&str, bool)]) -> Option<usize> {
     segments(ui, t, opts, false)
 }
 const PAGES: [&str; 4] = ["Barre", "Apparence", "Comportement", "Données"];
@@ -1293,6 +1295,19 @@ impl Settings {
             line(
                 ui,
                 t,
+                "Attire ce que tu glisses",
+                if self.c.magnet {
+                    "Dès que tu glisses un fichier, une image ou du texte, elle s'ouvre pour le recevoir. Pas pour un onglet de navigateur."
+                } else {
+                    "Il faut amener le fichier jusqu'à la barre."
+                },
+                |ui| {
+                    toggle(ui, &mut self.c.magnet, t);
+                },
+            );
+            line(
+                ui,
+                t,
                 "Surgit pour une alerte",
                 "Même cachée, elle vient montrer un code, une notification ou la fin d'un minuteur.",
                 |ui| {
@@ -1947,6 +1962,7 @@ impl Settings {
     fn data_page(&mut self, ui: &mut Ui, t: &Theme) {
         self.agendas_card(ui, t);
         self.ai_card(ui, t);
+        self.brain.card(&self.s, ui, t);
         card(ui, t, "Recherche", |ui| {
             let told = self
                 .wait
