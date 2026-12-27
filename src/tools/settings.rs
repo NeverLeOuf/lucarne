@@ -31,24 +31,68 @@ fn card(ui: &mut Ui, t: &Theme, title: &str, f: impl FnOnce(&mut Ui)) {
 }
 fn line(ui: &mut Ui, t: &Theme, title: &str, sub: &str, f: impl FnOnce(&mut Ui)) {
     ui.horizontal(|ui| {
-        let w = ui.available_width();
+        // Le texte prend tout ce que la commande laisse ; sa largeur vient de l'image d'avant.
+        let (w, id) = (ui.available_width(), ui.scope_id().with(("commande", title)));
+        let taken = ui.data(|d| d.get_temp::<f32>(id));
         ui.vertical(|ui| {
-            ui.set_width(w * 0.5); // laisse la place à trois choix
+            ui.set_width(taken.map_or(w * 0.5, |c| (w - c - 28.0).max(w * 0.4)));
             ui.spacing_mut().item_spacing.y = 2.0;
             if sub.is_empty() { ui.add_space(6.0) } // centré sur son bouton
             ui.label(RichText::new(title).font(semi(13.0)));
             if !sub.is_empty() { ui.add(Label::new(RichText::new(sub).font(regular(12.0)).color(t.dim)).wrap()); }
         });
-        ui.with_layout(Layout::right_to_left(Align::Center), f);
+        let used = ui.with_layout(Layout::right_to_left(Align::Center), |ui| { f(ui); ui.min_rect().width() }).inner;
+        if taken.is_none_or(|c| (c - used).abs() > 0.5) { ui.data_mut(|d| d.insert_temp(id, used)); ui.ctx().request_discard("largeur d'une commande") }
     });
 }
 fn choice(ui: &mut Ui, t: &Theme, opts: &[(&str, bool)]) -> Option<usize> { segments(ui, t, opts, false) }
 const PAGES: [&str; 4] = ["Barre", "Apparence", "Comportement", "Données"];
-/// Écran miniature d'une vignette ; renvoie sa zone.
-fn screen(p: &Painter, q: Rect, t: &Theme) -> Rect {
-    let s = Rect::from_min_max(q.min + vec2(8.0, 8.0), pos2(q.right() - 8.0, q.bottom() - 30.0));
-    rr(p, s, 10.0, t.bg);
-    s
+/// Ce qu'une vignette montre au bord de l'écran.
+#[derive(Clone, Copy)]
+enum Bit { Notch, Apps, Words, Menus, Buttons }
+/// Bureau miniature : fond, fenêtre, et les morceaux de la barre à leur place. `ghost` : cachés, à peine tracés.
+fn desk(p: &Painter, s: Rect, t: &Theme, bits: &[(Bit, f32, bool)], ghost: bool) {
+    let (a, b) = if t.dark { (t.fill.lerp_to_gamma(t.bg, 0.55), t.second.lerp_to_gamma(t.bg, 0.78)) } else { (t.fill.lerp_to_gamma(Color32::WHITE, 0.45), t.second.lerp_to_gamma(Color32::WHITE, 0.62)) };
+    wash(p, s, 10.0, a, b);
+    let k = (s.width() / 160.0).clamp(0.7, 1.4);
+    let win = Rect::from_center_size(s.center(), vec2(s.width() * 0.5, s.height() * 0.44));
+    rr(p, win.translate(vec2(0.0, 1.5)).expand(1.0), 6.0, Color32::from_black_alpha(if t.dark { 60 } else { 24 }));
+    rr(p, win, 5.0, t.surface);
+    for (i, w) in [0.34, 0.7, 0.55].into_iter().enumerate() {
+        let y = win.top() + win.height() * (0.24 + 0.24 * i as f32);
+        rr(p, Rect::from_min_size(pos2(win.left() + 7.0 * k, y - 1.2), vec2(win.width() * w, 2.4)), 1.2, if i == 0 { t.dim } else { t.line });
+    }
+    let glass = if t.dark { Color32::from_black_alpha(175) } else { Color32::from_white_alpha(225) };
+    let ink = if t.dark { Color32::from_white_alpha(200) } else { Color32::from_black_alpha(150) };
+    let (glass, ink) = if ghost { (glass.gamma_multiply(0.3), ink.gamma_multiply(0.35)) } else { (glass, ink) };
+    let mute = |c: Color32| if ghost { c.gamma_multiply(0.3) } else { c };
+    for &(b, x, top) in bits {
+        let (w, h) = match b { Bit::Notch => (34.0, 9.0), Bit::Apps => (50.0, 11.0), Bit::Words => (30.0, 8.0), Bit::Menus => (40.0, 8.0), Bit::Buttons => (24.0, 8.0) };
+        let (w, h) = (w * k, h * k);
+        let cx = if x == 0.0 { s.left() + 5.0 + w / 2.0 } else if x == 1.0 { s.right() - 5.0 - w / 2.0 } else { s.center().x };
+        let y = if top { if matches!(b, Bit::Notch) { s.top() + h / 2.0 } else { s.top() + 4.0 + h / 2.0 } } else { s.bottom() - 4.0 - h / 2.0 };
+        let r = Rect::from_center_size(pos2(cx, y), vec2(w, h));
+        let dots = |cx: f32, n: usize, col: &dyn Fn(usize) -> Color32| for i in 0..n { let d = h * 0.52; rr(p, Rect::from_center_size(pos2(cx + (i as f32 - (n - 1) as f32 / 2.0) * d * 1.45, y), Vec2::splat(d)), d * 0.32, mute(col(i))) };
+        let app = |i: usize| [t.fill, t.second, t.warn, t.fill.lerp_to_gamma(t.second, 0.5), t.dim][i % 5];
+        let line = |x: f32, w: f32| rr(p, Rect::from_center_size(pos2(x, y), vec2(w, 2.2 * k)), 1.2, ink);
+        match b {
+            Bit::Notch => { p.rect_filled(r, CornerRadius { nw: 0, ne: 0, sw: 5, se: 5 }, mute(Color32::from_black_alpha(225))); if !ghost { rr(p, Rect::from_center_size(pos2(cx, y), vec2(w * 0.4, 2.2 * k)), 1.2, Color32::from_white_alpha(210)) } }
+            Bit::Apps => { rr(p, r, h / 2.0, glass); dots(cx, 5, &app) }
+            Bit::Words => { rr(p, r, h / 2.0, glass); line(cx, w * 0.62) }
+            Bit::Buttons => { rr(p, r, h / 2.0, glass); for i in -1..=1 { p.circle_filled(pos2(cx + i as f32 * 6.0 * k, y), 1.6 * k, ink); } }
+            Bit::Menus => { rr(p, r, h / 2.0, glass); for (x, w) in [(-11.0, 10.0), (1.0, 7.0), (12.0, 8.0)] { line(cx + x * k, w * k) } }
+        }
+    }
+    p.rect_stroke(s, 10.0, Stroke::new(1.0, t.line), StrokeKind::Outside);
+}
+/// Les morceaux de chaque disposition, numérotées comme dans `LAYOUTS`.
+fn bits(layout: usize) -> &'static [(Bit, f32, bool)] {
+    match layout {
+        0 => &[(Bit::Words, 0.0, true), (Bit::Apps, 0.5, true), (Bit::Buttons, 1.0, true)],
+        1 => &[(Bit::Notch, 0.5, true), (Bit::Words, 0.0, false), (Bit::Apps, 0.5, false), (Bit::Buttons, 1.0, false)],
+        3 => &[(Bit::Words, 0.0, true), (Bit::Notch, 0.5, true), (Bit::Buttons, 1.0, true), (Bit::Apps, 0.5, false)],
+        _ => &[(Bit::Words, 0.0, false), (Bit::Apps, 0.5, false), (Bit::Buttons, 1.0, false)],
+    }
 }
 /// Une vignette à choisir : cadre, survol, nom dessous.
 fn tile(ui: &mut Ui, t: &Theme, size: Vec2, id: impl std::hash::Hash + std::fmt::Debug, name: &str, on: bool, draw: impl FnOnce(&Painter, Rect)) -> Response {
@@ -57,8 +101,8 @@ fn tile(ui: &mut Ui, t: &Theme, size: Vec2, id: impl std::hash::Hash + std::fmt:
     let p = ui.painter();
     rr(p, q, 14.0, t.raised.gamma_multiply(0.35 + 0.5 * h));
     draw(p, q);
-    if on { p.rect_stroke(q, CornerRadius::same(14), Stroke::new(2.0, t.accent), StrokeKind::Inside); }
-    text(p, pos2(q.center().x, q.bottom() - 15.0), Align2::CENTER_CENTER, name, if on { semi(12.0) } else { regular(12.0) }, if on { t.accent } else { t.text });
+    if on { p.rect_stroke(q, CornerRadius::same(14), Stroke::new(2.0, t.fill), StrokeKind::Inside); }
+    text(p, pos2(q.center().x, q.bottom() - 15.0), Align2::CENTER_CENTER, name, if on { semi(12.0) } else { regular(12.0) }, if on { t.text } else { t.dim });
     resp
 }
 /// Les barres toutes prêtes, en images ; ce que chacune fait s'écrit dessous.
@@ -75,17 +119,9 @@ fn preset_tiles(ui: &mut Ui, t: &Theme, c: &mut Config) {
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 10.0;
         for (i, (name, _)) in ALL.iter().enumerate() {
-            let r = tile(ui, t, vec2(w, 108.0), ("tout prêt", i), name, now == Some(i), |p, q| {
-                let s = screen(p, q, t);
-                let bar = |x: f32, w: f32, top: bool, h: f32, c: Color32| rr(p, Rect::from_center_size(pos2(s.left() + s.width() * x, if top { s.top() + 4.0 + h / 2.0 } else { s.bottom() - 4.0 - h / 2.0 }), vec2(s.width() * w, h)), 5.0, c);
-                let notch = |c: Color32| rr(p, Rect::from_min_size(pos2(s.center().x - s.width() * 0.13, s.top()), vec2(s.width() * 0.26, 7.0)), 5.0, c);
-                let ghost = t.accent.gamma_multiply(0.22);
-                if i == 0 { notch(ghost); bar(0.5, 0.42, false, 8.0, ghost); return }
-                notch(t.accent);
-                bar(0.5, 0.5, false, 9.0, t.accent);
-                if i == 1 { return }
-                bar(if i == 2 { 0.12 } else { 0.18 }, if i == 2 { 0.14 } else { 0.27 }, true, 5.0, if i == 2 { t.text } else { t.accent });
-                bar(0.85, 0.2, true, 5.0, t.accent);
+            let r = tile(ui, t, vec2(w, 124.0), ("tout prêt", i), name, now == Some(i), |p, q| {
+                let s = Rect::from_min_max(q.min + vec2(8.0, 8.0), pos2(q.right() - 8.0, q.bottom() - 30.0));
+                desk(p, s, t, match i { 0 | 1 => &[(Bit::Notch, 0.5, true), (Bit::Apps, 0.5, false)], 2 => &[(Bit::Menus, 0.0, true), (Bit::Notch, 0.5, true), (Bit::Buttons, 1.0, true), (Bit::Apps, 0.5, false)], _ => bits(3) }, i == 0);
             });
             if r.hovered() { seen = Some(i) }
             if r.clicked() && now != Some(i) { c.choose(i) }
@@ -116,7 +152,7 @@ fn theme_tiles(ui: &mut Ui, t: &Theme, seed: Seed, c: &mut Config) {
                         rr(p, k, 5.0, m.surface);
                         rr(p, Rect::from_min_size(k.min + vec2(5.0, 6.0), vec2(k.width() * 0.62, 3.0)), 5.0, m.text);
                         rr(p, Rect::from_min_size(k.min + vec2(5.0, 13.0), vec2(k.width() * 0.42, 3.0)), 5.0, m.dim);
-                        for (i, c) in [m.accent, m.second, m.warn].into_iter().enumerate() { p.circle_filled(pos2(h.left() + 11.0 + i as f32 * 11.0, h.bottom() - 9.5), 3.8, c); }
+                        for (i, c) in [m.fill, m.second, m.warn].into_iter().enumerate() { p.circle_filled(pos2(h.left() + 11.0 + i as f32 * 11.0, h.bottom() - 9.5), 3.8, c); }
                     }
                 });
                 if r.clicked() { c.palette = (*id).into(); c.accent = "auto".into() }
@@ -137,19 +173,9 @@ pub fn layout_tiles(ui: &mut Ui, t: &Theme, c: &mut Config) {
             let on = c.layout() == i;
             let p = ui.painter();
             rr(p, q, 14.0, t.surface.lerp_to_gamma(t.raised, h));
-            if on { p.rect_stroke(q, CornerRadius::same(14), Stroke::new(2.0, t.accent), StrokeKind::Inside); }
-            // Écran miniature, avec une fenêtre dedans.
-            let s = Rect::from_min_max(q.min + vec2(14.0, 14.0), pos2(q.right() - 14.0, q.bottom() - 40.0));
-            rr(p, s, 10.0, t.bg);
-            rr(p, Rect::from_center_size(s.center(), vec2(s.width() * 0.5, s.height() * 0.42)), 5.0, t.raised);
-            let bar = |x: f32, w: f32, y: f32, hh: f32| rr(p, Rect::from_center_size(pos2(s.left() + s.width() * x, y), vec2(s.width() * w, hh)), 5.0, t.accent);
-            let (top, low) = (s.top() + 8.0, s.bottom() - 9.0);
-            match i {
-                3 => { rr(p, Rect::from_min_size(pos2(s.center().x - s.width() * 0.13, s.top()), vec2(s.width() * 0.26, 9.0)), 5.0, t.accent); bar(0.17, 0.24, top, 7.0); bar(0.86, 0.18, top, 7.0); bar(0.5, 0.36, low, 9.0) }
-                1 => { rr(p, Rect::from_min_size(pos2(s.center().x - s.width() * 0.13, s.top()), vec2(s.width() * 0.26, 9.0)), 5.0, t.accent); bar(0.5, 0.36, low, 9.0); bar(0.14, 0.18, low, 9.0); bar(0.87, 0.16, low, 9.0) }
-                _ => { let y = if i == 0 { top } else { low }; bar(0.17, 0.24, y, 7.0); bar(0.5, 0.2, y, 7.0); bar(0.87, 0.16, y, 7.0) }
-            }
-            text(p, pos2(q.center().x, q.bottom() - 20.0), Align2::CENTER_CENTER, name, semi(13.0), if on { t.accent } else { t.text });
+            if on { p.rect_stroke(q, CornerRadius::same(14), Stroke::new(2.0, t.fill), StrokeKind::Inside); }
+            desk(p, Rect::from_min_max(q.min + vec2(10.0, 10.0), pos2(q.right() - 10.0, q.bottom() - 38.0)), t, bits(i), false);
+            text(p, pos2(q.center().x, q.bottom() - 19.0), Align2::CENTER_CENTER, name, semi(13.0), if on { t.text } else { t.dim });
             if resp.clicked() { c.set_layout(i) }
         }
     });
@@ -272,7 +298,7 @@ impl Settings {
                 ui.horizontal_wrapped(|ui| for (id, n) in WIDGETS {
                     let g = match id { "cpu" => ic::CPU, "ram" => ic::MEMORY, "net" => ic::ARROW_DOWN, "up" => ic::ARROW_UP, "temp" => ic::THERMOMETER, "disk" => ic::HARD_DRIVE, "weather" => ic::CLOUD_SUN, "todo" => ic::CHECK_CIRCLE, "event" => ic::CALENDAR_BLANK, _ => ic::HOURGLASS };
                     let on = self.c.widgets.iter().any(|w| w == id);
-                    if button(ui, g, n, on, t).clicked() { if on { self.c.widgets.retain(|w| w != id) } else { self.c.widgets.push(id.into()) } }
+                    if pick(ui, g, n, on, t).clicked() { if on { self.c.widgets.retain(|w| w != id) } else { self.c.widgets.push(id.into()) } }
                 });
                 if self.c.widgets.iter().any(|w| w == "weather") && !self.c.weather { ui.label(RichText::new("La météo attend ta ville : page Données, Services en ligne.").font(regular(12.0)).color(t.warn)); }
                 line(ui, t, "Petits graphiques", "Une courbe pour le processeur, un anneau pour la mémoire et le disque, s'il y a la place.", |ui| { toggle(ui, &mut self.c.gauges, t); });
@@ -288,7 +314,7 @@ impl Settings {
                 line(ui, t, "Lesquels", "Micro coupé, silence et PC éveillé s'ajoutent seuls, le temps qu'ils durent.", |ui| if let Some(i) = choice(ui, t, &[("L'essentiel", few), ("Tous", full)]) { self.c.buttons = if i == 0 { MINIMAL.map(String::from).to_vec() } else { all.map(String::from).to_vec() } });
                 ui.horizontal_wrapped(|ui| for (id, n) in BUTTONS {
                     let on = self.c.buttons.iter().any(|b| b == id);
-                    if button(ui, "", n, on, t).clicked() { if on { self.c.buttons.retain(|b| b != id) } else { self.c.buttons.push(id.into()) } }
+                    if pick(ui, "", n, on, t).clicked() { if on { self.c.buttons.retain(|b| b != id) } else { self.c.buttons.push(id.into()) } }
                 });
             }
             if cfg!(target_os = "linux") { line(ui, t, "Applications en arrière-plan", if p { "Leurs petites icônes, dans l'onglet Contrôles. Clic droit pour leur menu." } else { "Leurs petites icônes, à côté des boutons. Clic droit pour leur menu." }, |ui| { toggle(ui, &mut self.c.tray, t); }) }
@@ -313,7 +339,7 @@ impl Settings {
                 for h in ["300", "250", "200", "150", "95", "55", "20", "auto"] {
                     let on = self.c.accent == h;
                     let (r, resp) = ui.allocate_exact_size(vec2(22.0, 22.0), Sense::click());
-                    let c = h.parse().map_or_else(|_| palette(&self.c.palette).map_or_else(|| Theme::from_seed(self.s.get().seed, t.dark), |p| Theme::from_palette(p, t.dark)).accent, |h| t.accented(h).accent);
+                    let c = h.parse().map_or_else(|_| palette(&self.c.palette).map_or_else(|| Theme::from_seed(self.s.get().seed, t.dark), |p| Theme::from_palette(p, t.dark)).fill, |h| t.accented(h).fill);
                     ui.painter().circle_filled(r.center(), 8.0, c);
                     if on || resp.hovered() { ui.painter().circle_stroke(r.center(), 10.5, Stroke::new(1.5, if on { t.text } else { t.dim })); }
                     if h == "auto" { text(ui.painter(), r.center(), Align2::CENTER_CENTER, "A", semi(10.0), t.on_accent); }

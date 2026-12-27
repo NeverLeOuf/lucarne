@@ -64,7 +64,7 @@ retrouve aussi ici ; Ctrl+K, ou Ctrl+Entrée dans le presse-papiers, le garde so
 
 L'onglet Contrôles de l'encoche (ou le « ? », si tu l'ajoutes à la barre), ou Meta+Espace (Meta+Alt+Espace s'il est pris) : une lettre par fonction. Les mêmes lettres
 marchent directement avec Meta+Ctrl : S le son, M la musique, F les fichiers, X coupe l'application active…
-Il s'ouvre seul au tout premier lancement.
+Il s'ouvre seul au tout premier lancement. Cinq colonnes : Ouvrir, Suivre, Fenêtres, Sous la main, Barre et PC.
 
 On y lit et on essaie dans la foulée. Survole une fonction, ou va dessus avec les flèches : ce qu'elle fait s'écrit en bas, avec
 son raccourci direct. Clic, lettre, Entrée ou « Essayer » la lance. Ensuite :
@@ -199,6 +199,9 @@ de ton image. **Graphite** et **Encre** sont sobres. **Catppuccin**, **Rosé Pin
 **Kanagawa**, **Dracula** et **Ayu** viennent de palettes libres, ajustées pour que chaque mot reste lisible (crédits dans
 `assets/PALETTES.md`). Le passage clair ou sombre garde le thème choisi, et un accent se choisit par-dessus.
 
+La couleur vive va à ce qui agit : curseurs, interrupteurs, bouton principal, jour choisi. Une page ou un filtre choisi reste neutre, simplement
+posé en relief ; sur les textes et les petits signes, la même couleur s'assombrit ou s'éclaircit pour rester lisible.
+
 Les réglages tiennent en quatre pages : Barre, Apparence, Comportement, Données. `lucarne settings apparence` ouvre la bonne.
 
 ### Jour et nuit (KDE)
@@ -219,7 +222,7 @@ d'origine, notés dans `~/.local/share/lucarne/jour-nuit.json` avant le premier 
 ### Animations
 
 Rappelée par le bord, la barre sort depuis la souris : l'îlot le plus proche part d'abord et avec le plus d'élan. Un clic
-éclaire le bouton depuis le point touché, une application lancée fait bondir son icône. Réglages, Animations : **Vives**,
+éclaire la tuile depuis le point touché, un bouton s'enfonce sous le doigt, une application lancée fait bondir son icône. Réglages, Animations : **Vives**,
 **Calmes** (sans rebond ni lumière, et les îlots ne se penchent plus) ou **Aucune**, et trois vitesses. Tant qu'on n'a rien choisi, Lucarne suit le système :
 animations coupées dans KDE ou Windows, coupées ici aussi.
 
@@ -369,6 +372,8 @@ dans `~/.local/share/lucarne/store.json` (en clair : n'y garde pas de mot de pas
   pleine et matière dépolie : vérifiés par tests et rendus hors écran, pas encore installés ni essayés sur un vrai KDE.
   « Couper le son » depuis le guide dépend de la fenêtre que KDE dit active à ce moment-là.
 - « Tout en haut » et « Tout en bas » partagent leur ligne avec l'encoche : au-delà de quelques fenêtres, pas de place pour les titres.
+- Refonte visuelle de la 0.4.0 (couleurs, Alt+Espace, panneaux, guide, réglages, moniteur, explorateur) : vérifiée par tests et rendus hors écran, en
+  clair et en sombre, pas encore installée. La fluidité des animations reste à juger sur un vrai écran.
 - Thèmes et nouvelles pages de réglages : vérifiés par tests et rendus hors écran, pas encore installés. Un thème change Lucarne et
   ses outils, pas les autres applications ni les icônes.
 - Barres toutes prêtes, « macOS » comprise, et « Ma barre » : vérifiées par tests et rendus hors écran, pas encore installées. Sous Windows, « macOS »

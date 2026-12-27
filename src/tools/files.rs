@@ -78,7 +78,15 @@ fn when(t: Option<SystemTime>) -> String {
     let Some(t) = t else { return String::new() };
     let d: chrono::DateTime<chrono::Local> = t.into();
     let n = chrono::Local::now();
-    if d.date_naive() == n.date_naive() { d.format("aujourd'hui %H:%M").to_string() } else { d.format("%d/%m/%Y %H:%M").to_string() }
+    use chrono::Datelike;
+    const M: [&str; 12] = ["janv.", "févr.", "mars", "avr.", "mai", "juin", "juil.", "août", "sept.", "oct.", "nov.", "déc."];
+    let m = M[d.month0() as usize];
+    match (n.date_naive() - d.date_naive()).num_days() {
+        0 => d.format("aujourd'hui, %H:%M").to_string(),
+        1 => d.format("hier, %H:%M").to_string(),
+        _ if d.year() == n.year() => format!("{} {m}, {}", d.day(), d.format("%H:%M")),
+        _ => format!("{} {m} {}", d.day(), d.year()),
+    }
 }
 fn is_image(p: &Path) -> bool { kind_icon(p, false) == ic::FILE_IMAGE }
 
@@ -431,7 +439,7 @@ impl Pane {
         let (cur, bin) = (self.dir(), self.bin.is_some());
         let (mut go, mut dropped) = (None, None);
         ui.spacing_mut().item_spacing.y = 2.0;
-        let title = |ui: &mut Ui, s: &str| { ui.add_space(12.0); ui.label(RichText::new(format!("  {s}")).font(semi(12.0)).color(t.dim)); };
+        let title = |ui: &mut Ui, s: &str| { ui.add_space(14.0); ui.label(RichText::new(format!("  {s}")).font(semi(12.0)).color(t.dim)); ui.add_space(4.0) };
         let mut place = |ui: &mut Ui, g: &str, name: &str, p: &Path, bar: Option<f32>, end: f32| {
             let resp = side_row(ui, t, g, name, p, !bin && cur == p, bar, end);
             if let Some(d) = resp.dnd_release_payload::<Drag>() { dropped = Some((d, p.to_owned())) }
@@ -485,7 +493,7 @@ impl Pane {
                     let n = self.tabs[i].dir.file_name().map_or("/".into(), |n| n.to_string_lossy().into_owned());
                     text_clip(ui.painter(), pos2(r.left() + 12.0, r.center().y), Align2::LEFT_CENTER, &n, semi(12.0), t.dim.lerp_to_gamma(t.text, on), w - 42.0);
                     let x = icon_btn(ui, pos2(r.right() - 16.0, r.center().y), 11.0, ic::X, t, ("x", i));
-                    if resp.dnd_hover_payload::<Drag>().is_some() { ui.painter().rect_stroke(r, 10.0, Stroke::new(1.5, t.accent), StrokeKind::Inside); }
+                    if resp.dnd_hover_payload::<Drag>().is_some() { ui.painter().rect_stroke(r, 10.0, Stroke::new(1.5, t.fill), StrokeKind::Inside); }
                     if let Some(d) = resp.dnd_release_payload::<Drag>() { dropped = Some((d, self.tabs[i].dir.clone())) }
                     if x.clicked() || resp.middle_clicked() { close = Some(i) } else if resp.clicked() { pick = Some(i) }
                 }
@@ -604,7 +612,10 @@ impl Pane {
     fn body(&mut self, ui: &mut Ui, t: &Theme) {
         if self.bin.is_some() { return self.bin_ui(ui, t) }
         let full = ui.available_rect_before_wrap();
-        let area = full.with_max_y(full.bottom() - 30.0);
+        // Le contenu est une feuille posée sur la fenêtre : les lieux restent à côté, sur le fond.
+        let sheet = full.with_max_y(full.bottom() - 28.0);
+        rr(ui.painter(), sheet, 14.0, t.surface);
+        let area = sheet.shrink2(vec2(8.0, 6.0));
         let bg = ui.interact(area, ui.scope_id().with("fond"), Sense::click_and_drag());
         if bg.clicked() { self.tabs[self.cur].sel.clear() }
         self.menu(&bg, false);
@@ -660,11 +671,11 @@ impl Pane {
                     let resp = ui.interact(r, ui.scope_id().with(&e.path), Sense::click_and_drag());
                     let h = ui.ctx().animate_bool_with_time(resp.id, resp.hovered(), 0.1);
                     let on = on || self.drag_row(&resp, i, &e, r, &mut dropped);
-                    rr(ui.painter(), r, 14.0, if on { t.accent.gamma_multiply(0.22) } else { t.surface.gamma_multiply(h) });
+                    rr(ui.painter(), r, 10.0, if on { t.fill.gamma_multiply(0.24) } else { t.raised.gamma_multiply(0.7 * h) });
                     let c = pos2(r.center().x, r.top() + 48.0);
                     let tex = (!e.dir && is_image(&e.path)).then(|| self.img.get(&format!("file:{}", e.path.display()), 192)).flatten();
                     if let Some(x) = tex { let s = x.resolution_vec2(); let k = (78.0 / s.y).min((r.width() - 16.0) / s.x).min(1.5); cover(ui.painter(), Rect::from_center_size(c, s * k), 10.0, &x, if cut { 0.4 } else { 1.0 }) }
-                    else { text(ui.painter(), c, Align2::CENTER_CENTER, kind_icon(&e.path, e.dir), if e.dir { icon_fill(56.0) } else { icon(44.0) }, if e.dir { t.accent } else { t.dim }.gamma_multiply(if cut { 0.4 } else { 1.0 })); }
+                    else { text(ui.painter(), c, Align2::CENTER_CENTER, kind_icon(&e.path, e.dir), if e.dir { icon_fill(56.0) } else { icon(44.0) }, if e.dir { t.fill } else { t.dim }.gamma_multiply(if cut { 0.4 } else { 1.0 })); }
                     self.label(ui, Rect::from_min_size(pos2(r.left() + 6.0, r.bottom() - 28.0), vec2(r.width() - 12.0, 24.0)), &e, t, true, false);
                     self.click(ui, &resp, i);
                     self.menu(&resp, true);
@@ -675,8 +686,8 @@ impl Pane {
                     // La ligne se prend par son nom ; à côté, on trace un cadre de sélection.
                     let grip = r.with_max_x((r.left() + 56.0 + width(ui.painter(), &e.name, regular(13.0))).min(area.right() - cd - 16.0));
                     let on = on || self.drag_row(&resp, i, &e, grip, &mut dropped);
-                    rr(ui.painter(), r, 10.0, if on { t.accent.gamma_multiply(0.22) } else { t.surface.gamma_multiply(h) });
-                    text(ui.painter(), pos2(r.left() + 22.0, r.center().y), Align2::CENTER_CENTER, kind_icon(&e.path, e.dir), if e.dir { icon_fill(18.0) } else { icon(18.0) }, if e.dir { t.accent } else { t.dim }.gamma_multiply(if cut { 0.4 } else { 1.0 }));
+                    rr(ui.painter(), r, 10.0, if on { t.fill.gamma_multiply(0.24) } else { t.raised.gamma_multiply(0.7 * h) });
+                    text(ui.painter(), pos2(r.left() + 22.0, r.center().y), Align2::CENTER_CENTER, kind_icon(&e.path, e.dir), if e.dir { icon_fill(18.0) } else { icon(18.0) }, if e.dir { t.fill } else { t.dim }.gamma_multiply(if cut { 0.4 } else { 1.0 }));
                     self.label(ui, Rect::from_min_max(pos2(r.left() + 44.0, r.top()), pos2(area.right() - cd - 16.0, r.bottom())), &e, t, false, searching);
                     if wide { text(ui.painter(), pos2(area.right() - cd, r.center().y), Align2::LEFT_CENTER, when(e.at), regular(12.0), t.dim); }
                     let size = if e.dir { sizes.sizes.lock().unwrap().get(&e.path).map(|s| s.0) } else { Some(e.size) };
@@ -694,7 +705,7 @@ impl Pane {
         let over = ui.input(|i| i.pointer.interact_pos()).is_some_and(|m| view.contains(m)) && DragAndDrop::has_payload_of_type::<Drag>(ui.ctx());
         if let Some((d, p)) = dropped { self.drop_on(&d, p) }
         else if over && ui.input(|i| i.pointer.any_released()) { if let Some(d) = DragAndDrop::take_payload::<Drag>(ui.ctx()) { let to = self.dir(); self.drop_on(&d, to) } }
-        else if over && DragAndDrop::payload::<Drag>(ui.ctx()).is_some_and(|d| d.0.iter().any(|p| p.parent() != Some(&self.tabs[self.cur].dir))) { ui.painter().rect_stroke(view, 12.0, Stroke::new(1.5, t.accent), StrokeKind::Inside); }
+        else if over && DragAndDrop::payload::<Drag>(ui.ctx()).is_some_and(|d| d.0.iter().any(|p| p.parent() != Some(&self.tabs[self.cur].dir))) { ui.painter().rect_stroke(view, 12.0, Stroke::new(1.5, t.fill), StrokeKind::Inside); }
         // Barre d'état
         let y = full.bottom() - 13.0;
         let sel = &self.tabs[self.cur].sel;
@@ -716,7 +727,7 @@ impl Pane {
                 let b = Rect::from_min_size(pos2(full.right() - 150.0, y - 3.0), vec2(120.0, 6.0));
                 rr(ui.painter(), b, 3.0, t.raised);
                 let f = if tot > 0 { (done as f32 / tot as f32).min(1.0) } else { 0.0 };
-                rr(ui.painter(), b.with_max_x(lerp(b.left()..=b.right(), f)), 3.0, t.accent);
+                rr(ui.painter(), b.with_max_x(lerp(b.left()..=b.right(), f)), 3.0, t.fill);
                 let rate = if tot > 0 { format!("{l}   {:.0} %   {}/s", f * 100.0, human((done as f32 / at.elapsed().as_secs_f32()) as u64)) } else { format!("{l}…") };
                 text(ui.painter(), pos2(b.left() - 10.0, y), Align2::RIGHT_CENTER, rate, semi(12.0), t.accent);
             }
@@ -826,14 +837,14 @@ fn side_row(ui: &mut Ui, t: &Theme, g: &str, name: &str, p: &Path, on: bool, bar
     let resp = ui.interact(r, ui.scope_id().with(("lieu", g, p)), Sense::click());
     let on = ui.ctx().animate_bool_with_time(resp.id.with("on"), on, 0.15);
     let hv = ui.ctx().animate_bool_with_time(resp.id.with("h"), resp.hovered(), 0.1);
-    rr(ui.painter(), r, 10.0, if resp.dnd_hover_payload::<Drag>().is_some() { t.accent.gamma_multiply(0.35) } else { t.raised.gamma_multiply(on.max(hv * 0.6)) });
+    rr(ui.painter(), r, 10.0, if resp.dnd_hover_payload::<Drag>().is_some() { t.fill.gamma_multiply(0.35) } else { t.raised.gamma_multiply(on.max(hv * 0.6)) });
     let y = if bar.is_some() { r.top() + 15.0 } else { r.center().y };
-    text(ui.painter(), pos2(r.left() + 18.0, y), Align2::CENTER_CENTER, g, if on > 0.5 { icon_fill(18.0) } else { icon(18.0) }, t.accent);
+    text(ui.painter(), pos2(r.left() + 18.0, y), Align2::CENTER_CENTER, g, if on > 0.5 { icon_fill(18.0) } else { icon(18.0) }, t.dim.lerp_to_gamma(t.accent, on));
     text_clip(ui.painter(), pos2(r.left() + 36.0, y), Align2::LEFT_CENTER, name, if on > 0.5 { semi(13.0) } else { regular(13.0) }, t.text, r.width() - 44.0 - end);
     if let Some(f) = bar {
         let b = Rect::from_min_size(pos2(r.left() + 36.0, r.top() + 30.0), vec2(r.width() - 48.0, 4.0));
-        rr(ui.painter(), b, 2.0, t.raised);
-        rr(ui.painter(), b.with_max_x(lerp(b.left()..=b.right(), f)), 2.0, if f > 0.92 { t.warn } else { t.accent });
+        rr(ui.painter(), b, 2.0, t.line);
+        rr(ui.painter(), b.with_max_x(lerp(b.left()..=b.right(), f)), 2.0, if f > 0.92 { t.warn } else { t.fill });
     }
     resp
 }
@@ -1013,7 +1024,7 @@ impl Files {
             let tex = is_image(&e.path).then(|| p.img.get(&format!("file:{}", e.path.display()), 720)).flatten();
             let h = tex.as_ref().map_or(96.0, |x| { let s = x.resolution_vec2(); (w * s.y / s.x).min(340.0) });
             let (q, _) = ui.allocate_exact_size(vec2(w, h), Sense::hover());
-            match &tex { Some(x) => { let s = x.resolution_vec2(); let k = (q.width() / s.x).min(q.height() / s.y); cover(ui.painter(), Rect::from_center_size(q.center(), s * k), 10.0, x, 1.0) } None => { text(ui.painter(), q.center(), Align2::CENTER_CENTER, kind_icon(&e.path, e.dir), if e.dir { icon_fill(56.0) } else { icon(56.0) }, if e.dir { t.accent } else { t.dim }); } }
+            match &tex { Some(x) => { let s = x.resolution_vec2(); let k = (q.width() / s.x).min(q.height() / s.y); cover(ui.painter(), Rect::from_center_size(q.center(), s * k), 10.0, x, 1.0) } None => { text(ui.painter(), q.center(), Align2::CENTER_CENTER, kind_icon(&e.path, e.dir), if e.dir { icon_fill(56.0) } else { icon(56.0) }, if e.dir { t.fill } else { t.dim }); } }
             ui.add_space(8.0);
             ui.add(Label::new(RichText::new(&e.name).font(semi(15.0))).wrap());
             let size = if e.dir { self.sh.sizes.lock().unwrap().get(&e.path).map(|s| s.0) } else { Some(e.size) };
@@ -1093,7 +1104,7 @@ impl Tool for Files {
             let p = c.layer_painter(LayerId::new(Order::Tooltip, Id::unique("glisse")));
             let w = width(&p, &l, semi(12.0)) + 24.0;
             let r = Rect::from_min_size(m + vec2(14.0, 10.0), vec2(w, 30.0));
-            rr(&p, r, 10.0, t.accent);
+            rr(&p, r, 10.0, t.fill);
             text(&p, r.center(), Align2::CENTER_CENTER, l, semi(12.0), t.on_accent);
             c.request_repaint();
         }
