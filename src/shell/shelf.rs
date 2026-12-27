@@ -7,6 +7,8 @@ const W: f32 = 460.0;
 const HEAD: f32 = 80.0;
 const ROW: f32 = 40.0;
 const TEXT: f32 = 168.0;
+/// La rangée « Envoyer à », sous la zone de dépôt.
+const SEND: f32 = 92.0;
 /// Le temps de voir qu'on glisse vraiment : un clic un peu tremblé n'ouvre rien.
 const SURE: f32 = 0.12;
 /// Au-delà, la fin du glisser s'est perdue.
@@ -17,6 +19,16 @@ pub(super) struct Shelf {
     pub landed: bool, // un dépôt vient d'arriver
     called: bool,     // ouvert par un glisser, et non par un clic
     leave: Option<f64>,
+    /// Les appareils à qui envoyer en lâchant dessus, là où ils sont dessinés.
+    pub aims: Vec<(Rect, String)>,
+}
+/// Les appareils proposés sous la zone de dépôt. Un texte ne part pas comme un fichier.
+fn peers(v: &View) -> &[crate::share::Peer] {
+    let x = &v.share.peers;
+    if v.drag.kind == Kind::Text || !live(&v.drag) {
+        return &[];
+    }
+    &x[..x.len().min(3)]
 }
 /// Un glisser est en cours, et il est temps d'en parler.
 fn live(d: &desk::Drag) -> bool {
@@ -40,7 +52,8 @@ impl Panel for Shelf {
     fn size(&self, cx: &Look) -> Vec2 {
         let x = &cx.v.shelf;
         if live(&cx.v.drag) || x.is_empty() {
-            return vec2(400.0, 136.0);
+            let send = if peers(cx.v).is_empty() { 0.0 } else { SEND };
+            return vec2(400.0, 136.0 + send);
         }
         let jobs = if x.jobs().is_empty() { 0.0 } else { ROW };
         let out = match (&x.busy, &x.out) {
@@ -52,12 +65,18 @@ impl Panel for Shelf {
         };
         vec2(W, HEAD + jobs + ROW + out + 8.0)
     }
-    fn open(&mut self, _: &mut Cx) {
-        (self.leave, self.called) = (None, false)
+    fn open(&mut self, cx: &mut Cx) {
+        (self.leave, self.called) = (None, false);
+        self.aims.clear();
+        crate::share::look(cx.s)
     }
     fn draw(&mut self, ui: &mut Ui, r: Rect, cx: &mut Cx) {
         if live(&cx.v.drag) || cx.v.shelf.is_empty() {
-            magnet(ui, r, cx)
+            // Le reçu qui arrive garde les places d'où il a été lâché.
+            let aims = magnet(ui, r, cx);
+            if cx.v.drag.due.is_none() {
+                self.aims = aims
+            }
         } else {
             item(ui, r, cx)
         }
@@ -65,13 +84,61 @@ impl Panel for Shelf {
 }
 
 /// Ce qu'on pourra faire de ce qu'on tient, avant même de lâcher.
-fn magnet(ui: &mut Ui, r: Rect, cx: &mut Cx) {
+fn magnet(ui: &mut Ui, r: Rect, cx: &mut Cx) -> Vec<(Rect, String)> {
     let (t, d) = (cx.t, &cx.v.drag);
     let p = ui.painter().clone();
+    let (mut r, mut aims) = (r, vec![]);
+    let who = peers(cx.v);
+    if !who.is_empty() {
+        let low = r.with_min_y(r.bottom() - SEND);
+        r.max.y -= SEND;
+        title(
+            &p,
+            pos2(low.left() + 16.0, low.top() + 8.0),
+            "Envoyer à",
+            &t,
+        );
+        let n = who.len() as f32;
+        let w = (low.width() - 24.0 - 8.0 * (n - 1.0)) / n;
+        for (i, x) in who.iter().enumerate() {
+            let q = Rect::from_min_size(
+                pos2(low.left() + 12.0 + i as f32 * (w + 8.0), low.top() + 24.0),
+                vec2(w, 56.0),
+            );
+            let on = d.pos.or(d.drop).is_some_and(|m| q.contains(m));
+            let k = fade(ui.ctx(), ui.scope_id().with(("vers", &x.id)), on, 0.12);
+            rr(&p, q, R_CARD, t.raised.lerp_to_gamma(t.fill, k));
+            let c = t.text.lerp_to_gamma(t.on_accent, k);
+            text(
+                &p,
+                q.center() - vec2(0.0, 11.0),
+                Align2::CENTER_CENTER,
+                phone::face(x.kind),
+                icon(18.0),
+                t.accent.lerp_to_gamma(t.on_accent, k),
+            );
+            let room = w - 16.0;
+            let left = (q.center().x - width(&p, &x.name, semi(12.0)) / 2.0).max(q.left() + 8.0);
+            text_clip(
+                &p,
+                pos2(left, q.center().y + 13.0),
+                Align2::LEFT_CENTER,
+                &x.name,
+                semi(12.0),
+                c,
+                room + 1.0,
+            );
+            aims.push((q, x.id.clone()))
+        }
+    }
     let k = fade(
         ui.ctx(),
         ui.scope_id().with("dessus"),
-        d.over || d.due.is_some(),
+        (d.over || d.due.is_some())
+            && !d
+                .pos
+                .or(d.drop)
+                .is_some_and(|m| aims.iter().any(|a| a.0.contains(m))),
         0.14,
     );
     let q = r.shrink(12.0);
@@ -162,6 +229,7 @@ fn magnet(ui: &mut Ui, r: Rect, cx: &mut Cx) {
         regular(12.0),
         t.dim,
     );
+    aims
 }
 
 fn item(ui: &mut Ui, r: Rect, cx: &mut Cx) {
@@ -173,7 +241,7 @@ fn item(ui: &mut Ui, r: Rect, cx: &mut Cx) {
     let pic = Rect::from_min_size(b.min + vec2(0.0, 16.0), Vec2::splat(48.0));
     let first = x.files.first();
     let tex = first
-        .filter(|f| desk::picture(f))
+        .filter(|f| desk::previewable(f))
         .and_then(|f| cx.img.get(&format!("file:{}", f.to_string_lossy()), 256));
     match tex {
         Some(i) => cover(&p, pic, R_CTRL, &i, ui.opacity()),
@@ -472,7 +540,7 @@ fn acts(ui: &Ui, r: Rect, names: &[&str], strong: bool, cx: &Look) -> Option<usi
     }
     hit
 }
-fn act(ui: &Ui, mut r: Rect, s: &str, strong: bool, cx: &Look) -> bool {
+pub(super) fn act(ui: &Ui, mut r: Rect, s: &str, strong: bool, cx: &Look) -> bool {
     let t = &cx.t;
     let id = (s, r.top() as i32);
     let (resp, h) = tap(ui, &mut r, id);

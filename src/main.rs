@@ -16,6 +16,7 @@ mod mcp;
 mod query;
 mod screen;
 mod services;
+mod share;
 mod shelf;
 mod shell;
 #[cfg(target_os = "linux")]
@@ -27,9 +28,10 @@ mod theme;
 mod tools;
 mod ui;
 mod update;
+mod vault;
 
 const HELP: &str = "lucarne                     lance la barre
-lucarne search|switch|clip|hub|quick|calendar|monitor|desks|agents|prefs|close|quit
+lucarne search|switch|clip|hub|quick|calendar|monitor|desks|agents|codes|phone|prefs|close|quit
                             pilote la barre en cours
 lucarne files [dossier]     explorateur (« files --rendre » rend sa place à celui d'avant)
 lucarne tasks               moniteur
@@ -95,11 +97,22 @@ fn main() {
         std::process::exit(1);
     }
 }
+struct ExitGuard(state::S);
+impl Drop for ExitGuard {
+    fn drop(&mut self) {
+        self.0.flush();
+        sys::stop();
+    }
+}
+
 fn bar() -> Result<(), String> {
     let s = state::Shared::new();
     if !sys::single(&s) {
         return Err("déjà lancée".into());
     }
+    let _guard = ExitGuard(s.clone());
+    #[cfg(target_os = "linux")]
+    sys::install_signals(&s);
     #[cfg(target_os = "linux")]
     sys::revive(&s);
     let _ = rayon::ThreadPoolBuilder::new()
@@ -122,7 +135,6 @@ fn bar() -> Result<(), String> {
     };
     #[cfg(windows)]
     let r = host::run(s.clone());
-    s.flush();
-    sys::stop();
+    drop(_guard);
     r
 }

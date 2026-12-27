@@ -147,7 +147,9 @@ impl Card {
                 if let Some(k) = field(ui, t, &mut self.token, "Jeton GitHub", true) {
                     self.token.clear();
                     // Il n'a rien à faire dans l'historique du presse-papiers.
-                    s.get().clips.retain(|x| x.trim() != k);
+                    s.get()
+                        .clips
+                        .retain(|x| x.as_text().is_none_or(|x| x.trim() != k));
                     self.job(s, move || {
                         github::set_token(&k);
                         ring();

@@ -17,7 +17,13 @@ mod idle;
 #[cfg(target_os = "linux")]
 pub use idle::{categories, watch_away};
 #[cfg(target_os = "linux")]
+#[path = "keyring_linux.rs"]
+pub mod keyring;
+#[cfg(target_os = "linux")]
 mod linux;
+#[cfg(target_os = "linux")]
+#[path = "phone_linux.rs"]
+pub mod phone;
 #[cfg(target_os = "linux")]
 #[path = "probe_linux.rs"]
 pub mod probe;
@@ -66,7 +72,13 @@ mod idle;
 #[cfg(windows)]
 pub use idle::{categories, watch_away};
 #[cfg(windows)]
+#[path = "keyring_win.rs"]
+pub mod keyring;
+#[cfg(windows)]
 mod notif_win;
+#[cfg(windows)]
+#[path = "phone_win.rs"]
+pub mod phone;
 #[cfg(windows)]
 #[path = "probe_win.rs"]
 pub mod probe;

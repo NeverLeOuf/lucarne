@@ -113,7 +113,7 @@ impl Deck {
                 handle(ui, q, m, cx)
             } else if ui.rect_contains_pointer(q) && ui.input(|i| i.pointer.secondary_clicked()) {
                 cx.peek.dismiss();
-                cx.toggle(Open::Studio)
+                cx.ask(Ask::BarMenu(slot))
             }
         }
         if edit {
@@ -327,7 +327,7 @@ fn hint(cx: &mut Cx, m: Module, q: Rect) {
     let what = tell(m, cx);
     cx.peek.hover = Some((
         format!("widget {m:?}"),
-        format!("{what}\nClic : ouvrir · Clic droit : personnaliser"),
+        format!("{what}\nClic : ouvrir · Clic droit : menu"),
         q.center().x,
     ))
 }

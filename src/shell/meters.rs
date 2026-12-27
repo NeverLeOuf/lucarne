@@ -135,7 +135,7 @@ impl Island for Meters {
                     }
                     if b.secondary_clicked() {
                         cx.peek.dismiss();
-                        cx.toggle(Open::Studio);
+                        cx.ask(Ask::BarMenu(Slot::Meters));
                     }
                     x += w;
                     continue;
@@ -212,7 +212,7 @@ impl Island for Meters {
         }
         if resp.secondary_clicked() {
             cx.peek.dismiss();
-            cx.toggle(Open::Studio)
+            cx.ask(Ask::BarMenu(Slot::Meters))
         }
     }
 }

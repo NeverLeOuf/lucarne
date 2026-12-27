@@ -582,6 +582,16 @@ pub fn all(c: &Config) -> Vec<Knob> {
         true,
         Flip,
         U,
+        "share",
+        "Partage avec le téléphone",
+        "iphone android airdrop localsend kde connect envoyer recevoir fichiers",
+        ic::DEVICE_MOBILE,
+        flip(|c| &mut c.share),
+    );
+    add(
+        true,
+        Flip,
+        U,
         "peek",
         "L'encoche surgit pour une alerte",
         "notification code minuteur",
@@ -597,6 +607,16 @@ pub fn all(c: &Config) -> Vec<Knob> {
         "claude codex antigravity veille",
         ic::COFFEE,
         flip(|c| &mut c.agents_awake),
+    );
+    add(
+        true,
+        Flip,
+        U,
+        "vault",
+        "Code proposé à la connexion",
+        "2fa double authentification coffre otp totp",
+        ic::KEY,
+        flip(|c| &mut c.vault),
     );
     add(
         true,

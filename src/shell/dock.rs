@@ -131,7 +131,7 @@ impl Dock {
         });
         if bare && ui.is_enabled() {
             cx.peek.dismiss();
-            cx.toggle(Open::Studio)
+            cx.ask(Ask::BarMenu(Slot::Dock))
         }
         let (now, dt) = ui.input(|i| (i.time, i.stable_dt.min(0.05)));
         let mut left = hb;

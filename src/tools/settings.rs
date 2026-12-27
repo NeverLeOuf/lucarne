@@ -812,9 +812,11 @@ impl Settings {
             ui.label(RichText::new(m).color(if *bad { t.warn } else { t.accent }));
         }
         ui.add_space(8.0);
-        // Chaque page garde sa propre hauteur de lecture.
+        // Chaque page garde sa propre hauteur de lecture, avec un pied de page fixe pour quitter Lucarne en 1 clic.
+        let scroll_h = (ui.available_height() - 52.0).max(120.0);
         ScrollArea::vertical()
             .id_salt((all, self.page))
+            .max_height(scroll_h)
             .auto_shrink(false)
             .show(ui, |ui| {
                 if panel {
@@ -830,6 +832,57 @@ impl Settings {
                     _ => self.data_page(ui, &t),
                 }
             });
+        ui.add_space(8.0);
+        let (sep, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
+        hrule(ui.painter(), sep.x_range(), sep.center().y, &t);
+        ui.add_space(8.0);
+        ui.horizontal(|ui| {
+            ui.label(
+                RichText::new(format!("Lucarne {}", crate::update::VERSION))
+                    .font(regular(12.0))
+                    .color(t.dim),
+            );
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                let (mut q, _) = ui.allocate_exact_size(vec2(156.0, 32.0), Sense::hover());
+                let (resp, h) = tap(ui, &mut q, "quitter lucarne reglages");
+                rr(
+                    ui.painter(),
+                    q,
+                    R_CTRL,
+                    t.warn.gamma_multiply(0.12 + 0.16 * h),
+                );
+                text(
+                    ui.painter(),
+                    pos2(q.left() + 18.0, q.center().y),
+                    Align2::CENTER_CENTER,
+                    ic::SIGN_OUT,
+                    icon(14.0),
+                    t.warn,
+                );
+                text(
+                    ui.painter(),
+                    pos2(q.left() + 34.0, q.center().y),
+                    Align2::LEFT_CENTER,
+                    "Quitter Lucarne",
+                    semi(12.0),
+                    t.warn.lerp_to_gamma(t.text, 0.2 * (1.0 - h)),
+                );
+                if resp
+                    .on_hover_text("Ferme Lucarne et restaure automatiquement la barre du système")
+                    .clicked()
+                {
+                    if panel {
+                        self.s.update(|d| {
+                            d.cmds.push(Cmd::Quit);
+                            true
+                        });
+                    } else {
+                        let _ = crate::sys::send("quit");
+                        ui.ctx().send_viewport_cmd(ViewportCommand::Close);
+                    }
+                }
+            });
+        });
         if self.c != before {
             self.s.set(|c| c.adopt(&before, &self.c));
             ui.ctx().request_repaint();
@@ -1603,11 +1656,7 @@ impl Settings {
                 [
                     "Là quand rien ne la touche, elle s'efface devant une fenêtre. La souris au bord la ramène.",
                     "Jamais à l'écran. La souris au bord la fait venir.",
-                    if split || self.c.bottom {
-                        "Toujours là. Les fenêtres s'arrêtent au-dessus."
-                    } else {
-                        "Toujours là. Les fenêtres s'arrêtent dessous."
-                    },
+                    "Toujours visible. S'efface automatiquement devant un jeu ou une vidéo plein écran.",
                 ],
             );
             let above = self.c.side_top() || self.c.right_top();
@@ -1619,7 +1668,7 @@ impl Settings {
                     [
                         "Là quand rien ne la touche, elle s'efface devant une fenêtre.",
                         "Jamais à l'écran, sauf alerte. La souris au milieu du bord haut la fait venir.",
-                        "Toujours là, posée par-dessus les fenêtres.",
+                        "Toujours visible, posée discrètement au bord. S'efface devant un plein écran.",
                     ],
                 )
             }
@@ -2153,6 +2202,15 @@ impl Settings {
             line(
                 ui,
                 t,
+                "Partage avec le téléphone",
+                "Fichiers et liens par LocalSend ou KDE Connect, sur ton réseau seulement. Éteint, Lucarne y est invisible.",
+                |ui| {
+                    toggle(ui, &mut self.c.share, t);
+                },
+            );
+            line(
+                ui,
+                t,
                 "Le son suit le casque Bluetooth",
                 "Il y passe quand le casque se connecte, et revient où il était quand il s'en va. Un choix fait à la main reste.",
                 |ui| {
@@ -2183,6 +2241,15 @@ impl Settings {
                 },
                 |ui| {
                     toggle(ui, &mut self.c.notifications, t);
+                },
+            );
+            line(
+                ui,
+                t,
+                "Codes de connexion",
+                "L'encoche propose le code à 6 chiffres quand une page le demande. Les clés restent dans le trousseau du système. Pour en ajouter : Alt+Espace, « codes ».",
+                |ui| {
+                    toggle(ui, &mut self.c.vault, t);
                 },
             );
         });

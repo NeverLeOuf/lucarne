@@ -220,7 +220,7 @@ pub(super) fn zone(ui: &Ui, q: Rect, i: usize, z: Zone, cx: &mut Cx, slot: Slot)
     }
     if resp.secondary_clicked() {
         cx.peek.dismiss();
-        cx.toggle(Open::Studio);
+        cx.ask(Ask::BarMenu(slot));
     }
     if !resp.hovered() {
         return;

@@ -43,7 +43,7 @@ Rien à régler : la barre arrive avec le style **Façon Mac**, clair ou sombre 
 
 Un accueil en trois étapes s'ouvre au centre, « Passer » le ferme à tout moment :
 
-1. **Un style**, parmi trois (Façon Mac, Îlots et widgets, Minimaliste) : un clic l'applique pour de vrai, sous tes yeux. « Personnaliser les widgets » y mène aussi.
+1. **Un style**, parmi quatre (Façon Mac, Îlots et widgets, Minimaliste, Productivité Pro) : un clic l'applique pour de vrai, sous tes yeux. « Personnaliser les widgets » y mène aussi.
 2. **Le premier super-pouvoir** : presse le raccourci de la recherche (celui qui marche sur ton PC), ou « Essayer d'un clic ». Les touches s'allument
    et trois idées arrivent : lancer un minuteur de 5 minutes, convertir 50 € en USD, explorer ses fichiers. Chacune fait vraiment ce qu'elle dit.
    Pressé une deuxième fois, le raccourci ouvre la recherche.
@@ -171,6 +171,17 @@ sur ton PC, ou une autre adresse compatible. Sans choix, rien d'autre ne change.
 
 Un onglet de navigateur qu'on détache n'ouvre pas l'aimant. Réglages, « L'encoche attire ce que tu glisses », le coupe : le dépôt sur l'encoche marche toujours.
 
+## Le téléphone
+
+Fichiers, photos, liens et messages passent entre le téléphone et le PC, sur le même Wi-Fi, sans câble ni compte. Éteint au départ : il s'allume dans Réglages, Données,
+« Partage avec le téléphone », ou depuis le panneau « Téléphone » (Alt+Espace, « téléphone »). Tant qu'il est éteint, rien n'écoute sur le réseau.
+
+- **Sur l'iPhone ou l'Android** : installe [LocalSend](https://localsend.org), gratuit. Sous Linux, KDE Connect marche aussi s'il est déjà associé.
+- **Recevoir** : l'encoche descend et dit qui envoie quoi. Rien n'est écrit sans « Recevoir » ; deux minutes sans réponse valent un non. Les fichiers vont dans
+  Téléchargements, sans jamais en remplacer un autre.
+- **Envoyer** : glisse un fichier, les appareils à portée apparaissent sous la zone de dépôt, lâche-le sur l'un d'eux. Ou choisis un fichier de la réserve dans le panneau.
+- Un transfert en cours se suit dans l'encoche, et s'en va avec lui.
+
 ## Quatre dispositions
 
 Meta+Ctrl+J ou les réglages avancés en changent à chaud :
@@ -213,7 +224,7 @@ L'encoche ne montre que ce qui vit ou ne dure pas : musique, minuteur, micro ou 
 Le permanent est à droite : réseau, Bluetooth, son, batterie et heure s'ouvrent chacun dans leur panneau, d'un clic ou d'un cran de molette
 (sur le son, la molette règle le volume).
 
-Clic droit sur la barre, ou `lucarne studio` : **Personnaliser les widgets**. Six widgets, montrés tels qu'ils seront :
+Clic droit sur la barre, puis « Personnaliser les widgets », ou `lucarne studio` : **Personnaliser les widgets**. Six widgets, montrés tels qu'ils seront :
 
 | Widget | Dans la barre | Un clic ouvre |
 | --- | --- | --- |
@@ -241,6 +252,20 @@ Réglages, Avancé, Données, « Agendas en ligne », ou le bouton du calendrier
 iCloud, Outlook, Nextcloud et les autres : pareil avec leur lien iCal (`webcal://` ou `.ics`). Chaque agenda a sa couleur, se masque
 ou se retire. Les rendez-vous apparaissent dans le calendrier, l'encoche et la pilule une demi-heure avant, même sans connexion.
 Sans agenda, rien ne tourne ; avec, une lecture tous les quarts d'heure, sans travail si rien n'a changé.
+
+## Codes de connexion
+
+Le coffre calcule les codes à 6 chiffres de la connexion en deux étapes, à la place du téléphone. **Alt+Espace**, « codes » (ou `lucarne codes`) l'ouvre.
+
+- **Ajouter un compte** : sur le site, devant le QR code, choisis « Saisir la clé à la main » et colle-la avec le nom du site. Un lien `otpauth://` marche
+  aussi et remplit tout seul. Le site demande ensuite un code : il est déjà affiché.
+- **À la connexion** : quand le titre de la fenêtre parle de connexion et nomme un de tes sites, l'encoche montre le code deux minutes au plus. Un clic
+  le copie. Si deux comptes conviennent, elle propose de choisir. Rien d'autre du coffre ne reste affiché.
+- **Codes reçus** par notification : même geste, trente secondes. Ils restent en mémoire vive.
+
+Les clés vivent dans le trousseau du système (KWallet ou un autre sous Linux, Gestionnaire d'identification sous Windows), jamais dans un fichier de Lucarne.
+Un code copié n'entre ni dans l'historique de Lucarne ni dans celui du système, et quitte le presse-papiers après une minute. Le serveur MCP n'a accès ni
+aux clés ni aux codes. Au clavier : flèches, Entrée pour copier, Suppr pour retirer. Réglages, Données, « Codes de connexion » : s'allume au premier compte.
 
 ## Assistants IA (serveur MCP)
 
@@ -274,11 +299,11 @@ montre tout le reste en quatre pages. Qui mettait déjà Lucarne à jour depuis 
 Clic droit sur la pilule, onglet Contrôles ou `lucarne settings` : les réglages. L'engrenage peut revenir dans la barre.
 Trois comportements devant une application :
 
-- **Auto** (par défaut) : visible sur le bureau (Meta+D ou clic sur le fond d'écran compris), elle s'efface dès qu'une fenêtre la touche et revient par-dessus quand le curseur va au bord. Elle y reste tant que la souris n'en repart pas.
+- **Auto** : visible sur le bureau (Meta+D ou clic sur le fond d'écran compris), elle s'efface dès qu'une fenêtre la touche et revient par-dessus quand le curseur va au bord. Elle y reste tant que la souris n'en repart pas.
 - Devant un navigateur, dont les onglets touchent le bord, seul le milieu du bord appelle la barre, en poussant
   environ une demi-seconde. Aucun clic n'est pris aux onglets. Les alertes s'affichent plus bas. Réglage : « Bord de l'écran ».
 - **Cachée** : seulement au bord de l'écran.
-- **Toujours** : toujours visible, les fenêtres s'arrêtent dessous.
+- **Toujours** (par défaut) : toujours visible, les fenêtres s'arrêtent dessous. Elle ne s'efface que devant un plein écran.
 
 Les réglages vivent dans `~/.config/lucarne/config.json` (`%APPDATA%\lucarne` sous Windows), modifiable à la main pendant que la barre
 tourne. Une valeur que Lucarne ne comprend pas ne fait perdre que ce réglage-là. La barre et les outils peuvent y écrire en même temps :
@@ -510,22 +535,34 @@ ou un jeton gardé en clair dans `~/.config/lucarne/github.json`, lisible par to
   batterie est celui que BlueZ annonce ; gauche, droite et boîtier séparés demandent un BlueZ récent et un appareil qui les donne. Windows : le changement de
   sortie passe par une porte que Microsoft ne documente pas ; si elle est refusée, les réglages de son de Windows s'ouvrent. Appels essayés sur le Windows de GitHub seulement,
   sans casque ; un casque Bluetooth LE Audio sans mode classique n'y est pas reconnu.
+- Carte du casque (0.12.1) : elle descend de l'encoche à la connexion avec le nom, la batterie et un bouton pour rendre le son à la sortie d'avant, puis s'efface au bout
+  de six secondes. Elle ne s'ouvre pas par-dessus un panneau ni sur les onglets d'un navigateur : l'encoche le dit alors en petit. Vérifiée par tests et rendus hors écran, pas
+  encore installée ni vue avec un vrai casque. Un casque déjà connecté au lancement ne prend plus le son.
 - Script KWin unique (0.4.3) : fenêtres, bord et bureaux essayés avec KWin 6.3 et 6.8.4 sans écran, pas encore installé. Si KWin l'arrête, il est rechargé en 25 secondes au plus,
   ou au premier clic qui en a besoin.
 - Linux : la liste des fenêtres demande KDE. Sans layer-shell (GNOME), la barre devient une simple fenêtre X11
   posée en haut ou en bas, découpée au contour des îlots si le bureau n'a pas de transparence ; elle demande `libxkbcommon-x11`.
   Essayé avec KWin X11 et Openbox dans le cloud, jamais sur un vrai PC, et pas encore installé. Pas de bande réservée en mode
   fixe, et une seule barre. `lucarne` lancé dans un terminal dit « mode fenêtre » dans ce cas. Le `.exe` n'est pas fait pour Wine.
-- Widgets, trois dispositions et temps d'écran (0.15.0) : pas encore installés, jamais vus sur un vrai écran KDE ni Windows. Vérifiés par tests, captures sans écran et
+- Widgets, trois dispositions et temps d'écran (0.16.0) : pas encore installés, jamais vus sur un vrai écran KDE ni Windows. Vérifiés par tests, captures sans écran et
   compilation Windows. À gauche comme à droite, les widgets s'arrêtent à la place que prend l'encoche au plus large : sur un petit écran, il peut rester
   du vide à côté d'elle alors qu'un widget est annoncé sans place. Le temps d'écran suit la fenêtre au premier plan : il demande KDE ou Windows. Les catégories
   viennent de ce que l'application déclare sous Linux, d'une liste de noms connus sous Windows ; le reste va dans « Autres ». Une absence de plus de trois minutes ne
   compte pas, un film regardé sans toucher la souris non plus si le lecteur ne retient pas la veille. Carte graphique : son anneau n'apparaît que si le PC en donne l'usage.
 - Qui avait déjà Lucarne garde sa barre : « Façon Mac » n'est d'origine que pour un premier lancement.
+- Coffre des codes (0.14.0) : pas encore installé. Essayé avec GNOME Keyring et un bureau Wayland sans écran, jamais avec KWallet ; sous Windows, compilé seulement.
+  La page est reconnue à son titre : un site qui n'y écrit ni son nom ni « connexion » n'est pas vu, et un site trompeur peut imiter ce titre, donc regarde
+  l'adresse avant de coller. Pas de lecture de QR code ni d'export ; garde les codes de secours donnés par chaque site. Un programme lancé sous ton
+  compte peut lire un trousseau ouvert. Sous X11, un code copié peut entrer dans l'historique d'un autre gestionnaire de presse-papiers.
 - Aimant et actions au dépôt (0.12.0) : pas encore installés ni essayés sur un vrai PC. Essayés avec de vrais glisser-déposer sous KWin 6.8.4 et 6.3 sans écran, depuis
   une application Wayland et une application X11. Sous Windows, essayés seulement sur le Windows de GitHub. L'ouverture dès le début du glisser demande KDE
   avec Xwayland, ou Windows ; ailleurs, l'encoche réagit quand on arrive dessus. Avec un KWin d'avant sa réécriture (6.3 par exemple), elle peut rester ouverte six
   secondes après un glisser abandonné. Glisser hors de l'encoche vers une autre application n'existe pas encore.
+- Partage avec le téléphone (0.14.0) : pas encore installé. Essayé dans le cloud avec le vrai programme LocalSend dans les deux sens, et avec un faux KDE Connect ;
+  jamais avec un vrai téléphone, un vrai KDE ni un vrai Windows. Un appareil dont LocalSend a le chiffrement coupé n'est pas proposé. Si LocalSend tourne aussi sur ce PC,
+  lance-le avant Lucarne : les deux veulent la même porte, et Lucarne sait en prendre une autre. Un pare-feu Linux (ufw ou firewalld) peut cacher le PC ; le panneau propose
+  de l'ouvrir au réseau local. Sous Windows, c'est le pare-feu de Windows qui pose la question. KDE Connect range lui-même ce qu'il reçoit et ouvre lui-même les liens, sans
+  demander à Lucarne, et n'envoie pas de dossiers. Un fichier reçu s'ouvre ou se montre, mais ne se glisse pas encore vers une fenêtre.
 - Lire le texte d'une image : français et anglais sous Linux, langues installées dans Windows sous Windows. Fait pour des captures et des documents nets, pas pour
   l'écriture à la main. L'AppImage emporte le lecteur ; installé depuis les sources, il lui faut `tesseract` et ses données françaises.
 - Résumer et traduire : essayés avec un faux service, jamais avec une vraie clé. Au-delà de 200 000 caractères, le texte est refusé.
@@ -578,7 +615,7 @@ ou un jeton gardé en clair dans `~/.config/lucarne/github.json`, lisible par to
   pendant la musique les fait bouger aussi. Linux : essayé avec un vrai PipeWire sans carte son, changement de sortie compris, pas encore sur un vrai KDE ni installé.
   Windows : compilé et lancé sur le Windows de GitHub, jamais avec une vraie carte son. Un son en mode exclusif (WASAPI) n'y est pas mesurable. Sans mesure possible, les
   barres restent un dessin immobile.
-- Agents IA (0.13.0) : pas encore installés, ni essayés sur un vrai KDE ou un vrai Windows. Claude Code : essayé avec la vraie application (2.1.358) reliée à un faux serveur. Codex, Antigravity
+- Agents IA (0.15.0) : pas encore installés, ni essayés sur un vrai KDE ou un vrai Windows. Claude Code : essayé avec la vraie application (2.1.358) reliée à un faux serveur. Codex, Antigravity
   et GitHub : écrits d'après leur documentation, vérifiés par tests seulement, comme le maintien d'éveil et l'onglet de Konsole.
 - Agents IA : après ton accord, « t'attend » reste affiché jusqu'à la fin de l'outil, sauf si tu as regardé son terminal. Antigravity ne dit pas quand il attend. Codex demande d'accepter
   les lignes de Lucarne avec `/hooks`. Un agent dans tmux, SSH ou un conteneur est suivi au mieux, mais sa fenêtre peut rester introuvable. GitHub : seuls les builds
