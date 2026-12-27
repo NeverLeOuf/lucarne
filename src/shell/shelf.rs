@@ -463,20 +463,14 @@ fn copy_files(v: &[std::path::PathBuf], cx: &mut Cx) {
 /// Des boutons d'égale largeur. `strong` : ce sont eux qu'on propose.
 fn acts(ui: &Ui, r: Rect, names: &[&str], strong: bool, cx: &Look) -> Option<usize> {
     let w = (r.width() - 8.0 * (names.len() as f32 - 1.0)) / names.len() as f32;
-    (0..names.len())
-        .filter(|i| {
-            act(
-                ui,
-                Rect::from_min_size(
-                    r.min + vec2(*i as f32 * (w + 8.0), 0.0),
-                    vec2(w, r.height()),
-                ),
-                names[*i],
-                strong && *i == 0,
-                cx,
-            )
-        })
-        .last()
+    let mut hit = None;
+    for (i, name) in names.iter().enumerate() {
+        let q = Rect::from_min_size(r.min + vec2(i as f32 * (w + 8.0), 0.0), vec2(w, r.height()));
+        if act(ui, q, name, strong && i == 0, cx) {
+            hit = Some(i)
+        }
+    }
+    hit
 }
 fn act(ui: &Ui, mut r: Rect, s: &str, strong: bool, cx: &Look) -> bool {
     let t = &cx.t;

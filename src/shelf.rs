@@ -522,6 +522,33 @@ fn fresh(dir: &Path, stem: &str, ext: &str, b: &[u8]) -> Option<PathBuf> {
     None
 }
 
+/// Un texte d'écran est trop petit pour être lu : agrandi, il se lit bien mieux. Une photo énorme, au contraire, est réduite.
+pub fn legible(i: &DynamicImage, max: u32) -> image::GrayImage {
+    let mut g = if i.color().has_alpha() {
+        // Sur du transparent, l'encre se lit comme sur du papier blanc.
+        let i = i.to_rgba8();
+        image::GrayImage::from_fn(i.width(), i.height(), |x, y| {
+            let [r, g, b, a] = i.get_pixel(x, y).0.map(|v| v as u32);
+            let ink = (r * 30 + g * 59 + b * 11) / 100;
+            image::Luma([((ink * a + 255 * (255 - a)) / 255) as u8])
+        })
+    } else {
+        i.to_luma8()
+    };
+    let big = g.width().max(g.height()).max(1) as f32;
+    let k = (max as f32 / big).min(if big < 2000.0 { 2.0 } else { 1.0 });
+    if k != 1.0 {
+        let to = |v: u32| ((v as f32 * k) as u32).max(1);
+        g = image::imageops::resize(
+            &g,
+            to(g.width()),
+            to(g.height()),
+            image::imageops::FilterType::CatmullRom,
+        )
+    }
+    g
+}
+
 // ---------- ce qui vient d'un navigateur ----------
 /// Une image glissée depuis une page arrive sans fichier : elle rejoint les téléchargements.
 pub fn keep_image(b: &[u8], name: &str) -> Option<PathBuf> {
@@ -559,8 +586,23 @@ pub fn keep_image(b: &[u8], name: &str) -> Option<PathBuf> {
         b,
     )
 }
+/// Ce qu'une page a laissé : son image, si c'en est une, sinon le texte, sinon l'adresse. Peut télécharger.
+pub fn page(link: &str, html: &str, text: Option<String>) -> (Vec<PathBuf>, Option<String>) {
+    if let Some(f) = image_link(link, html).and_then(|u| fetch(&u)) {
+        return (vec![f], None);
+    }
+    let link = link
+        .lines()
+        .map(str::trim)
+        .find(|l| !l.is_empty() && !l.starts_with('#'));
+    (
+        vec![],
+        text.filter(|t| !t.trim().is_empty())
+            .or(link.map(str::to_owned)),
+    )
+}
 /// L'adresse de l'image, si c'est bien une image qu'on a glissée depuis une page.
-pub fn image_link(link: &str, html: &str) -> Option<String> {
+fn image_link(link: &str, html: &str) -> Option<String> {
     let link = link
         .lines()
         .map(str::trim)
@@ -604,7 +646,7 @@ fn strip(html: &str) -> String {
         })
         .collect()
 }
-pub fn fetch(url: &str) -> Option<PathBuf> {
+fn fetch(url: &str) -> Option<PathBuf> {
     let ag: ureq::Agent = ureq::Agent::config_builder()
         .timeout_global(Some(Duration::from_secs(20)))
         .build()
@@ -717,15 +759,13 @@ mod tests {
         );
         assert_eq!(image::open(&v[0]).unwrap().to_rgba8(), i.to_rgba8());
         assert!(
-            matches!(
-                work(
-                    Job::Png,
-                    &[d.0.join("photo.webp")],
-                    None,
-                    &Default::default()
-                ),
-                Err(_)
-            ),
+            work(
+                Job::Png,
+                &[d.0.join("photo.webp")],
+                None,
+                &Default::default()
+            )
+            .is_err(),
             "un faux fichier image se dit illisible"
         );
     }
@@ -764,6 +804,21 @@ mod tests {
         );
         assert_eq!(image_link("file:///etc/passwd", ""), None);
         assert!(keep_image(b"<html>pas une image", "x.png").is_none());
+    }
+    /// La vraie lecture d'une image, accents compris.
+    #[test]
+    fn lit_une_image() {
+        let i = image::load_from_memory(include_bytes!("../assets/essai-lecture.png")).unwrap();
+        let t = match crate::sys::read_text(&i) {
+            Err(e) if e.starts_with("Il manque") => return eprintln!("essai passé : {e}"),
+            t => t.unwrap(),
+        };
+        println!("{t}");
+        for w in ["Bonjour Lucarne", "déjeuner", "13 h 30"] {
+            assert!(t.contains(w), "« {w} » manque dans : {t}")
+        }
+        let blank = DynamicImage::new_luma8(400, 100);
+        assert_eq!(crate::sys::read_text(&blank).unwrap(), "");
     }
     /// Un second dépôt arrive pendant un travail : le premier ne vient pas écrire dans le second.
     #[test]

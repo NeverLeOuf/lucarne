@@ -175,7 +175,7 @@ pub fn take(
     m: &[String],
     get: impl Fn(&str, usize) -> Option<Vec<u8>>,
 ) -> (Vec<PathBuf>, Option<String>) {
-    use crate::shelf::{fetch, image_link, keep_image};
+    use crate::shelf::{keep_image, page};
     let has = |k: &str| m.iter().any(|x| x == k);
     let words = |k: &str| {
         get(k, 1 << 20)
@@ -224,16 +224,7 @@ pub fn take(
     } else {
         String::new()
     };
-    if let Some(f) = image_link(&uris, &html).and_then(|u| fetch(&u)) {
-        return (vec![f], None);
-    }
-    let t = TEXTS
-        .into_iter()
-        .find(|t| has(t))
-        .map(words)
-        .filter(|t| !t.trim().is_empty())
-        .or((!link.is_empty()).then(|| link.to_owned()));
-    (vec![], t)
+    page(&uris, &html, TEXTS.into_iter().find(|t| has(t)).map(words))
 }
 
 // ---------- texte d'une image ----------
@@ -273,7 +264,7 @@ pub fn read_text(i: &DynamicImage) -> Result<String, String> {
     if langs.is_empty() {
         return Err("Il manque les langues de Tesseract. Installe « tesseract-data-fra »".into());
     }
-    let g = legible(i);
+    let g = crate::shelf::legible(i, 4000);
     let mut p = cmd()
         .args(["stdin", "stdout", "--psm", "3", "-l", &langs.join("+")])
         .stdin(Stdio::piped())
@@ -298,39 +289,6 @@ pub fn read_text(i: &DynamicImage) -> Result<String, String> {
         .trim()
         .to_owned())
 }
-/// Un texte d'écran est trop petit pour lui : agrandi, il se lit bien mieux. Une photo énorme, au contraire, est réduite.
-fn legible(i: &DynamicImage) -> image::GrayImage {
-    // Sur du transparent, l'encre se lit comme sur du papier blanc.
-    let mut g = if i.color().has_alpha() {
-        image::GrayImage::from_fn(i.width(), i.height(), {
-            let i = i.to_rgba8();
-            move |x, y| {
-                let [r, g, b, a] = i.get_pixel(x, y).0.map(|v| v as u32);
-                image::Luma([
-                    (((r * 30 + g * 59 + b * 11) / 100 * a + 255 * (255 - a)) / 255) as u8,
-                ])
-            }
-        })
-    } else {
-        i.to_luma8()
-    };
-    let big = g.width().max(g.height()) as f32;
-    let k = if big < 2000.0 {
-        2.0
-    } else {
-        (4000.0 / big).min(1.0)
-    };
-    if k != 1.0 {
-        g = image::imageops::resize(
-            &g,
-            ((g.width() as f32 * k) as u32).max(1),
-            ((g.height() as f32 * k) as u32).max(1),
-            image::imageops::FilterType::CatmullRom,
-        )
-    }
-    g
-}
-
 /// Des fichiers, prêts à coller dans une messagerie ou un dossier.
 pub fn copy_files(v: &[PathBuf]) -> Result<(), String> {
     if super::desk::clip_set(v, false) {
@@ -399,27 +357,6 @@ mod tests {
         assert_eq!(
             take(&m(&[URIS, "text/plain"]), link),
             (vec![], Some("https://exemple.fr/page".into()))
-        );
-    }
-    /// La vraie lecture, là où Tesseract est installé.
-    #[test]
-    fn lit_une_image() {
-        if reader().is_none() {
-            eprintln!("Tesseract absent : essai passé");
-            return;
-        }
-        let svg = br#"<svg xmlns="http://www.w3.org/2000/svg" width="420" height="80"><rect width="420" height="80" fill="white"/></svg>"#;
-        let blank = crate::services::svg(svg, 420).unwrap();
-        let i = image::RgbaImage::from_raw(
-            blank.width() as u32,
-            blank.height() as u32,
-            blank.pixels().iter().flat_map(|p| p.to_array()).collect(),
-        )
-        .unwrap();
-        assert_eq!(
-            read_text(&i.into()).unwrap(),
-            "",
-            "une image vide ne donne pas de texte"
         );
     }
 }

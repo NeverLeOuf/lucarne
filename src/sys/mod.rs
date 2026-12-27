@@ -43,6 +43,9 @@ pub use tray::{replace_panel, tray_icon};
 #[path = "desk_win.rs"]
 pub mod desk;
 #[cfg(windows)]
+#[path = "drag_win.rs"]
+pub mod drag;
+#[cfg(windows)]
 mod notif_win;
 #[cfg(windows)]
 #[path = "probe_win.rs"]
@@ -54,6 +57,8 @@ pub mod sheet;
 mod sound_win;
 #[cfg(windows)]
 mod tray_win;
+#[cfg(windows)]
+pub use drag::{copy_files, read_text};
 #[cfg(windows)]
 mod win;
 #[cfg(windows)]
