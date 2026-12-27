@@ -19,6 +19,32 @@ const M: f32 = 10.0;
 /// Bandeau du bouton de retour, au-dessus d'un panneau ouvert depuis l'encoche.
 const BACK: f32 = 40.0;
 
+/// Un groupe d'îlots qui se montre et se cache ensemble : la barre des tâches, ou le haut quand il vit à part.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Band { Main, Top }
+#[derive(Default)]
+struct Bands([Vis; 2]);
+impl std::ops::Index<Band> for Bands { type Output = Vis; fn index(&self, b: Band) -> &Vis { &self.0[b as usize] } }
+impl std::ops::IndexMut<Band> for Bands { fn index_mut(&mut self, b: Band) -> &mut Vis { &mut self.0[b as usize] } }
+/// Une valeur par îlot.
+struct Slots<T>([T; 5]);
+impl<T> std::ops::Index<Slot> for Slots<T> { type Output = T; fn index(&self, s: Slot) -> &T { &self.0[s as usize] } }
+impl<T> std::ops::IndexMut<Slot> for Slots<T> { fn index_mut(&mut self, s: Slot) -> &mut T { &mut self.0[s as usize] } }
+/// Le corps d'un îlot : où il est, et comment il y va.
+struct Body {
+    rect: SpringRect,
+    shown: Open,       // panneau ouvert, ou qui se referme
+    prog: f32,         // 0 fermé, 1 panneau ouvert
+    low: bool,         // bord à l'image précédente
+    gone: bool,        // hors de l'écran à l'image précédente
+    due: f64,          // instant où il part à son tour
+    near: Option<f32>, // arrivée en cours : 1 sous la souris, 0 au loin
+    lift: [Spring; 2], // élan vers la souris
+}
+impl Body {
+    fn new() -> Body { Body { rect: SpringRect::new(Rect::from_center_size(Pos2::ZERO, vec2(1.0, 1.0))), shown: Open::None, prog: 0.0, low: false, gone: false, due: 0.0, near: None, lift: [Spring::new(0.0); 2] } }
+}
+
 /// Présence d'un bord : caché, appelé, et depuis quand.
 #[derive(Clone, Copy, Default)]
 struct Vis { summoned: bool, hidden: bool, edge_since: Option<f64>, away_since: Option<f64>, grace: f64 }
@@ -26,9 +52,13 @@ struct Vis { summoned: bool, hidden: bool, edge_since: Option<f64>, away_since: 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Open { None, Search, Switch, Clip, Hub, Quick, Calendar, Monitor, Prefs, App, Tray, Sound, Music, Guide, Layout, Desks }
 impl Open {
-    fn island(self) -> usize {
-        // 4 : la pilule se transforme. 3 : une bulle sort de la barre, qui reste utilisable.
-        match self { Open::Monitor | Open::Quick | Open::Prefs | Open::Tray | Open::Sound | Open::App | Open::Desks => 3, _ => 4 }
+    /// D'où il s'ouvre. La pilule se transforme ; une bulle sort de la barre, qui reste utilisable.
+    fn slot(self) -> Option<Slot> {
+        match self {
+            Open::None => None,
+            Open::Monitor | Open::Quick | Open::Prefs | Open::Tray | Open::Sound | Open::App | Open::Desks => Some(Slot::Bubble),
+            Open::Search | Open::Switch | Open::Clip | Open::Hub | Open::Calendar | Open::Music | Open::Guide | Open::Layout => Some(Slot::Pill),
+        }
     }
 }
 
@@ -92,9 +122,7 @@ pub struct Shell {
     fade: f32,
     pub(crate) v: View,
     pub open: Open,
-    shown: [Open; 5],
-    rects: [SpringRect; 5],
-    prog: [f32; 5],
+    body: Slots<Body>,
     first: bool,
     hover_since: Option<f64>,
     leave_since: Option<f64>,
@@ -114,7 +142,7 @@ pub struct Shell {
     pub quit: bool,
     prefs: Option<crate::tools::Prefs>,
     /// La barre est appelée par le curseur alors qu'une fenêtre la recouvre.
-    vis: [Vis; 2], // barre, pilule
+    vis: Bands,
     app_key: String,
     /// Volume réglé à la molette sur une icône : anneau montré un instant.
     vol_ring: Option<(String, f64)>,
@@ -149,16 +177,11 @@ pub struct Shell {
     want: u8,
     glass: crate::glass::Glass,
     pub full: Option<Rect>, // l'écran entier, quand la fenêtre n'en couvre qu'une bande
-    lift: [[Spring; 2]; 5], // élan de chaque îlot vers la souris
     pub panes: Vec<(Rect, f32)>, // verres de cette image : le compositeur floute derrière
     tray_max: usize,   // icônes de notification qui tiennent à côté de l'encoche
-    sides: [bool; 5],  // bord de chaque îlot à l'image précédente
     by_key: bool, // panneau central ouvert au clavier : il attend la souris ou Échap
     dial: f32,
     lyric_at: Option<Spring>,
-    gone: [bool; 5],   // îlots hors de l'écran à l'image précédente
-    due: [f64; 5],     // instant où chacun part à son tour
-    near: [Option<f32>; 5], // arrivée en cours : 1 sous la souris, 0 au loin
     was: (Open, usize), // panneau et onglet de l'image précédente
     gauged: Vec<Meter>, // mesures qui ont la place pour leur courbe ou leur anneau
 }
@@ -172,13 +195,12 @@ impl Shell {
         install_fonts(ctx);
         let t = Self::target(&s);
         t.apply(ctx);
-        let z = SpringRect::new(Rect::from_center_size(pos2(0.0, 0.0), vec2(1.0, 1.0)));
         Shell {
-            img: Images::new(ctx), hunt: Latest::new(ctx), s, t, from: t, to: t, fade: 1.0, v: View::default(), open: Open::None, shown: [Open::None; 5], rects: [z; 5], prog: [0.0; 5],
+            img: Images::new(ctx), hunt: Latest::new(ctx), s, t, from: t, to: t, fade: 1.0, v: View::default(), open: Open::None, body: Slots(std::array::from_fn(|_| Body::new())),
             first: true, hover_since: None, leave_since: None, pill: Default::default(), search: Default::default(), cal: Default::default(), todo_input: String::new(),
             id: 0, screen: String::new(), lead: true, super_held: false, held_open: false, held_until: 0.0, active: None, focus_seen: false, quit: false, prefs: None, vis: Default::default(), app_key: String::new(), vol_ring: None, outs: false,
-            anim: Default::default(), gen_: 0, glide: None, peek: Default::default(), now: 0.0, menu_id: String::new(), menu_app: None, front: String::new(), menu_path: vec![], shown_w: vec![], sound_sel: 0, hub_tab: 0, back: Open::None, trail: vec![], guide_sel: 0, tour: 0.0, trying: false, squeezed: vec![], lost: vec![], wave: -9.0, wave_from: Vec2::ZERO, day_sel: None, ticked: None, recents: Default::default(), drag_app: None, spin: 0.0, width: 1280.0, want: 0, panes: vec![], glass: Default::default(), full: None, lift: [[Spring::new(0.0); 2]; 5], tray_max: 10, sides: [false; 5], by_key: false, dial: 0.0, lyric_at: None,
-            gone: [false; 5], due: [0.0; 5], near: [None; 5], was: (Open::None, 0), gauged: vec![],
+            anim: Default::default(), gen_: 0, glide: None, peek: Default::default(), now: 0.0, menu_id: String::new(), menu_app: None, front: String::new(), menu_path: vec![], shown_w: vec![], sound_sel: 0, hub_tab: 0, back: Open::None, trail: vec![], guide_sel: 0, tour: 0.0, trying: false, squeezed: vec![], lost: vec![], wave: -9.0, wave_from: Vec2::ZERO, day_sel: None, ticked: None, recents: Default::default(), drag_app: None, spin: 0.0, width: 1280.0, want: 0, panes: vec![], glass: Default::default(), full: None, tray_max: 10, by_key: false, dial: 0.0, lyric_at: None,
+            was: (Open::None, 0), gauged: vec![],
         }
     }
     fn target(s: &S) -> Theme {
@@ -217,7 +239,7 @@ impl Shell {
     }
     /// Contours visibles : sous Windows, le reste de la fenêtre laisse passer les clics.
     pub fn islands(&self) -> Vec<(Rect, f32)> {
-        let mut v: Vec<(Rect, f32)> = (0..5).map(|i| (self.fl_h(self.rects[i].rect(), self.low(i)), lerp(24.0..=R_PANEL, self.prog[i]))).collect();
+        let mut v: Vec<(Rect, f32)> = Slot::ALL.into_iter().map(|i| (self.fl_h(self.body[i].rect.rect(), self.low(i)), lerp(24.0..=R_PANEL, self.body[i].prog))).collect();
         v.extend(self.peek.painted().map(|r| (self.fl_h(r, self.peek.low), 18.0)));
         v.extend(self.strips().into_iter().map(|(r, low)| (self.fl_h(r, low), 0.0)));
         v.retain(|r| r.0.width() > 2.0 && r.0.height() > 9.0 && r.0.bottom() > 0.0 && r.0.top() < self.pill.screen_h);
@@ -227,29 +249,29 @@ impl Shell {
     /// Zones qui reçoivent la souris ; plein écran quand un panneau attend un clic extérieur.
     pub fn regions(&self) -> Vec<Rect> {
         if self.modal() { return vec![Rect::from_min_size(Pos2::ZERO, vec2(16000.0, 16000.0))] }
-        let mut v: Vec<Rect> = (0..5).filter(|i| *i != 3 || self.prog[3] > 0.0).map(|i| (i, self.fl_h(self.rects[i].rect(), self.low(i)))).filter(|(_, r)| r.bottom() > 0.0 && r.top() < self.pill.screen_h).map(|(i, r)| self.reach(r, i)).collect();
+        let mut v: Vec<Rect> = Slot::ALL.into_iter().filter(|i| *i != Slot::Bubble || self.body[Slot::Bubble].prog > 0.0).map(|i| (i, self.fl_h(self.body[i].rect.rect(), self.low(i)))).filter(|(_, r)| r.bottom() > 0.0 && r.top() < self.pill.screen_h).map(|(i, r)| self.reach(r, i)).collect();
         if let Some(r) = self.peek.area() { v.push(self.fl_h(r.with_min_y(self.band(self.peek.low) - 6.0), self.peek.low)) }
         // Barre cachée : deux pixels au bord suffisent à la rappeler.
         // KWin s'en charge s'il le peut : aucun clic volé aux onglets d'un navigateur.
-        for (g, i) in [(0, 0), (1, 4)] {
+        for (g, i) in [(Band::Main, Slot::Dock), (Band::Top, Slot::Pill)] {
             if (self.vis[g].hidden && !self.v.edge_kwin && self.v.cfg.edge != Edge::Never) || self.vis[g].summoned { v.push(self.fl_h(Rect::from_min_size(Pos2::ZERO, vec2(16000.0, 2.0)), self.low(i))) }
         }
         v.extend(self.strips().into_iter().map(|(r, low)| self.fl_h(r, low)));
         v
     }
     /// Bord d'un îlot. Une bulle sort du même bord que l'îlot qui l'appelle.
-    fn low(&self, i: usize) -> bool { self.v.cfg.low(if i == 3 { self.anchor(if self.open.island() == 3 { self.open } else { self.shown[3] }) } else { i }) }
+    fn low(&self, i: Slot) -> bool { self.v.cfg.low(if i == Slot::Bubble { self.anchor(if self.opened() == Some(i) { self.open } else { self.body[Slot::Bubble].shown }) } else { i }) }
     /// En bas, une zone cliquable descend jusqu'au bord de l'écran : la souris lancée contre lui tombe juste.
     /// En haut, non : ce bord appartient aux onglets des navigateurs.
-    fn reach(&self, r: Rect, i: usize) -> Rect { if i != 3 && self.low(i) && self.prog[i] == 0.0 { r.with_max_y(r.bottom().max(self.pill.screen_h)) } else { r } }
+    fn reach(&self, r: Rect, i: Slot) -> Rect { if i != Slot::Bubble && self.low(i) && self.body[i].prog == 0.0 { r.with_max_y(r.bottom().max(self.pill.screen_h)) } else { r } }
     /// Îlot d'où sort la bulle d'un panneau ; la pilule quand les boutons sont rangés dedans.
-    fn anchor(&self, o: Open) -> usize { match o { Open::App | Open::Desks => 0, Open::Monitor => 1, Open::Tray if self.menu_app.is_some() => 1, _ if self.v.cfg.status_in_pill() => 4, _ => 2 } }
-    /// Groupe de présence d'un bord : 1 pour le haut quand il vit à part de la barre des tâches.
-    fn side(&self, low: bool) -> usize { (self.v.cfg.split && !low) as usize }
-    fn vis_of(&self, i: usize) -> &Vis { &self.vis[self.side(self.low(i))] }
+    fn anchor(&self, o: Open) -> Slot { match o { Open::App | Open::Desks => Slot::Dock, Open::Monitor => Slot::Meters, Open::Tray if self.menu_app.is_some() => Slot::Meters, _ if self.v.cfg.status_in_pill() => Slot::Pill, _ => Slot::Status } }
+    /// Groupe de présence d'un bord.
+    fn side(&self, low: bool) -> Band { if self.v.cfg.split && !low { Band::Top } else { Band::Main } }
+    fn vis_of(&self, i: Slot) -> &Vis { &self.vis[self.side(self.low(i))] }
     fn bar_h(&self) -> f32 { self.v.cfg.bar_h() }
     /// Hauteur des îlots d'un bord : seule la barre des tâches peut être épaisse.
-    fn row_h(&self, low: bool) -> f32 { if self.side(low) == 1 { H } else { self.bar_h() } }
+    fn row_h(&self, low: bool) -> f32 { if self.side(low) == Band::Top { H } else { self.bar_h() } }
     /// Bande occupée par les îlots d'un bord, marges comprises.
     fn band(&self, low: bool) -> f32 { self.row_h(low) + 12.0 }
     /// Côté d'une case d'application.
@@ -258,25 +280,25 @@ impl Shell {
     fn strips(&self) -> Vec<(Rect, bool)> {
         let c = &self.v.cfg;
         if !c.solid { return vec![] }
-        let top = if c.status_top() { Some(2) } else if c.side_top() { Some(1) } else { None };
-        std::iter::once(0).chain(top).filter_map(|i| {
-            let (low, y) = (self.low(i), self.rects[i].rect().top() - Y);
+        let top = if c.status_top() { Some(Slot::Status) } else if c.side_top() { Some(Slot::Meters) } else { None };
+        std::iter::once(Slot::Dock).chain(top).filter_map(|i| {
+            let (low, y) = (self.low(i), self.body[i].rect.rect().top() - Y);
             (y > -self.band(low)).then(|| (Rect::from_min_size(pos2(0.0, y), vec2(self.width, self.band(low))), low))
         }).collect()
     }
     /// D'où sort la bulle d'un panneau.
     fn pop_x(&self, o: Open) -> f32 {
         match o {
-            Open::App => self.anim.iter().find(|a| a.0.split('/').next() == Some(self.app_key.as_str()) || a.0.starts_with(&self.app_key)).map_or(self.rects[0].rect().center().x, |a| self.rects[0].rect().left() + a.1.x.x + self.unit() / 2.0),
+            Open::App => self.anim.iter().find(|a| a.0.split('/').next() == Some(self.app_key.as_str()) || a.0.starts_with(&self.app_key)).map_or(self.body[Slot::Dock].rect.rect().center().x, |a| self.body[Slot::Dock].rect.rect().left() + a.1.x.x + self.unit() / 2.0),
             // Au-dessus des points, à droite des icônes.
-            Open::Desks => { let r = self.rects[0].rect(); if self.v.desks.len() > 1 { r.right() - self.desks_width() / 2.0 } else { r.center().x } }
-            Open::Tray if self.menu_app.is_some() => self.rects[1].rect().left() + 150.0,
-            _ => self.rects[self.anchor(o)].rect().center().x,
+            Open::Desks => { let r = self.body[Slot::Dock].rect.rect(); if self.v.desks.len() > 1 { r.right() - self.desks_width() / 2.0 } else { r.center().x } }
+            Open::Tray if self.menu_app.is_some() => self.body[Slot::Meters].rect.rect().left() + 150.0,
+            _ => self.body[self.anchor(o)].rect.rect().center().x,
         }
     }
     fn modal(&self) -> bool { !matches!(self.open, Open::None | Open::Hub) || self.by_key }
     /// Vrai tant qu'un panneau est ouvert ou se referme (hôte Windows : fenêtre agrandie).
-    pub fn expanded(&self) -> bool { self.open != Open::None || self.rects.iter().any(|r| !r.done()) || self.pill.tall || self.peek.visible() }
+    pub fn expanded(&self) -> bool { self.open != Open::None || self.body.0.iter().any(|b| !b.rect.done()) || self.pill.tall || self.peek.visible() }
     /// Barre toujours visible : elle réserve sa place, les fenêtres s'arrêtent dessous.
     pub fn fixed(&self) -> bool { self.v.cfg.mode == Show::Fixed }
     /// La pilule prend la forme d'une encoche soudée au bord.
@@ -303,7 +325,7 @@ impl Shell {
         self.leave_since = None;
         self.hover_since = None;
         self.pill.typing = false;
-        if o != Open::None { self.shown[o.island()] = o; (self.wave, self.wave_from) = (self.now + 0.05, vec2(0.0, 16.0)) }
+        if let Some(i) = o.slot() { self.body[i].shown = o; (self.wave, self.wave_from) = (self.now + 0.05, vec2(0.0, 16.0)) }
         match o {
             Open::Search | Open::Switch | Open::Clip => {
                 self.search.reset();
@@ -373,6 +395,9 @@ impl Shell {
     fn touring(&self) -> bool { self.open == Open::None && self.now < self.tour }
     fn has_back(&self, o: Open) -> bool { o != Open::None && self.back == o }
     fn toggle(&mut self, o: Open) { self.set_open(if self.open == o { Open::None } else { o }) }
+
+    /// Îlot dont un panneau est ouvert.
+    fn opened(&self) -> Option<Slot> { self.open.slot() }
 
     fn snapshot(&mut self) {
         let mut d = self.s.get();
@@ -508,11 +533,11 @@ impl Shell {
 
         // Dispositions fermées, de gauche à droite.
         let p = root.painter().clone();
-        let mut closed = [Rect::NOTHING; 5];
+        let mut closed = Slots([Rect::NOTHING; 5]);
         let (hb, u, split) = (self.bar_h(), self.unit(), self.v.cfg.split);
         self.width = screen.width();
         let mk = |x: f32, w: f32, h: f32| Rect::from_min_size(pos2(x, Y), vec2(w, h));
-        self.pill.update(&self.v, now, &ctx, self.open != Open::None, !self.vis_of(4).hidden);
+        self.pill.update(&self.v, now, &ctx, self.open != Open::None, !self.vis_of(Slot::Pill).hidden);
         let pw = self.pill_width(&p, now);
         let mut dock = if self.v.cfg.show_apps { self.dock(self.v.cfg.labels) } else { vec![] };
         // Les titres se partagent la place libre à gauche de la pilule, à largeur égale.
@@ -547,62 +572,64 @@ impl Shell {
         }
         let w0 = lw(&dock, self.desks_width());
         self.tell_squeezed(tight);
-        closed[0] = mk(if mid { place(w0, M + side) } else { M }, w0, hb);
-        closed[1] = mk(if mid || info_top { M } else { closed[0].right() + 8.0 }, ww, self.row_h(self.low(1)));
-        closed[2] = mk(screen.right() - M - sw, sw, self.row_h(self.low(2)));
-        closed[4] = mk((screen.width() - pw) / 2.0, pw, H);
+        closed[Slot::Dock] = mk(if mid { place(w0, M + side) } else { M }, w0, hb);
+        closed[Slot::Meters] = mk(if mid || info_top { M } else { closed[Slot::Dock].right() + 8.0 }, ww, self.row_h(self.low(Slot::Meters)));
+        closed[Slot::Status] = mk(screen.right() - M - sw, sw, self.row_h(self.low(Slot::Status)));
+        closed[Slot::Pill] = mk((screen.width() - pw) / 2.0, pw, H);
         // Une bulle naît au ras de la barre, sous l'élément qui l'appelle.
-        let pop = if self.open.island() == 3 { self.open } else { self.shown[3] };
-        let under = Y + self.row_h(self.low(3));
-        closed[3] = Rect::from_center_size(pos2(self.pop_x(pop), under + 6.0), vec2(70.0, 8.0));
+        let pop = if self.opened() == Some(Slot::Bubble) { self.open } else { self.body[Slot::Bubble].shown };
+        let under = Y + self.row_h(self.low(Slot::Bubble));
+        closed[Slot::Bubble] = Rect::from_center_size(pos2(self.pop_x(pop), under + 6.0), vec2(70.0, 8.0));
         let nh = self.notched();
-        if nh { closed[4] = Rect::from_min_max(pos2(closed[4].left(), 0.0), pos2(closed[4].right(), Y + H)) }
+        if nh { closed[Slot::Pill] = Rect::from_min_max(pos2(closed[Slot::Pill].left(), 0.0), pos2(closed[Slot::Pill].right(), Y + H)) }
 
-        self.visibility(&ctx, 0);
-        if split { self.visibility(&ctx, 1) } else { self.vis[1] = self.vis[0] }
+        self.visibility(&ctx, Band::Main);
+        if split { self.visibility(&ctx, Band::Top) } else { self.vis[Band::Top] = self.vis[Band::Main] }
         // Les îlots glissent hors de l'écran ; une alerte peut laisser la pilule seule.
         let keep = !self.v.zen && (self.v.cfg.peek && self.pill.alert() || self.touring());
-        for (i, r) in closed.iter_mut().enumerate() { if self.vis_of(i).hidden && (i != 4 || !keep) { *r = r.translate(vec2(0.0, -(Y + r.height().max(hb) + 14.0))) } }
+        let leaves = Slot::ALL.map(|i| self.vis_of(i).hidden && !(i == Slot::Pill && keep));
+        for (r, away) in closed.0.iter_mut().zip(leaves) { if away { *r = r.translate(vec2(0.0, -(Y + r.height().max(hb) + 14.0))) } }
         // Devant un navigateur, l'alerte flotte sous les onglets et l'adresse au lieu de les couvrir.
-        if self.vis_of(4).hidden && keep && self.over_tabs(self.low(4)) { closed[4] = mk((screen.width() - pw) / 2.0, pw, H).translate(vec2(0.0, 96.0 / self.v.cfg.zoom())) }
-        let mut targets = closed;
-        if self.open != Open::None {
-            let i = self.open.island();
+        if self.vis_of(Slot::Pill).hidden && keep && self.over_tabs(self.low(Slot::Pill)) { closed[Slot::Pill] = mk((screen.width() - pw) / 2.0, pw, H).translate(vec2(0.0, 96.0 / self.v.cfg.zoom())) }
+        let mut targets = Slots(closed.0);
+        if let Some(i) = self.opened() {
+            let bubble = i == Slot::Bubble;
             let sz = self.panel_size(self.open);
-            let x = if i == 3 { (self.pop_x(self.open) - sz.x / 2.0).clamp(M, (screen.right() - M - sz.x).max(M)) } else { (screen.width() - sz.x) / 2.0 };
-            targets[i] = Rect::from_min_size(pos2(x, if i == 3 { under + 8.0 } else if nh { 0.0 } else { Y }), sz);
+            let x = if bubble { (self.pop_x(self.open) - sz.x / 2.0).clamp(M, (screen.right() - M - sz.x).max(M)) } else { (screen.width() - sz.x) / 2.0 };
+            targets[i] = Rect::from_min_size(pos2(x, if bubble { under + 8.0 } else if nh { 0.0 } else { Y }), sz);
             // Les réglages restent au centre de l'écran : ils ne bougent pas quand on change la barre depuis eux.
             if self.open == Open::Prefs { targets[i] = Rect::from_center_size(screen.center(), sz) }
         }
         let mouse = ctx.input(|i| i.pointer.latest_pos()).map_or(screen.center().x, |m| m.x);
-        for i in 0..5 {
-            let gone = i != 3 && self.vis_of(i).hidden && (i != 4 || !keep);
+        for (i, away) in Slot::ALL.into_iter().zip(leaves) {
+            let opened = self.opened() == Some(i);
+            let gone = i != Slot::Bubble && away;
             // La barre sort depuis la souris : l'îlot le plus proche part d'abord, et avec le plus d'élan.
-            if self.gone[i] && !gone && !self.v.cfg.solid && pace().kind == Motion::Lively && self.open.island() != i {
+            if self.body[i].gone && !gone && !self.v.cfg.solid && pace().kind == Motion::Lively && self.opened().unwrap_or(Slot::Pill) != i {
                 let far = (targets[i].left() - mouse).max(mouse - targets[i].right()).max(0.0);
-                (self.due[i], self.near[i]) = (self.now + (far as f64 / 8000.0).min(0.12), Some((1.0 - far / 500.0).max(0.0)));
+                (self.body[i].due, self.body[i].near) = (self.now + (far as f64 / 8000.0).min(0.12), Some((1.0 - far / 500.0).max(0.0)));
             }
-            if gone || self.open.island() == i && self.open != Open::None { self.near[i] = None }
-            self.gone[i] = gone;
-            if self.near[i].is_some() && self.now < self.due[i] { ctx.request_repaint_after_secs((self.due[i] - self.now) as f32); continue }
-            if self.first { self.rects[i] = SpringRect::new(targets[i]) }
+            if gone || opened { self.body[i].near = None }
+            self.body[i].gone = gone;
+            if self.body[i].near.is_some() && self.now < self.body[i].due { ctx.request_repaint_after_secs((self.body[i].due - self.now) as f32); continue }
+            if self.first { self.body[i].rect = SpringRect::new(targets[i]) }
             // Un îlot qui change de bord entre par le nouveau au lieu d'y apparaître d'un coup.
-            else if i != 3 && self.sides[i] != self.low(i) { self.rects[i] = SpringRect::new(closed[i].translate(vec2(0.0, -(closed[i].bottom() + 14.0)))) }
+            else if i != Slot::Bubble && self.body[i].low != self.low(i) { self.body[i].rect = SpringRect::new(closed[i].translate(vec2(0.0, -(closed[i].bottom() + 14.0)))) }
             // Une bulle naît sous le bouton pressé, pas là où la précédente s'est refermée.
-            else if i == 3 && self.open.island() == 3 && self.prog[3] == 0.0 { self.rects[3] = SpringRect::new(closed[3]) }
-            self.sides[i] = self.low(i);
-            self.rects[i].to(targets[i]);
-            match self.near[i] {
+            else if i == Slot::Bubble && opened && self.body[Slot::Bubble].prog == 0.0 { self.body[Slot::Bubble].rect = SpringRect::new(closed[Slot::Bubble]) }
+            self.body[i].low = self.low(i);
+            self.body[i].rect.to(targets[i]);
+            match self.body[i].near {
                 // Soudée au bord, l'encoche ne rebondit pas : on verrait le jour derrière.
-                Some(n) => { self.rects[i].step_with(dt, (19.0 + 6.0 * n, if i == 4 && nh { 0.95 } else { 0.90 - 0.36 * n })); if self.rects[i].done() { self.near[i] = None } }
-                None => self.rects[i].step(dt),
+                Some(n) => { self.body[i].rect.step_with(dt, (19.0 + 6.0 * n, if i == Slot::Pill && nh { 0.95 } else { 0.90 - 0.36 * n })); if self.body[i].rect.done() { self.body[i].near = None } }
+                None => self.body[i].rect.step(dt),
             }
-            if !self.rects[i].done() { ctx.request_repaint() }
-            let h = self.rects[i].rect().height();
-            let full = if self.open != Open::None && self.open.island() == i { targets[i].height() } else { self.panel_size(self.shown[i]).y };
+            if !self.body[i].rect.done() { ctx.request_repaint() }
+            let h = self.body[i].rect.rect().height();
+            let full = if opened { targets[i].height() } else { self.panel_size(self.body[i].shown).y };
             let base = closed[i].height();
-            self.prog[i] = if self.shown[i] == Open::None { 0.0 } else { ((h - base) / (full - base).max(1.0)).clamp(0.0, 1.0) };
-            if self.prog[i] == 0.0 && (self.open == Open::None || self.open.island() != i) { self.shown[i] = Open::None }
+            self.body[i].prog = if self.body[i].shown == Open::None { 0.0 } else { ((h - base) / (full - base).max(1.0)).clamp(0.0, 1.0) };
+            if self.body[i].prog == 0.0 && !opened { self.body[i].shown = Open::None }
         }
         self.first = false;
 
@@ -618,8 +645,8 @@ impl Shell {
         }
         self.hover_logic(&ctx, now);
         // L'îlot ouvert passe au-dessus des autres.
-        let mut order = [0, 1, 2, 3, 4];
-        order.sort_by(|a, b| self.prog[*a].total_cmp(&self.prog[*b]));
+        let mut order = Slot::ALL;
+        order.sort_by(|a, b| self.body[*a].prog.total_cmp(&self.body[*b].prog));
         for (r, low) in self.strips() {
             let r = self.fl(&ctx, r, low);
             let mut bg = self.t.bg;
@@ -634,16 +661,16 @@ impl Shell {
             root.painter().hline(r.x_range(), if low { r.top() } else { r.bottom() }, Stroke::new(1.0, self.t.line));
         }
         for i in order {
-            if (i == 1 && ww < 1.0) || (i == 2 && sw < 1.0) || (i == 3 && self.open.island() != 3 && self.prog[3] < 0.02) || self.rects[i].rect().bottom() < -8.0 { continue }
+            if (i == Slot::Meters && ww < 1.0) || (i == Slot::Status && sw < 1.0) || (i == Slot::Bubble && self.opened() != Some(i) && self.body[Slot::Bubble].prog < 0.02) || self.body[i].rect.rect().bottom() < -8.0 { continue }
             self.draw_island(root, i, targets[i], &dock, now);
         }
         self.peek_ui(root, &dock);
         // Les mesures ne tournent vraiment que si quelqu'un les regarde.
-        let want = if self.open == Open::Monitor || (self.open == Open::Hub && self.hub_tab == 3) { 2 } else if self.shown_w.iter().any(|w| w.0 != Word::Front) && !self.vis_of(1).hidden { 1 } else { 0 };
+        let want = if self.open == Open::Monitor || (self.open == Open::Hub && self.hub_tab == 3) { 2 } else if self.shown_w.iter().any(|w| w.0 != Word::Front) && !self.vis_of(Slot::Meters).hidden { 1 } else { 0 };
         if want != self.want { self.want = want; self.s.get().look(self.id, |l| l.0 = want); self.s.poke() }
         // Clic à côté d'un panneau.
-        if self.modal() && ctx.input(|i| i.pointer.any_pressed()) && let Some(m) = ctx.input(|i| i.pointer.interact_pos())
-            && !self.fl(&ctx, targets[self.open.island()], self.low(self.open.island())).contains(m) && ![0, 1, 2, 4].iter().any(|i| self.reach(self.fl(&ctx, closed[*i], self.low(*i)), *i).contains(m)) {
+        if self.modal() && ctx.input(|i| i.pointer.any_pressed()) && let Some(m) = ctx.input(|i| i.pointer.interact_pos()) && let Some(o) = self.opened()
+            && !self.fl(&ctx, targets[o], self.low(o)).contains(m) && !Slot::FIXED.iter().any(|i| self.reach(self.fl(&ctx, closed[*i], self.low(*i)), *i).contains(m)) {
             self.set_open(Open::None);
             ctx.request_repaint();
         }
@@ -668,11 +695,9 @@ impl Shell {
     }
 
     /// Décide si la barre se montre : jamais devant une application, sauf appel du curseur au bord.
-    /// `g` : 0 la barre, 1 le haut (pilule et coins) quand il a son propre bord.
-    fn visibility(&mut self, ctx: &Context, g: usize) {
-        let i = [0, 4][g];
-        let low = self.low(i);
-        let covered = self.v.zen || match if g == 1 { self.v.cfg.pill_mode } else { self.v.cfg.mode } {
+    fn visibility(&mut self, ctx: &Context, g: Band) {
+        let low = self.low(match g { Band::Main => Slot::Dock, Band::Top => Slot::Pill });
+        let covered = self.v.zen || match if g == Band::Top { self.v.cfg.pill_mode } else { self.v.cfg.mode } {
             Show::Fixed => false,
             Show::Hidden => true,
             Show::Dodge => !self.v.desktop && self.v.windows.iter().any(|w| self.here(w) && if low { w.low } else { w.top }),
@@ -684,13 +709,13 @@ impl Shell {
         let edge = self.v.edge_held[low as usize] || (self.v.edge[low as usize] && self.v.cfg.edge != Edge::Never) || m.is_some_and(|m| if low { m.y >= ctx.viewport_rect().bottom() - 2.0 } else { m.y < 2.0 });
         if !covered { self.vis[g] = Vis::default(); return }
         // Une bulle appelée au clavier fait venir la barre d'où elle sort : jamais de panneau suspendu dans le vide.
-        if self.open.island() == 3 && !matches!(self.open, Open::None | Open::Prefs) && self.side(self.low(3)) == g { v.summoned = true }
+        if self.opened() == Some(Slot::Bubble) && self.open != Open::Prefs && self.side(self.low(Slot::Bubble)) == g { v.summoned = true }
         if v.summoned {
             let split = self.v.cfg.split;
             // Chaque bord ne retient que ce qui en sort : ses îlots, sa bulle, son aperçu.
-            let mine = |i: usize| !split || self.side(self.low(i)) == g;
-            let on = t < v.grace || edge || (self.side(self.peek.low) == g && self.peek.on()) || (self.open != Open::None && mine(self.open.island())) || ctx.input(|i| i.pointer.any_down())
-                || m.is_some_and(|m| (0..5).any(|i| mine(i) && (i != 3 || self.prog[3] > 0.0) && self.fl(ctx, self.rects[i].rect(), low).expand(6.0).contains(m)) || self.strips().iter().any(|s| s.1 == low && self.fl(ctx, s.0, low).contains(m)));
+            let mine = |i: Slot| !split || self.side(self.low(i)) == g;
+            let on = t < v.grace || edge || (self.side(self.peek.low) == g && self.peek.on()) || self.opened().is_some_and(mine) || ctx.input(|i| i.pointer.any_down())
+                || m.is_some_and(|m| Slot::ALL.into_iter().any(|i| mine(i) && (i != Slot::Bubble || self.body[Slot::Bubble].prog > 0.0) && self.fl(ctx, self.body[i].rect.rect(), low).expand(6.0).contains(m)) || self.strips().iter().any(|s| s.1 == low && self.fl(ctx, s.0, low).contains(m)));
             if on { v.away_since = None } else {
                 let st = *v.away_since.get_or_insert(t);
                 if t - st > if self.over_tabs(low) { 0.22 } else { 0.45 } { v.summoned = false; v.away_since = None } else { ctx.request_repaint_after_secs(0.05) }
@@ -710,7 +735,7 @@ impl Shell {
     fn hover_logic(&mut self, ctx: &Context, _now: DateTime<Local>) {
         self.pill.screen_h = ctx.viewport_rect().height();
         let t = ctx.input(|i| i.time);
-        let over = ctx.input(|i| i.pointer.hover_pos()).is_some_and(|m| self.reach(self.fl(ctx, self.rects[4].rect(), self.low(4)).expand(4.0), 4).contains(m));
+        let over = ctx.input(|i| i.pointer.hover_pos()).is_some_and(|m| self.reach(self.fl(ctx, self.body[Slot::Pill].rect.rect(), self.low(Slot::Pill)).expand(4.0), Slot::Pill).contains(m));
         if over { self.by_key = false }
         match self.open {
             Open::None if self.v.cfg.hub_hover && over && !self.v.drag && self.pill.hoverable() && self.pill.cell != Some(pill::Cell::Guide) => {
@@ -730,28 +755,29 @@ impl Shell {
     }
 
     /// Un îlot fermé se penche à peine vers la souris, et se repose quand on appuie. Ce qui est soudé au bord ne bouge pas.
-    fn lean(&mut self, ctx: &Context, i: usize, r: Rect) -> Vec2 {
-        let free = i != 3 && !self.v.cfg.solid && !(i == 4 && (self.notched() || self.v.cfg.fused())) && self.open == Open::None && self.rects[i].done() && pace().kind == Motion::Lively;
+    fn lean(&mut self, ctx: &Context, i: Slot, r: Rect) -> Vec2 {
+        let free = i != Slot::Bubble && !self.v.cfg.solid && !(i == Slot::Pill && (self.notched() || self.v.cfg.fused())) && self.open == Open::None && self.body[i].rect.done() && pace().kind == Motion::Lively;
         let (at, down) = ctx.input(|i| (i.pointer.latest_pos(), i.pointer.any_down()));
         // Jugé sur la place de repos, sans quoi l'îlot fuirait la souris posée sur son bord.
         let to = at.filter(|m| free && !down && r.contains(*m)).map_or(Vec2::ZERO, |m| { let d = (m - r.center()) / r.size() * 2.0; vec2(d.x * 3.0, d.y * 2.0) });
         let dt = ctx.input(|i| i.stable_dt).min(0.05);
-        let [x, y] = &mut self.lift[i];
+        let [x, y] = &mut self.body[i].lift;
         (x.to, y.to) = (to.x, to.y);
         let v = vec2(x.step(dt, 18.0, 0.7), y.step(dt, 18.0, 0.7));
         if !x.done() || !y.done() { ctx.request_repaint() }
         v
     }
 
-    fn draw_island(&mut self, root: &mut Ui, i: usize, target: Rect, dock: &[DockItem], now: DateTime<Local>) {
+    fn draw_island(&mut self, root: &mut Ui, i: Slot, target: Rect, dock: &[DockItem], now: DateTime<Local>) {
         let ctx = root.ctx().clone();
-        let (r, k) = (self.fl(&ctx, self.rects[i].rect(), self.low(i)), self.prog[i]);
+        let (r, k) = (self.fl(&ctx, self.body[i].rect.rect(), self.low(i)), self.body[i].prog);
         let r = r.translate(self.lean(&ctx, i, r) * (1.0 - k));
         let radius = lerp(24.0..=R_PANEL, k);
         // Le panneau central recouvre un îlot voisin : celui-ci s'arrête à son bord, rien ne transparaît sous le verre.
         let mut shown = Rect::EVERYTHING;
-        if i < 3 && self.prog[4] > 0.0 && self.low(4) == self.low(i) {
-            let c = self.fl(&ctx, self.rects[4].rect(), self.low(4));
+        let neighbour = !matches!(i, Slot::Bubble | Slot::Pill);
+        if neighbour && self.body[Slot::Pill].prog > 0.0 && self.low(Slot::Pill) == self.low(i) {
+            let c = self.fl(&ctx, self.body[Slot::Pill].rect.rect(), self.low(Slot::Pill));
             if r.center().x < c.center().x { shown.max.x = c.left() } else { shown.min.x = c.right() }
         }
         let mut skin = self.t;
@@ -759,16 +785,16 @@ impl Shell {
         // Un panneau porte du texte : son fond est plus dense que celui de la barre.
         else { skin.bg = skin.bg.lerp_to_gamma(crate::tools::theme(&self.s).bg, 0.35 * k) }
         // Sur une barre pleine, l'encoche fermée n'a pas de fond à elle ; il vient quand elle s'ouvre.
-        let fused = i == 4 && self.v.cfg.fused() && self.strips().iter().any(|s| s.1 == self.low(4));
+        let fused = i == Slot::Pill && self.v.cfg.fused() && self.strips().iter().any(|s| s.1 == self.low(Slot::Pill));
         if fused && k < 0.02 {}
-        else if i == 4 && self.notched() && self.rects[4].rect().top() < 1.5 {
+        else if i == Slot::Pill && self.notched() && self.body[Slot::Pill].rect.rect().top() < 1.5 {
             // Plus sombre que les îlots : elle prolonge le bord de l'écran.
             let shadow = Color32::from_black_alpha(if self.t.dark { 110 } else { 50 });
             let c = if self.v.cfg.frost {
                 // Le flou déborde de l'écran : les deux coins du bord restent droits.
-                let (low, out) = (self.low(4), radius.min(r.height() / 2.0));
+                let (low, out) = (self.low(Slot::Pill), radius.min(r.height() / 2.0));
                 let body = if low { r.with_max_y(r.bottom() + radius) } else { r.with_min_y(r.top() - radius) };
-                let clear = self.clear(&ctx, 4, if self.open.island() == 4 && self.open != Open::None { self.fl(&ctx, target, low) } else { r });
+                let clear = self.clear(&ctx, i as usize, if self.opened() == Some(Slot::Pill) { self.fl(&ctx, target, low) } else { r });
                 if clear < 1.0 { self.panes.push((body, out)) }
                 if self.glass.ready() {
                     let (p, screen) = (root.painter(), self.whole(&ctx));
@@ -779,13 +805,13 @@ impl Shell {
                 }
                 self.dense(skin.bg, clear)
             } else if self.t.dark { self.t.bg.lerp_to_gamma(Color32::BLACK, 0.55 * (1.0 - k)) } else { self.t.bg };
-            extras::notch_shape(root.painter(), r, radius, c, if self.v.cfg.frost && self.glass.ready() { Color32::TRANSPARENT } else { shadow }, self.low(4));
-        } else if !(self.v.cfg.solid && i < 3) {
+            extras::notch_shape(root.painter(), r, radius, c, if self.v.cfg.frost && self.glass.ready() { Color32::TRANSPARENT } else { shadow }, self.low(Slot::Pill));
+        } else if !(self.v.cfg.solid && neighbour) {
             let mut p = root.painter().with_clip_rect(shown);
-            if i == 3 || fused { p.set_opacity((k * 5.0).min(1.0)) }
+            if i == Slot::Bubble || fused { p.set_opacity((k * 5.0).min(1.0)) }
             // Un panneau qui s'ouvre regarde déjà ce qu'il recouvrira.
-            let to = if self.open != Open::None && self.open.island() == i { self.fl(&ctx, target, self.low(i)) } else { r };
-            self.plate(&p, i, r, to, radius, &skin, k)
+            let to = if self.opened() == Some(i) { self.fl(&ctx, target, self.low(i)) } else { r };
+            self.plate(&p, i as usize, r, to, radius, &skin, k)
         }
         let clip = r.shrink(1.0).intersect(shown);
         // Contenu fermé : s'efface dès que l'îlot grandit.
@@ -795,19 +821,19 @@ impl Shell {
             u.set_clip_rect(self.reach(clip, i));
             u.set_opacity(a);
             match i {
-                0 => self.draw_dock(&mut u, r, dock),
-                1 => self.draw_widgets(&mut u, r),
-                2 => self.draw_status(&mut u, r),
-                3 => {}
-                _ => self.draw_pill(&mut u, r, now),
+                Slot::Dock => self.draw_dock(&mut u, r, dock),
+                Slot::Meters => self.draw_widgets(&mut u, r),
+                Slot::Status => self.draw_status(&mut u, r),
+                Slot::Bubble => {}
+                Slot::Pill => self.draw_pill(&mut u, r, now),
             }
         }
         // Panneau : posé à sa taille finale, révélé par la découpe de l'îlot.
         let b = ((k - 0.25) / 0.6).clamp(0.0, 1.0);
-        if b > 0.0 && self.shown[i] != Open::None {
-            let what = self.shown[i];
-            let mut full = if self.open == what { target } else { Rect::from_min_size(self.rects[i].rect().min, self.panel_size(what)) };
-            if self.open != what { full = Rect::from_center_size(pos2(self.rects[i].rect().center().x, full.center().y), full.size()) }
+        if b > 0.0 && self.body[i].shown != Open::None {
+            let what = self.body[i].shown;
+            let mut full = if self.open == what { target } else { Rect::from_min_size(self.body[i].rect.rect().min, self.panel_size(what)) };
+            if self.open != what { full = Rect::from_center_size(pos2(self.body[i].rect.rect().center().x, full.center().y), full.size()) }
             let full = self.fl(&ctx, full, self.low(i));
             let mut u = root.new_child(UiBuilder::new().max_rect(full).id_salt(("panneau", i)));
             u.set_clip_rect(clip);
@@ -871,7 +897,7 @@ impl Shell {
 
     /// Case de la barre sous un point.
     fn item_at(&self, m: Pos2) -> Option<DockItem> {
-        let r = self.reach(self.fl_h(self.rects[0].rect(), self.low(0)), 0);
+        let r = self.reach(self.fl_h(self.body[Slot::Dock].rect.rect(), self.low(Slot::Dock)), Slot::Dock);
         if !r.contains(m) { return None }
         self.dock(self.v.cfg.labels).into_iter().find(|i| self.anim.get(&i.id()).is_some_and(|a| (a.x.x..a.x.x + a.w.x).contains(&(m.x - r.left()))))
     }
@@ -917,7 +943,7 @@ impl Shell {
         let (u, hb) = (self.unit(), self.bar_h());
         let z = u / 34.0;
         let c = pos2(r.left() + hb / 2.0, r.center().y);
-        let (resp, h) = hot(ui, self.reach(Rect::from_center_size(c, vec2(hb - 4.0, hb)), 0), "loupe");
+        let (resp, h) = hot(ui, self.reach(Rect::from_center_size(c, vec2(hb - 4.0, hb)), Slot::Dock), "loupe");
         ui.painter().circle_filled(c, hb / 2.0 - 4.0 + h, self.t.accent.gamma_multiply(0.16 + 0.2 * h));
         text(ui.painter(), c, Align2::CENTER_CENTER, ic::MAGNIFYING_GLASS, icon(16.0 + h), self.t.accent);
         if resp.hovered() { self.peek.hover = Some(("loupe".into(), "Rechercher\nApplications, fichiers, calculs · Alt+Espace".into(), c.x)) }
@@ -928,7 +954,7 @@ impl Shell {
         // Ressorts : une icône qui arrive grandit, celles qui la suivent s'écartent.
         self.gen_ += 1;
         let cold = self.anim.is_empty();
-        let mouse = ui.input(|i| i.pointer.hover_pos()).filter(|m| self.reach(r, 0).contains(*m) && self.open == Open::None);
+        let mouse = ui.input(|i| i.pointer.hover_pos()).filter(|m| self.reach(r, Slot::Dock).contains(*m) && self.open == Open::None);
         let mut moving = false;
         let mut place = vec![];
         for it in dock {
@@ -993,7 +1019,7 @@ impl Shell {
             let cell = Rect::from_min_size(pos2(r.left() + x, r.top()), vec2(w, hb));
             let c = pos2(cell.left() + u / 2.0, r.center().y);
             let id = ui.scope_id().with(("app", it.id()));
-            let resp = ui.interact(self.reach(cell, 0), id, Sense::click_and_drag());
+            let resp = ui.interact(self.reach(cell, Slot::Dock), id, Sense::click_and_drag());
             let h = ui.ctx().animate_bool_with_time(id.with("h"), resp.hovered(), 0.12);
             let press = ui.ctx().animate_bool_with_time(id.with("p"), resp.is_pointer_button_down_on(), 0.07);
             let active = act == Some(n);
@@ -1314,13 +1340,13 @@ impl Shell {
         if self.shown_w.is_empty() { 0.0 } else { x }
     }
     fn draw_widgets(&mut self, ui: &mut Ui, r: Rect) {
-        let (resp, h) = hot(ui, self.reach(r, 1), "widgets");
+        let (resp, h) = hot(ui, self.reach(r, Slot::Meters), "widgets");
         let mut x = r.left() + 16.0;
         let m = ui.input(|i| i.pointer.hover_pos());
         for (word, w) in self.shown_w.clone() {
             let Word::Meter(name) = word else {
                 let q = Rect::from_min_size(pos2(x - 8.0, r.top()), vec2(w, r.height()));
-                let (b, h) = hot(ui, self.reach(q, 1), "menu-application");
+                let (b, h) = hot(ui, self.reach(q, Slot::Meters), "menu-application");
                 rr(ui.painter(), q.shrink2(vec2(1.0, 4.0)), 10.0, self.t.raised.gamma_multiply(h));
                 let s = self.front_name().unwrap_or_default();
                 text_clip(ui.painter(), pos2(x, r.center().y), Align2::LEFT_CENTER, &s, semi(13.0), self.t.text, w - 16.0);
@@ -1380,7 +1406,7 @@ impl Shell {
         let mut x = r.left() + tw + 8.0;
         for (i, (what, g, s, tip, w)) in self.status_zones().into_iter().enumerate() {
             let q = Rect::from_min_size(pos2(x, r.top()), vec2(w, r.height()));
-            let (resp, h) = hot(ui, self.reach(q, 2), ("etat", i));
+            let (resp, h) = hot(ui, self.reach(q, Slot::Status), ("etat", i));
             if resp.clicked() { glow(ui, &resp, q.shrink2(vec2(1.0, 4.0)), 10.0) }
             rr(ui.painter(), q.shrink2(vec2(1.0, 4.0)), 10.0, self.t.raised.gamma_multiply(h));
             let warn = (what == "son" && self.v.st.muted) || g == ic::MICROPHONE_SLASH || g == ic::BATTERY_LOW;
@@ -1503,9 +1529,9 @@ mod tests {
                 let sh = run(c, size, Open::None);
                 places += &format!("{w} {layout} {status:?} {info:?} {solid}");
                 // La largeur de l'encoche dépend de l'heure qu'il est : seuls son centre et sa hauteur comptent.
-                for i in 0..5 { if i == 3 { continue } let r = sh.fl_h(sh.rects[i].rect(), sh.low(i)); places += &if i == 4 { format!(" {:.1}/{:.1}/{:.1}", r.center().x, r.top(), r.height()) } else { format!(" {:.1}/{:.1}/{:.1}/{:.1}", r.left(), r.top(), r.width(), r.height()) } }
+                for i in Slot::FIXED { let r = sh.fl_h(sh.body[i].rect.rect(), sh.low(i)); places += &if i == Slot::Pill { format!(" {:.1}/{:.1}/{:.1}", r.center().x, r.top(), r.height()) } else { format!(" {:.1}/{:.1}/{:.1}/{:.1}", r.left(), r.top(), r.width(), r.height()) } }
                 places += "\n";
-                let v: Vec<Rect> = [0, 1, 2, 4].into_iter().map(|i| sh.fl_h(sh.rects[i].rect(), sh.low(i))).filter(|r| r.width() > 2.0).collect();
+                let v: Vec<Rect> = Slot::FIXED.into_iter().map(|i| sh.fl_h(sh.body[i].rect.rect(), sh.low(i))).filter(|r| r.width() > 2.0).collect();
                 for (i, a) in v.iter().enumerate() {
                     assert!(screen.contains_rect(*a), "{a:?} sort de l'écran : {ctx}");
                     for b in &v[i + 1..] { assert!(!a.shrink(0.5).intersects(b.shrink(0.5)), "{a:?} et {b:?} se chevauchent : {ctx}") }
@@ -1516,7 +1542,7 @@ mod tests {
                     let mut c = sh.v.cfg.clone();
                     c.solid = false;
                     let sh = run(c, size, o);
-                    let r = sh.fl_h(sh.rects[3].rect(), sh.low(3));
+                    let r = sh.fl_h(sh.body[Slot::Bubble].rect.rect(), sh.low(Slot::Bubble));
                     places += &format!("{o:?} {:.1}/{:.1}/{:.1}/{:.1}\n", r.left(), r.top(), r.width(), r.height());
                     assert!(screen.contains_rect(r) && r.height() > 100.0, "{o:?} {r:?} : {ctx}");
                     if o == Open::Prefs { assert!((r.center() - screen.center()).length() < 1.0, "réglages hors du centre : {ctx}"); continue }
@@ -1575,7 +1601,7 @@ mod essais {
             let (end, mut due) = (self.n + n, self.n as f32 + self.next * 60.0);
             while self.n < end { if self.n as f32 + 1.0 >= due { self.image(vec![]); due = self.n as f32 + self.next * 60.0 } else { self.n += 1 } }
         }
-        fn icone(&self, key: &str) -> Pos2 { let r = self.shell.fl_h(self.shell.rects[0].rect(), self.shell.low(0)); pos2(r.left() + self.shell.anim[key].x.x + self.shell.unit() / 2.0, r.center().y) }
+        fn icone(&self, key: &str) -> Pos2 { let r = self.shell.fl_h(self.shell.body[Slot::Dock].rect.rect(), self.shell.low(Slot::Dock)); pos2(r.left() + self.shell.anim[key].x.x + self.shell.unit() / 2.0, r.center().y) }
         fn survole(&mut self, key: &str) { let m = self.icone(key); self.images(40, vec![egui::Event::PointerMoved(m)]); }
     }
     /// Le verre dessine le fond d'écran là où rien n'est derrière ; ailleurs, il rend la main au flou du bureau.
@@ -1584,7 +1610,7 @@ mod essais {
         let mut b = Banc::new();
         b.s.get().blur = true;
         b.images(30, vec![]);
-        let centre = b.shell.rects[4].rect();
+        let centre = b.shell.body[Slot::Pill].rect.rect();
         let sous = |b: &Banc| b.shell.panes.iter().any(|p| p.0.intersects(centre));
         assert!(sous(&b), "sans image de fond, le flou du bureau");
         b.s.get().wall = Some(crate::glass::Wall::test());
@@ -1622,11 +1648,11 @@ mod essais {
     #[test]
     fn ilot_se_penche() {
         let mut b = Banc::new();
-        let r = b.shell.rects[2].rect();
+        let r = b.shell.body[Slot::Status].rect.rect();
         b.images(40, vec![egui::Event::PointerMoved(pos2(r.right() - 4.0, r.center().y))]);
-        assert!((1.0..=3.0).contains(&b.shell.lift[2][0].x), "{}", b.shell.lift[2][0].x);
+        assert!((1.0..=3.0).contains(&b.shell.body[Slot::Status].lift[0].x), "{}", b.shell.body[Slot::Status].lift[0].x);
         b.images(60, vec![egui::Event::PointerGone]);
-        assert!(b.shell.lift.iter().flatten().all(|s| s.x == 0.0) && b.next > 0.5, "la barre se rendort");
+        assert!(b.shell.body.0.iter().flat_map(|x| &x.lift).all(|s| s.x == 0.0) && b.next > 0.5, "la barre se rendort");
     }
     #[test]
     fn apercu_efface_jusqu_au_bout() {
@@ -1636,7 +1662,7 @@ mod essais {
             b.images(60, vec![]);
             b.survole("a");
             assert!(b.shell.peek.on(), "disposition {layout} : l'aperçu s'ouvre");
-            let low = b.shell.low(0);
+            let low = b.shell.low(Slot::Dock);
             let shown = b.shell.fl_h(b.shell.peek.painted().unwrap(), low);
             let mut first = vec![egui::Event::PointerGone];
             let (mut faded, mut wiped) = (0, false);
@@ -1684,9 +1710,9 @@ mod essais {
         b.s.get().cfg.hub_hover = true;
         b.laisse(60, vec![]);
         b.laisse(60, vec![egui::Event::PointerMoved(pos2(800.0, 30.0))]);
-        assert!(b.shell.open == Open::Hub && b.shell.rects[4].done());
+        assert!(b.shell.open == Open::Hub && b.shell.body[Slot::Pill].rect.done());
         b.laisse(60, vec![egui::Event::PointerGone]);
-        assert!(b.shell.open == Open::None && b.shell.prog[4] == 0.0, "le centre reste à l'écran");
+        assert!(b.shell.open == Open::None && b.shell.body[Slot::Pill].prog == 0.0, "le centre reste à l'écran");
     }
     #[test]
     fn champ_vide_rend_le_clavier() {
@@ -1712,7 +1738,7 @@ mod essais {
         b.images(60, vec![]);
         b.shell.set_open(Open::Desks);
         b.images(60, vec![]);
-        let r = b.shell.fl_h(b.shell.rects[3].rect(), b.shell.low(3));
+        let r = b.shell.fl_h(b.shell.body[Slot::Bubble].rect.rect(), b.shell.low(Slot::Bubble));
         assert!(r.height() > 200.0 && Rect::from_min_size(Pos2::ZERO, vec2(1600.0, 900.0)).contains_rect(r), "{r:?}");
         let mut clic = |b: &mut Banc, m: Pos2| { for pressed in [true, false] { b.image(vec![egui::Event::PointerMoved(m), egui::Event::PointerButton { pos: m, button: PointerButton::Primary, pressed, modifiers: Default::default() }]); } b.images(5, vec![]); rx.try_iter().filter(|a| !matches!(a, Action::Shots(_))).collect::<Vec<_>>() };
         let row = |i: f32| r.top() + 68.0 + i * 40.0;
@@ -1772,7 +1798,7 @@ mod essais {
         b.shell.set_open(Open::None);
         b.s.get().cfg.preset(0);
         b.images(400, vec![]);
-        assert!(b.shell.touring() && b.shell.rects[4].rect().bottom() > 10.0, "le retour reste à portée");
+        assert!(b.shell.touring() && b.shell.body[Slot::Pill].rect.rect().bottom() > 10.0, "le retour reste à portée");
         b.shell.set_open(Open::Guide);
         b.images(60, vec![]);
         assert!(guide::KEYS[b.shell.guide_sel].0 == 'V');
@@ -1780,7 +1806,7 @@ mod essais {
         b.s.get().toast = None;
         b.shell.set_open(Open::None);
         b.images(200, vec![]);
-        assert!(!b.shell.touring() && b.shell.rects[4].rect().bottom() < 1.0);
+        assert!(!b.shell.touring() && b.shell.body[Slot::Pill].rect.rect().bottom() < 1.0);
     }
     /// Un réglage allumé qui n'a pas trouvé sa place est signalé, et seulement lui.
     #[test]
@@ -1799,13 +1825,13 @@ mod essais {
         let mut b = Banc::new();
         b.s.get().cfg.preset(0);
         b.images(60, vec![]);
-        assert!(b.shell.vis[0].hidden, "rien à l'écran au repos");
+        assert!(b.shell.vis[Band::Main].hidden, "rien à l'écran au repos");
         b.shell.set_open(Open::Quick);
         b.images(60, vec![]);
-        assert!(!b.shell.vis_of(3).hidden);
+        assert!(!b.shell.vis_of(Slot::Bubble).hidden);
         b.shell.set_open(Open::None);
         b.images(300, vec![]);
-        assert!(b.shell.vis[0].hidden, "elle repart avec la bulle");
+        assert!(b.shell.vis[Band::Main].hidden, "elle repart avec la bulle");
     }
     #[test]
     fn reglages_au_centre_partout() {
@@ -1816,7 +1842,7 @@ mod essais {
             { b.s.get().cfg.choose(i); }
             b.images(120, vec![]);
             assert!(b.shell.open == Open::Prefs);
-            let (r, screen) = (b.shell.rects[3].rect(), b.shell.width);
+            let (r, screen) = (b.shell.body[Slot::Bubble].rect.rect(), b.shell.width);
             assert!((r.center().x - screen / 2.0).abs() < 1.0 && (r.center().y - b.shell.pill.screen_h / 2.0).abs() < 1.0, "préréglage {i} : {r:?}");
             if let Some(o) = seen { assert!((o.min - r.min).length() < 1.0 && (o.max - r.max).length() < 1.0, "préréglage {i} : {o:?} puis {r:?}") }
             seen = Some(r);
@@ -1827,14 +1853,14 @@ mod essais {
         let mut b = Banc::new();
         { let mut d = b.s.get(); (d.windows[0].top, d.windows[0].low) = (true, true); }
         b.images(10, vec![]);
-        assert!(b.shell.vis[0].hidden);
-        let low = b.shell.low(0) as usize;
+        assert!(b.shell.vis[Band::Main].hidden);
+        let low = b.shell.low(Slot::Dock) as usize;
         { let mut d = b.s.get(); (d.edge_hit[low], d.edge_held[low]) = (Some(String::new()), Some(String::new())); }
         b.images(300, vec![]);
-        assert!(!b.shell.vis[0].hidden, "souris immobile au bord");
+        assert!(!b.shell.vis[Band::Main].hidden, "souris immobile au bord");
         b.s.get().edge_held[low] = None;
         b.images(300, vec![]);
-        assert!(b.shell.vis[0].hidden, "souris partie");
+        assert!(b.shell.vis[Band::Main].hidden, "souris partie");
     }
     #[test]
     fn chaque_ecran_sa_barre() {
@@ -1843,18 +1869,18 @@ mod essais {
         // Une fenêtre de l'autre écran ne cache pas cette barre, une d'ici si.
         { let mut d = b.s.get(); (d.windows[0].top, d.windows[0].low, d.windows[0].out) = (true, true, "HDMI-1".into()); }
         b.images(10, vec![]);
-        assert!(!b.shell.vis[0].hidden);
+        assert!(!b.shell.vis[Band::Main].hidden);
         b.s.get().windows[0].out = "DP-1".into();
         b.images(10, vec![]);
-        assert!(b.shell.vis[0].hidden);
+        assert!(b.shell.vis[Band::Main].hidden);
         // On pousse contre le bord de l'autre écran, puis d'ici.
-        let low = b.shell.low(0) as usize;
+        let low = b.shell.low(Slot::Dock) as usize;
         b.s.get().edge_hit[low] = Some("HDMI-1".into());
         b.images(2, vec![]);
-        assert!(b.shell.vis[0].hidden && b.s.get().edge_hit[low].is_some());
+        assert!(b.shell.vis[Band::Main].hidden && b.s.get().edge_hit[low].is_some());
         b.s.get().edge_hit[low] = Some("DP-1".into());
         b.images(2, vec![]);
-        assert!(!b.shell.vis[0].hidden);
+        assert!(!b.shell.vis[Band::Main].hidden);
         // Un ordre attend la barre à qui il s'adresse.
         b.shell.lead = false;
         b.s.get().cmds.push(Cmd::Search);
@@ -1894,7 +1920,7 @@ mod essais {
         { let mut d = b.s.get(); d.cfg.set_layout(3); d.cfg.app_menu = true; d.windows[0].active = true; }
         b.images(60, vec![]);
         assert_eq!(b.shell.shown_w.first().map(|w| w.0), Some(Word::Front));
-        let r = b.shell.fl_h(b.shell.rects[1].rect(), b.shell.low(1));
+        let r = b.shell.fl_h(b.shell.body[Slot::Meters].rect.rect(), b.shell.low(Slot::Meters));
         b.images(60, vec![egui::Event::PointerMoved(pos2(r.left() + 24.0, r.center().y))]);
         assert!(b.shell.peek.on() && !b.shell.peek.low);
     }
@@ -1904,7 +1930,7 @@ mod essais {
         let mut b = Banc::new();
         b.s.get().cfg.set_layout(3);
         b.images(60, vec![]);
-        let top = b.shell.fl_h(b.shell.rects[2].rect(), b.shell.low(2)).center();
+        let top = b.shell.fl_h(b.shell.body[Slot::Status].rect.rect(), b.shell.low(Slot::Status)).center();
         for (at, low) in [(b.icone("a"), true), (top, false), (b.icone("a"), true)] {
             b.images(60, vec![egui::Event::PointerMoved(at)]);
             assert!(b.shell.peek.on() && b.shell.peek.low == low, "aperçu en bas : {low}");
@@ -1919,22 +1945,22 @@ mod essais {
         let mut b = Banc::new();
         { let mut d = b.s.get(); d.cfg.set_layout(1); d.cfg.edge = Edge::Wide; for w in &mut d.windows { w.low = true } }
         b.laisse(90, vec![]);
-        assert!(b.shell.vis[0].hidden);
+        assert!(b.shell.vis[Band::Main].hidden);
         b.image(vec![egui::Event::PointerMoved(pos2(1590.0, 899.0))]);
         let (mut near, mut apps) = (0, 0);
         for n in 1..90 {
             b.image(vec![]);
-            let top = |i: usize| b.shell.rects[i].rect().bottom();
-            if near == 0 && top(2) > 20.0 { near = n }
-            if apps == 0 && top(0) > 20.0 { apps = n }
+            let top = |i: Slot| b.shell.body[i].rect.rect().bottom();
+            if near == 0 && top(Slot::Status) > 20.0 { near = n }
+            if apps == 0 && top(Slot::Dock) > 20.0 { apps = n }
         }
         assert!(near > 0 && near + 2 < apps, "boutons {near}, applications {apps}");
-        assert!(b.shell.rects.iter().all(SpringRect::done) && b.shell.near.iter().all(Option::is_none));
+        assert!(b.shell.body.0.iter().all(|x| x.rect.done() && x.near.is_none()));
         // Endormie entre deux images, elle arrive quand même jusqu'au bout.
         b.laisse(120, vec![egui::Event::PointerMoved(pos2(800.0, 300.0))]);
-        assert!(b.shell.vis[0].hidden);
+        assert!(b.shell.vis[Band::Main].hidden);
         b.laisse(90, vec![egui::Event::PointerMoved(pos2(1590.0, 899.0))]);
-        assert!([0, 2].iter().all(|i| b.shell.rects[*i].done() && b.shell.rects[*i].rect().top() == Y));
+        assert!([Slot::Dock, Slot::Status].iter().all(|i| b.shell.body[*i].rect.done() && b.shell.body[*i].rect.rect().top() == Y));
     }
     /// Souris lancée contre le bas de l'écran : le clic atteint l'icône au-dessus. En haut, le bord reste libre.
     #[test]
@@ -1967,7 +1993,7 @@ mod essais {
     #[test]
     fn micro_et_camera_dans_la_pilule() {
         let mut b = Banc::new();
-        let w = |b: &Banc| b.shell.rects[4].rect().width();
+        let w = |b: &Banc| b.shell.body[Slot::Pill].rect.rect().width();
         let rest = w(&b);
         b.s.get().status.mic_by = vec!["Discord".into()];
         b.images(60, vec![]);

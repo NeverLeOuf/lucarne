@@ -5,6 +5,25 @@ use crate::{theme::{PALETTES, Palette}, ui::{Motion, Pace}};
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error};
 use std::{path::{Path, PathBuf}, sync::{Arc, Condvar, Mutex, MutexGuard}, time::{Duration, Instant, SystemTime}};
 
+/// Un îlot de la barre.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum Slot {
+    /// Recherche et applications.
+    Dock,
+    /// Nom de l'application et mesures du PC.
+    Meters,
+    /// Réseau, son, notifications.
+    Status,
+    /// Un panneau qui sort d'un autre îlot.
+    Bubble,
+    /// La pilule, ou l'encoche.
+    Pill,
+}
+impl Slot {
+    pub const ALL: [Slot; 5] = [Slot::Dock, Slot::Meters, Slot::Status, Slot::Bubble, Slot::Pill];
+    /// Ceux qui ont leur place sur un bord.
+    pub const FIXED: [Slot; 4] = [Slot::Dock, Slot::Meters, Slot::Status, Slot::Pill];
+}
 /// Clair ou sombre, pour Lucarne seulement.
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum Shade {
@@ -202,8 +221,8 @@ impl Config {
     pub fn side_top(&self) -> bool { self.info_top() || (self.split && self.app_menu && self.info_in_pill()) }
     /// La barre pleine passe sous l'encoche : celle-ci s'y fond au lieu d'y dessiner un deuxième fond.
     pub fn fused(&self) -> bool { self.solid && (!self.split || self.status_top() || self.side_top()) }
-    /// Côté de chaque îlot : 0 applications, 1 mesures, 2 boutons, 4 pilule. Vrai : en bas.
-    pub fn low(&self, i: usize) -> bool { match i { 1 => self.low_main() && !self.side_top(), 2 => self.low_main() && !self.status_top(), 4 => self.low_pill(), _ => self.low_main() } }
+    /// Bord d'un îlot. Vrai : en bas. Une bulle suit l'îlot qui l'appelle : à lui de répondre.
+    pub fn low(&self, i: Slot) -> bool { match i { Slot::Meters => self.low_main() && !self.side_top(), Slot::Status => self.low_main() && !self.status_top(), Slot::Pill => self.low_pill(), Slot::Dock | Slot::Bubble => self.low_main() } }
     /// Hauteur des îlots de la barre, et de la bande qu'elle occupe.
     pub fn bar_h(&self) -> f32 { if self.split && self.thick { 48.0 } else { 36.0 } }
     pub fn band(&self, low: bool) -> f32 { if low == self.low_main() { self.bar_h() + 12.0 } else { crate::shell::BAR } }
@@ -536,7 +555,7 @@ mod tests {
             c.set_layout(i);
             assert_eq!(c.layout(), i);
             // Applications, mesures, boutons, pilule : en bas ?
-            assert_eq!([0, 1, 2, 4].map(|n| c.low(n)), match i { 0 => [false; 4], 1 => [true, true, true, false], 2 => [true; 4], _ => [true, false, false, false] }, "disposition {i}");
+            assert_eq!(Slot::FIXED.map(|n| c.low(n)), match i { 0 => [false; 4], 1 => [true, true, true, false], 2 => [true; 4], _ => [true, false, false, false] }, "disposition {i}");
             assert_eq!(c.info_in_pill(), i != 3, "les chiffres ne s'affichent que là où on les demande");
             assert_eq!(c.fused(), false);
         }
