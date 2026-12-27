@@ -1,0 +1,107 @@
+//! Ce que l'instantané permet de dire : applications de la barre, sons, bureaux, réseau. Rien ici ne dessine ni n'agit.
+use super::*;
+
+impl View {
+    pub fn bar_h(&self) -> f32 { self.cfg.bar_h() }
+    /// Côté d'une case d'application.
+    pub fn unit(&self) -> f32 { if self.bar_h() > 40.0 { 46.0 } else { 34.0 } }
+    /// `split` : un élément par fenêtre, avec son titre, au lieu d'un par application.
+    pub fn dock(&self, split: bool) -> Vec<DockItem> {
+        let new = |app: Option<App>, key: String, name: String| DockItem { app, key, name, wins: vec![], titled: false, w: self.unit() };
+        let mut v: Vec<DockItem> = self.cfg.pinned.iter().filter_map(|id| self.apps.iter().find(|a| a.id == *id)).map(|a| new(Some(a.clone()), a.id.clone(), a.name.clone())).collect();
+        // Ordre stable : les fenêtres arrivent triées par empilement.
+        let mut wins: Vec<&Win> = self.windows.iter().collect();
+        wins.sort_by(|a, b| a.app.cmp(&b.app).then(a.id.cmp(&b.id)));
+        for w in wins {
+            let app = find_app(&self.apps, &w.app);
+            let key = app.map_or(w.app.clone(), |a| a.id.clone());
+            let last = v.iter().rposition(|i| i.key == key);
+            if let Some(i) = last && (!split || v[i].wins.is_empty()) { v[i].wins.push(w.clone()); v[i].titled = split; continue }
+            let mut it = new(app.cloned(), key, app.map_or_else(|| w.title.clone(), |a| a.name.clone()));
+            it.wins.push(w.clone());
+            it.titled = split;
+            v.insert(last.map_or(v.len(), |i| i + 1), it);
+        }
+        v.truncate(if split { 20 } else { 14 });
+        v
+    }
+    /// Le son d'une application vient de ses processus ; à défaut, du même nom.
+    pub fn sound(&self, it: &DockItem) -> Vec<&Stream> {
+        let v: Vec<&Stream> = self.streams.iter().filter(|s| it.wins.iter().any(|w| s.from(w))).collect();
+        if !v.is_empty() { return v }
+        self.streams.iter().filter(|s| !it.wins.is_empty() && s.name.eq_ignore_ascii_case(&it.name)).collect()
+    }
+    /// Une ligne par application, même si elle ouvre plusieurs flux.
+    pub fn mixer(&self) -> Vec<(String, Vec<String>, f32, bool)> {
+        let mut v: Vec<(String, Vec<String>, f32, bool)> = vec![];
+        for s in &self.streams {
+            if let Some(x) = v.iter_mut().find(|x| x.0 == s.name) { x.1.push(s.id.clone()); x.2 = x.2.max(s.vol); x.3 &= s.muted } else { v.push((s.name.clone(), vec![s.id.clone()], s.vol, s.muted)) }
+        }
+        v.truncate(5);
+        v
+    }
+    pub fn sound_icon(&self, name: &str) -> String { format!("icon:{}", self.apps.iter().find(|a| a.name.eq_ignore_ascii_case(name) || a.id.eq_ignore_ascii_case(name)).or_else(|| find_app(&self.apps, name)).map_or(name, |a| &a.icon)) }
+    pub fn badge(&self, it: &DockItem) -> Option<&Badge> {
+        let k = it.key.trim_end_matches(".desktop");
+        self.badges.get(k).or_else(|| self.badges.iter().find(|b| b.0.eq_ignore_ascii_case(k)).map(|b| b.1))
+    }
+    /// Application au premier plan. Nos propres panneaux prennent le clavier : la dernière fenêtre active reste la bonne.
+    pub fn track_front(&mut self) {
+        if let Some(w) = self.windows.iter().find(|w| w.active) { self.front = w.id.clone() }
+        else if !self.windows.iter().any(|w| w.id == self.front) { self.front.clear() }
+    }
+    pub fn front_name(&self) -> Option<String> {
+        let w = self.windows.iter().find(|w| self.cfg.app_menu && w.id == self.front)?;
+        Some(find_app(&self.apps, &w.app).map_or_else(|| w.app.rsplit('.').next().unwrap_or_default().to_owned(), |a| a.name.clone())).filter(|n| !n.is_empty())
+    }
+
+    // ---------- bureaux ----------
+    pub fn desks_width(&self) -> f32 { if self.desks.len() > 1 { self.desks.len() as f32 * 16.0 + 22.0 } else { 0.0 } }
+    /// Un bureau porte le nom de ce qu'on y fait : « 2 : Firefox, Fichiers ».
+    pub fn desk_label(&self, i: usize) -> String {
+        let Some((id, name, _)) = self.desks.get(i) else { return String::new() };
+        let mut v: Vec<(usize, String)> = self.dock(false).into_iter().map(|d| (d.wins.iter().filter(|w| w.desks.contains(id)).count(), d.name)).filter(|x| x.0 > 0).collect();
+        v.sort_by_key(|x| std::cmp::Reverse(x.0));
+        let more = if v.len() > 2 { format!(" +{}", v.len() - 2) } else { String::new() };
+        let apps = v.into_iter().take(2).map(|x| x.1).collect::<Vec<_>>().join(", ");
+        // Un nom choisi à la main passe avant tout.
+        let own = name.strip_prefix("Bureau ").or(name.strip_prefix("Desktop ")).is_none_or(|n| n.parse::<u32>().is_err());
+        let head = if own { name.clone() } else { format!("Bureau {}", i + 1) };
+        if apps.is_empty() { format!("{head}, vide") } else { format!("{head} : {apps}{more}") }
+    }
+    /// Le dernier bureau vide, que les bureaux automatiques recréent dès qu'il manque.
+    pub fn spare(&self, i: usize) -> bool { self.cfg.desks_auto && i + 1 == self.desks.len() && !self.windows.iter().any(|w| w.desks.contains(&self.desks[i].0)) }
+
+    // ---------- en ce moment ----------
+    /// Icône et mots de l'état du réseau.
+    pub fn net(&self) -> (&'static str, String) {
+        let s = &self.st;
+        match s.wifi {
+            Some(false) if s.net_name.is_empty() => (ic::WIFI_SLASH, "Wi-Fi désactivé".into()),
+            Some(true) => (ic::WIFI_HIGH, if s.net_name.is_empty() { "Wi-Fi non connecté".into() } else { format!("Wi-Fi : {}", s.net_name) }),
+            _ if s.net_name.is_empty() => (ic::WIFI_SLASH, "Hors ligne".into()),
+            _ => (ic::NETWORK, format!("Réseau : {}", s.net_name)),
+        }
+    }
+    /// Qui écoute ou filme en ce moment. Micro coupé : personne n'entend rien.
+    pub fn live(&self) -> Option<(&'static str, String)> {
+        let s = &self.st;
+        if !self.cfg.live { return None }
+        // La caméra passe avant : elle suppose presque toujours le micro, et l'inverse surprend plus.
+        let (g, what, by) = if !s.cam_by.is_empty() { (ic::VIDEO_CAMERA, "Caméra", &s.cam_by) } else if !s.mic_by.is_empty() && !s.mic_muted { (ic::MICROPHONE, "Micro", &s.mic_by) } else { return None };
+        // PipeWire ouvre la caméra pour le compte d'une autre application : son nom n'apprend rien.
+        Some((g, match by.iter().find(|n| *n != "pipewire") { Some(n) => format!("{what} : {n}"), None => format!("{what} en service") }))
+    }
+    pub fn soon(&self, now: DateTime<Local>) -> Option<(&Event, i64)> {
+        self.events.iter().filter(|e| !e.all_day).map(|e| (e, (e.at - now).num_seconds())).filter(|e| (-300..=1800).contains(&e.1)).min_by_key(|e| e.1.abs())
+    }
+    pub fn media_line(&self) -> (String, String) {
+        match (&self.lyric, &self.media) {
+            (Some((l, _)), _) if !l.is_empty() => (l.clone(), String::new()),
+            (_, Some(m)) => (m.title.clone(), m.artist.clone()),
+            _ => Default::default(),
+        }
+    }
+    /// Où en est le morceau, en secondes.
+    pub fn media_at(&self) -> f64 { self.media_pos.0 + self.media_pos.1.map_or(0.0, |t| t.elapsed().as_secs_f64()) }
+}
