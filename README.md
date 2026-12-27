@@ -38,12 +38,12 @@ Sur un autre bureau, associe un raccourci à `lucarne search`.
 
 ## Premier lancement
 
-Rien à régler : la barre arrive avec le style **Signature Smooth**, clair ou sombre comme ton système, et tes applications courantes déjà épinglées
+Rien à régler : la barre arrive avec le style **Façon Mac**, clair ou sombre comme ton système, et tes applications courantes déjà épinglées
 (navigateur, fichiers, courrier, musique…, si elles sont installées). La barre du système se range, et revient quand Lucarne se ferme.
 
 Un accueil en trois étapes s'ouvre au centre, « Passer » le ferme à tout moment :
 
-1. **Un style**, parmi trois : un clic l'applique pour de vrai, sous tes yeux.
+1. **Un style**, parmi trois (Façon Mac, Îlots et widgets, Minimaliste) : un clic l'applique pour de vrai, sous tes yeux. « Personnaliser les widgets » y mène aussi.
 2. **Le premier super-pouvoir** : presse le raccourci de la recherche (celui qui marche sur ton PC), ou « Essayer d'un clic ». Les touches s'allument
    et trois idées arrivent : lancer un minuteur de 5 minutes, convertir 50 € en USD, explorer ses fichiers. Chacune fait vraiment ce qu'elle dit.
    Pressé une deuxième fois, le raccourci ouvre la recherche.
@@ -188,24 +188,47 @@ se fond dans la barre.
 
 Réglages, « Style de barre », pour ne rien régler soi-même. Chaque style est complet : disposition, densité, matière, animations, boutons.
 
-- **Signature Smooth** (d'origine) : grandes icônes en bas, tout le reste dans l'encoche. Verre liquide, animations vives.
+- **Façon Mac** (d'origine) : nom et menus de l'application en haut à gauche, encoche au centre, boutons à droite, dock en bas.
+- **Îlots et widgets** : un verre par widget de chaque côté de l'encoche (musique, météo, performances, contrôles), dock en bas.
 - **Productivité Pro** : un bouton titré par fenêtre à gauche ; en haut, mesures du PC, puis fichiers, outils, raccourcis (« ? »), réseau, Bluetooth, son et batterie. Compacte, animations brèves.
-- **Façon Mac** : nom et menus de l'application en haut à gauche, encoche au centre, boutons à droite, dock en bas.
 - **Minimaliste** : rien à l'écran, chaque bord fait venir sa barre.
 
-Ce que tu changes ensuite est affaire de goût et te suit de l'un à l'autre : densité, boutons, titres, place des applications, fond, forme de l'encoche,
+Ce que tu changes ensuite est affaire de goût et te suit de l'un à l'autre : widgets, densité, boutons, titres, place des applications, fond, forme de l'encoche,
 matière, animations. Les réglages disent lesquels (« Avec tes choix : densité, boutons ») et « Remettre d'origine » les oublie. Si le bord de l'écran
 était coupé, choisir un style le rallume : sans lui, une barre qui s'efface ne reviendrait plus. Thème, taille, mesures suivies et applications épinglées ne bougent jamais. Une disposition composée
 soi-même est gardée, « Ma barre » la reprend. **Économe** coupe flou, animations et miniatures, avec
 n'importe lequel.
 
 Réglages, Avancé, « Réseau, son et autres boutons » : les mettre dans l'encoche, en haut ou en bas, et choisir lesquels.
-« L'essentiel » garde réseau, son, batterie et notifications ; le guide et les réglages restent dans l'onglet Contrôles et
+« L'essentiel » garde réseau, Bluetooth, son, batterie, notifications et heure ; le guide et les réglages restent dans l'onglet Contrôles et
 au clic droit sur la pilule. Rangés dans l'encoche, ils laissent une barre réduite à la recherche et aux applications.
 
 Fond en îlots séparés, ou en barre pleine d'un bord à l'autre. Choisir une disposition qui utilise le bas range la
 barre du système ; revenir en haut la remet. **Meta+Ctrl+B** cache tout, jusqu'au prochain Meta+Ctrl+B ; le bord
 rappelle alors les barres un instant.
+
+## Widgets
+
+L'encoche ne montre que ce qui vit ou ne dure pas : musique, minuteur, micro ou caméra, code reçu, agent IA, dépôt. Au repos, elle est toute petite.
+Le permanent est à droite : réseau, Bluetooth, son, batterie et heure s'ouvrent chacun dans leur panneau, d'un clic ou d'un cran de molette
+(sur le son, la molette règle le volume).
+
+Clic droit sur la barre, ou `lucarne studio` : **Personnaliser les widgets**. Six widgets, montrés tels qu'ils seront :
+
+| Widget | Dans la barre | Un clic ouvre |
+| --- | --- | --- |
+| Musique | pochette, titre, pause, suivant | la musique |
+| Performances du PC | un anneau pour le processeur, la mémoire et la carte graphique ; le chiffre seulement au-delà de 88 % | les mesures |
+| Météo et agenda | le temps qu'il fait, le prochain rendez-vous | le calendrier |
+| Assistants IA | un anneau par assistant, ou qui travaille | les agents |
+| Temps d'écran | le total du jour | le détail par catégorie |
+| Contrôles | Wi-Fi, son, batterie, heure | le panneau de chacun |
+
+- Glisse-les à gauche ou à droite de l'encoche, sur la maquette ou sur la vraie barre, qui change pendant que tu tiens le widget. Un clic sur une carte pose ou
+  retire, la croix retire. Au clavier : les flèches choisissent, Entrée pose ou retire, Maj et les flèches déplacent.
+- Quand la place manque, les boutons rangent d'abord leurs chiffres, puis les widgets se serrent. Celui qui ne tient toujours pas est annoncé.
+- Une erreur dans un widget ne touche que lui : il montre un signe, réessaie, et se tait après trois échecs jusqu'à ce qu'on le repose.
+- Absent ou caché, un widget ne se dessine pas et rien n'est mesuré pour lui. Seul le temps d'écran continue de compter barre cachée, une fois posé.
 
 ## Google Agenda et autres agendas
 
@@ -386,7 +409,7 @@ Pour les brancher : Réglages, Avancé, Données, « Agents IA ». Lucarne ajout
 reste à côté (`settings.json.avant-lucarne`). Les sessions déjà ouvertes sont à relancer.
 
 **Quotas.** Ce qui reste de chaque période, l'heure où elle se renouvelle et, à ce rythme, celle où elle sera épuisée : dans le panneau (`Alt+Espace`, « Agents IA ») et le
-module « Activité IA » du Widget Studio. L'encoche n'en montre les anneaux qu'à partir de 80 %, seulement pendant qu'un agent est actif et si ce module n'est pas déjà affiché.
+widget « Assistants IA » de la barre. L'encoche n'en montre les anneaux qu'à partir de 80 %, seulement pendant qu'un agent est actif et si ce widget n'est pas déjà affiché.
 
 **GitHub.** Ajoute un dépôt sur la même page : le panneau montre ses pull requests ouvertes et leurs builds, l'encoche annonce un build qui finit ou échoue.
 
@@ -456,6 +479,9 @@ choisi peut garder ce texte un temps (30 jours avec Claude Opus 5.6, le modèle 
 Une recherche web ouvre ton navigateur, rien ne part avant Entrée. Favoris, alias, textes gardés et choix appris restent
 dans `~/.local/share/lucarne/store.json` (en clair : n'y garde pas de mot de passe) ; « Oublier les choix appris » efface l'apprentissage.
 
+Temps d'écran : compté seulement si le widget est posé, sur ce PC seulement. `~/.local/share/lucarne/ecran.json`, lisible par toi seul sous Linux, garde le nom des
+applications et leur durée du jour, jamais un titre de fenêtre ; le lendemain l'efface.
+
 Agents IA : tout reste sur le PC. Lucarne garde le nom de l'agent, son dossier, son état et ses quotas, jamais ce que vous vous écrivez. Elle ne modifie les réglages d'un
 agent que si tu le branches. GitHub : rien ne part tant qu'aucun dépôt n'est ajouté ; ensuite Lucarne demande leur état à `api.github.com`, avec le compte de l'outil `gh`
 ou un jeton gardé en clair dans `~/.config/lucarne/github.json`, lisible par toi seul sous Linux.
@@ -490,7 +516,12 @@ ou un jeton gardé en clair dans `~/.config/lucarne/github.json`, lisible par to
   posée en haut ou en bas, découpée au contour des îlots si le bureau n'a pas de transparence ; elle demande `libxkbcommon-x11`.
   Essayé avec KWin X11 et Openbox dans le cloud, jamais sur un vrai PC, et pas encore installé. Pas de bande réservée en mode
   fixe, et une seule barre. `lucarne` lancé dans un terminal dit « mode fenêtre » dans ce cas. Le `.exe` n'est pas fait pour Wine.
-- Encoche vivante, statuts indépendants à droite et Widget Studio : vérifiés par tests et contrôle des places sur toutes les largeurs, pas encore installés ni essayés sur un vrai écran KDE ou Windows. Les mini-panneaux Réseau, Bluetooth et Énergie s'ouvrent sous leur icône respective ; le temps d'écran du module suit la durée de la session en cours.
+- Widgets, trois dispositions et temps d'écran (0.15.0) : pas encore installés, jamais vus sur un vrai écran KDE ni Windows. Vérifiés par tests, captures sans écran et
+  compilation Windows. À gauche comme à droite, les widgets s'arrêtent à la place que prend l'encoche au plus large : sur un petit écran, il peut rester
+  du vide à côté d'elle alors qu'un widget est annoncé sans place. Le temps d'écran suit la fenêtre au premier plan : il demande KDE ou Windows. Les catégories
+  viennent de ce que l'application déclare sous Linux, d'une liste de noms connus sous Windows ; le reste va dans « Autres ». Une absence de plus de trois minutes ne
+  compte pas, un film regardé sans toucher la souris non plus si le lecteur ne retient pas la veille. Carte graphique : son anneau n'apparaît que si le PC en donne l'usage.
+- Qui avait déjà Lucarne garde sa barre : « Façon Mac » n'est d'origine que pour un premier lancement.
 - Aimant et actions au dépôt (0.12.0) : pas encore installés ni essayés sur un vrai PC. Essayés avec de vrais glisser-déposer sous KWin 6.8.4 et 6.3 sans écran, depuis
   une application Wayland et une application X11. Sous Windows, essayés seulement sur le Windows de GitHub. L'ouverture dès le début du glisser demande KDE
   avec Xwayland, ou Windows ; ailleurs, l'encoche réagit quand on arrive dessus. Avec un KWin d'avant sa réécriture (6.3 par exemple), elle peut rester ouverte six

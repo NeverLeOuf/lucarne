@@ -122,6 +122,17 @@ impl Dock {
             cx.peek.dismiss();
             cx.toggle(Open::Search)
         }
+        // Clic droit à côté des icônes : celui d'une icône garde son menu.
+        let bare = ui.input(|i| {
+            i.pointer.secondary_clicked()
+                && i.pointer.interact_pos().is_some_and(|m| {
+                    r.contains(m) && m.x > r.left() + hb && self.item_at(m, r, cx.v).is_none()
+                })
+        });
+        if bare && ui.is_enabled() {
+            cx.peek.dismiss();
+            cx.toggle(Open::Studio)
+        }
         let (now, dt) = ui.input(|i| (i.time, i.stable_dt.min(0.05)));
         let mut left = hb;
         let centers: Vec<(String, f32)> = dock

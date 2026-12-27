@@ -1,12 +1,31 @@
 //! L'îlot des mesures : le nom de l'application au premier plan, puis l'état du PC.
 use super::*;
+use crate::config::Side;
 
-#[derive(Default)]
 pub(super) struct Meters {
     words: Vec<(Word, f32, f32)>, // ce qu'il voudrait montrer, sa largeur, et celle de sa jauge
     pub shown: Vec<(Word, f32)>,
     pub lost: Vec<Meter>, // mesures sans place dans la barre
     gauged: Vec<Meter>,   // mesures qui ont la place pour leur courbe ou leur anneau
+    pub deck: widget::Deck,
+    own: Rect, // le verre du nom et des mesures, à côté de ceux des widgets
+}
+impl Default for Meters {
+    fn default() -> Self {
+        Meters {
+            words: vec![],
+            shown: vec![],
+            lost: vec![],
+            gauged: vec![],
+            deck: Default::default(),
+            own: Rect::ZERO,
+        }
+    }
+}
+impl Meters {
+    pub fn own(&self) -> Rect {
+        self.own
+    }
 }
 impl Island for Meters {
     fn want(&mut self, p: &Painter, cx: &Look, w: &mut place::Want) {
@@ -25,15 +44,11 @@ impl Island for Meters {
                 ))
             }))
         }
-        for &wid in &c.studio {
-            let (_, short, _, _) = studio::live(wid, cx);
-            let sample = short.replace(|ch: char| ch.is_ascii_digit(), "0");
-            let sw = (width(p, &sample, semi(12.0)).min(156.0)) + 34.0;
-            self.words.push((Word::Studio(wid), sw, 0.0));
-        }
         w.words = self.words.iter().map(|w| (w.1, w.2)).collect();
+        w.left = self.deck.want(p, cx, Side::Left);
     }
     fn got(&mut self, plan: &place::Plan) {
+        self.deck.got(&plan.left);
         self.shown.clear();
         self.lost.clear();
         self.gauged.clear();
@@ -46,11 +61,41 @@ impl Island for Meters {
                     }
                 }
                 (Word::Meter(n), None) => self.lost.push(n),
-                (Word::Front | Word::Studio(_), None) => {}
+                (Word::Front, None) => {}
             }
         }
     }
-    fn draw(&mut self, ui: &mut Ui, r: Rect, cx: &mut Cx) {
+    fn panes(&mut self, ctx: &Context, r: Rect, _: &Look) -> Vec<Rect> {
+        let w = self.deck.width();
+        let rest = r.width() - w - if w > 0.0 { place::SPLIT } else { 0.0 };
+        self.own = Rect::from_min_size(
+            r.min,
+            vec2(
+                if self.shown.is_empty() {
+                    0.0
+                } else {
+                    rest.max(0.0)
+                },
+                r.height(),
+            ),
+        );
+        let x = if self.shown.is_empty() {
+            r.left()
+        } else {
+            self.own.right() + place::SPLIT
+        };
+        self.deck.lay(ctx, x, r);
+        [self.own]
+            .into_iter()
+            .chain(self.deck.spots.iter().map(|s| s.1))
+            .collect()
+    }
+    fn draw(&mut self, ui: &mut Ui, _: Rect, cx: &mut Cx) {
+        self.deck.draw(ui, cx, Slot::Meters);
+        let r = self.own;
+        if r.width() < 8.0 {
+            return;
+        }
         let t = cx.t;
         let (resp, h) = hot(ui, cx.reach(r, Slot::Meters), "widgets");
         let mut x = r.left() + 16.0;
@@ -87,65 +132,6 @@ impl Island for Meters {
                         glow(ui, &b, q.shrink2(vec2(1.0, 4.0)), 10.0);
                         cx.peek.dismiss();
                         cx.ask(Ask::Front)
-                    }
-                    if b.secondary_clicked() {
-                        cx.peek.dismiss();
-                        cx.toggle(Open::Studio);
-                    }
-                    x += w;
-                    continue;
-                }
-                Word::Studio(wid) => {
-                    let q = Rect::from_min_size(pos2(x - 8.0, r.top()), vec2(w, r.height()));
-                    let (b, h) = hot(ui, cx.reach(q, Slot::Meters), ("studio-ilot", wid));
-                    rr(
-                        ui.painter(),
-                        q.shrink2(vec2(2.0, 4.0)),
-                        R_CTRL,
-                        t.raised.gamma_multiply(0.35 + 0.55 * h),
-                    );
-                    let (g, short, detail, warn) = studio::live(wid, cx);
-                    text(
-                        ui.painter(),
-                        pos2(x + 4.0, r.center().y),
-                        Align2::CENTER_CENTER,
-                        g,
-                        icon(14.0),
-                        if warn { t.warn } else { t.accent },
-                    );
-                    text_clip(
-                        ui.painter(),
-                        pos2(x + 16.0, r.center().y),
-                        Align2::LEFT_CENTER,
-                        &short,
-                        semi(12.0),
-                        if warn { t.warn } else { t.text },
-                        (w - 28.0).max(16.0),
-                    );
-                    if b.hovered() {
-                        cx.peek.hover = Some((
-                            format!("widget {wid:?}"),
-                            format!(
-                                "{} — {detail}\nClic : ouvrir · Clic droit : Studio",
-                                wid.title()
-                            ),
-                            q.center().x,
-                        ))
-                    }
-                    if b.clicked() {
-                        glow(ui, &b, q.shrink2(vec2(2.0, 4.0)), 10.0);
-                        cx.peek.dismiss();
-                        match wid {
-                            Module::Media => cx.toggle(Open::Music),
-                            Module::Perf => cx.toggle(Open::Monitor),
-                            Module::Weather => cx.toggle(Open::Calendar),
-                            Module::Ai if agents::brief(cx.v, cx.clock).is_some() => {
-                                cx.toggle(Open::Agents)
-                            }
-                            Module::Ai => cx.ask(Ask::Settings("Données")),
-                            Module::ScreenTime => cx.ask(Ask::Hub(0)),
-                            Module::Controls => cx.toggle(Open::Quick),
-                        }
                     }
                     if b.secondary_clicked() {
                         cx.peek.dismiss();

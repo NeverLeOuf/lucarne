@@ -136,6 +136,7 @@ enum Bit {
     Words,
     Menus,
     Buttons,
+    Islands,
 }
 /// Fond d'écran miniature.
 fn backdrop(p: &Painter, s: Rect, t: &Theme) {
@@ -161,6 +162,7 @@ pub fn preset_art(p: &Painter, s: Rect, t: &Theme, i: usize) {
         match i {
             BARE => &[(Bit::Notch, 0.5, true), (Bit::Apps, 0.5, false)],
             FLUID => &[
+                (Bit::Islands, 0.0, true),
                 (Bit::Notch, 0.5, true),
                 (Bit::Buttons, 1.0, true),
                 (Bit::Apps, 0.5, false),
@@ -229,6 +231,7 @@ fn desk(p: &Painter, s: Rect, t: &Theme, bits: &[(Bit, f32, bool)], ghost: bool)
             Bit::Words => (30.0, 8.0),
             Bit::Menus => (40.0, 8.0),
             Bit::Buttons => (24.0, 8.0),
+            Bit::Islands => (46.0, 8.0),
         };
         let (w, h) = (w * k, h * k);
         let cx = if x == 0.0 {
@@ -325,6 +328,16 @@ fn desk(p: &Painter, s: Rect, t: &Theme, bits: &[(Bit, f32, bool)], ghost: bool)
                 rr(p, r, h / 2.0, glass);
                 for i in -1..=1 {
                     p.circle_filled(pos2(cx + i as f32 * 6.0 * k, y), 1.6 * k, ink);
+                }
+            }
+            Bit::Islands => {
+                for i in 0..3 {
+                    let q = Rect::from_min_size(
+                        pos2(r.left() + i as f32 * 16.0 * k, r.top()),
+                        vec2(14.0 * k, h),
+                    );
+                    rr(p, q, h / 2.0, glass);
+                    line(q.center().x, 7.0 * k)
                 }
             }
             Bit::Menus => {
@@ -843,8 +856,8 @@ impl Settings {
             line(
                 ui,
                 t,
-                "Widget Studio",
-                "Ajoute et réorganise tes modules (média, performances, météo, IA, temps d'écran) en direct.",
+                "Personnaliser les widgets",
+                "Musique, performances, météo, assistants IA, temps d'écran, contrôles : glisse-les où tu veux dans la barre.",
                 |ui| {
                     if button(ui, ic::SQUARES_FOUR, "Ouvrir", false, t).clicked() {
                         self.s.update(|d| {
@@ -1286,7 +1299,7 @@ impl Settings {
             line(ui, t, "Date", "À côté de l'heure.", |ui| {
                 toggle(ui, &mut self.c.show_date, t);
             });
-            if self.c.status_in_pill() || (self.c.split && !self.c.status_top()) {
+            if self.c.status_in_pill() || (self.c.split && !self.c.right_top()) {
                 line(
                     ui,
                     t,
@@ -1597,7 +1610,7 @@ impl Settings {
                     },
                 ],
             );
-            let above = self.c.side_top() || self.c.status_top();
+            let above = self.c.side_top() || self.c.right_top();
             if split {
                 show(
                     ui,

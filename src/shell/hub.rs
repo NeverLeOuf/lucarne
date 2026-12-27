@@ -1327,7 +1327,7 @@ impl Hub {
         y += sh + gap;
         let names = [
             "Son par appli",
-            "Widget Studio",
+            "Widgets",
             "Capture",
             "Verrouiller",
             if cfg!(target_os = "linux") {

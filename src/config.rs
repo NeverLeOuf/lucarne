@@ -153,7 +153,7 @@ pub enum Btn {
     Clock,
 }
 
-/// Un module des îlots, réorganisable dans le Widget Studio.
+/// Un widget de la barre, à poser d'un côté ou de l'autre de l'encoche.
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Module {
     #[serde(rename = "media")]
@@ -180,12 +180,111 @@ impl Module {
     ];
     pub fn title(self) -> &'static str {
         match self {
-            Module::Media => "Média",
-            Module::Perf => "Performances",
-            Module::Weather => "Météo & Agenda",
-            Module::Ai => "Activité IA",
+            Module::Media => "Musique",
+            Module::Perf => "Performances du PC",
+            Module::Weather => "Météo et agenda",
+            Module::Ai => "Assistants IA",
             Module::ScreenTime => "Temps d'écran",
             Module::Controls => "Contrôles",
+        }
+    }
+    /// Le côté où il se pose quand on ne le dit pas : l'état de l'ordinateur se cherche à droite.
+    pub fn home(self) -> Side {
+        if self == Module::Controls {
+            Side::Right
+        } else {
+            Side::Left
+        }
+    }
+}
+/// Un côté de l'encoche.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum Side {
+    Left,
+    Right,
+}
+/// Les widgets posés, dans l'ordre où on les lit. Chacun n'a qu'une place.
+#[derive(Serialize, Deserialize, Clone, Default, PartialEq, Debug)]
+#[serde(from = "Laid")]
+pub struct Widgets {
+    #[serde(rename = "gauche")]
+    pub left: Vec<Module>,
+    #[serde(rename = "droite")]
+    pub right: Vec<Module>,
+}
+/// Ce que le fichier peut contenir : les deux côtés, ou la liste d'avant, qui n'avait que la gauche.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Laid {
+    Left(#[serde(deserialize_with = "known")] Vec<Module>),
+    Both {
+        #[serde(default, deserialize_with = "known", rename = "gauche")]
+        left: Vec<Module>,
+        #[serde(default, deserialize_with = "known", rename = "droite")]
+        right: Vec<Module>,
+    },
+}
+impl From<Laid> for Widgets {
+    fn from(l: Laid) -> Self {
+        let (left, right) = match l {
+            Laid::Left(v) => (v, vec![]),
+            Laid::Both { left, right } => (left, right),
+        };
+        let mut w = Widgets::default();
+        for (side, v) in [(Side::Left, left), (Side::Right, right)] {
+            for m in v {
+                if !w.has(m) {
+                    w.side_mut(side).push(m)
+                }
+            }
+        }
+        w
+    }
+}
+impl Widgets {
+    pub fn side(&self, s: Side) -> &Vec<Module> {
+        match s {
+            Side::Left => &self.left,
+            Side::Right => &self.right,
+        }
+    }
+    fn side_mut(&mut self, s: Side) -> &mut Vec<Module> {
+        match s {
+            Side::Left => &mut self.left,
+            Side::Right => &mut self.right,
+        }
+    }
+    pub fn at(&self, m: Module) -> Option<(Side, usize)> {
+        [Side::Left, Side::Right]
+            .into_iter()
+            .find_map(|s| Some((s, self.side(s).iter().position(|x| *x == m)?)))
+    }
+    pub fn has(&self, m: Module) -> bool {
+        self.at(m).is_some()
+    }
+    pub fn is_empty(&self) -> bool {
+        self.left.is_empty() && self.right.is_empty()
+    }
+    pub fn remove(&mut self, m: Module) {
+        self.left.retain(|x| *x != m);
+        self.right.retain(|x| *x != m)
+    }
+    /// À la `i`-ème place parmi les autres : lui-même ne compte pas.
+    pub fn put(&mut self, m: Module, s: Side, i: usize) {
+        self.remove(m);
+        let v = self.side_mut(s);
+        v.insert(i.min(v.len()), m)
+    }
+    /// Un cran vers la gauche ou la droite, en passant par-dessus l'encoche au bout d'un côté.
+    pub fn shift(&mut self, m: Module, right: bool) {
+        match (self.at(m), right) {
+            (Some((Side::Left, i)), true) if i + 1 == self.left.len() => {
+                self.put(m, Side::Right, 0)
+            }
+            (Some((Side::Right, 0)), false) => self.put(m, Side::Left, usize::MAX),
+            (Some((s, i)), true) => self.put(m, s, i + 1),
+            (Some((s, i)), false) => self.put(m, s, i.saturating_sub(1)),
+            (None, _) => {}
         }
     }
 }
@@ -453,8 +552,7 @@ pub struct Config {
     pub files_asked: bool,   // la question a déjà été posée
     #[serde(deserialize_with = "known")]
     pub widgets: Vec<Meter>,
-    #[serde(deserialize_with = "known")]
-    pub studio: Vec<Module>,
+    pub studio: Widgets,
     pub mine: Option<Fields>, // la barre d'avant une barre toute prête
     pub base: Option<usize>,  // la dernière barre toute prête choisie
     pub own: Vec<String>, // goûts réglés à la main, qui suivent d'une barre toute prête à l'autre
@@ -486,6 +584,20 @@ impl Config {
     pub fn clock_in_status(&self) -> bool {
         !self.status_in_pill() && self.buttons.contains(&Btn::Clock)
     }
+    /// L'îlot de droite est en haut : ses boutons, ou des widgets posés à droite de l'encoche.
+    pub fn right_top(&self) -> bool {
+        self.status_top() || (self.split && !self.studio.right.is_empty())
+    }
+    /// Pose un widget. À droite de l'encoche, les boutons restés sur la barre du bas montent l'y rejoindre.
+    pub fn lay(&mut self, m: Module, s: Side, i: usize) {
+        if self.split && s == Side::Right && self.status == Place::Bar {
+            if self.info_in_pill() {
+                self.info = Info::Pill
+            }
+            self.status = Place::Top
+        }
+        self.studio.put(m, s, i)
+    }
     /// Les mesures du PC vivent dans l'encoche : la barre ne garde que les applications et l'état.
     pub fn info_in_pill(&self) -> bool {
         match self.info {
@@ -505,17 +617,18 @@ impl Config {
     /// L'îlot de gauche est en haut : les mesures, les widgets modulaires, ou le nom de l'application comme sur Mac.
     pub fn side_top(&self) -> bool {
         self.info_top()
-            || (self.split && (self.app_menu || !self.studio.is_empty()) && self.info_in_pill())
+            || (self.split
+                && (!self.studio.left.is_empty() || (self.app_menu && self.info_in_pill())))
     }
     /// La barre pleine passe sous l'encoche : celle-ci s'y fond au lieu d'y dessiner un deuxième fond.
     pub fn fused(&self) -> bool {
-        self.solid && (!self.split || self.status_top() || self.side_top())
+        self.solid && (!self.split || self.right_top() || self.side_top())
     }
     /// Bord d'un îlot. Vrai : en bas. Une bulle suit l'îlot qui l'appelle : à lui de répondre.
     pub fn low(&self, i: Slot) -> bool {
         match i {
             Slot::Meters => self.low_main() && !self.side_top(),
-            Slot::Status => self.low_main() && !self.status_top(),
+            Slot::Status => self.low_main() && !self.right_top(),
             Slot::Pill => self.low_pill(),
             Slot::Dock | Slot::Bubble => self.low_main(),
         }
@@ -633,6 +746,14 @@ impl Config {
         // « Pro » se lit comme une barre des tâches : compacte, à gauche, une fenêtre par bouton.
         (self.thick, self.center, self.labels, self.app_menu) =
             (i == FLUID || i == MAC, i != PRO, i == PRO, i == MAC);
+        self.studio = if i == FLUID {
+            Widgets {
+                left: vec![Module::Media, Module::Weather, Module::Perf],
+                right: vec![Module::Controls],
+            }
+        } else {
+            Widgets::default()
+        };
         (self.frost, self.liquid) = (true, i != PRO);
         (self.motion, self.pace) = match i {
             FLUID | MAC => (Moves::Auto, 1.0),
@@ -674,9 +795,18 @@ impl Config {
             .or(self.base)
             .map_or_else(Config::default, |i| self.pure(i));
         let (now, from) = (fields(self), fields(&from));
+        // Les boutons qu'une mise à jour a gardés tels quels, et une barre sans widget, ne sont pas des choix : la barre toute prête
+        // qu'on prend ensuite arrive avec les siens.
+        let kept =
+            self.buttons == [Btn::Net, Btn::Sound, Btn::Battery, Btn::Notifs] && self.pill_status;
         TASTES
             .iter()
             .map(|t| t.0)
+            .filter(|k| match *k {
+                "buttons" | "pill_status" => !kept,
+                "studio" => !self.studio.is_empty(),
+                _ => true,
+            })
             .filter(|k| self.own.iter().any(|o| o == k) || now.get(*k) != from.get(*k))
             .map(String::from)
             .collect()
@@ -786,26 +916,20 @@ impl Config {
 /// Les barres toutes prêtes, dans l'ordre où elles sont proposées : numéro de `Config::preset`, nom, promesse, détail.
 pub const PRESETS: [(usize, &str, &str, &str); 4] = [
     (
-        FLUID,
-        "Signature Smooth",
-        "Fluide et vivante",
-        "Encoche vivante au centre, statuts indépendants à droite, dock fluide en bas. Tout s'efface devant tes fenêtres.",
-    ),
-    (
-        PRO,
-        "Productivité Pro",
-        "Tout à portée de clic",
-        "Mesures en haut à gauche, encoche vivante au centre, raccourcis et statuts à droite, fenêtres titrées en bas.",
-    ),
-    (
         MAC,
         "Façon Mac",
         "Comme sur un MacBook",
         if cfg!(target_os = "linux") {
-            "Nom et menus d'app à gauche, encoche vivante au centre, statuts indépendants à droite, dock fluide en bas."
+            "L'application en cours et ses menus à gauche, l'encoche au centre, le Wi-Fi, le son et l'heure à droite, tes applications en bas. Les menus quittent les fenêtres : relance celles déjà ouvertes."
         } else {
-            "Nom de l'application à gauche, encoche vivante au centre, statuts indépendants à droite, dock fluide en bas."
+            "L'application en cours à gauche, l'encoche au centre, le Wi-Fi, le son et l'heure à droite, tes applications en bas."
         },
+    ),
+    (
+        FLUID,
+        "Îlots et widgets",
+        "Compose ta barre",
+        "Des widgets de verre de chaque côté de l'encoche : musique, météo, performances, contrôles. Clic droit sur la barre pour les changer.",
     ),
     (
         BARE,
@@ -813,13 +937,20 @@ pub const PRESETS: [(usize, &str, &str, &str); 4] = [
         "L'écran rien qu'à toi",
         "100 % de la place pour tes fenêtres. Pousse la souris tout en bas : la barre vient. Tout en haut : l'encoche.",
     ),
+    (
+        PRO,
+        "Productivité Pro",
+        "Tout à portée de clic",
+        "Mesures en haut à gauche, raccourcis et boutons à droite, un bouton titré par fenêtre en bas. Compacte et rapide.",
+    ),
 ];
 pub const BARE: usize = 0;
 pub const FLUID: usize = 1;
 pub const MAC: usize = 2;
 pub const PRO: usize = 3;
 /// Ce qui relève du goût, et son nom : une barre toute prête le propose, un choix fait à la main l'emporte.
-const TASTES: [(&str, &str); 13] = [
+const TASTES: [(&str, &str); 14] = [
+    ("studio", "widgets"),
     ("thick", "densité"),
     ("buttons", "boutons"),
     ("labels", "titres des fenêtres"),
@@ -835,7 +966,8 @@ const TASTES: [(&str, &str); 13] = [
     ("pace", "animations"),
 ];
 /// Tout ce qu'une barre toute prête peut changer, gardé dans « Ma barre ».
-const BAR: [&str; 25] = [
+const BAR: [&str; 26] = [
+    "studio",
     "base",
     "own",
     "split",
@@ -896,11 +1028,11 @@ pub const BUTTONS: [(Btn, &str); 10] = [
     (Btn::Guide, "Guide"),
     (Btn::Prefs, "Réglages"),
 ];
-/// Au premier lancement, la plus belle, sans rien à régler.
+/// Au premier lancement, la plus familière, sans rien à régler.
 impl Default for Config {
     fn default() -> Self {
         let mut c = Self::plain();
-        c.preset(FLUID);
+        c.preset(MAC);
         c
     }
 }
@@ -970,7 +1102,7 @@ impl Config {
             files_default: false,
             files_asked: false,
             widgets: vec![Meter::Cpu, Meter::Ram, Meter::Net],
-            studio: vec![],
+            studio: Widgets::default(),
             mine: None,
             base: None,
             own: vec![],
@@ -997,7 +1129,7 @@ impl Config {
 use serde_json::Value;
 pub type Fields = serde_json::Map<String, Value>;
 /// Une étape par version du fichier ; en ajouter une suffit. Elles passent aussi sur « Ma barre », gardée dans `mine`.
-const STEPS: [fn(&mut Fields); 3] = [
+const STEPS: [fn(&mut Fields); 4] = [
     // 0 → 1 : jusqu'à la 0.4, sans numéro. L'ancien verre a disparu, son réglage aussi.
     |m| {
         m.remove("glass");
@@ -1024,8 +1156,29 @@ const STEPS: [fn(&mut Fields); 3] = [
             m.insert("welcomed".into(), v);
         }
     },
-    // 2 → 3 : encoche vivante et Widget Studio. Les préférences existantes restent intactes.
-    |_| {},
+    // 2 → 3 : jusqu'à la 0.12. L'encoche s'allège dans la barre d'origine : qui avait la sienne la garde telle quelle.
+    |m| {
+        if m.is_empty() {
+            return;
+        }
+        for (k, v) in [
+            ("info", "auto".into()),
+            ("status", "encoche".into()),
+            ("pill_status", true.into()),
+            (
+                "buttons",
+                serde_json::json!(["reseau", "son", "batterie", "notifs"]),
+            ),
+        ] {
+            m.entry(k).or_insert(v);
+        }
+    },
+    // 3 → 4 : la barre d'origine devient « Façon Mac ». Les menus ne quittent les fenêtres que chez les nouveaux.
+    |m| {
+        if !m.is_empty() {
+            m.entry("app_menu").or_insert(false.into());
+        }
+    },
 ];
 /// Version du fichier, écrite dans `version`.
 const VERSION: u64 = STEPS.len() as u64;
@@ -1452,7 +1605,7 @@ mod tests {
     fn mots_du_fichier() {
         let m = json(
             r#"{"theme":"sombre","palette":"nord","accent":"250","mode":"cachee","pill_mode":"fixe","info":"haut","status":"encoche","edge":"jamais","motion":"calmes","files_sort":"-date",
-            "buttons":["fichiers","outils","reseau","bluetooth","son","batterie","notifs","heure","guide","reglages"],"widgets":["cpu","ram","net","up","temp","disk","weather","todo","event","uptime"],"studio":["media","perf","meteo","ia","ecran","controles"]}"#,
+            "buttons":["fichiers","outils","reseau","bluetooth","son","batterie","notifs","heure","guide","reglages"],"widgets":["cpu","ram","net","up","temp","disk","weather","todo","event","uptime"],"studio":{"gauche":["media","perf","meteo"],"droite":["ia","ecran","controles"]}}"#,
         );
         let c = read(&m);
         assert!(
@@ -1486,7 +1639,8 @@ mod tests {
         assert!(
             c.buttons == BUTTONS.map(|b| b.0)
                 && c.widgets == WIDGETS.map(|w| w.0)
-                && c.studio == Module::ALL
+                && c.studio.left == Module::ALL[..3]
+                && c.studio.right == Module::ALL[3..]
         );
         let out = fields(&c);
         for (k, v) in &m {
@@ -1512,8 +1666,8 @@ mod tests {
         migrate(&mut m);
         assert_eq!(
             Value::Object(m.clone()),
-            serde_json::json!({"version": VERSION, "city": "Lille", "expert": true, "split": false, "info": "auto", "status": "barre", "notch": false, "hide_taskbar": false, "auto_hide": false,
-            "mine": {"solid": true, "expert": true, "split": false, "info": "auto", "status": "barre", "notch": false, "hide_taskbar": false, "auto_hide": false}})
+            serde_json::json!({"version": VERSION, "city": "Lille", "expert": true, "split": false, "info": "auto", "status": "barre", "notch": false, "hide_taskbar": false, "auto_hide": false, "app_menu": false, "pill_status": true, "buttons": ["reseau", "son", "batterie", "notifs"],
+            "mine": {"solid": true, "expert": true, "split": false, "info": "auto", "status": "barre", "notch": false, "hide_taskbar": false, "auto_hide": false, "app_menu": false, "pill_status": true, "buttons": ["reseau", "son", "batterie", "notifs"]}})
         );
         let once = m.clone();
         migrate(&mut m);
@@ -1550,6 +1704,59 @@ mod tests {
             std::fs::read_to_string(p.with_extension("v0.json")).unwrap(),
             r#"{"glass":true}"#
         );
+    }
+    /// Qui avait déjà Lucarne garde sa barre, et trouve les nouvelles entières s'il en choisit une.
+    #[test]
+    fn la_barre_d_avant_reste() {
+        // Tel que l'écrivait la 0.12 après l'accueil : la barre d'origine n'y figure pas.
+        let mut c = read(&json(r#"{"version":2,"welcomed":true}"#));
+        assert!(c.status_in_pill() && c.pill_status && !c.app_menu && c.studio.is_empty());
+        assert_eq!(c.buttons, [Btn::Net, Btn::Sound, Btn::Battery, Btn::Notifs]);
+        for i in [MAC, FLUID, BARE] {
+            c.choose(i);
+            assert!(c.touched().is_empty(), "{i} : {:?}", c.touched());
+        }
+        c.back();
+        assert!(c.status_in_pill() && c.pill_status && c.studio.is_empty());
+    }
+    /// Un widget n'a qu'une place. Le ranger, le changer de côté ou relire l'ancienne liste n'en perd ni n'en double aucun.
+    #[test]
+    fn widgets_ranges() {
+        use Module::*;
+        let w = |j: &str| read(&json(&format!(r#"{{"version":3,"studio":{j}}}"#))).studio;
+        assert_eq!(
+            w(r#"["media","perf","media","inconnu"]"#).left,
+            [Media, Perf]
+        );
+        let mut v = w(r#"{"gauche":["media"],"droite":["media","controles"]}"#);
+        assert_eq!(
+            (v.left.clone(), v.right.clone()),
+            (vec![Media], vec![Controls])
+        );
+        v.put(Perf, Side::Left, 0);
+        assert_eq!(v.left, [Perf, Media]);
+        v.put(Perf, Side::Left, usize::MAX);
+        assert_eq!(v.left, [Media, Perf]);
+        // Au clavier, l'encoche n'arrête pas : le dernier de gauche passe premier à droite, et revient.
+        v.shift(Perf, true);
+        assert_eq!(
+            (v.left.clone(), v.right.clone()),
+            (vec![Media], vec![Perf, Controls])
+        );
+        v.shift(Perf, false);
+        assert_eq!(
+            (v.left.clone(), v.right.clone()),
+            (vec![Media, Perf], vec![Controls])
+        );
+        v.shift(Media, false);
+        assert_eq!(v.left, [Media, Perf], "déjà au bout");
+        let j = serde_json::to_string(&v).unwrap();
+        assert_eq!(w(&j), v);
+        // À droite de l'encoche, les boutons du bas montent rejoindre le widget.
+        let mut c = Config::plain();
+        c.set_layout(1);
+        c.lay(Controls, Side::Right, 0);
+        assert!(c.status == Place::Top && c.right_top() && !c.low(Slot::Status));
     }
     /// Un voisin tient le verrou : on attend son tour au lieu d'écrire par-dessus lui, sauf au moment de quitter.
     #[test]
@@ -1641,6 +1848,8 @@ mod tests {
                 city: c.city.clone(),
                 welcomed: c.welcomed,
                 expert: true,
+                pill_status: true,
+                buttons: vec![Btn::Net, Btn::Sound, Btn::Battery, Btn::Notifs],
                 ..Config::plain()
             };
             assert!(
@@ -1665,7 +1874,7 @@ mod tests {
         let c = f.first();
         assert!(
             c == Config::default()
-                && c.is_preset(FLUID)
+                && c.is_preset(MAC)
                 && !c.welcomed
                 && !c.expert
                 && c.touched().is_empty()

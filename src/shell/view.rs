@@ -121,6 +121,16 @@ impl View {
         .filter(|n| !n.is_empty())
     }
 
+    // ---------- widgets ----------
+    /// Posé, et il a trouvé sa place.
+    pub fn shows(&self, m: Module) -> bool {
+        self.laid.contains(&m)
+    }
+    /// L'heure se lit à côté de l'encoche : celle-ci n'a pas à la répéter.
+    pub fn clock_out(&self) -> bool {
+        self.cfg.clock_in_status() || self.shows(Module::Controls)
+    }
+
     // ---------- bureaux ----------
     pub fn desks_width(&self) -> f32 {
         if self.desks.len() > 1 {

@@ -154,7 +154,7 @@ pub fn all(c: &Config) -> Vec<Knob> {
         One,
         B,
         "pill_mode",
-        if c.status_top() || c.side_top() {
+        if c.right_top() || c.side_top() {
             "Barre du haut : quand se montrer"
         } else {
             "Encoche : quand se montrer"
@@ -283,6 +283,28 @@ pub fn all(c: &Config) -> Vec<Knob> {
                         c.widgets.retain(|x| *x != w)
                     } else {
                         c.widgets.push(w)
+                    }
+                })
+            })
+            .collect(),
+    );
+    add(
+        true,
+        Many,
+        B,
+        "studio",
+        "Widgets de la barre",
+        "musique performances météo agenda assistants ia temps d'écran contrôles personnaliser",
+        ic::SQUARES_FOUR,
+        Module::ALL
+            .iter()
+            .map(|&m| {
+                let on = c.studio.has(m);
+                way(m.title(), on, &|c| {
+                    if on {
+                        c.studio.remove(m)
+                    } else {
+                        c.lay(m, m.home(), usize::MAX)
                     }
                 })
             })

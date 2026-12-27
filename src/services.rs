@@ -1,5 +1,5 @@
 //! Services communs : statistiques, index, météo, paroles, actions, icônes.
-use crate::{index::Index, state::*, sys, theme::Seed};
+use crate::{config::Module, index::Index, state::*, sys, theme::Seed};
 use std::{
     collections::{HashMap, HashSet},
     path::{Path, PathBuf},
@@ -178,6 +178,8 @@ pub fn start(s: &S) {
     crate::guard::service("stats", move || stats(&s2));
     let s2 = s.clone();
     crate::guard::service("web", move || web(&s2));
+    let s2 = s.clone();
+    crate::guard::service("écran", move || crate::screen::run(&s2));
     let s2 = s.clone();
     crate::guard::service("look", move || look(&s2, true));
     let s2 = s.clone();
@@ -597,7 +599,12 @@ fn stats(s: &S) {
             list.sort_by(|a, b| b.1.total_cmp(&a.1).then(b.2.cmp(&a.2)));
             list.truncate(6);
         }
-        let gpu_busy = gpu.read().map(|g| g.busy);
+        // La carte graphique ne se lit que pour qui la montre : l'interroger la tient éveillée.
+        let gpu_busy = s
+            .get()
+            .want_gpu
+            .then(|| gpu.read().map(|g| g.busy))
+            .flatten();
         s.update(|d| {
             let st = &mut d.stats;
             for (q, v) in [
@@ -642,7 +649,15 @@ fn stats(s: &S) {
                 }
             };
             let pct = |v: f32| format!("{:.0}", v * 100.0);
+            let rings = if d.cfg.studio.has(Module::Perf) {
+                [sy.global_cpu_usage() / 100.0, ram, gpu_busy.unwrap_or(0.0)]
+                    .map(pct)
+                    .join(" ")
+            } else {
+                String::new()
+            };
             let now = [
+                rings,
                 on(Meter::Cpu, &|| pct(sy.global_cpu_usage() / 100.0)),
                 on(Meter::Ram, &|| pct(ram)),
                 on(Meter::Temp, &|| format!("{:.0}", temp.unwrap_or(0.0))),

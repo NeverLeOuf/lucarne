@@ -61,12 +61,29 @@ pub fn demo(s: &S, dark: bool) {
         d.stats.temp,
         d.stats.cores,
     ) = (15 << 30, 32 << 30, Some(52.0), vec![0.2; 16]);
+    d.stats.gpu = Some(0.38);
     d.stats.disks = vec![("/".into(), 180 << 30, 500 << 30)];
     d.stats.top = vec![
         ("firefox".into(), 6.2, 1_900_000_000),
         ("rustc".into(), 4.1, 820_000_000),
         ("kwin_wayland".into(), 1.3, 310_000_000),
     ];
+    use crate::screen::{Day, Kind, Spent};
+    d.screen = std::sync::Arc::new(Day {
+        date: now.date_naive(),
+        apps: [
+            ("Firefox", Kind::Web, 5460),
+            ("Kate", Kind::Code, 3900),
+            ("Discord", Kind::Talk, 1500),
+            ("Spotify", Kind::Media, 720),
+        ]
+        .map(|(n, kind, secs)| Spent {
+            name: n.into(),
+            kind,
+            secs,
+        })
+        .to_vec(),
+    });
     d.weather = Some(Weather {
         place: "Exemple".into(),
         temp: 9.0,
@@ -218,7 +235,7 @@ fn agents(kind: &str) -> crate::agents::Agents {
 }
 
 /// `scene` : nom de panneau (search, hub…), « welcome:1 » (étape de l'accueil), « search:texte », « media », « files », « tasks:demo »…
-/// Options : `--cfg={"split":true}` (réglages), `--mouse=x,y` (curseur posé dès la trentième image), `--film`,
+/// Options : `--cfg={"split":true}` (réglages), `--mouse=x,y` (curseur posé dès la trentième image), `--tient=x,y,x,y` (un glisser qu'on ne lâche pas), `--film`,
 /// `--taille=largeur,hauteur`, `--scroll=pixels`, `--agendas` (deux agendas en ligne), `--zone` (icônes de notification), `--bureaux` (quatre bureaux), `--agents=travaille|attend|fini|tout` (agents IA), `--flou` (imite le flou du compositeur), `--fenetre=x,y,largeur,hauteur` (une fenêtre derrière la barre).
 pub fn run(args: &[String]) -> Result<(), String> {
     let scene = args.first().map_or("bar", |s| s.as_str());
@@ -494,6 +511,24 @@ pub fn run(args: &[String]) -> Result<(), String> {
                 pressed: f == 40,
                 modifiers: Default::default(),
             });
+        }
+        // Un glisser qu'on ne lâche pas : `--tient=x,y,x,y`, d'où à où.
+        if f >= 40
+            && let Some([a, b, c, d]) = opt("--tient=")
+                .map(|v| v.split(',').filter_map(|n| n.parse::<f32>().ok()).collect())
+                .and_then(|v: Vec<f32>| <[f32; 4]>::try_from(v).ok())
+        {
+            let k = ((f - 41) as f32 / 12.0).clamp(0.0, 1.0);
+            raw.events
+                .push(egui::Event::PointerMoved(pos2(a, b).lerp(pos2(c, d), k)));
+            if f == 40 {
+                raw.events.push(egui::Event::PointerButton {
+                    pos: pos2(a, b),
+                    button: PointerButton::Primary,
+                    pressed: true,
+                    modifiers: Default::default(),
+                })
+            }
         }
         if f == 40
             && tool.is_none()

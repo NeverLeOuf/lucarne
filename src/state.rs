@@ -473,7 +473,10 @@ pub struct Data {
     pub stats: Stats,
     pub want: u8, // qui regarde les mesures : 0 personne, 1 la barre, 2 un panneau détaillé
     pub blur: bool, // le compositeur sait flouter ce qu'il y a derrière
-    pub looks: HashMap<usize, (u8, bool)>, // la même chose, barre par barre
+    pub want_gpu: bool, // quelqu'un regarde la carte graphique
+    pub looks: HashMap<usize, Gaze>, // la même chose, barre par barre
+    pub screen: Arc<crate::screen::Day>, // temps d'écran du jour
+    pub away: bool, // plus personne devant l'écran ; suivi seulement pour le temps d'écran
     pub want_net: bool, // panneau rapide ouvert
     pub weather: Option<Weather>,
     pub weather_err: Option<String>,
@@ -500,13 +503,21 @@ pub struct Data {
     pub update: crate::update::Update,
 }
 
+/// Ce qu'une barre montre, et qu'il faut donc mesurer.
+#[derive(Clone, Copy, Default, PartialEq, Debug)]
+pub struct Gaze {
+    pub stats: u8, // 0 rien, 1 quelques mesures, 2 tout le détail
+    pub gpu: bool,
+    pub net: bool,
+}
 impl Data {
     /// Une barre dit ce qu'elle montre ; on mesure pour la plus curieuse.
-    pub fn look(&mut self, id: usize, f: impl FnOnce(&mut (u8, bool))) {
+    pub fn look(&mut self, id: usize, f: impl FnOnce(&mut Gaze)) {
         f(self.looks.entry(id).or_default());
-        self.looks.retain(|_, l| *l != (0, false));
-        self.want = self.looks.values().map(|l| l.0).max().unwrap_or(0);
-        self.want_net = self.looks.values().any(|l| l.1);
+        self.looks.retain(|_, l| *l != Gaze::default());
+        self.want = self.looks.values().map(|l| l.stats).max().unwrap_or(0);
+        self.want_net = self.looks.values().any(|l| l.net);
+        self.want_gpu = self.looks.values().any(|l| l.gpu);
     }
 }
 

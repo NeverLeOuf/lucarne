@@ -976,7 +976,7 @@ fn cells(p: &Painter, cx: &Look, seen: &agents::Seen) -> Vec<(Cell, f32)> {
     let now = cx.clock;
     let c = &cx.v.cfg;
     let mut v = vec![];
-    if !c.clock_in_status() {
+    if !cx.v.clock_out() {
         let date = if c.show_date {
             width(p, &date_label(now), regular(13.0)) + 8.0
         } else {
@@ -1034,8 +1034,8 @@ fn cells(p: &Painter, cx: &Look, seen: &agents::Seen) -> Vec<(Cell, f32)> {
         ))
     }
     let high = cx.v.agents.high(now);
-    // Son module, à côté, le dit déjà.
-    let beside = c.split && c.info_in_pill() && c.studio.contains(&Module::Ai);
+    // Son widget, à côté, le dit déjà.
+    let beside = cx.v.shows(Module::Ai);
     // Un quota bas peut durer des jours : l'encoche n'en parle que pendant qu'un agent s'en sert.
     if let Some(q) = high.first().filter(|_| agent.is_some() && !beside) {
         v.push((
@@ -1050,7 +1050,7 @@ fn cells(p: &Painter, cx: &Look, seen: &agents::Seen) -> Vec<(Cell, f32)> {
         ))
     }
     // Réseau et son dans l'encoche seulement si tous les boutons y vivent.
-    if c.pill_status && c.status_in_pill() {
+    if c.pill_status && c.status_in_pill() && !cx.v.shows(Module::Controls) {
         v.push((Cell::Controls, 72.0))
     }
     let playing = cx.v.media.as_ref().is_some_and(|m| m.playing);
@@ -1084,7 +1084,12 @@ fn cells(p: &Painter, cx: &Look, seen: &agents::Seen) -> Vec<(Cell, f32)> {
             at,
             (
                 Cell::Media,
-                if room < 190.0 { 78.0 } else { want.min(room) },
+                // Le widget, à côté, dit déjà le titre.
+                if room < 190.0 || cx.v.shows(Module::Media) {
+                    78.0
+                } else {
+                    want.min(room)
+                },
             ),
         );
     }

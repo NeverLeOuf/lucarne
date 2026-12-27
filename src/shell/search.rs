@@ -2483,8 +2483,8 @@ fn commands() -> Vec<(&'static str, &'static str, &'static str, Do)> {
             Do::Go(Open::Guide),
         ),
         (
-            "Widget Studio",
-            "widgets îlots modulaires personnaliser édition barre",
+            "Personnaliser les widgets",
+            "widget studio îlots modules édition barre",
             ic::SQUARES_FOUR,
             Do::Go(Open::Studio),
         ),

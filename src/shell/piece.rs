@@ -11,6 +11,10 @@ pub(super) trait Island {
     fn want(&mut self, _: &Painter, _: &Look, _: &mut place::Want) {}
     /// Ce qu'il a obtenu.
     fn got(&mut self, _: &place::Plan) {}
+    /// Ses verres dans la place obtenue : un seul, ou un par widget posé à côté de lui.
+    fn panes(&mut self, _: &Context, r: Rect, _: &Look) -> Vec<Rect> {
+        vec![r]
+    }
     fn draw(&mut self, ui: &mut Ui, r: Rect, cx: &mut Cx);
 }
 /// Un panneau, qui naît d'un îlot.
@@ -83,6 +87,7 @@ panels! {
     Studio studio: studio::Studio, Center;
     Welcome welcome: welcome::Welcome, Center;
     Agents agents: agents::Agents, Pill;
+    Screen screen: widget::Screen, Under(Slot::Meters);
 }
 impl Pieces {
     /// La bulle n'a rien à elle : elle montre un panneau.
@@ -101,6 +106,7 @@ impl Pieces {
 pub(super) enum Ask {
     Open(Open),
     Toggle(Open),
+    Under(Open, Slot, f32), // une bulle, sous l'îlot et à l'endroit d'où on l'appelle
     Hub(usize), // l'encoche sur un onglet, sans attendre la souris ; une seconde fois la referme
     Page(usize), // l'encoche sur un onglet, et elle suit la souris
     Day(NaiveDate), // le calendrier sur un jour

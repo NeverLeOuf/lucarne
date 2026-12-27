@@ -34,6 +34,7 @@ mod studio;
 mod switch;
 mod tray;
 mod welcome;
+mod widget;
 use crate::{
     guard::{self, Retry},
     icons as ic,
@@ -143,11 +144,10 @@ struct Vis {
     grace: f64,
 }
 
-/// Ce que montre l'îlot de gauche : le nom de l'application au premier plan, un widget modulaire, ou une mesure.
+/// Ce que montre l'îlot de gauche : le nom de l'application au premier plan, ou une mesure.
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Word {
     Front,
-    Studio(Module),
     Meter(Meter),
 }
 
@@ -201,7 +201,9 @@ pub(crate) struct View {
     gpu: Option<f32>,
     uptime: u64,
     alert: Option<(&'static str, f32)>,
-    front: String, // dernière fenêtre active
+    front: String,     // dernière fenêtre active
+    laid: Vec<Module>, // widgets qui ont trouvé leur place
+    day: Arc<crate::screen::Day>,
 }
 
 pub struct Shell {
@@ -245,7 +247,7 @@ pub struct Shell {
     squeezed: Vec<String>,
     wave: (f64, Vec2), // début de l'arrivée des cartes, et d'où elles viennent
     width: f32,
-    want: u8,
+    want: (u8, bool), // mesures demandées, et carte graphique
     glass: crate::glass::Glass,
     pub full: Option<Rect>, // l'écran entier, quand la fenêtre n'en couvre qu'une bande
     pub panes: Vec<(Rect, f32)>, // verres de cette image : le compositeur floute derrière
@@ -253,6 +255,7 @@ pub struct Shell {
     beat: pill::Beat,       // les barres de musique, à la hauteur où on les voit
     heard: bool,            // elles se montrent : le son est écouté
     was: (Open, usize),     // panneau et onglet de l'image précédente
+    call: Option<(Open, Slot, f32)>, // bulle ouverte, et d'où on l'a appelée
     fallen: Open,           // panneau tombé sur une erreur : il se referme sans être redessiné
 }
 
@@ -307,7 +310,7 @@ impl Shell {
             squeezed: vec![],
             wave: (-9.0, Vec2::ZERO),
             width: 1280.0,
-            want: 0,
+            want: (0, false),
             panes: vec![],
             glass: Default::default(),
             full: None,
@@ -315,6 +318,7 @@ impl Shell {
             beat: Default::default(),
             heard: false,
             was: (Open::None, 0),
+            call: None,
             fallen: Open::None,
         }
     }
@@ -398,7 +402,10 @@ impl Shell {
     pub fn islands(&self) -> Vec<(Rect, f32)> {
         let mut v: Vec<(Rect, f32)> = Slot::ALL
             .into_iter()
-            .map(|i| (self.seen(i), lerp(24.0..=R_PANEL, self.body[i].prog)))
+            .flat_map(|i| {
+                let radius = lerp(24.0..=R_PANEL, self.body[i].prog);
+                self.panes_of(i).into_iter().map(move |r| (r, radius))
+            })
             .collect();
         v.extend(
             self.peek
@@ -415,6 +422,31 @@ impl Shell {
         });
         v
     }
+    /// Les verres d'un îlot, là où on les voit : entre deux widgets, le bureau reste à portée de clic.
+    fn panes_of(&self, i: Slot) -> Vec<Rect> {
+        let r = self.seen(i);
+        let deck = match i {
+            Slot::Meters => &self.pieces.meters.deck,
+            Slot::Status => &self.pieces.status.deck,
+            _ => return vec![r],
+        };
+        if deck.spots.is_empty() || self.v.cfg.solid {
+            return vec![r];
+        }
+        let own = if i == Slot::Meters {
+            self.pieces.meters.own()
+        } else {
+            self.pieces.status.own()
+        };
+        deck.spots
+            .iter()
+            .map(|s| s.1)
+            .chain([own])
+            // L'îlot a pu glisser depuis qu'ils ont été placés.
+            .map(|q| Rect::from_x_y_ranges(q.x_range(), r.y_range()).intersect(r))
+            .filter(|q| q.width() > 8.0)
+            .collect()
+    }
     #[cfg(target_os = "linux")]
     /// Zones qui reçoivent la souris ; plein écran quand un panneau attend un clic extérieur.
     pub fn regions(&self) -> Vec<Rect> {
@@ -424,7 +456,7 @@ impl Shell {
         let mut v: Vec<Rect> = Slot::ALL
             .into_iter()
             .filter(|i| *i != Slot::Bubble || self.body[Slot::Bubble].prog > 0.0)
-            .map(|i| (i, self.seen(i)))
+            .flat_map(|i| self.panes_of(i).into_iter().map(move |r| (i, r)))
             .filter(|(_, r)| r.bottom() > 0.0 && r.top() < self.high)
             .map(|(i, r)| self.see().reach(r, i))
             .collect();
@@ -462,6 +494,9 @@ impl Shell {
     }
     /// Îlot d'où sort la bulle d'un panneau ; la pilule quand les boutons sont rangés dedans.
     fn anchor(&self, o: Open) -> Slot {
+        if let Some((_, i, _)) = self.call.filter(|c| c.0 == o) {
+            return i;
+        }
         let from = self
             .pieces
             .panel(o)
@@ -507,7 +542,7 @@ impl Shell {
         if !c.solid {
             return vec![];
         }
-        let top = if c.status_top() {
+        let top = if c.right_top() {
             Some(Slot::Status)
         } else if c.side_top() {
             Some(Slot::Meters)
@@ -529,6 +564,9 @@ impl Shell {
     }
     /// D'où sort la bulle d'un panneau.
     fn pop_x(&self, o: Open) -> f32 {
+        if let Some((_, _, x)) = self.call.filter(|c| c.0 == o) {
+            return x;
+        }
         match o {
             Open::App => {
                 let r = self.body[Slot::Dock].rect.rect();
@@ -618,7 +656,7 @@ impl Shell {
         }
         self.open = o;
         if o != Open::None {
-            self.fallen = Open::None
+            (self.fallen, self.call) = (Open::None, None)
         }
         self.by_key = false;
         self.focus_seen = false;
@@ -644,7 +682,7 @@ impl Shell {
                 p.open(cx)
             }
         });
-        self.s.get().look(self.id, |l| l.1 = o == Open::Quick);
+        self.s.get().look(self.id, |l| l.net = o == Open::Quick);
         self.s.poke();
     }
     fn set_tab(&mut self, i: usize) {
@@ -753,6 +791,12 @@ impl Shell {
         match a {
             Ask::Open(o) => self.set_open(o),
             Ask::Toggle(o) => self.toggle(o),
+            Ask::Under(o, i, x) => {
+                self.toggle(o);
+                if self.open == o {
+                    self.call = Some((o, i, x))
+                }
+            }
             Ask::Hub(tab) => self.hub_at(tab),
             Ask::Page(tab) => {
                 self.pieces.hub.tab = tab;
@@ -888,6 +932,9 @@ impl Shell {
             v.mcp = d.mcp.clone()
         }
         (v.awake, v.quiet) = (d.awake, d.quiet);
+        if !Arc::ptr_eq(&v.day, &d.screen) {
+            v.day = d.screen.clone()
+        }
         if !Arc::ptr_eq(&v.agents, &d.agents) {
             v.agents = d.agents.clone()
         }
@@ -955,7 +1002,15 @@ impl Shell {
             }
             self.pieces.pill.stash_n = saved;
         }
+        let was = self.v.windows.iter().position(|w| w.id == self.v.front);
         self.v.track_front();
+        // Le temps d'écran change d'application avec nous.
+        if self.lead
+            && self.v.cfg.studio.has(Module::ScreenTime)
+            && was != self.v.windows.iter().position(|w| w.id == self.v.front)
+        {
+            self.s.poke()
+        }
         if let Some(id) = ask {
             self.open_menu(&id)
         }
@@ -1330,10 +1385,17 @@ impl Shell {
         self.peek_ui(root, &dock);
         self.pieces.dock.items = dock;
         // Les mesures ne tournent vraiment que si quelqu'un les regarde.
+        let rings = [
+            (Slot::Meters, &self.pieces.meters.deck),
+            (Slot::Status, &self.pieces.status.deck),
+        ]
+        .into_iter()
+        .any(|(i, d)| d.shown.iter().any(|w| w.0 == Module::Perf) && !self.vis_of(i).hidden);
         let want =
             if self.open == Open::Monitor || (self.open == Open::Hub && self.pieces.hub.tab == 3) {
                 2
             } else if matches!(self.open, Open::Studio | Open::Net)
+                || rings
                 || (self.pieces.meters.shown.iter().any(|w| w.0 != Word::Front)
                     && !self.vis_of(Slot::Meters).hidden)
             {
@@ -1341,9 +1403,10 @@ impl Shell {
             } else {
                 0
             };
-        if want != self.want {
-            self.want = want;
-            self.s.get().look(self.id, |l| l.0 = want);
+        let gaze = (want, rings || self.open == Open::Studio);
+        if gaze != self.want {
+            self.want = gaze;
+            self.s.get().look(self.id, |l| (l.stats, l.gpu) = gaze);
             self.s.poke()
         }
         // Le son non plus n'est écouté que si des barres de musique se voient.
@@ -1614,6 +1677,14 @@ impl Shell {
                 shown.min.x = c.right()
             }
         }
+        // Un verre par widget. S'ils ne se placent pas, l'îlot garde le sien.
+        let panes = if neighbour {
+            guard::catch(|| self.lend(|p, cx| p.island(i).map(|p| p.panes(&ctx, r, &cx.look))))
+                .flatten()
+        } else {
+            None
+        }
+        .unwrap_or_else(|| vec![r]);
         let mut skin = self.t;
         if !self.v.cfg.frost {
             skin.bg = skin
@@ -1691,7 +1762,16 @@ impl Shell {
             } else {
                 r
             };
-            self.plate(&p, i as usize, r, to, radius, &skin, k)
+            if panes.len() < 2 {
+                self.plate(&p, i as usize, r, to, radius, &skin, k)
+            } else {
+                for (n, q) in panes.iter().enumerate() {
+                    let q = q.intersect(r);
+                    if q.width() > 8.0 {
+                        self.plate(&p, 20 + 10 * i as usize + n, q, q, radius, &skin, k)
+                    }
+                }
+            }
         }
         let clip = r.shrink(1.0).intersect(shown);
         // Contenu fermé : s'efface dès que l'îlot grandit.
@@ -1794,8 +1874,7 @@ impl Shell {
             if self.open != what {
                 u.disable()
             }
-            let lit =
-                self.left.is_none() && self.pieces.pill.idle() && !self.v.cfg.clock_in_status();
+            let lit = self.left.is_none() && self.pieces.pill.idle() && !self.v.clock_out();
             // Les onglets se découvrent derrière l'heure, à mesure qu'elle va vers son coin : rien ne se lit dessous.
             self.veil = if what == Open::Hub && lit && k < 1.0 {
                 let (at, size, _) = self.hinge_at(root.painter(), r, k);
@@ -1813,7 +1892,7 @@ impl Shell {
         } else if k > 0.0
             && self.body[i].shown == Open::Hub
             && self.pieces.pill.idle()
-            && !self.v.cfg.clock_in_status()
+            && !self.v.clock_out()
         {
             self.draw_hinge(root, r, clip, k, 1.0)
         }
@@ -1852,7 +1931,7 @@ impl Shell {
             self.t.text,
         );
         let to = pos2(r.left() + 16.0 + g.size().x / 2.0, r.top() + 34.0);
-        if self.v.cfg.clock_in_status() {
+        if self.v.clock_out() {
             return (to, g.size(), g);
         }
         let (at, size) = if pace().kind == Motion::Calm && k < 1.0 {
@@ -1940,7 +2019,7 @@ impl Shell {
             split: c.split,
             center: c.center,
             meters_top: c.side_top(),
-            buttons_top: c.status_top(),
+            buttons_top: c.right_top(),
         };
         let (want, plan) = self.lend(|pieces, cx| {
             let mut want = place::Want::default();
@@ -1957,6 +2036,10 @@ impl Shell {
             }
             (want, plan)
         });
+        self.v.laid = [&self.pieces.meters.deck, &self.pieces.status.deck]
+            .into_iter()
+            .flat_map(|d| d.shown.iter().map(|w| w.0))
+            .collect();
         self.tell_squeezed(want.titled > 0 && plan.title.is_none());
         plan
     }
@@ -1991,6 +2074,12 @@ impl Shell {
                     .map(|w| w.1.to_lowercase()),
             )
         }
+        v.extend(
+            [&self.pieces.meters.deck, &self.pieces.status.deck]
+                .into_iter()
+                .flat_map(|d| &d.lost)
+                .map(|m| format!("widget « {} »", m.title())),
+        );
         if v != self.squeezed {
             self.s.get().squeezed = v.clone();
             self.squeezed = v
@@ -2767,10 +2856,10 @@ mod essais {
         };
         let r = b.shell.seen(Slot::Bubble);
         assert!((r.center() - pos2(800.0, 450.0)).length() < 1.0);
-        // La deuxième carte : l'effet est immédiat, l'accueil reste.
+        // La deuxième carte, « Îlots et widgets » : l'effet est immédiat, l'accueil reste.
         clic(&mut b, pos2(r.center().x, r.top() + 150.0));
         b.images(30, vec![]);
-        assert!(b.s.get().cfg.is_preset(crate::config::PRO) && b.shell.open == Open::Welcome);
+        assert!(b.s.get().cfg.is_preset(crate::config::FLUID) && b.shell.open == Open::Welcome);
         let suite = |b: &mut Banc| {
             let r = b.shell.seen(Slot::Bubble);
             clic(b, pos2(r.right() - 60.0, r.bottom() - 38.0));
@@ -3778,8 +3867,14 @@ mod essais {
         let (ctx, s) = (Context::default(), Shared::demo());
         let mut a = Shell::new(&ctx, s.clone());
         a.id = 1;
-        s.get().look(1, |l| *l = (2, true));
-        s.get().look(2, |l| l.0 = 1);
+        s.get().look(1, |l| {
+            *l = Gaze {
+                stats: 2,
+                gpu: true,
+                net: true,
+            }
+        });
+        s.get().look(2, |l| l.stats = 1);
         assert!(s.get().want == 2 && s.get().want_net);
         drop(a);
         assert!(
@@ -4067,27 +4162,170 @@ mod essais {
             assert_eq!(b.shell.open, o);
         }
     }
-    /// Widget Studio : ouverture, activation des îlots modulaires, rendu sans chevauchement et réorganisation.
-    #[test]
-    fn widget_studio_ilots_modulaires() {
+    fn souris(b: &mut Banc, m: Pos2, pressed: bool) {
+        b.image(vec![
+            egui::Event::PointerMoved(m),
+            egui::Event::PointerButton {
+                pos: m,
+                button: PointerButton::Primary,
+                pressed,
+                modifiers: Default::default(),
+            },
+        ]);
+    }
+    /// Un glisser entier, avec ses étapes : la barre suit pendant qu'on tient le widget.
+    fn glisse(b: &mut Banc, de: Pos2, a: Pos2) {
+        souris(b, de, true);
+        for i in 1..=12 {
+            b.image(vec![egui::Event::PointerMoved(de.lerp(a, i as f32 / 12.0))]);
+        }
+        b.images(30, vec![]);
+        souris(b, a, false);
+        b.images(40, vec![]);
+    }
+    /// Une barre à widgets, sur un grand écran, l'accueil passé.
+    fn avec_widgets(f: impl FnOnce(&mut crate::config::Config)) -> Banc {
         let mut b = Banc::new();
-        b.s.get().cfg.welcomed = true;
         b.s.get().stats.gpu = Some(0.32);
+        b.s.set(|c| {
+            c.welcomed = true;
+            c.choose(crate::config::MAC);
+            f(c)
+        });
+        b.images(60, vec![]);
+        b
+    }
+    /// Où se trouve un widget sur la vraie barre.
+    fn place_de(b: &Banc, m: Module) -> Option<Rect> {
+        let p = &b.shell.pieces;
+        [&p.meters.deck, &p.status.deck]
+            .into_iter()
+            .flat_map(|d| &d.spots)
+            .find(|s| s.0 == m)
+            .map(|s| s.1)
+    }
+    /// Un verre par widget, des deux côtés, sans jamais toucher l'encoche ; ce qui n'a pas sa place le dit.
+    #[test]
+    fn un_verre_par_widget() {
+        for v in Module::ALL {
+            let b = avec_widgets(|c| c.lay(v, crate::config::Side::Right, 0));
+            assert!(place_de(&b, v).is_some(), "{v:?} seul à droite");
+        }
+        let b = avec_widgets(|c| {
+            for m in Module::ALL {
+                c.lay(m, m.home(), usize::MAX)
+            }
+        });
+        let pill = b.shell.seen(Slot::Pill);
+        let mut seen: Vec<Rect> = vec![];
+        for m in Module::ALL {
+            match place_de(&b, m) {
+                Some(r) => {
+                    assert!(!r.shrink(0.5).intersects(pill.shrink(0.5)), "{m:?}");
+                    assert!(
+                        seen.iter()
+                            .all(|s| !s.shrink(0.5).intersects(r.shrink(0.5)))
+                    );
+                    seen.push(r)
+                }
+                None => assert!(
+                    b.s.get().squeezed.iter().any(|s| s.contains(m.title())),
+                    "{m:?} manque sans le dire"
+                ),
+            }
+        }
+        assert!(seen.len() >= 3);
+    }
+    /// Un widget qui tombe disparaît seul : ses voisins et les boutons restent.
+    #[test]
+    fn widget_en_panne_isole() {
+        let mut b = avec_widgets(|c| {
+            c.lay(Module::Perf, crate::config::Side::Left, 0);
+            c.lay(Module::ScreenTime, crate::config::Side::Left, 1);
+            c.lay(Module::Controls, crate::config::Side::Right, 0)
+        });
+        assert!(place_de(&b, Module::Perf).is_some());
+        guard::trap::ON.with(|t| t.set("widget Perf"));
+        b.images(40, vec![]);
+        assert!(b.shell.pieces.meters.deck.down(Module::Perf));
+        for m in [Module::ScreenTime, Module::Controls] {
+            let p = &b.shell.pieces;
+            assert!(!p.meters.deck.down(m) && !p.status.deck.down(m), "{m:?}");
+            assert!(place_de(&b, m).is_some(), "{m:?}")
+        }
+        assert!(b.shell.seen(Slot::Status).width() > 40.0);
+        guard::trap::ON.with(|t| t.set(""));
+    }
+    /// Du tiroir à la maquette, puis d'un côté à l'autre sur la vraie barre, puis retiré d'un clic.
+    #[test]
+    fn widgets_a_la_souris() {
+        let mut b = avec_widgets(|_| {});
+        b.shell.set_open(Open::Studio);
+        b.images(60, vec![]);
+        let r = b.shell.seen(Slot::Bubble);
+        // Deuxième carte du tiroir : les performances. La maquette occupe le haut du panneau.
+        let card = pos2(r.center().x, r.top() + 215.0);
+        let (gauche, droite) = (
+            pos2(r.left() + 120.0, r.top() + 116.0),
+            pos2(r.right() - 120.0, r.top() + 116.0),
+        );
+        glisse(&mut b, card, gauche);
+        assert_eq!(b.s.get().cfg.studio.left, [Module::Perf]);
+        // Sur la vraie barre : pris à sa place, lâché de l'autre côté de l'encoche.
+        let de = place_de(&b, Module::Perf).unwrap().center();
+        glisse(&mut b, de, pos2(1500.0, 20.0));
+        let w = b.s.get().cfg.studio.clone();
+        assert!(w.left.is_empty() && w.right == [Module::Perf], "{w:?}");
+        // Lâché à côté, un widget sorti du tiroir y retourne ; un widget déjà posé ne bouge pas.
+        b.s.set(|c| c.studio.remove(Module::Perf));
+        b.images(30, vec![]);
+        glisse(&mut b, card, r.center() + vec2(0.0, 180.0));
+        assert!(b.s.get().cfg.studio.is_empty());
+        // Un clic sur la carte pose, un autre retire.
+        for on in [true, false] {
+            souris(&mut b, card, true);
+            souris(&mut b, card, false);
+            b.images(20, vec![]);
+            assert_eq!(b.s.get().cfg.studio.has(Module::Perf), on);
+        }
+        let _ = droite;
+    }
+    /// Tout ce que fait la souris se fait aussi au clavier.
+    #[test]
+    fn widgets_au_clavier() {
+        let mut b = avec_widgets(|_| {});
         b.shell.set_open(Open::Studio);
         b.images(40, vec![]);
-        assert_eq!(b.shell.open, Open::Studio);
-        b.s.set(studio::apply_modular);
+        let touche = |b: &mut Banc, key, modifiers| {
+            b.image(vec![egui::Event::Key {
+                key,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers,
+            }]);
+            b.images(4, vec![])
+        };
+        touche(&mut b, Key::ArrowRight, Modifiers::NONE);
+        touche(&mut b, Key::Enter, Modifiers::NONE);
+        assert_eq!(b.s.get().cfg.studio.left, [Module::Perf]);
+        touche(&mut b, Key::ArrowRight, Modifiers::SHIFT);
+        let w = b.s.get().cfg.studio.clone();
+        assert!(w.left.is_empty() && w.right == [Module::Perf], "{w:?}");
+        touche(&mut b, Key::Enter, Modifiers::NONE);
+        assert!(b.s.get().cfg.studio.is_empty());
+    }
+    /// Rien n'est mesuré pour un widget absent ou caché.
+    #[test]
+    fn widgets_absents_ne_coutent_rien() {
+        let mut b = avec_widgets(|_| {});
+        let gaze = |b: &Banc| b.shell.want;
+        assert_eq!(gaze(&b), (0, false));
+        b.s.set(|c| c.lay(Module::Perf, crate::config::Side::Left, 0));
         b.images(40, vec![]);
-        assert!(b.shell.v.cfg.studio.len() >= 3 && b.shell.v.cfg.side_top());
-        // Tous les 6 modules se rendent proprement dans l'îlot de gauche sans chevaucher l'encoche.
-        b.s.set(|c| c.studio = Module::ALL.to_vec());
-        b.shell.set_open(Open::None);
+        assert_eq!(gaze(&b), (1, true));
+        b.s.get().zen = true;
         b.images(60, vec![]);
-        let left = b.shell.seen(Slot::Meters);
-        let pill = b.shell.seen(Slot::Pill);
-        let right = b.shell.seen(Slot::Status);
-        assert!(left.width() > 40.0);
-        assert!(!left.shrink(0.5).intersects(pill.shrink(0.5)));
-        assert!(!pill.shrink(0.5).intersects(right.shrink(0.5)));
+        assert_eq!(gaze(&b), (0, false), "caché, il ne lit plus rien");
     }
 }

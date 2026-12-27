@@ -1,7 +1,7 @@
 //! Le premier lancement, en trois étapes.
 //! L'accueil ne prend ni le clavier ni les clics d'à côté : on essaie pour de vrai pendant qu'il est là, et il attend.
 use super::*;
-use crate::config::{BARE, FLUID, PRESETS, PRO};
+use crate::config::{BARE, FLUID, MAC, PRESETS};
 use std::sync::Mutex;
 
 const SIZE: Vec2 = vec2(700.0, 440.0);
@@ -170,6 +170,22 @@ impl Panel for Welcome {
             }
             x += w + 6.0;
         }
+        if self.step == 0 {
+            let w = width(&p, "Personnaliser les widgets", semi(13.0)) + 24.0;
+            let c = Rect::from_center_size(pos2(r.center().x, y), vec2(w, 32.0));
+            let (more, h) = hot(ui, c, "widgets");
+            text(
+                &p,
+                c.center(),
+                Align2::CENTER_CENTER,
+                "Personnaliser les widgets",
+                semi(13.0),
+                t.accent.lerp_to_gamma(t.text, h),
+            );
+            if more.clicked() {
+                return cx.go(Open::Studio);
+            }
+        }
         if !last {
             // Avant d'avoir essayé, avancer reste possible mais n'est pas ce qu'on propose.
             let main = self.step == 0 || self.won.is_some();
@@ -219,7 +235,7 @@ impl Welcome {
         // Trois suffisent ici ; la quatrième attend dans les réglages.
         for (i, (id, name, promise, _)) in PRESETS
             .into_iter()
-            .filter(|p| [FLUID, PRO, BARE].contains(&p.0))
+            .filter(|p| [MAC, FLUID, BARE].contains(&p.0))
             .enumerate()
         {
             let (mut c, p) = cx.rise(ui, base, Self::third(b, i, 232.0), i);
@@ -242,8 +258,8 @@ impl Welcome {
                 );
             }
             let g = match id {
-                FLUID => ic::SPARKLE,
-                PRO => ic::LIGHTNING,
+                MAC => ic::APP_WINDOW,
+                FLUID => ic::SQUARES_FOUR,
                 _ => ic::FEATHER,
             };
             let w = width(&p, name, semi(15.0));
@@ -271,9 +287,9 @@ impl Welcome {
                 regular(12.0),
                 t.dim,
             );
-            if id == FLUID {
+            if id == MAC {
                 let w = width(&p, "Recommandé", semi(10.0)) + 16.0;
-                let g = Rect::from_min_size(s.min + vec2(6.0, 6.0), vec2(w, 18.0));
+                let g = Rect::from_center_size(pos2(c.center().x, c.top()), vec2(w, 18.0));
                 rr(&p, g, FULL, t.fill);
                 text(
                     &p,
@@ -712,7 +728,11 @@ impl Shell {
     }
     /// Pendant l'accueil, la barre reste sous les yeux même si une fenêtre la touche. « Minimaliste » se montre tel qu'il est : caché,
     /// sauf quand un minuteur vient d'être lancé dans l'encoche.
+    /// On compose ses widgets sous ses yeux, quelle que soit la disposition.
     pub(super) fn staged(&self, g: Band) -> Option<bool> {
+        if self.open == Open::Studio && !self.v.zen {
+            return Some(false);
+        }
         if !self.welcoming() || self.v.zen || self.pieces.welcome.facts.is_none() {
             return None;
         }
