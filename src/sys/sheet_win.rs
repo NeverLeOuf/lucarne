@@ -39,7 +39,7 @@ pub fn close(ctx: &egui::Context, islands: &[(egui::Rect, f32)]) {
     let (r, k) = (ctx.viewport_rect(), ctx.pixels_per_point());
     let v: Vec<Area> = islands.iter().map(|(r, _)| { let r = r.expand(SHADE) * k; [r.left().floor() as i32, r.top().floor() as i32, r.right().ceil() as i32, r.bottom().ceil() as i32] }).collect();
     let c = ctx.clone();
-    ctx.layer_painter(egui::LayerId::new(egui::Order::Debug, egui::Id::new("feuille"))).with_clip_rect(r).add(callback(r, move |gl, size| {
+    ctx.layer_painter(egui::LayerId::new(egui::Order::Debug, egui::Id::unique("feuille"))).with_clip_rect(r).add(callback(r, move |gl, size| {
         let first = !live();
         SHEET.with_borrow_mut(|s| s.close(gl, size, &v));
         if first && live() { c.request_repaint() }
