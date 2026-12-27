@@ -145,7 +145,7 @@ Sous Windows, Meta+Ctrl+Q envoie seulement Win+Ctrl+D.
 
 - Clic droit sur une icône : fenêtres, ranger à gauche / à droite / agrandir / garder devant (KDE), son, actions propres à
   l'application, derniers fichiers (historique partagé du bureau, lu sur place).
-- Fichier déposé sur une icône : l'ouvrir avec. Tenu dessus : sa fenêtre vient devant. Déposé au centre : la réserve.
+- Fichier déposé sur une icône : l'ouvrir avec. Tenu dessus : sa fenêtre vient devant. Déposé sur l'encoche : voir l'aimant, juste après.
 - Molette sur une icône : son volume, ou la fenêtre suivante si elle ne joue rien.
 - Un panneau ouvert depuis l'encoche porte un bouton « Encoche », en haut à gauche, qui y ramène ; Échap aussi. Les réglages
   s'ouvrent toujours au centre de l'écran.
@@ -153,6 +153,23 @@ Sous Windows, Meta+Ctrl+Q envoie seulement Win+Ctrl+D.
 - Panneau central : molette sur les onglets, clic sur un jour, molette sur le minuteur (une minute par cran).
 - Meta+Ctrl+Y rester éveillé, Z silence, G pipette, H garder devant, U vue globale, K focus de 25 minutes. Pipette, « garder devant » et vue globale : KDE seulement.
   Éveillé et Silence prennent fin si Lucarne s'arrête.
+
+## L'aimant
+
+Commence à glisser un fichier, une image ou du texte, où que ce soit : l'encoche s'ouvre et l'attend. Lâche ailleurs, elle se referme.
+Une fois déposé, elle propose ce qui va avec :
+
+![L'encoche après le dépôt d'une image](docs/aimant.png)
+
+- **Image** : alléger (moins de 10 Mo, pour un message ou un site qui refuse les gros fichiers), passer en PNG ou en WebP, lire le texte qu'elle contient. La copie
+  se range à côté de l'original, qui n'est jamais modifié.
+- **Texte ou code** : résumer, traduire (en français, ou en anglais s'il l'est déjà).
+- **Tout** : copier, ouvrir, montrer dans son dossier. Les fichiers restent dans la réserve ; « Actions », au survol d'une ligne, rouvre ce panneau.
+
+Lire une image se fait sur le PC, sans rien installer. Résumer et traduire demandent une IA, à choisir dans Réglages, Données : Claude ou OpenAI avec ta clé, Ollama
+sur ton PC, ou une autre adresse compatible. Sans choix, rien d'autre ne change.
+
+Un onglet de navigateur qu'on détache n'ouvre pas l'aimant. Réglages, « L'encoche attire ce que tu glisses », le coupe : le dépôt sur l'encoche marche toujours.
 
 ## Quatre dispositions
 
@@ -201,6 +218,30 @@ Réglages, Avancé, Données, « Agendas en ligne », ou le bouton du calendrier
 iCloud, Outlook, Nextcloud et les autres : pareil avec leur lien iCal (`webcal://` ou `.ics`). Chaque agenda a sa couleur, se masque
 ou se retire. Les rendez-vous apparaissent dans le calendrier, l'encoche et la pilule une demi-heure avant, même sans connexion.
 Sans agenda, rien ne tourne ; avec, une lecture tous les quarts d'heure, sans travail si rien n'a changé.
+
+## Assistants IA (serveur MCP)
+
+Claude Code, Antigravity ou un autre assistant de ton PC peuvent demander à Lucarne ce que tu as sous la main, ou lancer un minuteur.
+**Coupé d'origine.** Réglages, Avancé, Données, « Assistants IA » :
+
+1. Allume « Ouvrir Lucarne aux assistants » et coche ce qu'ils peuvent demander.
+2. « Copier la commande », puis colle-la dans un terminal, une seule fois. Pour un autre assistant, « Copier le bloc » donne le JSON de son fichier de
+   serveurs MCP (Antigravity : `~/.gemini/config/mcp_config.json`).
+
+| Case | Outils | D'origine |
+|---|---|---|
+| Rendez-vous | `prochain_rendez_vous` : titre, début, fin, dix au plus | cochée |
+| Noms des fichiers | `chercher_fichiers` : des chemins, jamais le contenu | cochée |
+| Minuteur et focus | `minuteur`, `focus` ; un minuteur en cours n'est pas remplacé sans le demander | cochée |
+| Dernière copie | `presse_papiers` : la dernière seulement, jamais l'historique | décochée |
+| Notes | `notes` : les brouillons, pas les fichiers ouverts à côté | décochée |
+
+- **Tu le vois.** À chaque lecture, l'encoche le dit six secondes (« Claude Code lit ton agenda »). Pour une copie ou des notes, elle surgit même cachée,
+  sauf si « Surgit pour une alerte » est coupé ou après « Tout cacher ». Les réglages listent les cinq dernières demandes.
+- **Pas de barre, pas de lecture.** `lucarne mcp`, que l'assistant lance lui-même, ne lit rien seul : il demande à la barre, qui vérifie tes réglages à chaque fois.
+- **Mots de passe.** Ce qui ressemble à un mot de passe, une clé ou un code de connexion est retenu ou masqué. Ce sont des indices, pas une garantie : un mot
+  de passe fait de mots ordinaires passe. Ce que marque un gestionnaire de mots de passe n'entre jamais dans Lucarne.
+- Lucarne n'envoie rien sur internet, mais un assistant transmet d'ordinaire ce qu'il lit à son propre service.
 
 ## Barre et réglages
 
@@ -336,6 +377,29 @@ suivant ou précédent. Clic du milieu : pause. Clic : la musique et ses paroles
 « Titres des fenêtres » dans les réglages donne un bouton par fenêtre, jamais regroupé.
 Le clic sur le haut-parleur ouvre le son par application et, sous Linux, le choix de la sortie audio.
 
+## Agents IA
+
+L'encoche suit les agents qui travaillent sur le PC : Claude Code, Codex et Antigravity. Un point bat doucement pendant le travail ; elle s'ouvre quand un agent
+t'attend ou a fini. Un clic mène droit à son terminal. Le PC ne se met pas en veille tant qu'un agent travaille (l'écran, si), et quinze minutes au plus quand il t'attend.
+
+Pour les brancher : Réglages, Avancé, Données, « Agents IA ». Lucarne ajoute quelques lignes aux réglages de l'agent et les retire quand tu coupes ; une copie d'avant
+reste à côté (`settings.json.avant-lucarne`). Les sessions déjà ouvertes sont à relancer.
+
+**Quotas.** Ce qui reste de chaque période, l'heure où elle se renouvelle et, à ce rythme, celle où elle sera épuisée : dans le panneau (`Alt+Espace`, « Agents IA ») et le
+module « Activité IA » du Widget Studio. L'encoche n'en montre les anneaux qu'à partir de 80 %, et seulement pendant qu'un agent est actif.
+
+**GitHub.** Ajoute un dépôt sur la même page : le panneau montre ses pull requests ouvertes et leurs builds, l'encoche annonce un build qui finit ou échoue.
+
+Un autre outil peut se signaler lui-même :
+
+```sh
+lucarne agent start "Mon script" "compile"   # au travail
+lucarne agent wait "Mon script" "ton avis ?" # t'attend
+lucarne agent done "Mon script"              # a fini
+lucarne agent end "Mon script"               # disparaît
+lucarne agent link claude                    # brancher sans passer par les réglages (codex, agy) ; unlink retire tout
+```
+
 ## Outils
 
 `lucarne files | tasks | notes | calc | photos | settings`
@@ -381,12 +445,20 @@ les paroles (LRCLIB) et les agendas en ligne s'activent dans les réglages. Conv
 Les adresses d'agenda valent un mot de passe : elles restent dans `~/.config/lucarne/agendas.json`, lisible par toi seul comme la copie
 des rendez-vous (`~/.local/share/lucarne/agendas-lus.json`). Lucarne ne parle qu'au serveur de l'agenda, toujours en https.
 L'historique du presse-papiers reste en mémoire vive.
+Les assistants IA n'ont accès à rien tant que tu ne l'as pas permis (voir « Assistants IA »).
 Les vignettes des photos sont gardées dans `~/.cache/lucarne/vignettes` (100 Mo au plus) et partent avec `lucarne remove`.
 La liste des noms de tes fichiers, sans leur contenu, est gardée dans `~/.cache/lucarne/index.bin` (`%LOCALAPPDATA%\lucarne` sous Windows), lisible par toi seul
 sous Linux : la recherche est prête dès le lancement. Elle ne quitte pas le PC.
 Les barres de musique écoutent le son qui sort du PC, jamais le micro, et seulement pendant que ça joue et qu'elles se voient. Rien n'est enregistré ni envoyé.
+L'IA est coupée d'origine. Une fois choisie, un texte lui est envoyé seulement quand tu cliques sur Résumer ou Traduire, jamais une image ni le nom d'un fichier. Le service
+choisi peut garder ce texte un temps (30 jours avec Claude Opus 5.6, le modèle proposé d'office) ; avec Ollama, il ne quitte pas le PC. La clé reste dans
+`~/.config/lucarne/ia.json`, en clair mais lisible par toi seul sous Linux. Une image glissée depuis une page web peut être téléchargée depuis cette page.
 Une recherche web ouvre ton navigateur, rien ne part avant Entrée. Favoris, alias, textes gardés et choix appris restent
 dans `~/.local/share/lucarne/store.json` (en clair : n'y garde pas de mot de passe) ; « Oublier les choix appris » efface l'apprentissage.
+
+Agents IA : tout reste sur le PC. Lucarne garde le nom de l'agent, son dossier, son état et ses quotas, jamais ce que vous vous écrivez. Elle ne modifie les réglages d'un
+agent que si tu le branches. GitHub : rien ne part tant qu'aucun dépôt n'est ajouté ; ensuite Lucarne demande leur état à `api.github.com`, avec le compte de l'outil `gh`
+ou un jeton gardé en clair dans `~/.config/lucarne/github.json`, lisible par toi seul sous Linux.
 
 ## Limites connues
 
@@ -407,12 +479,29 @@ dans `~/.local/share/lucarne/store.json` (en clair : n'y garde pas de mot de pas
 - Windows, plusieurs écrans : Lucarne sait sur quel écran est chaque fenêtre, mais n'affiche encore qu'une barre, sur l'écran principal.
 - Son sous Linux (0.4.3) : liaison directe avec PipeWire (par sa porte PulseAudio, `pipewire-pulse`) ou PulseAudio, sans `wpctl` ni `pactl`. Sans cette
   porte, pas de volume ni de son par application. Essayé avec un vrai PipeWire dans le cloud, pas encore installé ni sur ta carte son.
+- Casque Bluetooth (0.10.1) : reconnu dès qu'il se connecte, le son y passe puis revient où il était quand il s'en va (réglage « Le son suit le casque
+  Bluetooth »). Linux : essayé avec un faux BlueZ et un vrai PipeWire (`packaging/essai-casque.sh`), jamais avec un vrai casque, pas encore installé. Le niveau de
+  batterie est celui que BlueZ annonce ; gauche, droite et boîtier séparés demandent un BlueZ récent et un appareil qui les donne. Windows : le changement de
+  sortie passe par une porte que Microsoft ne documente pas ; si elle est refusée, les réglages de son de Windows s'ouvrent. Appels essayés sur le Windows de GitHub seulement,
+  sans casque ; un casque Bluetooth LE Audio sans mode classique n'y est pas reconnu.
 - Script KWin unique (0.4.3) : fenêtres, bord et bureaux essayés avec KWin 6.3 et 6.8.4 sans écran, pas encore installé. Si KWin l'arrête, il est rechargé en 25 secondes au plus,
   ou au premier clic qui en a besoin.
 - Linux : la liste des fenêtres demande KDE. Sans layer-shell (GNOME), la barre devient une simple fenêtre X11
   posée en haut ou en bas, découpée au contour des îlots si le bureau n'a pas de transparence ; elle demande `libxkbcommon-x11`.
   Essayé avec KWin X11 et Openbox dans le cloud, jamais sur un vrai PC, et pas encore installé. Pas de bande réservée en mode
   fixe, et une seule barre. `lucarne` lancé dans un terminal dit « mode fenêtre » dans ce cas. Le `.exe` n'est pas fait pour Wine.
+- Encoche vivante, statuts indépendants à droite et Widget Studio : vérifiés par tests et contrôle des places sur toutes les largeurs, pas encore installés ni essayés sur un vrai écran KDE ou Windows. Les mini-panneaux Réseau, Bluetooth et Énergie s'ouvrent sous leur icône respective ; le temps d'écran du module suit la durée de la session en cours.
+- Aimant et actions au dépôt (0.12.0) : pas encore installés ni essayés sur un vrai PC. Essayés avec de vrais glisser-déposer sous KWin 6.8.4 et 6.3 sans écran, depuis
+  une application Wayland et une application X11. Sous Windows, essayés seulement sur le Windows de GitHub. L'ouverture dès le début du glisser demande KDE
+  avec Xwayland, ou Windows ; ailleurs, l'encoche réagit quand on arrive dessus. Avec un KWin d'avant sa réécriture (6.3 par exemple), elle peut rester ouverte six
+  secondes après un glisser abandonné. Glisser hors de l'encoche vers une autre application n'existe pas encore.
+- Lire le texte d'une image : français et anglais sous Linux, langues installées dans Windows sous Windows. Fait pour des captures et des documents nets, pas pour
+  l'écriture à la main. L'AppImage emporte le lecteur ; installé depuis les sources, il lui faut `tesseract` et ses données françaises.
+- Résumer et traduire : essayés avec un faux service, jamais avec une vraie clé. Au-delà de 200 000 caractères, le texte est refusé.
+- Assistants IA (0.11.0) : pas encore installé. Le protocole (versions de novembre 2024 à juillet 2026) et le témoin sont essayés par des tests, et l'aller-retour
+  complet avec une vraie barre sous Linux, dans le cloud ; jamais avec Claude Code ou Antigravity eux-mêmes, ni sur un vrai KDE. Sous Windows, le tube entre l'assistant
+  et la barre n'est essayé que par un test, chez GitHub. Le nom de l'assistant est celui qu'il se donne. `focus` lance la session de concentration actuelle (le compte à rebours),
+  sans couper les notifications. Un secret déjà lu par l'assistant ne se reprend pas.
 - Mouvements et échelles (0.9.0) : vérifiés image par image hors écran, avec des tests, pas encore installés ni vus sur un vrai écran. Le calcul d'une image prend
   au plus 10 ms dans le cloud, sans carte graphique ; le dessin par la carte reste à mesurer sur un vrai PC. Passer à la recherche, au presse-papiers ou aux
   fenêtres depuis un autre panneau change le contenu d'un coup : ils repartent de zéro. L'échelle des écarts porte sur les pages et les marges, pas sur chaque détail dessiné.
@@ -458,6 +547,12 @@ dans `~/.local/share/lucarne/store.json` (en clair : n'y garde pas de mot de pas
   pendant la musique les fait bouger aussi. Linux : essayé avec un vrai PipeWire sans carte son, changement de sortie compris, pas encore sur un vrai KDE ni installé.
   Windows : compilé et lancé sur le Windows de GitHub, jamais avec une vraie carte son. Un son en mode exclusif (WASAPI) n'y est pas mesurable. Sans mesure possible, les
   barres restent un dessin immobile.
+- Agents IA (0.13.0) : pas encore installés, ni essayés sur un vrai KDE ou un vrai Windows. Claude Code : essayé avec la vraie application (2.1.358) reliée à un faux serveur. Codex, Antigravity
+  et GitHub : écrits d'après leur documentation, vérifiés par tests seulement, comme le maintien d'éveil et l'onglet de Konsole.
+- Agents IA : après ton accord, « t'attend » reste affiché jusqu'à la fin de l'outil, sauf si tu as regardé son terminal. Antigravity ne dit pas quand il attend. Codex demande d'accepter
+  les lignes de Lucarne avec `/hooks`. Un agent dans tmux, SSH ou un conteneur est suivi au mieux, mais sa fenêtre peut rester introuvable. GitHub : seuls les builds
+  d'Actions comptent, relus chaque minute au plus vite, bien moins souvent sans compte.
+- Quotas IA : ceux de Claude Code et d'Antigravity passent par leur ligne d'état, à allumer à part, et ne bougent que pendant qu'ils servent.
 - KDE compte toute écoute comme un micro : son icône « Microphone », au nom de Lucarne, peut s'allumer dans sa propre barre tant que les barres de musique se voient.
   Lucarne retire cette icône de sa zone de notification quand elle est seule en cause, et la montre dès qu'une autre application ouvre le micro.
 - « Deux barres », les boutons au choix, l'onglet Contrôles, le verre, les nouvelles animations, le clic au bord et la musique
@@ -516,7 +611,7 @@ dans `~/.local/share/lucarne/store.json` (en clair : n'y garde pas de mot de pas
 
     cargo build --release
     cargo build --release --target x86_64-pc-windows-msvc    (sous Windows ; compilé avec MinGW, il s'arrête au lancement)
-    ./packaging/appimage.sh dist
+    ./packaging/lecteur.sh && ./packaging/appimage.sh dist
 
 Publier une version : changer `version` dans `Cargo.toml` et fusionner dans `main`. GitHub teste, fabrique l'AppImage et le
 setup, puis les publie. Sans nouveau numéro, rien n'est publié.

@@ -377,6 +377,16 @@ pub fn all(c: &Config) -> Vec<Knob> {
         ic::TARGET,
         flip(|c| &mut c.hub_hover),
     );
+    add(
+        true,
+        Flip,
+        B,
+        "magnet",
+        "L'encoche attire ce que tu glisses",
+        "aimant glisser déposer fichier image texte",
+        ic::TRAY,
+        flip(|c| &mut c.magnet),
+    );
 
     const A: &str = "Apparence";
     add(
@@ -567,6 +577,16 @@ pub fn all(c: &Config) -> Vec<Knob> {
         flip(|c| &mut c.agents_awake),
     );
     add(
+        true,
+        Flip,
+        U,
+        "headset",
+        "Le son suit le casque Bluetooth",
+        "écouteurs enceinte sortie audio airpods bascule",
+        ic::HEADPHONES,
+        flip(|c| &mut c.headset),
+    );
+    add(
         linux,
         Flip,
         U,
@@ -595,6 +615,38 @@ pub fn all(c: &Config) -> Vec<Knob> {
         "aide conseils débutant micro-guides",
         ic::INFO,
         flip(|c| &mut c.hints),
+    );
+    add(
+        true,
+        Flip,
+        U,
+        "mcp",
+        "Ouvrir Lucarne aux assistants IA",
+        "mcp claude antigravity agent intelligence artificielle",
+        ic::EYE,
+        flip(|c| &mut c.mcp),
+    );
+    add(
+        c.mcp,
+        Many,
+        U,
+        "mcp_allow",
+        "Ce que les assistants IA peuvent demander",
+        "mcp claude presse-papiers notes agenda fichiers minuteur",
+        ic::EYE,
+        Reach::ALL
+            .iter()
+            .map(|&r| {
+                let on = c.mcp_allow.contains(&r);
+                way(r.label(), on, &|c| {
+                    if on {
+                        c.mcp_allow.retain(|x| *x != r)
+                    } else {
+                        c.mcp_allow.push(r)
+                    }
+                })
+            })
+            .collect(),
     );
     add(
         true,

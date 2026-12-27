@@ -92,6 +92,35 @@ impl Seen {
     }
 }
 
+/// « Codex, reste 3 % ».
+pub(super) fn left(q: &Quota) -> String {
+    let who = q.who.split(' ').next().unwrap_or_default();
+    format!("{who}, reste {:.0} %", (100.0 - q.used).max(0.0))
+}
+/// Pour le module « Activité IA » : le quota le plus entamé, sinon qui travaille. L'encoche, elle, dit déjà qui attend.
+pub(super) fn brief(
+    v: &View,
+    now: DateTime<Local>,
+) -> Option<(&'static str, String, String, bool)> {
+    let worst = v
+        .agents
+        .quotas
+        .iter()
+        .filter(|q| q.alive(now))
+        .max_by(|a, b| a.used.total_cmp(&b.used));
+    if let Some(q) = worst {
+        let detail = format!("{} · {}", q.who, q.name);
+        return Some((ic::SPARKLE, left(q), detail, q.used >= Quota::HIGH));
+    }
+    let s = Seen::default().say(v)?;
+    let detail = match s.phase {
+        Phase::Works => "Au travail",
+        Phase::Waits => "Une réponse est attendue",
+        _ => "Réponse à lire",
+    };
+    Some((ic::SPARKLE, s.words, detail.into(), s.phase == Phase::Waits))
+}
+
 // ---------- pulsation ----------
 /// Un battement court, puis rien : la barre dort les trois quarts du temps.
 const EVERY: f64 = 3.0;

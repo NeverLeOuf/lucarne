@@ -60,6 +60,7 @@ Check "rien ne reste de l'ancienne version" (-not (Test-Path "$dir\lucarne.old.e
 $null = Run "$dir\lucarne.exe" 'quit'
 Start-Sleep 3
 & "$PSScriptRoot\essai-halo.ps1" "$dir\lucarne.exe"
+& "$PSScriptRoot\essai-depot.ps1" "$dir\lucarne.exe"
 $dlls | ForEach-Object { Remove-Item "$dir\$_" }
 
 # L'installateur attend une copie de lui-même : on patiente jusqu'à la disparition du dossier.

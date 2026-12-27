@@ -330,6 +330,7 @@ pub fn host_window(f: &eframe::Frame, bottom: bool, fixed: bool, px: f32) {
     };
     let h = h.hwnd.get();
     HWND_BAR.store(h, Relaxed);
+    super::drag::accept(hw(h));
     // Réserve la bande d'écran, comme la barre des tâches.
     let key = px as isize * 4 + fixed as isize * 2 + bottom as isize;
     if DONE.swap(key, Relaxed) == key {
@@ -455,9 +456,12 @@ pub fn start(s: &S) {
         }
     });
     spawn("keys", keys);
+    let c = s.clone();
+    spawn("demandes", move || super::ask_win::listen(&c));
     for (n, f) in [
         ("windows", win_loop as fn(&S)),
         ("status", super::sound_win::status_loop),
+        ("bluetooth", super::headset::follow),
         ("spectre", |s| {
             crate::spectrum::run(s, super::sound_win::Listen::open)
         }),
@@ -540,7 +544,7 @@ pub fn exe_of_pid(pid: u32) -> String {
 /// Windows prévient dès qu'une fenêtre s'ouvre, change ou passe devant, et quand la souris bouge : la barre suit tout de suite, et dort le reste du temps.
 unsafe extern "system" fn stir(
     _: HWINEVENTHOOK,
-    _: u32,
+    e: u32,
     h: HWND,
     what: i32,
     child: i32,
@@ -549,6 +553,9 @@ unsafe extern "system" fn stir(
 ) {
     if what == OBJID_CURSOR.0 {
         return edge();
+    }
+    if what == OBJID_WINDOW.0 && [EVENT_OBJECT_CREATE, EVENT_OBJECT_SHOW].contains(&e) {
+        super::drag::born(h)
     }
     // Les boutons bougent sans cesse : seules les fenêtres entières comptent.
     if what != OBJID_WINDOW.0 || child != 0 || unsafe { GetAncestor(h, GA_ROOT) } != h {
@@ -1348,7 +1355,10 @@ pub fn act(s: &S, a: Action) -> Result<(), String> {
         Action::Desktop(_) | Action::DeskDrop(_) | Action::DeskGather | Action::DeskMove(..) => {
             Err("Windows ne laisse pas gérer ses bureaux ; Win+Tab les montre".into())
         }
-        Action::Output(_) => shell_open("ms-settings:sound", None),
+        // Windows a refusé : ses propres réglages restent à un clic.
+        Action::Output(id) => {
+            super::headset::output(&id).or_else(|_| shell_open("ms-settings:sound", None))
+        }
         Action::Pick => Err("Pas de pipette sous Windows pour l'instant".into()),
         Action::Shots(_) => Err("Pas d'aperçu des fenêtres sous Windows pour l'instant".into()),
         Action::TrayScroll(..) | Action::TrayMenu(..) | Action::TrayPick(..) => {
@@ -1363,7 +1373,8 @@ pub fn act(s: &S, a: Action) -> Result<(), String> {
         | Action::Terminal(_)
         | Action::Save
         | Action::Tool(_)
-        | Action::Copy(_) => Err("Action mal aiguillée".into()),
+        | Action::Copy(_)
+        | Action::CopyFiles(_) => Err("Action mal aiguillée".into()),
     }
 }
 pub fn open(p: &Path) -> Result<(), String> {

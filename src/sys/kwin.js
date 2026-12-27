@@ -131,6 +131,13 @@ const ops = {
     if (c.auto && !auto) { auto = true; tidy(); }
   },
   all() { dump(true); },
+  // Un glisser commence : est-ce un onglet qu'on détache, tout en haut d'une fenêtre sans barre de titre ?
+  grip(n) {
+    const c = workspace.cursorPos;
+    let w = null;
+    for (const x of workspace.stackingOrder) { const g = x.frameGeometry; if (known(x) && !x.minimized && !away(x) && c.x >= g.x && c.x < g.x + g.width && c.y >= g.y && c.y < g.y + g.height) w = x; }
+    call("Grip", String(n), !!w && bare(w) && c.y < w.frameGeometry.y + 48);
+  },
   focus(id) { win(id, w => { w.minimized = false; workspace.activeWindow = w; }); },
   close(id) { win(id, w => w.closeWindow()); },
   minimize(id) { win(id, w => { w.minimized = true; }); },

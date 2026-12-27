@@ -118,6 +118,8 @@ pub fn copied(c: &egui::Context) {
 pub fn start(s: &S) {
     let (tx, rx) = std::sync::mpsc::channel::<Action>();
     *s.tx.lock().unwrap_or_else(|e| e.into_inner()) = Some(tx);
+    let c = s.clone();
+    crate::guard::service("casque", move || crate::headset::follow(&c));
     let s2 = s.clone();
     spawn("actions", move || {
         let mut next: Option<Action> = None;
@@ -193,6 +195,13 @@ fn run(s: &S, a: Action) {
             s.get().own_copy = Some(t.clone());
             sys::copy(&t)
         }
+        Action::CopyFiles(v) => sys::copy_files(&v).map(|_| {
+            s.toast(if v.len() > 1 {
+                "Fichiers copiés, prêts à coller"
+            } else {
+                "Fichier copié, prêt à coller"
+            })
+        }),
         // Sans identifiant : une commande tapée, qu'on ne retient pas.
         Action::Launch(app) if app.id.is_empty() => sys::launch(&app),
         Action::Launch(app) => {
@@ -490,6 +499,7 @@ fn stats(s: &S) {
         return;
     };
     let mut comps = Components::new_with_refreshed_list().ok();
+    let mut gpu = crate::sys::probe::Gpu::default();
     const CPU: [&str; 4] = ["Tctl", "Package", "CPU", "Tdie"];
     let (mut last, mut disk_at, mut temp_at) = (Instant::now(), None::<Instant>, None::<Instant>);
     let (mut level, mut fresh, mut said, mut hot) = (1u8, true, String::new(), 0u8);
@@ -587,6 +597,7 @@ fn stats(s: &S) {
             list.sort_by(|a, b| b.1.total_cmp(&a.1).then(b.2.cmp(&a.2)));
             list.truncate(6);
         }
+        let gpu_busy = gpu.read().map(|g| g.busy);
         s.update(|d| {
             let st = &mut d.stats;
             for (q, v) in [
@@ -601,7 +612,8 @@ fn stats(s: &S) {
                 }
             }
             st.cores = sy.cpus().iter().map(|c| c.usage() / 100.0).collect();
-            (st.ram_used, st.ram_total, st.temp) = (sy.used_memory(), sy.total_memory(), temp);
+            (st.ram_used, st.ram_total, st.temp, st.gpu) =
+                (sy.used_memory(), sy.total_memory(), temp, gpu_busy);
             st.uptime = System::uptime().unwrap_or(0);
             let mut seen = HashSet::new();
             st.disks = disks

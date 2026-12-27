@@ -109,6 +109,13 @@ pub struct Store {
     pub engine: String,     // mot-clé du lien qui cherche sur le web par défaut
 }
 impl Store {
+    /// Garde un fichier dans la réserve, le plus récent devant.
+    pub fn keep(&mut self, f: PathBuf) {
+        if !self.stash.contains(&f) {
+            self.stash.insert(0, f)
+        }
+        self.stash.truncate(24);
+    }
     pub fn used(&mut self, key: &str) {
         *self.usage.entry(key.into()).or_default() += 1;
         if self.usage.len() > 2000 {
@@ -303,6 +310,7 @@ pub struct Stats {
     pub ram_used: u64,
     pub ram_total: u64,
     pub disks: Vec<(String, u64, u64)>,
+    pub gpu: Option<f32>,
     pub temp: Option<f32>,
     pub top: Vec<(String, f32, u64)>,
     pub alert: Option<(&'static str, f32)>, // seulement quand il y a un vrai problème
@@ -326,12 +334,13 @@ pub enum Cmd {
     Desks,
     Guide,
     Agents,
-    Stir,       // un agent IA a changé d'état : ne concerne que son service
+    Stir, // un agent IA a changé d'état : ne concerne que son service
+    Studio,
     Do(char),   // lettre du guide
     App(usize), // n-ième icône de la barre
 }
 impl Cmd {
-    pub const ALL: [(&'static str, Cmd); 16] = [
+    pub const ALL: [(&'static str, Cmd); 17] = [
         ("search", Cmd::Search),
         ("switch", Cmd::Switch),
         ("clip", Cmd::Clip),
@@ -348,6 +357,7 @@ impl Cmd {
         ("desks", Cmd::Desks),
         ("agents", Cmd::Agents),
         ("stir", Cmd::Stir),
+        ("studio", Cmd::Studio),
     ];
     pub fn parse(s: &str) -> Option<Cmd> {
         if let Some(c) = s.strip_prefix("do-").and_then(|c| c.chars().next()) {
@@ -397,6 +407,7 @@ pub enum Action {
     Save,              // écrit les données personnelles
     Tool(Vec<String>),
     Copy(String),
+    CopyFiles(Vec<PathBuf>),
     Lock,
     Suspend,
     Screenshot,
@@ -458,6 +469,7 @@ pub struct Data {
     pub status: Status,
     pub streams: Vec<Stream>,
     pub outputs: Vec<(String, String, bool)>, // identifiant, nom, en cours
+    pub headsets: Arc<Vec<crate::headset::Headset>>, // casques et écouteurs Bluetooth connectés
     pub stats: Stats,
     pub want: u8, // qui regarde les mesures : 0 personne, 1 la barre, 2 un panneau détaillé
     pub blur: bool, // le compositeur sait flouter ce qu'il y a derrière
@@ -475,13 +487,13 @@ pub struct Data {
     pub index_at: Option<Instant>,
     pub known: Arc<HashMap<PathBuf, Option<bool>>>, // fichiers familiers : dossier ou non, None s'il a disparu
     pub cmds: Vec<Cmd>,
-    pub drops: Vec<PathBuf>,
-    pub drag_over: bool,
-    pub drag_pos: Option<egui::Pos2>, // fichier survolant la barre
-    pub drop_pos: Option<egui::Pos2>,
+    pub drag: crate::shelf::Drag,
+    pub shelf: Arc<crate::shelf::Shelf>, // le dernier dépôt, et ce qu'on en fait
+    pub ai: Arc<crate::ai::Ai>,
     pub awake: bool,
     pub quiet: bool,
     pub agents: Arc<crate::agents::Agents>,
+    pub mcp: Arc<crate::mcp::Mcp>, // ce que les assistants IA ont demandé
     pub toast: Option<(String, Instant)>,
     pub squeezed: Vec<String>, // demandé dans les réglages, mais sans place à l'écran
     #[cfg_attr(not(windows), allow(dead_code))]
@@ -515,6 +527,7 @@ impl Shared {
             cfg: file.first(),
             store: load(&store_path()),
             feeds: crate::agendas::load_feeds(),
+            ai: crate::ai::load_ai(),
             prefers_dark: None,
             ..Default::default()
         };
