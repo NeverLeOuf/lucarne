@@ -154,12 +154,14 @@ pub fn detach(mut c: std::process::Command) -> Result<(), String> {
 }
 
 type Task<T> = Box<dyn FnOnce() -> T + Send>;
+/// La dernière réponse et son numéro ; vide si le travail a échoué.
+type Slot<T> = Arc<(Mutex<Option<(u64, Option<T>)>>, Condvar)>;
 /// Un travail à part dont seule la dernière demande compte : la frappe n'attend jamais une recherche dépassée.
-pub struct Latest<T> { tx: std::sync::mpsc::Sender<(u64, Task<T>)>, got: Arc<(Mutex<Option<(u64, Option<T>)>>, Condvar)>, asked: u64, had: u64 }
+pub struct Latest<T> { tx: std::sync::mpsc::Sender<(u64, Task<T>)>, got: Slot<T>, asked: u64, had: u64 }
 impl<T: Send + 'static> Latest<T> {
     pub fn new(ctx: &egui::Context) -> Self {
         let (tx, rx) = std::sync::mpsc::channel::<(u64, Task<T>)>();
-        let got: Arc<(Mutex<Option<(u64, Option<T>)>>, Condvar)> = Default::default();
+        let got: Slot<T> = Default::default();
         let (out, c) = (got.clone(), ctx.clone());
         spawn("recherche", move || while let Ok(mut x) = rx.recv() {
             while let Ok(y) = rx.try_recv() { x = y }
@@ -478,14 +480,14 @@ fn weather(ag: &ureq::Agent, city: &str) -> Result<Weather, String> {
     let g = get(ag, "https://geocoding-api.open-meteo.com/v1/search", &[("name", city), ("count", "1"), ("language", "fr")])?;
     let p = g["results"].get(0).ok_or_else(|| format!("Ville introuvable : {city}"))?;
     let (la, lo) = (p["latitude"].to_string(), p["longitude"].to_string());
-    let f = get(ag, "https://api.open-meteo.com/v1/forecast", &[("latitude", &la), ("longitude", &lo), ("current", "temperature_2m,weather_code,is_day,wind_speed_10m"), ("daily", "weather_code,temperature_2m_max,temperature_2m_min"), ("timezone", "auto"), ("forecast_days", "5")])?;
+    let f = get(ag, "https://api.open-meteo.com/v1/forecast", &[("latitude", &la), ("longitude", &lo), ("current", "temperature_2m,weather_code,is_day"), ("daily", "weather_code,temperature_2m_max,temperature_2m_min"), ("timezone", "auto"), ("forecast_days", "5")])?;
     let n = |v: &serde_json::Value| v.as_f64().unwrap_or(0.0) as f32;
     let (c, dd) = (&f["current"], &f["daily"]);
     let days = dd["time"].as_array().ok_or("réponse météo inattendue")?.iter().enumerate().map(|(i, t)| {
         let d = chrono::NaiveDate::parse_from_str(t.as_str().unwrap_or(""), "%Y-%m-%d").unwrap_or_default();
         (day_short(chrono::Datelike::weekday(&d)).into(), n(&dd["weather_code"][i]) as u32, n(&dd["temperature_2m_min"][i]), n(&dd["temperature_2m_max"][i]))
     }).collect();
-    Ok(Weather { place: p["name"].as_str().unwrap_or(city).into(), temp: n(&c["temperature_2m"]), code: n(&c["weather_code"]) as u32, day: n(&c["is_day"]) > 0.0, wind: n(&c["wind_speed_10m"]), days })
+    Ok(Weather { place: p["name"].as_str().unwrap_or(city).into(), temp: n(&c["temperature_2m"]), code: n(&c["weather_code"]) as u32, day: n(&c["is_day"]) > 0.0, days })
 }
 /// D'abord le titre exact, puis une recherche sur un titre nettoyé (« Artiste - Titre (Official Video) »).
 fn lyrics(ag: &ureq::Agent, m: &Media) -> Result<Vec<(f64, String)>, String> {
@@ -600,7 +602,10 @@ impl Images {
         self.frame += 1;
         while let Ok((k, i, hues)) = self.rx.try_recv() {
             if k.starts_with("tray:") && i.as_ref().is_some_and(|i| i.pixels().iter().all(|p| p.r() == p.a() && p.g() == p.a() && p.b() == p.a())) { self.mono.insert(k.clone()); }
-            if let Some(h) = hues { if self.tint.len() > 50 { self.tint.clear() } self.tint.insert(k.clone(), h); }
+            if let Some(h) = hues {
+                if self.tint.len() > 50 { self.tint.clear() }
+                self.tint.insert(k.clone(), h);
+            }
             // Un jeu pose son logo un moment après sa fenêtre, et une application s'installe pendant que la barre tourne.
             if i.is_some() { self.lost.remove(&k); } else if k.starts_with("fen:") || k.starts_with("icon:") {
                 if self.lost.len() > 200 { self.lost.clear() }
@@ -871,9 +876,9 @@ mod tests {
         e.set_exif_metadata(vec![b'M', b'M', 0, 42, 0, 0, 0, 8, 0, 1, 1, 0x12, 0, 3, 0, 0, 0, 1, 0, 6, 0, 0, 0, 0, 0, 0]).unwrap();
         e.write_image(&px, 800, 600, image::ExtendedColorType::Rgb8).unwrap();
         std::fs::write(&f, &b).unwrap();
-        assert_eq!(load_file(&f, 4096).unwrap().size(), [600, 800]);
+        assert_eq!(load_file(&f, 4096).unwrap().resolution(), [600, 800]);
         let a = load_file(&f, 192).unwrap();
-        assert_eq!(a.size(), [144, 192]);
+        assert_eq!(a.resolution(), [144, 192]);
         assert_eq!(std::fs::read_dir(thumbs()).unwrap().count(), 1);
         assert!(load_file(&f, 192).unwrap() == a, "la vignette relue est la même");
         trim_thumbs(0);

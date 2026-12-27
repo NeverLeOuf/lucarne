@@ -2,10 +2,12 @@
 use super::{*, picker::{HEAD, ROW}};
 use crate::index;
 
+/// La recherche, le nombre de copies, et l'adresse de la première.
+type Asked = (String, usize, usize);
 #[derive(Default)]
 pub(super) struct Clip {
     pick: Picker,
-    found: Option<((String, usize, usize), Arc<Vec<String>>)>, // copies trouvées, et pour quoi
+    found: Option<(Asked, Arc<Vec<String>>)>, // copies trouvées, et pour quoi
 }
 impl Clip {
     /// Copies qui contiennent `q`, déjà replié. Une copie peut peser un mégaoctet : on ne les relit que si la

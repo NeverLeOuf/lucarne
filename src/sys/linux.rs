@@ -958,6 +958,31 @@ pub fn prefers_dark() -> Option<bool> {
     let v: OwnedValue = p.call("ReadOne", &("org.freedesktop.appearance", "color-scheme")).ok()?;
     match n_of(&v)? as u32 { 1 => Some(true), 2 => Some(false), _ => None }
 }
+pub fn chime() {
+    for f in ["/usr/share/sounds/ocean/stereo/completion-success.oga", "/usr/share/sounds/freedesktop/stereo/complete.oga"] {
+        if Path::new(f).exists() { let _ = Command::new("pw-play").arg(f).status(); return }
+    }
+}
+/// Couleurs du fond d'écran, pour ouvrir un outil directement avec la bonne palette.
+pub fn cached_seed() -> Option<crate::theme::Seed> {
+    crate::theme::Seed::from_image(&wallpaper()?)
+}
+/// None : lit l'état ; Some : active ou désactive le lancement à l'ouverture de session.
+pub fn autostart(set: Option<bool>) -> Result<bool, String> {
+    let f = dirs::config_dir().ok_or("pas de dossier de configuration")?.join("autostart/lucarne.desktop");
+    match set {
+        Some(true) => {
+            let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+            let _ = std::fs::create_dir_all(f.parent().unwrap());
+            std::fs::write(&f, format!("[Desktop Entry]\nType=Application\nName=Lucarne\nExec=\"{}\"\nX-KDE-autostart-phase=2\n", exe.display())).map_err(|e| e.to_string())?;
+        }
+        Some(false) if f.exists() => std::fs::remove_file(&f).map_err(|e| e.to_string())?,
+        _ => {}
+    }
+    Ok(f.exists())
+}
+/// Un lancement automatique réglé avant l'AppImage viserait encore l'ancienne Lucarne.
+pub fn refresh_autostart() { if super::appimage::source().is_some() && autostart(None) == Ok(true) { let _ = autostart(Some(true)); } }
 
 #[cfg(test)]
 mod tests {
@@ -1034,28 +1059,3 @@ mod tests {
     #[test]
     fn balises() { assert_eq!(strip_tags("<b>Code</b> &amp; 12"), "Code & 12"); }
 }
-pub fn chime() {
-    for f in ["/usr/share/sounds/ocean/stereo/completion-success.oga", "/usr/share/sounds/freedesktop/stereo/complete.oga"] {
-        if Path::new(f).exists() { let _ = Command::new("pw-play").arg(f).status(); return }
-    }
-}
-/// Couleurs du fond d'écran, pour ouvrir un outil directement avec la bonne palette.
-pub fn cached_seed() -> Option<crate::theme::Seed> {
-    crate::theme::Seed::from_image(&wallpaper()?)
-}
-/// None : lit l'état ; Some : active ou désactive le lancement à l'ouverture de session.
-pub fn autostart(set: Option<bool>) -> Result<bool, String> {
-    let f = dirs::config_dir().ok_or("pas de dossier de configuration")?.join("autostart/lucarne.desktop");
-    match set {
-        Some(true) => {
-            let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-            let _ = std::fs::create_dir_all(f.parent().unwrap());
-            std::fs::write(&f, format!("[Desktop Entry]\nType=Application\nName=Lucarne\nExec=\"{}\"\nX-KDE-autostart-phase=2\n", exe.display())).map_err(|e| e.to_string())?;
-        }
-        Some(false) => if f.exists() { std::fs::remove_file(&f).map_err(|e| e.to_string())? },
-        None => {}
-    }
-    Ok(f.exists())
-}
-/// Un lancement automatique réglé avant l'AppImage viserait encore l'ancienne Lucarne.
-pub fn refresh_autostart() { if super::appimage::source().is_some() && autostart(None) == Ok(true) { let _ = autostart(Some(true)); } }

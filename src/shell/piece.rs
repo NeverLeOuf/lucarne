@@ -150,7 +150,8 @@ impl Look<'_> {
         // Moins d'un point d'écart : rien à envoyer au système.
         let shift = vol.is_some_and(|v| self.v.streams.iter().any(|s| ids.contains(&s.id) && (s.vol * 100.0).round() != (v * 100.0).round()));
         let mut d = self.s.get();
-        for s in d.streams.iter_mut().filter(|s| ids.contains(&s.id)) { if let Some(v) = vol { s.vol = v } if let Some(m) = mute { s.muted = m } }
+        for s in d.streams.iter_mut().filter(|s| ids.contains(&s.id)) { if let Some(v) = vol { s.vol = v }
+            if let Some(m) = mute { s.muted = m } }
         drop(d);
         if let Some(v) = vol.filter(|_| shift) { self.s.act(Action::StreamVolume(ids.clone(), v)) }
         if let Some(m) = mute { self.s.act(Action::StreamMute(ids, m)) }

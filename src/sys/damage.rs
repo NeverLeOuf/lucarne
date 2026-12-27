@@ -55,13 +55,13 @@ fn meshes(z: &mut Zones, a: &Mesh, b: &Mesh, clip: Rect) {
     let tail = a.vertices.iter().rev().zip(b.vertices.iter().rev()).take(la.min(lb) - head).take_while(|(x, y)| x == y).count();
     let (na, nb) = (|i: u32| (head..la - tail).contains(&(i as usize)), |i: u32| (head..lb - tail).contains(&(i as usize)));
     // Les triangles jugés intacts doivent vraiment se correspondre, sinon tout est à refaire.
-    let kept = |m: &Mesh, l: usize, hit: &dyn Fn(u32) -> bool| m.indices.chunks_exact(3).filter(|t| !t.iter().any(|i| hit(*i))).flatten().map(|i| if (*i as usize) < head { (false, *i as usize) } else { (true, l - *i as usize) }).collect::<Vec<_>>();
+    let kept = |m: &Mesh, l: usize, hit: &dyn Fn(u32) -> bool| m.indices.as_chunks::<3>().0.iter().filter(|t| !t.iter().any(|i| hit(*i))).flatten().map(|i| if (*i as usize) < head { (false, *i as usize) } else { (true, l - *i as usize) }).collect::<Vec<_>>();
     let all = kept(a, la, &na) != kept(b, lb, &nb);
     triangles(z, a, clip, |t| all || t.iter().any(|i| na(*i)));
     triangles(z, b, clip, |t| all || t.iter().any(|i| nb(*i)));
 }
 fn triangles(z: &mut Zones, m: &Mesh, clip: Rect, want: impl Fn(&[u32]) -> bool) {
-    for t in m.indices.chunks_exact(3).filter(|t| want(t)) {
+    for t in m.indices.as_chunks::<3>().0.iter().filter(|t| want(*t)) {
         // Un point de marge : le lissage déborde du tracé.
         z.add(Rect::from_points(&[0, 1, 2].map(|i| m.vertices[t[i] as usize].pos)).expand(1.0), clip);
     }

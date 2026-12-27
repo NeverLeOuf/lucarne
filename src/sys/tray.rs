@@ -103,7 +103,7 @@ fn pixmap(v: &Value) -> Option<PathBuf> {
     let f = dirs::runtime_dir()?.join("lucarne").join(format!("zone-{:x}.png", k.finish()));
     if !f.exists() {
         let _ = std::fs::create_dir_all(f.parent()?);
-        for p in b.chunks_exact_mut(4) { p.rotate_left(1) }
+        for p in b.as_chunks_mut::<4>().0 { p.rotate_left(1) }
         image::save_buffer(&f, &b, w as u32, h as u32, image::ColorType::Rgba8).ok()?;
     }
     Some(f)
@@ -266,7 +266,7 @@ fn shrink(px: &[u8], w: usize, h: usize, stride: usize, rgba: bool) -> Option<eg
         let (y0, x0) = ((y as f32 * k) as usize, (x as f32 * k) as usize);
         let (y1, x1) = ((((y + 1) as f32 * k) as usize).clamp(y0 + 1, h), (((x + 1) as f32 * k) as usize).clamp(x0 + 1, w));
         let mut a = [0u32; 4];
-        for yy in y0..y1 { for q in px[yy * stride + x0 * 4..yy * stride + x1 * 4].chunks_exact(4) { for i in 0..4 { a[i] += q[i] as u32 } } }
+        for yy in y0..y1 { for q in px[yy * stride + x0 * 4..yy * stride + x1 * 4].as_chunks::<4>().0 { for i in 0..4 { a[i] += q[i] as u32 } } }
         let c = ((y1 - y0) * (x1 - x0)) as u32;
         let [b, g, r, _] = a.map(|v| (v / c) as u8);
         out.push(if rgba { egui::Color32::from_rgb(b, g, r) } else { egui::Color32::from_rgb(r, g, b) });

@@ -37,7 +37,7 @@ pub fn all(c: &Config) -> Vec<Knob> {
     add(c.show_apps, Flip, B, "labels", "Titres des fenêtres", "nom texte bouton par fenêtre", ic::TEXT_AA, flip(|c| &mut c.labels));
     add(linux && c.show_apps, Flip, B, "previews", "Miniatures des fenêtres", "aperçu survol", ic::IMAGE, flip(|c| &mut c.previews));
     add(linux, Flip, B, "menus", "Menus des applications", "fichier édition mac global", ic::LIST, flip(|c| &mut c.app_menu));
-    let split = |i: Info| if c.split { i } else if i == Info::Pill { i } else { Info::Bar };
+    let split = |i: Info| if c.split || i == Info::Pill { i } else { Info::Bar };
     let places = |n: usize| match n { 0 => Info::Pill, 1 => Info::Top, _ => Info::Bar };
     let at = if c.info_in_pill() { 0 } else if c.info_top() { 1 } else { 2 };
     let names: &[(&'static str, usize)] = if c.split { &[("Encoche", 0), ("En haut", 1), ("En bas", 2)] } else { &[("Encoche", 0), ("Barre", 2)] };
