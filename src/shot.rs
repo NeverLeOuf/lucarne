@@ -31,7 +31,7 @@ pub fn demo(s: &S, dark: bool) {
     d.clips = ["https://example.org/article", "fn main() {\n    println!(\"salut\");\n}", "12 rue des Lilas", "Merci, à demain !"].map(String::from).into();
 }
 
-/// `scene` : nom de panneau (search, hub…), « search:texte », « media », « files », « tasks:demo »…
+/// `scene` : nom de panneau (search, hub…), « welcome:1 » (étape de l'accueil), « search:texte », « media », « files », « tasks:demo »…
 /// Options : `--cfg={"split":true}` (réglages), `--mouse=x,y` (curseur posé dès la trentième image), `--film`,
 /// `--taille=largeur,hauteur`, `--scroll=pixels`, `--agendas` (deux agendas en ligne), `--zone` (icônes de notification), `--bureaux` (quatre bureaux), `--flou` (imite le flou du compositeur), `--fenetre=x,y,largeur,hauteur` (une fenêtre derrière la barre).
 pub fn run(args: &[String]) -> Result<(), String> {
@@ -50,6 +50,8 @@ pub fn run(args: &[String]) -> Result<(), String> {
     demo(&s, dark);
     let opt = |k: &str| args.iter().find_map(|a| a.strip_prefix(k));
     if let Some(j) = opt("--cfg=") { s.get().cfg = serde_json::from_str(j).map_err(|e| e.to_string())? }
+    // L'accueil ne s'invite que si on le demande : « welcome », « welcome:1 », « welcome:2 ».
+    s.get().cfg.welcomed = true;
     if args.iter().any(|a| a == "--zone") { s.get().tray = ["Discord", "Nextcloud", "Bitwarden", "Steam"].map(|n| Tray { id: n.into(), name: n.into(), ..Default::default() }).to_vec() }
     let mouse = opt("--mouse=").and_then(|m| m.split_once(',')).and_then(|(x, y)| Some(pos2(x.parse().ok()?, y.parse().ok()?)));
     let z = s.get().cfg.zoom();
@@ -78,6 +80,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
     if matches!(name, "search") { s.get().index_at = None; crate::services::reindex(&s) }
     let mut tool = crate::tools::make(name, arg, &ctx, &s);
     let mut shell = Shell::new(&ctx, s.clone());
+    if name == "welcome" { s.get().cfg.welcomed = false; shell.welcome_at(arg.parse().unwrap_or(0)) }
     let bg = wall.and_then(|w| crate::services::load_file(&w, 1600)).map(|i| ctx.load_texture("fond", i, Default::default()));
     // Le flou du compositeur, imité pour juger le verre.
     let soft = crate::sys::wallpaper().and_then(|w| crate::services::load_file(&w, 48)).filter(|_| args.iter().any(|a| a == "--flou")).map(|i| ctx.load_texture("flou", i, TextureOptions::LINEAR));
@@ -96,7 +99,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
         if f >= 30 && let Some(m) = mouse { raw.events.push(egui::Event::PointerMoved(m)) }
         if (40..60).contains(&f) && let Some(d) = opt("--scroll=").and_then(|d| d.parse::<f32>().ok()) { raw.events.push(egui::Event::MouseWheel { unit: MouseWheelUnit::Point, delta: vec2(0.0, -d / 20.0), phase: TouchPhase::Move, source: MouseWheelSource::Unknown, modifiers: Default::default() }) }
         if f == 2 && tool.is_none() && let Some(c) = Cmd::parse(name) { s.get().cmds.push(c) }
-        if f == 30 && tool.is_none() && !arg.is_empty() && arg != "media" { raw.events.push(egui::Event::Text(arg.into())) }
+        if f == 30 && tool.is_none() && !arg.is_empty() && arg != "media" && name != "welcome" { raw.events.push(egui::Event::Text(arg.into())) }
         if name == "hub" { raw.events.push(egui::Event::PointerMoved(pos2(w as f32 / 2.0 / z, 20.0))) }
         let t0 = Instant::now();
         let mut o = ctx.run_ui(raw, |ui| {

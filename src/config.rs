@@ -3,7 +3,7 @@
 //! réglage reprend sa valeur d'origine, et le fichier n'y perd rien tant qu'on n'y touche pas.
 use crate::{theme::{PALETTES, Palette}, ui::{Motion, Pace}};
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error};
-use std::{path::{Path, PathBuf}, sync::{Arc, Condvar, Mutex, MutexGuard}, time::{Duration, Instant, SystemTime}};
+use std::{collections::BTreeMap, path::{Path, PathBuf}, sync::{Arc, Condvar, Mutex, MutexGuard}, time::{Duration, Instant, SystemTime}};
 
 /// Un îlot de la barre.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -87,6 +87,23 @@ pub enum Btn {
     #[serde(rename = "notifs")] Notifs,
     #[serde(rename = "guide")] Guide,
     #[serde(rename = "reglages")] Prefs,
+}
+
+/// Une astuce montrée tant qu'on ne s'en est pas servi.
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+pub enum Tip {
+    #[serde(rename = "recherche")] Search,
+    #[serde(rename = "copies")] Clip,
+    #[serde(rename = "onglets")] Hub,
+    #[serde(rename = "son")] Quick,
+    #[serde(rename = "bord")] Edge,
+    #[serde(rename = "encoche")] Pill,
+}
+impl Tip {
+    /// Comprise : elle ne revient plus.
+    pub const DONE: u8 = 255;
+    /// Vue autant de fois sans être suivie, elle n'intéresse pas : elle se tait aussi.
+    pub const ENOUGH: u8 = 5;
 }
 
 /// Couleur des boutons : celle du thème, ou une teinte en degrés. Écrite « auto » ou « 250 ».
@@ -176,7 +193,6 @@ pub struct Config {
     pub solid: bool,        // barre pleine au lieu d'îlots
     pub center: bool,       // icônes au centre (dispositions séparées)
     pub thick: bool,        // grandes icônes en bas
-    pub layout_seen: bool,
     pub auto_hide: bool,    // la barre du système a été rangée par le choix d'une disposition
     pub edge: Edge,         // où le bord appelle la barre
     pub zoom: f32,          // taille de toute l'interface
@@ -184,7 +200,10 @@ pub struct Config {
     pub pace: f32,          // vitesse des animations
     pub live: bool,         // micro et caméra en service signalés dans la pilule
     pub gauges: bool,       // courbe et anneaux à côté des mesures
-    pub guide_seen: bool,
+    pub welcomed: bool,     // l'accueil du premier lancement est passé
+    pub expert: bool,       // tous les réglages, au lieu de l'essentiel
+    pub hints: bool,        // astuces à la première utilisation
+    pub learned: BTreeMap<Tip, u8>, // combien de fois chacune a été vue, ou `Tip::DONE`
     pub tried: String,      // lettres du guide déjà essayées
     pub screens: bool,      // une barre sur chaque écran (Linux)
     pub notch: bool,        // pilule en forme d'encoche
@@ -246,15 +265,21 @@ impl Config {
         let kind = match self.motion { Moves::Lively => Motion::Lively, Moves::Calm => Motion::Calm, Moves::Off => Motion::Off, Moves::Auto => if still { Motion::Off } else { Motion::Lively } };
         Pace { kind, speed: if self.pace.is_finite() { self.pace.clamp(0.5, 2.0) } else { 1.0 } }
     }
-    /// Barres toutes prêtes : 0 rien à l'écran, 1 l'essentiel, 2 à la façon du Mac, 3 tout sous les yeux. Goûts et données
-    /// (thème, taille, applications épinglées, mesures suivies…) n'y changent jamais.
+    /// Barres toutes prêtes, numérotées comme dans `PRESETS`. Chacune est un tout : ce qui se montre, où, à quelle taille, avec quelle
+    /// matière et quel mouvement. Données et confort (thème, taille, applications épinglées, mesures suivies…) n'y changent jamais.
     pub fn preset(&mut self, i: usize) {
         self.set_layout([1, 1, 3, 3][i]);
-        (self.info, self.status) = (if i == 2 { Info::Pill } else { Info::Auto }, [Place::Bar, Place::Pill, Place::Top, Place::Top][i]);
-        (self.mode, self.pill_mode) = if i == 0 { (Show::Hidden, Show::Hidden) } else { (Show::Dodge, Show::Dodge) };
-        self.buttons = match i { 0 => vec![Btn::Sound, Btn::Battery], 3 => vec![Btn::Net, Btn::Bluetooth, Btn::Sound, Btn::Battery, Btn::Notifs], _ => MINIMAL.to_vec() };
-        (self.notch, self.center, self.solid, self.labels, self.show_apps, self.pill_status) = (true, true, false, false, true, true);
-        (self.thick, self.tray, self.app_menu) = (i > 0, i != 1, i == 2);
+        (self.info, self.status) = (if i == MAC { Info::Pill } else { Info::Auto }, if i >= MAC { Place::Top } else { Place::Pill });
+        (self.mode, self.pill_mode) = if i == BARE { (Show::Hidden, Show::Hidden) } else { (Show::Dodge, Show::Dodge) };
+        self.buttons = if i == PRO { vec![Btn::Net, Btn::Bluetooth, Btn::Sound, Btn::Battery, Btn::Notifs] } else { MINIMAL.to_vec() };
+        // La barre du système est rangée : ses applications en arrière-plan doivent se retrouver quelque part.
+        (self.notch, self.solid, self.show_apps, self.pill_status, self.tray) = (true, false, true, true, true);
+        // « Pro » se lit comme une barre des tâches : compacte, à gauche, une fenêtre par bouton.
+        (self.thick, self.center, self.labels, self.app_menu) = (i == FLUID || i == MAC, i != PRO, i == PRO, i == MAC);
+        (self.frost, self.liquid) = (true, i != PRO);
+        (self.motion, self.pace) = match i { FLUID | MAC => (Moves::Auto, 1.0), BARE => (Moves::Calm, 1.0), _ => (Moves::Calm, 1.5) };
+        // Toutes s'effacent devant une fenêtre : sans le bord, on ne saurait plus les rappeler.
+        if self.edge == Edge::Never { self.edge = Edge::Smart }
     }
     fn pure(&self, i: usize) -> Config { let mut c = self.clone(); c.preset(i); c }
     /// Une barre toute prête, c'est ce qu'on montre et où : densité, boutons ou forme restent des goûts, libres.
@@ -273,7 +298,9 @@ impl Config {
     pub fn touched(&self) -> Vec<&'static str> {
         let Some(i) = self.preset_now() else { return vec![] };
         let (now, from) = (fields(self), fields(&self.pure(i)));
-        TASTES.iter().filter(|t| now.get(t.0) != from.get(t.0)).map(|t| t.1).collect()
+        let mut v: Vec<_> = TASTES.iter().filter(|t| now.get(t.0) != from.get(t.0)).map(|t| t.1).collect();
+        v.dedup();
+        v
     }
     /// La barre toute prête en place, telle qu'elle est livrée.
     pub fn pristine(&mut self) { if let Some(i) = self.preset_now() { self.preset(i); (self.base, self.own) = (Some(i), vec![]) } }
@@ -300,27 +327,53 @@ impl Config {
     }
     /// Revient à la barre que l'utilisateur s'était faite, sans toucher au reste.
     pub fn back(&mut self) {
-        let Some(m) = self.mine.clone() else { return };
+        let Some(mut m) = self.mine.clone() else { return };
+        m.retain(|k, _| BAR.contains(&k.as_str()));
         let mut all = fields(self);
         all.extend(m);
         *self = read(&all);
     }
     /// Le moins de travail possible pour l'ordinateur : ni flou, ni mouvement, ni miniature.
     pub fn frugal(&self) -> bool { !self.frost && self.motion == Moves::Off && !self.previews && !self.gauges && !self.files_sizes }
-    pub fn set_frugal(&mut self, on: bool) { (self.frost, self.motion, self.previews, self.gauges, self.files_sizes) = (!on, if on { Moves::Off } else { Moves::Auto }, !on, !on, !on) }
+    /// Coupé, la matière et les animations de la barre toute prête reviennent.
+    pub fn set_frugal(&mut self, on: bool) {
+        let from = self.preset_now().or(self.base).map_or_else(Config::default, |i| self.pure(i));
+        (self.frost, self.motion) = if on { (false, Moves::Off) } else { (from.frost, from.motion) };
+        (self.previews, self.gauges, self.files_sizes) = (!on, !on, !on);
+    }
+    /// Une astuce a servi, ou vient d'être vue une fois de plus.
+    pub fn tip_done(&mut self, t: Tip) { self.learned.insert(t, Tip::DONE); }
+    pub fn tip_seen(&mut self, t: Tip) { let n = self.learned.entry(t).or_default(); *n = n.saturating_add(1) }
+    pub fn tip_due(&self, t: Tip) -> bool { self.hints && self.learned.get(&t).is_none_or(|n| *n < Tip::ENOUGH) }
     pub fn zoom(&self) -> f32 { if self.zoom.is_finite() { self.zoom.clamp(0.8, 2.0) } else { 1.0 } }
 }
+/// Les barres toutes prêtes, dans l'ordre où elles sont proposées : numéro de `Config::preset`, nom, promesse, détail.
+pub const PRESETS: [(usize, &str, &str, &str); 4] = [
+    (FLUID, "Fluide", "Épurée et vivante", "Tes applications en bas, tout le reste dans l'encoche. Elle s'efface devant tes fenêtres."),
+    (PRO, "Pro", "Tout sous les yeux", "Un bouton titré par fenêtre, les mesures du PC, réseau, son et batterie en haut. Compacte et vive."),
+    (MAC, "Façon Mac", "Comme sur un MacBook", if cfg!(target_os = "linux") { "Nom et menus de l'application en haut à gauche, boutons à droite, dock en bas. Les menus quittent les fenêtres : relance les applications ouvertes." } else { "Nom de l'application en haut à gauche, boutons à droite, dock en bas." }),
+    (BARE, "Minimaliste", "L'écran rien qu'à toi", "Rien à l'écran. La souris au bord du bas fait venir la barre, au milieu du haut l'encoche."),
+];
+pub const BARE: usize = 0;
+pub const FLUID: usize = 1;
+pub const MAC: usize = 2;
+pub const PRO: usize = 3;
 /// Ce qui relève du goût, et son nom : une barre toute prête le propose, un choix fait à la main l'emporte.
-const TASTES: [(&str, &str); 9] = [("thick", "densité"), ("buttons", "boutons"), ("labels", "titres des fenêtres"), ("show_apps", "applications"), ("center", "place des applications"), ("solid", "fond"), ("notch", "forme de l'encoche"), ("pill_status", "réseau et son près de l'heure"), ("tray", "applications en arrière-plan")];
+const TASTES: [(&str, &str); 13] = [("thick", "densité"), ("buttons", "boutons"), ("labels", "titres des fenêtres"), ("show_apps", "applications"), ("center", "place des applications"), ("solid", "fond"), ("notch", "forme de l'encoche"), ("pill_status", "réseau et son près de l'heure"), ("tray", "applications en arrière-plan"), ("frost", "matière"), ("liquid", "matière"), ("motion", "animations"), ("pace", "animations")];
 /// Tout ce qu'une barre toute prête peut changer, gardé dans « Ma barre ».
-const BAR: [&str; 20] = ["base", "own", "split", "bottom", "info", "status", "hide_taskbar", "auto_hide", "mode", "pill_mode", "buttons", "notch", "center", "solid", "labels", "show_apps", "pill_status", "thick", "tray", "app_menu"];
+const BAR: [&str; 25] = ["base", "own", "split", "bottom", "info", "status", "hide_taskbar", "auto_hide", "mode", "pill_mode", "buttons", "notch", "center", "solid", "labels", "show_apps", "pill_status", "thick", "tray", "app_menu", "frost", "liquid", "motion", "pace", "edge"];
 /// Mesures et rappels qu'une barre peut montrer.
 pub const WIDGETS: [(Meter, &str); 10] = [(Meter::Cpu, "Processeur"), (Meter::Ram, "Mémoire"), (Meter::Net, "Réception"), (Meter::Up, "Envoi"), (Meter::Temp, "Température"), (Meter::Disk, "Disque libre"), (Meter::Weather, "Météo"), (Meter::Todo, "À faire"), (Meter::Event, "Prochain rendez-vous"), (Meter::Uptime, "Durée d'allumage")];
 /// Boutons gardés par défaut, et tous ceux qu'on peut ajouter.
 pub const MINIMAL: [Btn; 4] = [Btn::Net, Btn::Sound, Btn::Battery, Btn::Notifs];
 pub const BUTTONS: [(Btn, &str); 7] = [(Btn::Net, "Réseau"), (Btn::Bluetooth, "Bluetooth"), (Btn::Sound, "Son"), (Btn::Battery, "Batterie"), (Btn::Notifs, "Notifications"), (Btn::Guide, "Guide"), (Btn::Prefs, "Réglages")];
+/// Au premier lancement, la plus belle, sans rien à régler.
 impl Default for Config {
-    fn default() -> Self {
+    fn default() -> Self { let mut c = Self::plain(); c.preset(FLUID); c }
+}
+impl Config {
+    /// Avant toute barre toute prête : tout sur une ligne, en haut.
+    pub fn plain() -> Self {
         Self {
             theme: Shade::Auto,
             palette: Colors::Wall,
@@ -354,7 +407,6 @@ impl Default for Config {
             solid: false,
             center: true,
             thick: true,
-            layout_seen: false,
             auto_hide: false,
             edge: Edge::Smart,
             zoom: 1.2,
@@ -363,7 +415,10 @@ impl Default for Config {
             pace: 1.0,
             live: true,
             gauges: true,
-            guide_seen: false,
+            welcomed: false,
+            expert: false,
+            hints: true,
+            learned: BTreeMap::new(),
             tried: String::new(),
             notch: false,
             tray: true,
@@ -397,9 +452,17 @@ impl Config {
 use serde_json::Value;
 pub type Fields = serde_json::Map<String, Value>;
 /// Une étape par version du fichier ; en ajouter une suffit. Elles passent aussi sur « Ma barre », gardée dans `mine`.
-const STEPS: [fn(&mut Fields); 1] = [
+const STEPS: [fn(&mut Fields); 2] = [
     // 0 → 1 : jusqu'à la 0.4, sans numéro. L'ancien verre a disparu, son réglage aussi.
     |m| { m.remove("glass"); },
+    // 1 → 2 : jusqu'à la 0.6. La barre d'origine a changé, et le fichier ne garde que ce qu'on a touché : on y écrit celle
+    // d'avant, pour que la mise à jour ne déplace rien. Qui se servait déjà de Lucarne garde aussi tous ses réglages sous la main.
+    |m| {
+        if m.is_empty() { return }
+        for (k, v) in [("split", false.into()), ("status", "barre".into()), ("notch", false.into()), ("hide_taskbar", false.into()), ("auto_hide", false.into()), ("expert", true.into())] { m.entry(k).or_insert(v); }
+        m.remove("layout_seen");
+        if let Some(v) = m.remove("guide_seen") { m.insert("welcomed".into(), v); }
+    },
 ];
 /// Version du fichier, écrite dans `version`.
 const VERSION: u64 = STEPS.len() as u64;
@@ -413,7 +476,8 @@ fn migrate(m: &mut Fields) {
     }
     m.insert("version".into(), v.max(VERSION).into());
 }
-fn fields(c: &Config) -> Fields { match serde_json::to_value(c) { Ok(Value::Object(m)) => m, _ => Fields::new() } }
+/// Porte sa version : ce qui sort d'ici est déjà à jour, aucune étape n'y repassera.
+fn fields(c: &Config) -> Fields { match serde_json::to_value(c) { Ok(Value::Object(mut m)) => { m.insert("version".into(), VERSION.into()); m } _ => Fields::new() } }
 /// Lit les réglages. Une valeur que Lucarne ne comprend pas ne coûte que ce réglage-là, pas tous les autres.
 fn read(m: &Fields) -> Config {
     let mut m = m.clone();
@@ -438,6 +502,8 @@ fn look(p: &Path) -> Found {
         Err(_) => Found::Bad,
     }
 }
+/// Où vivent les réglages.
+pub fn path() -> PathBuf { dirs::config_dir().unwrap_or_default().join("lucarne/config.json") }
 /// config.json, que la barre et chaque outil ouvert peuvent changer. Chacun n'écrit que les réglages qu'il a touchés,
 /// l'un après l'autre, par-dessus ce que les autres ont laissé : personne n'efface le travail de personne.
 pub struct File { path: PathBuf, wait: Mutex<Wait>, cv: Condvar, writing: Mutex<()> }
@@ -587,7 +653,7 @@ mod tests {
         c.choose(3);
         assert!(!c.thick && c.solid && c.tray && c.buttons.contains(&Btn::Bluetooth) && c.mine.is_none());
         c.pristine();
-        assert!(c.is_preset(3) && c.thick && !c.solid && c.touched().is_empty());
+        assert!(c.is_preset(3) && !c.thick && c.labels && !c.solid && c.touched().is_empty());
         c.choose(1);
         assert!(c.thick && !c.solid);
         // Une configuration d'avant, sans mémoire de ses choix : ils se devinent.
@@ -654,7 +720,8 @@ mod tests {
     fn migration() {
         let mut m = json(r#"{"glass":true,"city":"Lille","mine":{"glass":true,"solid":true}}"#);
         migrate(&mut m);
-        assert_eq!(Value::Object(m.clone()), serde_json::json!({"version": VERSION, "city": "Lille", "mine": {"solid": true}}));
+        assert_eq!(Value::Object(m.clone()), serde_json::json!({"version": VERSION, "city": "Lille", "expert": true, "split": false, "status": "barre", "notch": false, "hide_taskbar": false, "auto_hide": false,
+            "mine": {"solid": true, "expert": true, "split": false, "status": "barre", "notch": false, "hide_taskbar": false, "auto_hide": false}}));
         let once = m.clone();
         migrate(&mut m);
         assert_eq!(m, once);
@@ -698,6 +765,55 @@ mod tests {
         assert!(c.solid && c.pinned == ["firefox"]);
         a.push(&c, &Config { city: "Lille".into(), ..c.clone() });
         assert!(a.write() && read(&disque(&p)).pinned == ["firefox"] && p.with_extension("json.bak").exists());
+    }
+    /// La barre d'origine a changé à la 0.7 : personne ne doit voir la sienne bouger en se mettant à jour.
+    #[test]
+    fn mise_a_jour_sans_surprise() {
+        for old in [r#"{"city":"Lille"}"#, r#"{"version":1,"guide_seen":true,"layout_seen":true}"#] {
+            let c = read(&json(old));
+            let want = Config { city: c.city.clone(), welcomed: c.welcomed, expert: true, ..Config::plain() };
+            assert!(c == want && c.welcomed == old.contains("guide_seen"), "{old}");
+        }
+        // Une disposition choisie reste la sienne, « Ma barre » aussi.
+        let mut c = read(&json(r#"{"version":1,"split":true,"notch":true,"status":"haut","guide_seen":true,"mine":{"split":false,"bottom":true}}"#));
+        assert!(c.layout() == 3 && c.welcomed);
+        c.expert = false;
+        c.back();
+        assert!(c.layout() == 2 && !c.expert, "reprendre sa barre ne touche qu'à la barre");
+        // Premier lancement : pas de fichier, rien à migrer, et il en reste ainsi après une première écriture.
+        let p = dossier("neuf");
+        let f = seul(&p);
+        let c = f.first();
+        assert!(c == Config::default() && c.is_preset(FLUID) && !c.welcomed && !c.expert && c.touched().is_empty());
+        f.push(&c, &Config { welcomed: true, ..c.clone() });
+        assert!(f.write() && seul(&p).first() == Config { welcomed: true, ..c });
+    }
+    /// D'où que l'on vienne, une barre toute prête arrive entière : visible ou rappelable, et rien d'allumé sans effet.
+    #[test]
+    fn barres_sans_contradiction() {
+        let mut from = vec![Config::plain(), Config { edge: Edge::Never, ..Config::plain() }];
+        for l in 0..4 { let mut c = Config { solid: true, ..Config::plain() }; c.set_layout(l); (c.info, c.status, c.edge) = (Info::Bar, Place::Pill, Edge::Never); from.push(c) }
+        for f in from { for (i, name, ..) in PRESETS {
+            let mut c = f.clone();
+            c.preset(i);
+            let same = { let mut d = Config::plain(); d.preset(i); (d.layout(), d.info, d.status, d.mode, d.motion) };
+            assert!((c.layout(), c.info, c.status, c.mode, c.motion) == same, "{name} dépend de ce qui précède");
+            assert!(c.edge != Edge::Never && c.hide_taskbar && c.tray && c.show_apps, "{name}");
+            assert!(c.preset_now() == Some(i), "{name}");
+        } }
+    }
+    #[test]
+    fn astuces_qui_se_taisent() {
+        let mut c = Config::default();
+        assert!(c.tip_due(Tip::Search));
+        for _ in 0..Tip::ENOUGH { c.tip_seen(Tip::Search) }
+        assert!(!c.tip_due(Tip::Search) && c.tip_due(Tip::Hub));
+        c.tip_done(Tip::Hub);
+        c.tip_seen(Tip::Hub);
+        assert!(!c.tip_due(Tip::Hub));
+        assert!(read(&fields(&c)) == c, "retenues dans le fichier");
+        c.hints = false;
+        assert!(!c.tip_due(Tip::Edge));
     }
     /// Huit programmes écrivent en même temps : aucun réglage ne se perd.
     #[test]
