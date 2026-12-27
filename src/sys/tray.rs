@@ -222,6 +222,7 @@ fn read(id: &str) -> Option<Tray> {
             menu
         },
         only_menu: m.get("ItemIsMenu").is_some_and(|v| b_of(v)),
+        mic: t("Id") == "microphone" && name.starts_with("microphone-sensitivity"),
     })
 }
 /// Images brutes ARGB (ordre réseau) : on garde la plus proche de 48 px, rangée une fois sur le disque de session.

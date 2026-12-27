@@ -8,7 +8,7 @@ use std::{
     io::{BufReader, Read},
     os::{fd::AsRawFd, unix::net::UnixStream},
     sync::Mutex,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 type Res<T> = Result<T, String>;
@@ -363,6 +363,92 @@ fn listen(s: &S, l: &mut Link) -> Res<()> {
     }
 }
 
+/// Le son qui sort du PC, lu sur l'écho de la sortie en cours : le micro n'est jamais ouvert. Une liaison à part, fermée avec lui.
+pub struct Listen {
+    l: Link,
+    s: S,
+    sink: String,
+    seen: Instant,
+}
+impl Listen {
+    pub fn open(s: &S) -> Res<Listen> {
+        let mut l = Link::open()?;
+        let sink = txt(&l
+            .ask::<ServerInfo>(Command::GetServerInfo)?
+            .default_sink_name);
+        if sink.is_empty() {
+            return Err(z("aucune sortie"));
+        }
+        let mut props = Props::new();
+        props.set(Prop::MediaName, c"Barres de musique");
+        // Une tranche toutes les 33 ms : la carte son n'est pas réveillée plus souvent pour nous.
+        let (spec, fragment) = (
+            SampleSpec {
+                format: SampleFormat::Float32Le,
+                channels: 1,
+                sample_rate: 48000,
+            },
+            1600 * 4,
+        );
+        let _: CreateRecordStreamReply =
+            l.ask(Command::CreateRecordStream(RecordStreamParams {
+                sample_spec: spec,
+                channel_map: ChannelMap::mono(),
+                source_name: CString::new(format!("{sink}.monitor")).ok(),
+                cvolume: Some(ChannelVolume::norm(1)),
+                props,
+                buffer_attr: stream::BufferAttr {
+                    max_length: u32::MAX,
+                    fragment_size: fragment,
+                    ..Default::default()
+                },
+                flags: stream::StreamFlags {
+                    adjust_latency: true,
+                    ..Default::default()
+                },
+                ..Default::default()
+            }))?;
+        Ok(Listen {
+            l,
+            s: s.clone(),
+            sink,
+            seen: Instant::now(),
+        })
+    }
+}
+impl crate::spectrum::Tap for Listen {
+    fn rate(&self) -> f32 {
+        48000.0
+    }
+    fn read(&mut self, out: &mut Vec<f32>, calm: bool) -> Res<()> {
+        // Le casque vient d'être branché : on écoute la nouvelle sortie.
+        if self.seen.elapsed() > Duration::from_secs(1) {
+            self.seen = Instant::now();
+            if self.s.get().outputs.iter().any(|o| o.2 && o.0 != self.sink) {
+                return Err(z("la sortie a changé"));
+            }
+        }
+        let mut wait = if calm { 1000 } else { 120 };
+        while self.l.ready(wait) {
+            wait = 0;
+            let d = read_descriptor(&mut self.l.io).map_err(z)?;
+            if d.length > 16 << 20 {
+                return Err(z("message trop long"));
+            }
+            let mut b = vec![0; d.length as usize];
+            self.l.io.read_exact(&mut b).map_err(z)?;
+            if d.channel != u32::MAX {
+                out.extend(b.as_chunks::<4>().0.iter().map(|x| f32::from_le_bytes(*x)))
+            } else if b.get(1..5)
+                == Some(&(CommandTag::RecordStreamKilled as u32).to_be_bytes()[..])
+            {
+                return Err(z("écoute coupée par le serveur"));
+            }
+        }
+        Ok(())
+    }
+}
+
 /// Les réglages passent par une seconde liaison, gardée ouverte : l'autre dort en attendant les nouvelles.
 fn with<T>(f: impl Fn(&mut Link) -> Res<T>) -> Res<T> {
     static L: Mutex<Option<Link>> = Mutex::new(None);
@@ -503,6 +589,24 @@ mod tests {
         // Parti de zéro, il n'y a plus d'équilibre à garder.
         assert_eq!(raw(scaled(&vol(&[0, 0]), 0.25)), [16384, 16384]);
         assert_eq!(level(&vol(&[])), 0.0);
+    }
+    /// À lancer à la main, avec un vrai serveur et du son : `cargo test ecoute_reelle -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn ecoute_reelle() {
+        let s = Shared::demo();
+        let c = s.clone();
+        std::thread::spawn(move || crate::spectrum::run(&c, Listen::open));
+        let c = s.clone();
+        std::thread::spawn(move || follow(&c));
+        s.meter.look(1, true);
+        for _ in 0..20 {
+            std::thread::sleep(Duration::from_millis(200));
+            println!("{:.2?} micro {:?}", s.meter.levels(), s.get().status.mic_by);
+        }
+        s.meter.look(1, false);
+        std::thread::sleep(Duration::from_millis(1200));
+        assert!(s.meter.levels().is_none());
     }
     #[test]
     fn flux_audio() {

@@ -328,6 +328,7 @@ pub struct Config {
     pub city: String,
     pub weather: bool,
     pub lyrics: bool,
+    pub rhythm: bool,  // les barres de musique suivent le son
     pub updates: bool, // cherche une nouvelle version une fois par jour (Windows)
     pub clipboard: bool,
     pub notifications: bool,
@@ -819,6 +820,7 @@ impl Config {
             city: String::new(),
             weather: false,
             lyrics: false,
+            rhythm: true,
             updates: true,
             clipboard: true,
             notifications: true,

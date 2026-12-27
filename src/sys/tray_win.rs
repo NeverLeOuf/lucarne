@@ -173,7 +173,7 @@ fn show() {
             icon: format!("file:{}", i.file),
             alert: false,
             menu: String::new(),
-            only_menu: false,
+            ..Default::default()
         })
         .collect();
     if let Some(s) = STATE.get() {

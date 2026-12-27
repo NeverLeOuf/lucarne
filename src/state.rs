@@ -156,6 +156,7 @@ pub struct Tray {
     pub alert: bool,
     pub menu: String,
     pub only_menu: bool,
+    pub mic: bool,
 }
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct MenuItem {
@@ -498,7 +499,8 @@ pub struct Shared {
     pub wake: OnceLock<Box<dyn Fn() + Send + Sync>>,
     pub tx: Mutex<Option<std::sync::mpsc::Sender<Action>>>,
     cv: std::sync::Condvar,
-    file: Option<Arc<File>>, // config.json ; rien dans les essais
+    file: Option<Arc<File>>,           // config.json ; rien dans les essais
+    pub meter: crate::spectrum::Meter, // le son mesuré, lu par les barres de musique
 }
 pub type S = Arc<Shared>;
 
@@ -518,6 +520,7 @@ impl Shared {
             tx: Mutex::new(None),
             cv: Default::default(),
             file: Some(file),
+            meter: Default::default(),
         })
     }
     pub fn demo() -> S {
@@ -527,6 +530,7 @@ impl Shared {
             tx: Mutex::new(None),
             cv: Default::default(),
             file: None,
+            meter: Default::default(),
         })
     }
     pub fn get(&self) -> MutexGuard<'_, Data> {

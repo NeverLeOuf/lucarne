@@ -55,7 +55,7 @@ jobs:
             target
           key: windows-msvc-${{ hashFiles('Cargo.lock') }}
       - run: cargo build --release --target x86_64-pc-windows-msvc
-      - run: 'cargo test --release --target x86_64-pc-windows-msvc -- index:: win::essais tray_win:: sheet:: --nocapture'
+      - run: 'cargo test --release --target x86_64-pc-windows-msvc -- index:: spectrum:: headset:: win::essais tray_win:: sheet:: --nocapture'
       - run: |
           $nsis = "${env:ProgramFiles(x86)}\NSIS\makensis.exe"
           if (-not (Test-Path $nsis)) { choco install nsis -y --no-progress }

@@ -453,6 +453,9 @@ pub fn start(s: &S) {
         ("windows", win_loop as fn(&S)),
         ("status", super::sound_win::status_loop),
         ("bluetooth", super::headset::follow),
+        ("spectre", |s| {
+            crate::spectrum::run(s, super::sound_win::Listen::open)
+        }),
         ("notifs", super::notif_win::notif_loop),
         ("radios", radio_loop),
         ("media", media_loop),
@@ -1779,6 +1782,25 @@ mod essais {
             for (y, at) in [(300, false), (0, true), (300, false)] {
                 SetCursorPos(400, y).unwrap();
                 assert!(wait(|| s.get().edge[0] == at), "souris à {y}");
+            }
+        }
+    }
+    /// Écoute ce qui sort du PC. Un ordinateur sans carte son le dit, sans tomber.
+    #[test]
+    fn ecoute_de_la_sortie() {
+        use crate::spectrum::Tap;
+        unsafe {
+            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        }
+        match super::super::sound_win::Listen::open(state()) {
+            Err(e) => println!("pas de sortie son ici : {e}"),
+            Ok(mut l) => {
+                let mut v = vec![];
+                for _ in 0..10 {
+                    l.read(&mut v, false).unwrap();
+                }
+                println!("{} Hz, {} valeurs lues", l.rate(), v.len());
+                assert!(v.iter().all(|x| x.is_finite()))
             }
         }
     }

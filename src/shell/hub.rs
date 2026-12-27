@@ -843,6 +843,7 @@ impl Hub {
             .tint(&m.art)
             .map_or(t.fill, |c| pill::vivid(c, t.dark));
         let art = Rect::from_min_size(b.min + vec2(0.0, 6.0), Vec2::splat(b.height() - 6.0));
+        cx.aura(&p, art.center(), vec2(420.0, 230.0), &m.art);
         if let Some(x) = cx.img.get(&m.art, 256) {
             cover(&p, art, R_CTRL, &x, 1.0)
         } else {
@@ -859,15 +860,7 @@ impl Hub {
         let (x, right) = (art.right() + 24.0, b.right() - 6.0);
         let tw = right - x;
         if m.playing {
-            pill::music_bars(
-                &p,
-                pos2(right - 9.0, art.top() + 18.0),
-                5,
-                18.0,
-                cx.now,
-                hue,
-            );
-            ui.ctx().request_repaint_after_secs(0.033)
+            cx.music_bars(&p, pos2(right - 9.0, art.top() + 18.0), 18.0, hue)
         }
         text_clip(
             &p,
