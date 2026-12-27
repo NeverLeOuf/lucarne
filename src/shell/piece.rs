@@ -19,9 +19,13 @@ pub(super) trait Panel {
     /// Il s'ouvre : c'est ici qu'il repart à neuf.
     fn open(&mut self, _: &mut Cx) {}
     /// Échap : recule d'un pas dans le panneau. Faux s'il n'y avait rien à quitter, il se ferme alors.
-    fn back(&mut self) -> bool { false }
+    fn back(&mut self) -> bool {
+        false
+    }
     /// L'îlot d'où il sort cette fois, si ce n'est pas celui de la liste.
-    fn from(&self) -> Option<Slot> { None }
+    fn from(&self) -> Option<Slot> {
+        None
+    }
     fn draw(&mut self, ui: &mut Ui, r: Rect, cx: &mut Cx);
 }
 
@@ -77,7 +81,13 @@ panels! {
 impl Pieces {
     /// La bulle n'a rien à elle : elle montre un panneau.
     pub fn island(&mut self, i: Slot) -> Option<&mut dyn Island> {
-        Some(match i { Slot::Dock => &mut self.dock, Slot::Meters => &mut self.meters, Slot::Status => &mut self.status, Slot::Pill => &mut self.pill, Slot::Bubble => return None })
+        Some(match i {
+            Slot::Dock => &mut self.dock,
+            Slot::Meters => &mut self.meters,
+            Slot::Status => &mut self.status,
+            Slot::Pill => &mut self.pill,
+            Slot::Bubble => return None,
+        })
     }
 }
 
@@ -85,17 +95,17 @@ impl Pieces {
 pub(super) enum Ask {
     Open(Open),
     Toggle(Open),
-    Hub(usize),              // l'encoche sur un onglet, sans attendre la souris ; une seconde fois la referme
-    Page(usize),             // l'encoche sur un onglet, et elle suit la souris
-    Day(NaiveDate),          // le calendrier sur un jour
-    Settings(&'static str),  // les réglages à une page
-    App(String),             // le menu d'une application de la barre
-    Front,                   // celui de l'application au premier plan
-    Menu(String),            // celui d'une icône de notification
-    Fill(String),            // la recherche, déjà remplie
-    Name(String),            // une copie à garder sous un nom
-    Key(char),               // une fonction du guide
-    Try(char),               // la même, à l'essai : on revient au guide ensuite
+    Hub(usize), // l'encoche sur un onglet, sans attendre la souris ; une seconde fois la referme
+    Page(usize), // l'encoche sur un onglet, et elle suit la souris
+    Day(NaiveDate), // le calendrier sur un jour
+    Settings(&'static str), // les réglages à une page
+    App(String), // le menu d'une application de la barre
+    Front,      // celui de l'application au premier plan
+    Menu(String), // celui d'une icône de notification
+    Fill(String), // la recherche, déjà remplie
+    Name(String), // une copie à garder sous un nom
+    Key(char),  // une fonction du guide
+    Try(char),  // la même, à l'essai : on revient au guide ensuite
     Learn(Tip),
     Welcomed,
 }
@@ -109,62 +119,139 @@ pub(super) struct Scene {
     pub clock: DateTime<Local>,
     pub width: f32, // de l'écran, comme `high`
     pub high: f32,
-    pub band: f32,     // la plus haute des deux bandes de la barre
-    pub brim: f32,     // bas du verre : les pieds de panneau s'y tiennent
-    pub veil: f32,     // rien de la ligne d'onglets ne se montre à gauche d'ici
-    pub hub: bool,     // le panneau central sort de la pilule
-    pub tray: usize,   // icônes de notification qui tiennent
-    pub lead: bool,    // les ordres sont pour cette barre
-    pub held: bool,    // Alt ou Meta tenue
-    pub touring: bool, // une fonction du guide est à l'essai
+    pub band: f32,       // la plus haute des deux bandes de la barre
+    pub brim: f32,       // bas du verre : les pieds de panneau s'y tiennent
+    pub veil: f32,       // rien de la ligne d'onglets ne se montre à gauche d'ici
+    pub hub: bool,       // le panneau central sort de la pilule
+    pub tray: usize,     // icônes de notification qui tiennent
+    pub lead: bool,      // les ordres sont pour cette barre
+    pub held: bool,      // Alt ou Meta tenue
+    pub touring: bool,   // une fonction du guide est à l'essai
     pub low: [bool; 5],  // îlots du bord bas
     pub shut: [bool; 5], // îlots sans panneau
 }
 /// Ce qu'une pièce peut lire.
 #[derive(Clone, Copy)]
-pub(super) struct Look<'a> { pub s: &'a S, pub v: &'a View, pub scene: Scene }
-impl std::ops::Deref for Look<'_> { type Target = Scene; fn deref(&self) -> &Scene { &self.scene } }
+pub(super) struct Look<'a> {
+    pub s: &'a S,
+    pub v: &'a View,
+    pub scene: Scene,
+}
+impl std::ops::Deref for Look<'_> {
+    type Target = Scene;
+    fn deref(&self) -> &Scene {
+        &self.scene
+    }
+}
 impl Look<'_> {
-    pub fn low(&self, i: Slot) -> bool { self.low[i as usize] }
+    pub fn low(&self, i: Slot) -> bool {
+        self.low[i as usize]
+    }
     /// En bas, une zone cliquable descend jusqu'au bord de l'écran : la souris lancée contre lui tombe juste.
     /// En haut, non : ce bord appartient aux onglets des navigateurs.
-    pub fn reach(&self, r: Rect, i: Slot) -> Rect { if i != Slot::Bubble && self.low(i) && self.shut[i as usize] { r.with_max_y(r.bottom().max(self.high)) } else { r } }
-    pub fn tray_items(&self) -> &[Tray] { if self.v.cfg.tray { &self.v.tray[..self.v.tray.len().min(self.tray)] } else { &[] } }
-    pub fn tray_width(&self) -> f32 { place::tray_width(self.tray_items().len()) }
+    pub fn reach(&self, r: Rect, i: Slot) -> Rect {
+        if i != Slot::Bubble && self.low(i) && self.shut[i as usize] {
+            r.with_max_y(r.bottom().max(self.high))
+        } else {
+            r
+        }
+    }
+    pub fn tray_items(&self) -> &[Tray] {
+        if self.v.cfg.tray {
+            &self.v.tray[..self.v.tray.len().min(self.tray)]
+        } else {
+            &[]
+        }
+    }
+    pub fn tray_width(&self) -> f32 {
+        place::tray_width(self.tray_items().len())
+    }
     /// Un fichier familier : dossier ou non, None s'il a disparu. Pas encore regardé, il est supposé là.
-    pub fn known(&self, p: &std::path::Path) -> Option<bool> { self.s.get().known.get(p).copied().unwrap_or(Some(p.extension().is_none())) }
-    pub fn is_dir(&self, p: &std::path::Path) -> bool { self.known(p) == Some(true) }
+    pub fn known(&self, p: &std::path::Path) -> Option<bool> {
+        self.s
+            .get()
+            .known
+            .get(p)
+            .copied()
+            .unwrap_or(Some(p.extension().is_none()))
+    }
+    pub fn is_dir(&self, p: &std::path::Path) -> bool {
+        self.known(p) == Some(true)
+    }
     /// Ce qui part, de 0 (encore là) à 1 (parti). Rien d'autre ne commence tant qu'il n'a pas presque fini.
     pub fn leaving(&self, ui: &Ui, since: f64) -> f32 {
-        let k = if pace().kind == Motion::Off { 1.0 } else { ((self.now - since) as f32 * pace().speed / LEAVE).clamp(0.0, 1.0) };
-        if k < 1.0 { ui.ctx().request_repaint() }
+        let k = if pace().kind == Motion::Off {
+            1.0
+        } else {
+            ((self.now - since) as f32 * pace().speed / LEAVE).clamp(0.0, 1.0)
+        };
+        if k < 1.0 {
+            ui.ctx().request_repaint()
+        }
         k
     }
     pub fn chip(&self, ui: &Ui, mut r: Rect, s: &str, id: &str) -> bool {
         let (resp, h) = tap(ui, &mut r, id);
-        rr(ui.painter(), r, R_CTRL, self.t.raised.lerp_to_gamma(self.t.line, h));
-        text(ui.painter(), r.center(), Align2::CENTER_CENTER, s, semi(12.0), self.t.text);
+        rr(
+            ui.painter(),
+            r,
+            R_CTRL,
+            self.t.raised.lerp_to_gamma(self.t.line, h),
+        );
+        text(
+            ui.painter(),
+            r.center(),
+            Align2::CENTER_CENTER,
+            s,
+            semi(12.0),
+            self.t.text,
+        );
         resp.clicked()
     }
     pub fn set_streams(&self, ids: Vec<String>, vol: Option<f32>, mute: Option<bool>) {
         // Moins d'un point d'écart : rien à envoyer au système.
-        let shift = vol.is_some_and(|v| self.v.streams.iter().any(|s| ids.contains(&s.id) && (s.vol * 100.0).round() != (v * 100.0).round()));
+        let shift = vol.is_some_and(|v| {
+            self.v
+                .streams
+                .iter()
+                .any(|s| ids.contains(&s.id) && (s.vol * 100.0).round() != (v * 100.0).round())
+        });
         let mut d = self.s.get();
-        for s in d.streams.iter_mut().filter(|s| ids.contains(&s.id)) { if let Some(v) = vol { s.vol = v }
-            if let Some(m) = mute { s.muted = m } }
+        for s in d.streams.iter_mut().filter(|s| ids.contains(&s.id)) {
+            if let Some(v) = vol {
+                s.vol = v
+            }
+            if let Some(m) = mute {
+                s.muted = m
+            }
+        }
         drop(d);
-        if let Some(v) = vol.filter(|_| shift) { self.s.act(Action::StreamVolume(ids.clone(), v)) }
-        if let Some(m) = mute { self.s.act(Action::StreamMute(ids, m)) }
+        if let Some(v) = vol.filter(|_| shift) {
+            self.s.act(Action::StreamVolume(ids.clone(), v))
+        }
+        if let Some(m) = mute {
+            self.s.act(Action::StreamMute(ids, m))
+        }
     }
     pub fn pin(&self, id: &str) {
         let mut on = false;
         self.s.set(|c| {
             on = !c.pinned.iter().any(|p| p == id);
-            if on { c.pinned.push(id.into()) } else { c.pinned.retain(|p| p != id) }
+            if on {
+                c.pinned.push(id.into())
+            } else {
+                c.pinned.retain(|p| p != id)
+            }
         });
-        self.s.toast(if on { "Épinglée à la barre" } else { "Retirée de la barre" });
+        self.s.toast(if on {
+            "Épinglée à la barre"
+        } else {
+            "Retirée de la barre"
+        });
     }
-    pub fn apply(&self, i: Intent) { apply(self.s, i) }
+    pub fn apply(&self, i: Intent) {
+        apply(self.s, i)
+    }
 }
 
 /// De quoi dessiner et demander. Ce qui est prêté ici revient à la barre après le dessin.
@@ -177,43 +264,104 @@ pub(super) struct Cx<'a> {
     pub typing: bool,      // un champ de l'encoche a le clavier
     pub asks: Vec<Ask>,
 }
-impl<'a> std::ops::Deref for Cx<'a> { type Target = Look<'a>; fn deref(&self) -> &Look<'a> { &self.look } }
+impl<'a> std::ops::Deref for Cx<'a> {
+    type Target = Look<'a>;
+    fn deref(&self) -> &Look<'a> {
+        &self.look
+    }
+}
 impl Cx<'_> {
-    pub fn ask(&mut self, a: Ask) { self.asks.push(a) }
-    pub fn go(&mut self, o: Open) { self.ask(Ask::Open(o)) }
-    pub fn toggle(&mut self, o: Open) { self.ask(Ask::Toggle(o)) }
-    pub fn key(&mut self, c: char) { self.ask(Ask::Key(c)) }
-    pub fn learn(&mut self, t: Tip) { self.ask(Ask::Learn(t)) }
+    pub fn ask(&mut self, a: Ask) {
+        self.asks.push(a)
+    }
+    pub fn go(&mut self, o: Open) {
+        self.ask(Ask::Open(o))
+    }
+    pub fn toggle(&mut self, o: Open) {
+        self.ask(Ask::Toggle(o))
+    }
+    pub fn key(&mut self, c: char) {
+        self.ask(Ask::Key(c))
+    }
+    pub fn learn(&mut self, t: Tip) {
+        self.ask(Ask::Learn(t))
+    }
     /// Arrivée en cascade : la n-ième carte part un peu après la précédente.
     pub fn rise(&self, ui: &mut Ui, base: f32, r: Rect, n: usize) -> (Rect, Painter) {
         let pace = pace();
-        let k = if pace.kind == Motion::Off { 1.0 } else { (((self.now - self.wave.0) as f32 * pace.speed - n as f32 * 0.022) / 0.30).clamp(0.0, 1.0) };
+        let k = if pace.kind == Motion::Off {
+            1.0
+        } else {
+            (((self.now - self.wave.0) as f32 * pace.speed - n as f32 * 0.022) / 0.30)
+                .clamp(0.0, 1.0)
+        };
         let e = ease(k);
-        if k < 1.0 { ui.ctx().request_repaint() }
+        if k < 1.0 {
+            ui.ctx().request_repaint()
+        }
         ui.set_opacity(base * e);
-        (if pace.kind == Motion::Calm { r } else { r.translate(self.wave.1 * (1.0 - e)) }, ui.painter().clone())
+        (
+            if pace.kind == Motion::Calm {
+                r
+            } else {
+                r.translate(self.wave.1 * (1.0 - e))
+            },
+            ui.painter().clone(),
+        )
     }
 }
 
 /// Petit titre d'une zone.
-pub(super) fn title(p: &Painter, pos: Pos2, s: &str, t: &Theme) { text(p, pos, Align2::LEFT_CENTER, s, semi(12.0), t.dim); }
+pub(super) fn title(p: &Painter, pos: Pos2, s: &str, t: &Theme) {
+    text(p, pos, Align2::LEFT_CENTER, s, semi(12.0), t.dim);
+}
 /// Une touche du panneau, prise avant tout le monde.
-pub(super) fn pressed(ui: &Ui, k: Key) -> bool { ui.is_enabled() && ui.input_mut(|i| i.consume_key(Modifiers::NONE, k)) }
+pub(super) fn pressed(ui: &Ui, k: Key) -> bool {
+    ui.is_enabled() && ui.input_mut(|i| i.consume_key(Modifiers::NONE, k))
+}
 /// Note une intention écrite : minuteur, rendez-vous, tâche.
 pub(super) fn apply(s: &S, i: Intent) {
     {
         let mut d = s.get();
         match &i {
-            Intent::Timer { secs, focus } => d.store.timer = Some(Timer { end: Local::now() + chrono::Duration::seconds(*secs as i64), total: *secs, focus: *focus }),
-            Intent::Event { title, at } => { d.store.events.push(Event { title: title.clone(), at: *at, ..Default::default() }); d.store.events.sort_by_key(|e| e.at) }
-            Intent::Todo(t) => d.store.todos.insert(0, Todo { text: t.clone(), done: false }),
+            Intent::Timer { secs, focus } => {
+                d.store.timer = Some(Timer {
+                    end: Local::now() + chrono::Duration::seconds(*secs as i64),
+                    total: *secs,
+                    focus: *focus,
+                })
+            }
+            Intent::Event { title, at } => {
+                d.store.events.push(Event {
+                    title: title.clone(),
+                    at: *at,
+                    ..Default::default()
+                });
+                d.store.events.sort_by_key(|e| e.at)
+            }
+            Intent::Todo(t) => d.store.todos.insert(
+                0,
+                Todo {
+                    text: t.clone(),
+                    done: false,
+                },
+            ),
             Intent::Value(_) => {}
         }
     }
     match i {
-        Intent::Value(v) => { s.act(Action::Copy(v.replace('\u{202f}', ""))); s.toast("Résultat copié") }
-        Intent::Event { title, .. } => { s.save_store(); s.toast(format!("« {title} » ajouté")) }
-        Intent::Todo(_) => { s.save_store(); s.toast("Tâche ajoutée") }
+        Intent::Value(v) => {
+            s.act(Action::Copy(v.replace('\u{202f}', "")));
+            s.toast("Résultat copié")
+        }
+        Intent::Event { title, .. } => {
+            s.save_store();
+            s.toast(format!("« {title} » ajouté"))
+        }
+        Intent::Todo(_) => {
+            s.save_store();
+            s.toast("Tâche ajoutée")
+        }
         _ => s.save_store(),
     }
 }

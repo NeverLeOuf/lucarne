@@ -105,7 +105,7 @@ Une coche marque ce qui a été essayé. Sur un petit écran, les gestes du bas 
 
 **Son** : une ligne par application, flèches pour choisir et régler, M pour couper.
 **Musique** : lecture et paroles synchronisées. Les cinq barres suivent ce qu'on entend, des graves aux aigus, et la pochette éclaire l'encoche de
-ses deux couleurs. Réglages, Général : « Barres de musique en rythme ». **Taille** de toute l'interface : réglages, Apparence.
+ses deux couleurs. Réglages, Données : « Barres de musique en rythme ». **Taille** de toute l'interface : réglages, Apparence.
 
 ## Le centre
 

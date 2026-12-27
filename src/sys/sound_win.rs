@@ -12,105 +12,233 @@ use windows::{
 };
 
 /// Ce que Windows appelle quand un volume, une sortie ou une application change. Il ne fait que réveiller la lecture.
-#[implement(IAudioEndpointVolumeCallback, IMMNotificationClient, IAudioSessionNotification, IAudioSessionEvents)]
+#[implement(
+    IAudioEndpointVolumeCallback,
+    IMMNotificationClient,
+    IAudioSessionNotification,
+    IAudioSessionEvents
+)]
 struct Ear;
-fn heard() -> R<()> { SOUND.ring(); Ok(()) }
+fn heard() -> R<()> {
+    SOUND.ring();
+    Ok(())
+}
 impl IAudioEndpointVolumeCallback_Impl for Ear_Impl {
-    fn OnNotify(&self, _: *mut AUDIO_VOLUME_NOTIFICATION_DATA) -> R<()> { heard() }
+    fn OnNotify(&self, _: *mut AUDIO_VOLUME_NOTIFICATION_DATA) -> R<()> {
+        heard()
+    }
 }
 impl IMMNotificationClient_Impl for Ear_Impl {
-    fn OnDeviceStateChanged(&self, _: &PCWSTR, _: DEVICE_STATE) -> R<()> { DEVICES.ring(); heard() }
-    fn OnDeviceAdded(&self, _: &PCWSTR) -> R<()> { DEVICES.ring(); heard() }
-    fn OnDeviceRemoved(&self, _: &PCWSTR) -> R<()> { DEVICES.ring(); heard() }
-    fn OnDefaultDeviceChanged(&self, _: EDataFlow, _: ERole, _: &PCWSTR) -> R<()> { DEVICES.ring(); heard() }
-    fn OnPropertyValueChanged(&self, _: &PCWSTR, _: &PROPERTYKEY) -> R<()> { Ok(()) }
+    fn OnDeviceStateChanged(&self, _: &PCWSTR, _: DEVICE_STATE) -> R<()> {
+        DEVICES.ring();
+        heard()
+    }
+    fn OnDeviceAdded(&self, _: &PCWSTR) -> R<()> {
+        DEVICES.ring();
+        heard()
+    }
+    fn OnDeviceRemoved(&self, _: &PCWSTR) -> R<()> {
+        DEVICES.ring();
+        heard()
+    }
+    fn OnDefaultDeviceChanged(&self, _: EDataFlow, _: ERole, _: &PCWSTR) -> R<()> {
+        DEVICES.ring();
+        heard()
+    }
+    fn OnPropertyValueChanged(&self, _: &PCWSTR, _: &PROPERTYKEY) -> R<()> {
+        Ok(())
+    }
 }
 impl IAudioSessionNotification_Impl for Ear_Impl {
-    fn OnSessionCreated(&self, _: Ref<IAudioSessionControl>) -> R<()> { heard() }
+    fn OnSessionCreated(&self, _: Ref<IAudioSessionControl>) -> R<()> {
+        heard()
+    }
 }
 impl IAudioSessionEvents_Impl for Ear_Impl {
-    fn OnDisplayNameChanged(&self, _: &PCWSTR, _: *const GUID) -> R<()> { Ok(()) }
-    fn OnIconPathChanged(&self, _: &PCWSTR, _: *const GUID) -> R<()> { Ok(()) }
-    fn OnSimpleVolumeChanged(&self, _: f32, _: BOOL, _: *const GUID) -> R<()> { heard() }
-    fn OnChannelVolumeChanged(&self, _: u32, _: *const f32, _: u32, _: *const GUID) -> R<()> { Ok(()) }
-    fn OnGroupingParamChanged(&self, _: *const GUID, _: *const GUID) -> R<()> { Ok(()) }
-    fn OnStateChanged(&self, _: AudioSessionState) -> R<()> { heard() }
-    fn OnSessionDisconnected(&self, _: AudioSessionDisconnectReason) -> R<()> { heard() }
+    fn OnDisplayNameChanged(&self, _: &PCWSTR, _: *const GUID) -> R<()> {
+        Ok(())
+    }
+    fn OnIconPathChanged(&self, _: &PCWSTR, _: *const GUID) -> R<()> {
+        Ok(())
+    }
+    fn OnSimpleVolumeChanged(&self, _: f32, _: BOOL, _: *const GUID) -> R<()> {
+        heard()
+    }
+    fn OnChannelVolumeChanged(&self, _: u32, _: *const f32, _: u32, _: *const GUID) -> R<()> {
+        Ok(())
+    }
+    fn OnGroupingParamChanged(&self, _: *const GUID, _: *const GUID) -> R<()> {
+        Ok(())
+    }
+    fn OnStateChanged(&self, _: AudioSessionState) -> R<()> {
+        heard()
+    }
+    fn OnSessionDisconnected(&self, _: AudioSessionDisconnectReason) -> R<()> {
+        heard()
+    }
 }
 /// La sortie ou l'entrée a changé : il faut tout réabonner.
 static DEVICES: Bell = Bell::new();
 
-fn devices() -> R<IMMDeviceEnumerator> { unsafe { CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL) } }
-fn endpoint(cap: bool) -> R<IMMDevice> { unsafe { devices()?.GetDefaultAudioEndpoint(if cap { eCapture } else { eRender }, eConsole) } }
-fn volume_of(cap: bool) -> R<IAudioEndpointVolume> { unsafe { endpoint(cap)?.Activate(CLSCTX_ALL, None) } }
-fn manager() -> R<IAudioSessionManager2> { unsafe { endpoint(false)?.Activate(CLSCTX_ALL, None) } }
+fn devices() -> R<IMMDeviceEnumerator> {
+    unsafe { CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL) }
+}
+fn endpoint(cap: bool) -> R<IMMDevice> {
+    unsafe { devices()?.GetDefaultAudioEndpoint(if cap { eCapture } else { eRender }, eConsole) }
+}
+fn volume_of(cap: bool) -> R<IAudioEndpointVolume> {
+    unsafe { endpoint(cap)?.Activate(CLSCTX_ALL, None) }
+}
+fn manager() -> R<IAudioSessionManager2> {
+    unsafe { endpoint(false)?.Activate(CLSCTX_ALL, None) }
+}
 
 /// Sessions audio : une par application qui a joué du son.
 type Session = (IAudioSessionControl2, ISimpleAudioVolume);
 fn sessions(m: &IAudioSessionManager2) -> R<Vec<Session>> {
     unsafe {
         let l = m.GetSessionEnumerator()?;
-        Ok((0..l.GetCount()?).filter_map(|i| { let c = l.GetSession(i).ok()?; Some((c.cast().ok()?, c.cast().ok()?)) }).collect())
+        Ok((0..l.GetCount()?)
+            .filter_map(|i| {
+                let c = l.GetSession(i).ok()?;
+                Some((c.cast().ok()?, c.cast().ok()?))
+            })
+            .collect())
     }
 }
 fn streams(v: &[Session]) -> Vec<Stream> {
-    v.iter().filter_map(|(c, v)| unsafe {
-        let pid = c.GetProcessId().ok().filter(|p| *p != 0)?;
-        let st = c.GetState().ok().filter(|s| *s != AudioSessionStateExpired)?;
-        let exe = exe_of_pid(pid);
-        let name = Path::new(&exe).file_stem()?.to_string_lossy().into_owned();
-        Some(Stream { id: pid.to_string(), name, exe, pids: vec![pid], vol: v.GetMasterVolume().ok()?, muted: v.GetMute().ok()?.as_bool(), live: st == AudioSessionStateActive })
-    }).collect()
+    v.iter()
+        .filter_map(|(c, v)| unsafe {
+            let pid = c.GetProcessId().ok().filter(|p| *p != 0)?;
+            let st = c
+                .GetState()
+                .ok()
+                .filter(|s| *s != AudioSessionStateExpired)?;
+            let exe = exe_of_pid(pid);
+            let name = Path::new(&exe).file_stem()?.to_string_lossy().into_owned();
+            Some(Stream {
+                id: pid.to_string(),
+                name,
+                exe,
+                pids: vec![pid],
+                vol: v.GetMasterVolume().ok()?,
+                muted: v.GetMute().ok()?.as_bool(),
+                live: st == AudioSessionStateActive,
+            })
+        })
+        .collect()
 }
 
 /// Les abonnements à la sortie et à l'entrée en cours.
-struct Heard { out: Option<IAudioEndpointVolume>, mic: Option<IAudioEndpointVolume>, apps: Option<IAudioSessionManager2>, known: HashMap<String, IAudioSessionControl2>, ear: Ear_ }
-type Ear_ = (IAudioEndpointVolumeCallback, IAudioSessionNotification, IAudioSessionEvents);
+struct Heard {
+    out: Option<IAudioEndpointVolume>,
+    mic: Option<IAudioEndpointVolume>,
+    apps: Option<IAudioSessionManager2>,
+    known: HashMap<String, IAudioSessionControl2>,
+    ear: Ear_,
+}
+type Ear_ = (
+    IAudioEndpointVolumeCallback,
+    IAudioSessionNotification,
+    IAudioSessionEvents,
+);
 impl Heard {
     fn new() -> Heard {
         let ear: Ear_ = (Ear.into(), Ear.into(), Ear.into());
         let (out, mic, apps) = (volume_of(false).ok(), volume_of(true).ok(), manager().ok());
         unsafe {
-            for v in [&out, &mic].into_iter().flatten() { let _ = v.RegisterControlChangeNotify(&ear.0); }
-            if let Some(m) = &apps { let _ = m.RegisterSessionNotification(&ear.1); }
+            for v in [&out, &mic].into_iter().flatten() {
+                let _ = v.RegisterControlChangeNotify(&ear.0);
+            }
+            if let Some(m) = &apps {
+                let _ = m.RegisterSessionNotification(&ear.1);
+            }
         }
-        Heard { out, mic, apps, known: HashMap::new(), ear }
+        Heard {
+            out,
+            mic,
+            apps,
+            known: HashMap::new(),
+            ear,
+        }
     }
     /// Une application de plus : suivie à son tour. Une de moins : oubliée.
     fn sessions(&mut self) -> Vec<Session> {
-        let v = self.apps.as_ref().and_then(|m| sessions(m).ok()).unwrap_or_default();
-        let id = |c: &IAudioSessionControl2| unsafe { let p = c.GetSessionInstanceIdentifier().ok()?; Some(take(p)) };
-        let now: HashMap<String, &IAudioSessionControl2> = v.iter().filter_map(|(c, _)| Some((id(c)?, c))).collect();
-        self.known.retain(|k, c| now.contains_key(k) || { unsafe { let _ = c.UnregisterAudioSessionNotification(&self.ear.2); } false });
-        for (k, c) in now { if !self.known.contains_key(&k) && unsafe { c.RegisterAudioSessionNotification(&self.ear.2) }.is_ok() { self.known.insert(k, c.clone()); } }
+        let v = self
+            .apps
+            .as_ref()
+            .and_then(|m| sessions(m).ok())
+            .unwrap_or_default();
+        let id = |c: &IAudioSessionControl2| unsafe {
+            let p = c.GetSessionInstanceIdentifier().ok()?;
+            Some(take(p))
+        };
+        let now: HashMap<String, &IAudioSessionControl2> =
+            v.iter().filter_map(|(c, _)| Some((id(c)?, c))).collect();
+        self.known.retain(|k, c| {
+            now.contains_key(k) || {
+                unsafe {
+                    let _ = c.UnregisterAudioSessionNotification(&self.ear.2);
+                }
+                false
+            }
+        });
+        for (k, c) in now {
+            if !self.known.contains_key(&k)
+                && unsafe { c.RegisterAudioSessionNotification(&self.ear.2) }.is_ok()
+            {
+                self.known.insert(k, c.clone());
+            }
+        }
         v
     }
 }
 impl Drop for Heard {
     fn drop(&mut self) {
         unsafe {
-            for v in [&self.out, &self.mic].into_iter().flatten() { let _ = v.UnregisterControlChangeNotify(&self.ear.0); }
-            if let Some(m) = &self.apps { let _ = m.UnregisterSessionNotification(&self.ear.1); }
-            for c in self.known.values() { let _ = c.UnregisterAudioSessionNotification(&self.ear.2); }
+            for v in [&self.out, &self.mic].into_iter().flatten() {
+                let _ = v.UnregisterControlChangeNotify(&self.ear.0);
+            }
+            if let Some(m) = &self.apps {
+                let _ = m.UnregisterSessionNotification(&self.ear.1);
+            }
+            for c in self.known.values() {
+                let _ = c.UnregisterAudioSessionNotification(&self.ear.2);
+            }
         }
     }
 }
 fn battery() -> Option<(f32, bool)> {
     let mut p = SYSTEM_POWER_STATUS::default();
-    unsafe { GetSystemPowerStatus(&mut p) }.ok().filter(|_| p.BatteryFlag & 128 == 0 && p.BatteryLifePercent <= 100).map(|_| (p.BatteryLifePercent as f32 / 100.0, p.ACLineStatus == 1))
+    unsafe { GetSystemPowerStatus(&mut p) }
+        .ok()
+        .filter(|_| p.BatteryFlag & 128 == 0 && p.BatteryLifePercent <= 100)
+        .map(|_| (p.BatteryLifePercent as f32 / 100.0, p.ACLineStatus == 1))
 }
 pub(super) fn status_loop(s: &S) {
     let list = devices().ok();
     let ear: IMMNotificationClient = Ear.into();
-    if let Some(l) = &list { let _ = unsafe { l.RegisterEndpointNotificationCallback(&ear) }; }
+    if let Some(l) = &list {
+        let _ = unsafe { l.RegisterEndpointNotificationCallback(&ear) };
+    }
     let mut h = Heard::new();
     loop {
         let all = h.sessions();
-        let (v, m, mm) = unsafe { (h.out.as_ref().and_then(|a| a.GetMasterVolumeLevelScalar().ok()), h.out.as_ref().and_then(|a| a.GetMute().ok()), h.mic.as_ref().and_then(|a| a.GetMute().ok())) };
+        let (v, m, mm) = unsafe {
+            (
+                h.out
+                    .as_ref()
+                    .and_then(|a| a.GetMasterVolumeLevelScalar().ok()),
+                h.out.as_ref().and_then(|a| a.GetMute().ok()),
+                h.mic.as_ref().and_then(|a| a.GetMute().ok()),
+            )
+        };
         let (bat, apps) = (battery(), streams(&all));
         s.update(|d| {
             let mut x = d.status.clone();
-            if let Some(v) = v { x.vol = v }
+            if let Some(v) = v {
+                x.vol = v
+            }
             x.muted = m.is_some_and(|m| m.as_bool());
             x.mic_muted = mm.is_some_and(|m| m.as_bool());
             x.battery = bat;
@@ -121,32 +249,76 @@ pub(super) fn status_loop(s: &S) {
         // Un curseur de volume qu'on glisse prévient sans cesse.
         SOUND.wait(Duration::from_secs(60));
         std::thread::sleep(Duration::from_millis(30));
-        if DEVICES.wait(Duration::ZERO) { drop(h); h = Heard::new() }
+        if DEVICES.wait(Duration::ZERO) {
+            drop(h);
+            h = Heard::new()
+        }
     }
 }
 
 // ---------- barres de musique ----------
 /// Le son qui sort du PC, lu sur la sortie en cours (« loopback ») : le micro n'est jamais ouvert.
-pub(super) struct Listen { client: IAudioClient, cap: IAudioCaptureClient, rate: f32, voices: usize, float: bool, id: String, seen: std::time::Instant }
-fn id_of(d: &IMMDevice) -> R<String> { unsafe { Ok(take(d.GetId()?)) } }
+pub(super) struct Listen {
+    client: IAudioClient,
+    cap: IAudioCaptureClient,
+    rate: f32,
+    voices: usize,
+    float: bool,
+    id: String,
+    seen: std::time::Instant,
+}
+fn id_of(d: &IMMDevice) -> R<String> {
+    unsafe { Ok(take(d.GetId()?)) }
+}
 impl Listen {
-    pub(super) fn open(_: &S) -> Result<Listen, String> { Self::tap().map_err(text) }
+    pub(super) fn open(_: &S) -> Result<Listen, String> {
+        Self::tap().map_err(text)
+    }
     fn tap() -> R<Listen> {
         unsafe {
             let d = endpoint(false)?;
             let client: IAudioClient = d.Activate(CLSCTX_ALL, None)?;
             let f = client.GetMixFormat()?;
             // Le format de mélange de Windows : 32 bits flottants, sauf très vieux pilote. Structure compactée : tout se copie.
-            let (rate, voices, bits, tag) = ((*f).nSamplesPerSec, (*f).nChannels, (*f).wBitsPerSample, (*f).wFormatTag);
-            let float = tag == 3 || (tag == 0xFFFE && (*f).cbSize >= 22 && { let x = f as *const WAVEFORMATEXTENSIBLE; std::ptr::addr_of!((*x).SubFormat).read_unaligned().data1 == 3 });
+            let (rate, voices, bits, tag) = (
+                (*f).nSamplesPerSec,
+                (*f).nChannels,
+                (*f).wBitsPerSample,
+                (*f).wFormatTag,
+            );
+            let float = tag == 3
+                || (tag == 0xFFFE && (*f).cbSize >= 22 && {
+                    let x = f as *const WAVEFORMATEXTENSIBLE;
+                    std::ptr::addr_of!((*x).SubFormat).read_unaligned().data1 == 3
+                });
             // 200 ms d'avance : on vient lire quand on veut, sans être réveillé à chaque paquet.
-            let done = client.Initialize(AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_LOOPBACK, 2_000_000, 0, f, None);
+            let done = client.Initialize(
+                AUDCLNT_SHAREMODE_SHARED,
+                AUDCLNT_STREAMFLAGS_LOOPBACK,
+                2_000_000,
+                0,
+                f,
+                None,
+            );
             CoTaskMemFree(Some(f as *const _));
             done?;
-            if !(float && bits == 32) && bits != 16 { return Err(windows::core::Error::new(AUDCLNT_E_UNSUPPORTED_FORMAT, "format de son inconnu")) }
+            if !(float && bits == 32) && bits != 16 {
+                return Err(windows::core::Error::new(
+                    AUDCLNT_E_UNSUPPORTED_FORMAT,
+                    "format de son inconnu",
+                ));
+            }
             let cap = client.GetService()?;
             client.Start()?;
-            Ok(Listen { client, cap, rate: rate as f32, voices: voices.max(1) as usize, float, id: id_of(&d)?, seen: std::time::Instant::now() })
+            Ok(Listen {
+                client,
+                cap,
+                rate: rate as f32,
+                voices: voices.max(1) as usize,
+                float,
+                id: id_of(&d)?,
+                seen: std::time::Instant::now(),
+            })
         }
     }
     fn drain(&mut self, out: &mut Vec<f32>) -> R<()> {
@@ -156,9 +328,23 @@ impl Listen {
                 self.cap.GetBuffer(&mut p, &mut n, &mut flags, None, None)?;
                 let (n, all) = (n as usize, n as usize * self.voices);
                 // Une seule voie : la moyenne de toutes.
-                if p.is_null() || flags & AUDCLNT_BUFFERFLAGS_SILENT.0 as u32 != 0 { out.resize(out.len() + n, 0.0) }
-                else if self.float { out.extend(std::slice::from_raw_parts(p as *const f32, all).chunks_exact(self.voices).map(|c| c.iter().sum::<f32>() / c.len() as f32)) }
-                else { out.extend(std::slice::from_raw_parts(p as *const i16, all).chunks_exact(self.voices).map(|c| c.iter().map(|x| *x as f32 / 32768.0).sum::<f32>() / c.len() as f32)) }
+                if p.is_null() || flags & AUDCLNT_BUFFERFLAGS_SILENT.0 as u32 != 0 {
+                    out.resize(out.len() + n, 0.0)
+                } else if self.float {
+                    out.extend(
+                        std::slice::from_raw_parts(p as *const f32, all)
+                            .chunks_exact(self.voices)
+                            .map(|c| c.iter().sum::<f32>() / c.len() as f32),
+                    )
+                } else {
+                    out.extend(
+                        std::slice::from_raw_parts(p as *const i16, all)
+                            .chunks_exact(self.voices)
+                            .map(|c| {
+                                c.iter().map(|x| *x as f32 / 32768.0).sum::<f32>() / c.len() as f32
+                            }),
+                    )
+                }
                 self.cap.ReleaseBuffer(n as u32)?;
             }
         }
@@ -166,29 +352,66 @@ impl Listen {
     }
 }
 impl crate::spectrum::Tap for Listen {
-    fn rate(&self) -> f32 { self.rate }
+    fn rate(&self) -> f32 {
+        self.rate
+    }
     fn read(&mut self, out: &mut Vec<f32>, calm: bool) -> Result<(), String> {
         // Rien n'arrive quand rien ne joue : dans le silence, on vient voir moins souvent.
         std::thread::sleep(Duration::from_millis(if calm { 150 } else { 33 }));
         if self.seen.elapsed() > Duration::from_secs(1) {
             self.seen = std::time::Instant::now();
-            if endpoint(false).and_then(|d| id_of(&d)).map_err(text)? != self.id { return Err("la sortie a changé".into()) }
+            if endpoint(false).and_then(|d| id_of(&d)).map_err(text)? != self.id {
+                return Err("la sortie a changé".into());
+            }
         }
         self.drain(out).map_err(text)
     }
 }
-impl Drop for Listen { fn drop(&mut self) { unsafe { let _ = self.client.Stop(); } } }
+impl Drop for Listen {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = self.client.Stop();
+        }
+    }
+}
 
 // ---------- réglages ----------
-fn text(e: windows::core::Error) -> String { e.message().to_string() }
-pub(super) fn volume(v: f32) -> Result<(), String> { unsafe { volume_of(false).and_then(|a| a.SetMasterVolumeLevelScalar(v.clamp(0.0, 1.0), std::ptr::null())).map_err(text) } }
-pub(super) fn mute(mic: bool) -> Result<(), String> { unsafe { volume_of(mic).and_then(|a| a.SetMute(!a.GetMute()?.as_bool(), std::ptr::null())).map_err(text) } }
+fn text(e: windows::core::Error) -> String {
+    e.message().to_string()
+}
+pub(super) fn volume(v: f32) -> Result<(), String> {
+    unsafe {
+        volume_of(false)
+            .and_then(|a| a.SetMasterVolumeLevelScalar(v.clamp(0.0, 1.0), std::ptr::null()))
+            .map_err(text)
+    }
+}
+pub(super) fn mute(mic: bool) -> Result<(), String> {
+    unsafe {
+        volume_of(mic)
+            .and_then(|a| a.SetMute(!a.GetMute()?.as_bool(), std::ptr::null()))
+            .map_err(text)
+    }
+}
 fn each(ids: &[String], f: impl Fn(&ISimpleAudioVolume) -> R<()>) -> Result<(), String> {
     let mut n = 0;
     for (c, v) in manager().and_then(|m| sessions(&m)).map_err(text)? {
-        if unsafe { c.GetProcessId() }.is_ok_and(|p| ids.contains(&p.to_string())) { f(&v).map_err(text)?; n += 1 }
+        if unsafe { c.GetProcessId() }.is_ok_and(|p| ids.contains(&p.to_string())) {
+            f(&v).map_err(text)?;
+            n += 1
+        }
     }
-    if n > 0 { Ok(()) } else { Err("Cette application ne joue plus de son".into()) }
+    if n > 0 {
+        Ok(())
+    } else {
+        Err("Cette application ne joue plus de son".into())
+    }
 }
-pub(super) fn stream_volume(ids: &[String], x: f32) -> Result<(), String> { each(ids, |a| unsafe { a.SetMasterVolume(x.clamp(0.0, 1.0), std::ptr::null()) }) }
-pub(super) fn stream_mute(ids: &[String], on: bool) -> Result<(), String> { each(ids, |a| unsafe { a.SetMute(on, std::ptr::null()) }) }
+pub(super) fn stream_volume(ids: &[String], x: f32) -> Result<(), String> {
+    each(ids, |a| unsafe {
+        a.SetMasterVolume(x.clamp(0.0, 1.0), std::ptr::null())
+    })
+}
+pub(super) fn stream_mute(ids: &[String], on: bool) -> Result<(), String> {
+    each(ids, |a| unsafe { a.SetMute(on, std::ptr::null()) })
+}
