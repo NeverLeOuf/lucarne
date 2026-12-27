@@ -23,10 +23,16 @@ impl eframe::App for Host {
         // La fenêtre n'est qu'une bande de l'écran : le verre a besoin de savoir où est le reste.
         let h = ctx.viewport_rect().height();
         self.shell.full = Some(Rect::from_min_size(pos2(0.0, if self.s.get().cfg.low_main() { h - self.screen.y } else { 0.0 }), self.screen));
+        #[cfg(windows)]
+        crate::sys::sheet::open(ui);
         self.shell.ui(ui);
         crate::services::copied(&ctx);
         #[cfg(windows)]
-        crate::sys::shape(&self.shell.islands(), ctx.pixels_per_point());
+        {
+            let v = self.shell.islands();
+            crate::sys::shape(&v, ctx.pixels_per_point());
+            crate::sys::sheet::close(&ctx, &v);
+        }
         #[cfg(target_os = "linux")]
         {
             crate::sys::x11::attach(_frame);
@@ -38,7 +44,9 @@ impl eframe::App for Host {
             (self.tall, self.bottom) = (tall, Some(bottom));
             // Deux bords à la fois : toute la hauteur, découpée au contour des îlots.
             let h = if split { self.screen.y } else if tall { HEIGHT.min(self.screen.y) } else { BAR };
-            ctx.send_viewport_cmd(V::InnerSize(vec2(self.screen.x, h)));
+            // Exactement à la taille de l'écran, certains pilotes passent en plein écran et noircissent tout : un pixel de plus l'évite.
+            let more = if cfg!(windows) && split { 1.0 / ctx.pixels_per_point() } else { 0.0 };
+            ctx.send_viewport_cmd(V::InnerSize(vec2(self.screen.x + more, h)));
             ctx.send_viewport_cmd(V::OuterPosition(pos2(0.0, if low { self.screen.y - h } else { 0.0 })));
             ctx.request_repaint();
         }

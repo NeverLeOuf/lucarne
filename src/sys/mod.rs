@@ -43,6 +43,9 @@ mod notif_win;
 #[cfg(windows)]
 mod tray_win;
 #[cfg(windows)]
+#[path = "sheet_win.rs"]
+pub mod sheet;
+#[cfg(windows)]
 #[path = "probe_win.rs"]
 pub mod probe;
 #[cfg(windows)]

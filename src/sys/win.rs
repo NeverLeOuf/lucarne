@@ -12,7 +12,7 @@ use windows::{
         Foundation::*,
         Storage::FileSystem::*,
         Graphics::{Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute}, Gdi::*},
-        System::{Com::*, DataExchange::*, Diagnostics::Debug::MessageBeep, LibraryLoader::{GetModuleHandleW, GetProcAddress}, Power::*, Registry::*, Shutdown::LockWorkStation, Threading::*},
+        System::{Com::*, DataExchange::*, Diagnostics::Debug::MessageBeep, LibraryLoader::GetModuleHandleW, Power::*, Registry::*, Shutdown::LockWorkStation, Threading::*},
         UI::{Accessibility::{HWINEVENTHOOK, SetWinEventHook}, HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI}, Input::KeyboardAndMouse::*, Shell::*, WindowsAndMessaging::*},
     },
     core::{HSTRING, PCWSTR, PWSTR, w},
@@ -45,6 +45,7 @@ pub(super) static SOUND: Bell = Bell::new();
 pub(super) static NOTIFS: Bell = Bell::new();
 
 fn wide(p: &Path) -> Vec<u16> { p.as_os_str().encode_wide().chain([0]).collect() }
+pub(super) fn bar() -> isize { HWND_BAR.load(Relaxed) }
 pub(super) fn hw(v: isize) -> HWND { HWND(v as *mut _) }
 
 // ---------- instance unique et commandes ----------
@@ -160,15 +161,13 @@ pub fn host_window(f: &eframe::Frame, bottom: bool, fixed: bool, px: f32) {
         SHAppBarMessage(ABM_SETPOS, &mut a);
     }
 }
-/// Découpe la fenêtre au contour des îlots. Une marge garde l'ombre, sauf sous Wine
-/// où le hors-îlot n'est pas transparent.
+/// Découpe au contour des îlots la fenêtre qui reçoit la souris. La marge laisse passer de l'un à l'autre sans rien perdre ;
+/// si cette fenêtre doit se montrer elle-même, plus de marge : son pilote pourrait la rendre noire.
 pub fn shape(v: &[(egui::Rect, f32)], ppp: f32) {
     static LAST: std::sync::Mutex<Vec<[i32; 5]>> = std::sync::Mutex::new(vec![]);
-    static WINE: OnceLock<bool> = OnceLock::new();
-    let wine = *WINE.get_or_init(|| unsafe { GetModuleHandleW(w!("ntdll.dll")).is_ok_and(|m| GetProcAddress(m, windows::core::s!("wine_get_version")).is_some()) });
     let h = HWND_BAR.load(Relaxed);
     if h == 0 { return }
-    let m = if wine { 0.0 } else { 26.0 };
+    let m = if super::sheet::live() { 26.0 } else { 0.0 };
     let q: Vec<[i32; 5]> = v.iter().map(|(r, c)| { let r = r.expand(m); [(r.left() * ppp).floor() as i32, (r.top() * ppp).floor() as i32, (r.right() * ppp).ceil() as i32 + 1, (r.bottom() * ppp).ceil() as i32 + 1, ((c + m) * 2.0 * ppp) as i32] }).collect();
     let mut last = LAST.lock().unwrap();
     if *last == q { return }
