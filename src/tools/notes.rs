@@ -25,7 +25,7 @@ fn blank() -> Doc { Doc { uid: uid(), ..Default::default() } }
 #[serde(default)]
 struct Session { docs: Vec<Doc>, cur: usize, mono: bool, size: f32 }
 
-pub struct Notes { s: S, file: PathBuf, st: Session, saved: Instant, pending: bool, ask: Option<(bool, String)>, msg: Option<(String, bool, Instant)>, find: Option<String>, last_find: usize, closed: HashSet<u64>, seen: Option<SystemTime> }
+pub struct Notes { s: S, file: PathBuf, st: Session, saved: Instant, pending: bool, ask: Option<(bool, String)>, msg: Option<(String, bool, Instant)>, find: Option<String>, last_find: usize, closed: HashSet<u64>, seen: Option<SystemTime>, shown: u64 }
 
 fn stamp(p: &Path) -> Option<SystemTime> { std::fs::metadata(p).ok()?.modified().ok() }
 fn load(p: &Path) -> Result<Doc, String> {
@@ -40,7 +40,7 @@ impl Notes {
         let seen = stamp(&file);
         // Illisible, le fichier est gardé en .bak : les brouillons ne s'effacent pas en silence.
         let st: Session = crate::state::load(&file);
-        let mut n = Notes { s: s.clone(), file, st, closed: Default::default(), seen, saved: Instant::now(), pending: false, ask: None, msg: None, find: None, last_find: 0 };
+        let mut n = Notes { s: s.clone(), file, st, closed: Default::default(), seen, shown: 0, saved: Instant::now(), pending: false, ask: None, msg: None, find: None, last_find: 0 };
         if n.st.size < 8.0 { n.st.size = 15.0 }
         // Un fichier non modifié est relu : il a pu changer entre-temps.
         for d in &mut n.st.docs {
@@ -180,6 +180,8 @@ impl Tool for Notes {
             ScrollArea::vertical().id_salt(d.uid).auto_shrink(false).show(&mut u, |ui| {
                 let e = ui.add_sized(ui.available_size(), TextEdit::multiline(&mut d.text).id(area_id).frame(Frame::NONE).font(font).margin(Margin::symmetric(14, 8)).desired_width(f32::INFINITY).lock_focus(true).hint_text(RichText::new("Écris ici. Tout est gardé automatiquement.").color(t.dim)));
                 if e.changed() { d.dirty = true; d.touched = true; self.pending = true }
+                // Une note qui s'affiche est prête à écrire, sans clic.
+                if self.shown != d.uid && self.find.is_none() && self.ask.is_none() { self.shown = d.uid; e.request_focus() }
             });
             let y = full.bottom() - 10.0;
             let words = d.text.split_whitespace().count();
