@@ -585,7 +585,9 @@ unsafe extern "system" fn stir(
     if what == OBJID_CURSOR.0 {
         return edge();
     }
-    if what == OBJID_WINDOW.0 && [EVENT_OBJECT_CREATE, EVENT_OBJECT_SHOW].contains(&e) {
+    if e == EVENT_SYSTEM_CAPTURESTART
+        || what == OBJID_WINDOW.0 && [EVENT_OBJECT_CREATE, EVENT_OBJECT_SHOW].contains(&e)
+    {
         super::drag::born(h)
     }
     // Les boutons bougent sans cesse : seules les fenêtres entières comptent.
@@ -781,7 +783,9 @@ fn win_loop(s: &S) {
 
 /// Curseur collé au bord de l'écran de la barre : rappelle la barre cachée. Appelée à chaque mouvement de la souris.
 fn edge() {
-    static LAST: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+    // Deux fils passent ici : sans ce verrou, une place lue avant un mouvement pouvait s'écrire après lui et rester.
+    static LAST: Mutex<u8> = Mutex::new(0);
+    let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
     let mut p = POINT::default();
     let (w, h) = unsafe {
         if GetCursorPos(&mut p).is_err() {
@@ -792,7 +796,7 @@ fn edge() {
     let x = p.x >= 0 && p.x < w;
     let e = [x && p.y == 0, x && p.y == h - 1];
     let k = e[0] as u8 | (e[1] as u8) << 1;
-    if LAST.swap(k, Relaxed) != k
+    if std::mem::replace(&mut *last, k) != k
         && let Some(s) = STATE.get()
     {
         s.update(|d| {
@@ -1852,7 +1856,14 @@ mod essais {
             let _ = DestroyWindow(h);
             for (y, at) in [(300, false), (0, true), (300, false)] {
                 SetCursorPos(400, y).unwrap();
-                assert!(wait(|| s.get().edge[0] == at), "souris à {y}");
+                // Une souris tenue en main tremble : Windows tait parfois un déplacement demandé par notre propre programme.
+                let step = std::cell::Cell::new(1);
+                let seen = wait(|| {
+                    step.set(-step.get());
+                    mouse_event(MOUSEEVENTF_MOVE, step.get(), 0, 0, 0);
+                    s.get().edge[0] == at
+                });
+                assert!(seen, "souris à {y}");
             }
         }
     }
