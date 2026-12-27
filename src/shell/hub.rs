@@ -1076,6 +1076,8 @@ impl Hub {
                 vec2(cw - 16.0, 33.0),
             );
             let (resp, h) = hot(ui, q, ("reserve", i));
+            let resp = resp.interact(Sense::click_and_drag());
+            super::shelf::pull(&resp, std::slice::from_ref(f), cx);
             rr(&p, q, R_CTRL, t.raised.gamma_multiply(h));
             text(
                 &p,

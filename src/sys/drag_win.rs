@@ -53,7 +53,12 @@ pub(super) fn born(h: HWND) {
         return ON.store(false, SeqCst);
     };
     spawn("glisser", move || {
-        if s.get().cfg.magnet && !grips_tab() {
+        // Ce qui part de la barre n'a pas à y revenir.
+        let on = {
+            let d = s.get();
+            d.cfg.magnet && !d.drag.mine
+        };
+        if on && !grips_tab() {
             s.update(|d| {
                 d.drag.away = Some(Instant::now());
                 true
@@ -210,7 +215,8 @@ impl IDropTarget_Impl for Target_Impl {
         p: &POINTL,
         e: *mut DROPEFFECT,
     ) -> R<()> {
-        let k = o.as_ref().and_then(kind);
+        let mine = self.s.get().drag.mine;
+        let k = o.as_ref().and_then(kind).filter(|_| !mine);
         let at = self.at(p);
         self.say(e, k.is_some());
         self.s.update(|d| {
@@ -249,7 +255,8 @@ impl IDropTarget_Impl for Target_Impl {
         e: *mut DROPEFFECT,
     ) -> R<()> {
         let at = self.at(p);
-        let good = o.as_ref().filter(|o| kind(o).is_some());
+        let mine = self.s.get().drag.mine;
+        let good = o.as_ref().filter(|o| !mine && kind(o).is_some());
         self.say(e, good.is_some());
         self.s.update(|d| {
             (d.drag.over, d.drag.pos, d.drag.away) = (false, None, None);
@@ -304,6 +311,68 @@ pub(super) fn accept(h: HWND) {
         if let Err(e) = RegisterDragDrop(h, &t) {
             eprintln!("lucarne : glisser-déposer : {e}")
         }
+    }
+}
+
+// ---------- ce qu'on donne ----------
+/// Windows n'enferme pas les applications : rien à demander d'avance.
+pub fn pass(_: &[PathBuf]) -> Option<String> {
+    None
+}
+/// Confie à Windows ce qu'on vient de tirer hors de la barre. À appeler sur le fil de la fenêtre : il y reste jusqu'au
+/// lâcher, et Windows fait tourner la fenêtre pendant ce temps.
+pub fn carry(s: &S) {
+    let pull = {
+        let mut d = s.get();
+        if !std::mem::take(&mut d.drag.go) {
+            return;
+        }
+        d.drag.hold.take()
+    };
+    let Some(pull) = pull else { return };
+    let h = hw(HWND_BAR.load(Relaxed));
+    s.get().drag.mine = true;
+    let took = unsafe { give(h, &pull.files) };
+    // Windows a gardé le bouton pour lui : la fenêtre le croit toujours enfoncé.
+    unsafe {
+        let _ = PostMessageW(Some(h), WM_LBUTTONUP, WPARAM(0), LPARAM(-1));
+        let _ = PostMessageW(
+            Some(h),
+            windows::Win32::UI::Controls::WM_MOUSELEAVE,
+            WPARAM(0),
+            LPARAM(0),
+        );
+    }
+    s.update(|d| {
+        d.drag.mine = false;
+        // La capture a trouvé sa place : l'encoche n'a plus à la proposer.
+        if took && d.fly.as_ref().is_some_and(|f| pull.files.contains(&f.file)) {
+            d.fly = None
+        }
+        true
+    })
+}
+unsafe fn give(h: HWND, files: &[PathBuf]) -> bool {
+    unsafe {
+        let ids: Vec<_> = files
+            .iter()
+            .map(|f| ILCreateFromPathW(&HSTRING::from(f.as_os_str())) as *const _)
+            .collect();
+        let go = || -> R<bool> {
+            let v = SHCreateShellItemArrayFromIDLists(&ids)?;
+            let o: IDataObject = v.BindToHandler(None, &BHID_DataObject)?;
+            // Copier, jamais déplacer. La vignette est celle de l'Explorateur.
+            let e = SHDoDragDrop(Some(h), &o, None, DROPEFFECT_COPY)?;
+            Ok(e != DROPEFFECT_NONE)
+        };
+        let r = go();
+        for i in ids {
+            ILFree(Some(i))
+        }
+        r.unwrap_or_else(|e| {
+            eprintln!("lucarne : glisser vers une application : {e}");
+            false
+        })
     }
 }
 

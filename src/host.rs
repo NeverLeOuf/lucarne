@@ -15,6 +15,22 @@ struct Host {
     screen: egui::Vec2,
     paste: crate::services::Paste,
 }
+#[cfg(target_os = "linux")]
+impl Host {
+    /// En simple fenêtre, on ne sait pas tirer hors de la barre : ce qu'on tire se colle.
+    fn carry(&self) {
+        let p = {
+            let mut d = self.s.get();
+            std::mem::take(&mut d.drag.go)
+                .then(|| d.drag.hold.take())
+                .flatten()
+        };
+        if let Some(p) = p {
+            self.s.act(Action::CopyFiles(p.files.clone()));
+            self.s.toast("Copié : colle-le où tu veux")
+        }
+    }
+}
 impl eframe::App for Host {
     fn clear_color(&self, _: &egui::Visuals) -> [f32; 4] {
         [0.0; 4]
@@ -70,11 +86,14 @@ impl eframe::App for Host {
         crate::sys::sheet::open(ui);
         self.shell.ui(ui);
         crate::services::copied(&ctx);
+        #[cfg(target_os = "linux")]
+        self.carry();
         #[cfg(windows)]
         {
             let v = self.shell.islands();
             crate::sys::shape(&v, ctx.pixels_per_point());
             crate::sys::sheet::close(&ctx, &v);
+            crate::sys::drag::carry(&self.s);
         }
         #[cfg(target_os = "linux")]
         {

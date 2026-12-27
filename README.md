@@ -171,6 +171,13 @@ sur ton PC, ou une autre adresse compatible. Sans choix, rien d'autre ne change.
 
 Un onglet de navigateur qu'on détache n'ouvre pas l'aimant. Réglages, « L'encoche attire ce que tu glisses », le coupe : le dépôt sur l'encoche marche toujours.
 
+## La capture volante
+
+Prends une capture d'écran, avec l'outil du système ou le bouton « Capture » : l'encoche la montre huit secondes. Tire-la dans une conversation, un navigateur, un
+dossier : c'est le vrai fichier qui arrive. « Alléger » la compresse (moins de 10 Mo) ; un clic ouvre toutes les actions. Tant que la souris est dessus, elle reste.
+
+Ce qui est dans la réserve ou dans le panneau de l'aimant se tire de la même façon vers n'importe quelle application. Réglages, « Montre tes captures d'écran », la coupe.
+
 ## Quatre dispositions
 
 Meta+Ctrl+J ou les réglages avancés en changent à chaud :
@@ -430,6 +437,8 @@ Les barres de musique écoutent le son qui sort du PC, jamais le micro, et seule
 L'IA est coupée d'origine. Une fois choisie, un texte lui est envoyé seulement quand tu cliques sur Résumer ou Traduire, jamais une image ni le nom d'un fichier. Le service
 choisi peut garder ce texte un temps (30 jours avec Claude Opus 5.6, le modèle proposé d'office) ; avec Ollama, il ne quitte pas le PC. La clé reste dans
 `~/.config/lucarne/ia.json`, en clair mais lisible par toi seul sous Linux. Une image glissée depuis une page web peut être téléchargée depuis cette page.
+Une capture qui n'est que dans le presse-papiers est écrite dans `~/.cache/lucarne/captures` (Windows : `%LOCALAPPDATA%\lucarne\captures`), pour pouvoir être tirée ailleurs : les vingt
+dernières y restent, sur ton PC. Réglage coupé, rien n'est écrit.
 Une recherche web ouvre ton navigateur, rien ne part avant Entrée. Favoris, alias, textes gardés et choix appris restent
 dans `~/.local/share/lucarne/store.json` (en clair : n'y garde pas de mot de passe) ; « Oublier les choix appris » efface l'apprentissage.
 
@@ -467,7 +476,11 @@ dans `~/.local/share/lucarne/store.json` (en clair : n'y garde pas de mot de pas
 - Aimant et actions au dépôt (0.12.0) : pas encore installés ni essayés sur un vrai PC. Essayés avec de vrais glisser-déposer sous KWin 6.8.4 et 6.3 sans écran, depuis
   une application Wayland et une application X11. Sous Windows, essayés seulement sur le Windows de GitHub. L'ouverture dès le début du glisser demande KDE
   avec Xwayland, ou Windows ; ailleurs, l'encoche réagit quand on arrive dessus. Avec un KWin d'avant sa réécriture (6.3 par exemple), elle peut rester ouverte six
-  secondes après un glisser abandonné. Glisser hors de l'encoche vers une autre application n'existe pas encore.
+  secondes après un glisser abandonné.
+- Capture volante et glisser hors de l'encoche (0.12.2) : pas encore installés ni essayés sur un vrai PC. Essayés sous KWin 6.8.4 et 6.3 sans écran, vers une application Wayland et,
+  sous 6.3, vers une application X11 ; Spectacle lui-même n'a pas été lancé, ni Discord, ni une application Flatpak. Sous Linux, une capture est reconnue si elle vient de
+  Spectacle, du bouton de Lucarne, ou d'un fichier rangé dans le dossier des captures ; un autre outil qui ne fait que copier passe inaperçu. Sans layer-shell (GNOME), ce qu'on
+  tire est copié, à coller. Sous Windows, Lucarne ne redessine pas pendant qu'on tire.
 - Lire le texte d'une image : français et anglais sous Linux, langues installées dans Windows sous Windows. Fait pour des captures et des documents nets, pas pour
   l'écriture à la main. L'AppImage emporte le lecteur ; installé depuis les sources, il lui faut `tesseract` et ses données françaises.
 - Résumer et traduire : essayés avec un faux service, jamais avec une vraie clé. Au-delà de 200 000 caractères, le texte est refusé.
@@ -499,7 +512,7 @@ dans `~/.local/share/lucarne/store.json` (en clair : n'y garde pas de mot de pas
 - Recherche : les textes gardés se copient, à toi de coller ; pas de remplacement automatique dans les autres applications.
   Pas d'extensions. Les émojis se dessinent avec la police du système (Noto Color Emoji ou Segoe UI Emoji) ; sans elle, seul
   leur nom s'affiche. Pas d'aperçu des PDF ni des documents de bureautique. Le nouvel accueil et ses propositions : vérifiés par tests et captures, pas encore installés.
-- Fichiers : on peut déposer depuis une autre application, mais pas encore glisser vers elle ; copier et coller, si. Pas d'adresses réseau
+- Fichiers : on peut déposer depuis une autre application, mais pas encore glisser d'une fenêtre Fichiers vers elle ; copier et coller, si. Pas d'adresses réseau
   (smb, sftp) ni de disques chiffrés à déverrouiller, pas de vignettes des vidéos ni des PDF. « Afficher dans le dossier » demande que la barre
   tourne, et que Dolphin soit fermé. Couper-coller avec les autres applications demande un bureau qui partage son presse-papiers (KDE, Sway).
   Windows : « Couper » vers l'Explorateur copie, pas d'éjection, et l'Explorateur reste celui par défaut.

@@ -11,6 +11,7 @@ enum Mode {
     Flash(&'static str, String),
     Headset(String, Option<u8>),
     Done(bool),
+    Shot, // une capture d'écran vient d'être prise
 }
 /// Compartiments de l'encoche : activités vivantes en priorité ; l'heure reste ici seulement si elle n'est pas à droite.
 #[derive(Clone, Copy, Debug, PartialEq, Hash)]
@@ -41,6 +42,9 @@ impl Cell {
 /// Un contenu sort, puis l'autre entre : jamais deux textes l'un sur l'autre.
 const SWAP: f32 = 0.30;
 const OUT: f32 = 0.09;
+/// Une capture reste montrée le temps de la prendre.
+const SHOWN: std::time::Duration = std::time::Duration::from_secs(8);
+const LINGER: std::time::Duration = std::time::Duration::from_secs(3);
 /// Largeur maximale de la pilule.
 pub(super) const WIDE: f32 = 440.0;
 
@@ -66,7 +70,8 @@ pub(super) struct Pill {
     here: Vec<Cell>, // compartiments déjà montrés : un nouveau se glisse parmi eux
     pub tall: bool,
     pub hinge: Vec2, // l'heure dans la pilule, depuis le milieu de son bord
-    read: bool,      // un assistant vient de lire la dernière copie ou les notes
+    fly: Option<(Instant, Instant)>, // la capture montrée : quand elle est arrivée, quand elle s'en va
+    read: bool,                      // un assistant vient de lire la dernière copie ou les notes
 }
 impl Default for Pill {
     fn default() -> Self {
@@ -92,6 +97,7 @@ impl Default for Pill {
             here: vec![],
             tall: false,
             hinge: vec2(0.0, H / 2.0),
+            fly: None,
             read: false,
         }
     }
@@ -102,7 +108,7 @@ impl Pill {
         self.read
             || matches!(
                 self.mode,
-                Mode::Notif | Mode::Done(_) | Mode::Toast(_) | Mode::Headset(..)
+                Mode::Notif | Mode::Done(_) | Mode::Toast(_) | Mode::Headset(..) | Mode::Shot
             )
     }
     /// L'heure est là, et rien ne la remplace.
@@ -110,7 +116,7 @@ impl Pill {
         self.mode == Mode::Time && self.prev.is_none()
     }
     pub fn hoverable(&self) -> bool {
-        !matches!(self.mode, Mode::Notif | Mode::Done(_))
+        !matches!(self.mode, Mode::Notif | Mode::Done(_) | Mode::Shot)
     }
 
     pub fn update(
@@ -173,6 +179,10 @@ impl Pill {
         }
         self.dev = Some(dev);
         self.read = v.mcp.now().is_some_and(|a| a.what.private());
+        let fly = v.fly.as_ref().map(|f| f.at);
+        if fly != self.fly.map(|f| f.0) {
+            self.fly = fly.map(|at| (at, at + SHOWN))
+        }
         let code = v.notifs.first().is_some_and(|n| n.code.is_some());
         let soon = v.events.iter().filter(|e| !e.all_day).any(|e| {
             let m = (e.at - now).num_seconds();
@@ -186,6 +196,10 @@ impl Pill {
             .filter(|t| t.1.elapsed().as_secs_f32() < 4.0)
         {
             Mode::Toast(s.clone())
+        } else if self.fly.is_some_and(|f| f.1 > Instant::now())
+            || (self.fly.is_some() && v.drag.mine)
+        {
+            Mode::Shot
         } else if let Some((_, f)) = self.done.filter(|d| d.0.elapsed().as_secs_f32() < 60.0) {
             Mode::Done(f)
         } else if fresh(self.vol_at, 1.4).is_some() {
@@ -287,6 +301,7 @@ impl Pill {
             Mode::Flash(_, s) => w(s) + 58.0,
             Mode::Headset(n, _) => w(n) + 110.0,
             Mode::Done(_) => 220.0,
+            Mode::Shot => 400.0,
         })
         .clamp(72.0, WIDE)
     }
@@ -295,7 +310,13 @@ impl Pill {
 impl Island for Pill {
     fn draw(&mut self, ui: &mut Ui, r: Rect, cx: &mut Cx) {
         let id = ui.scope_id().with("pilule");
-        let resp = ui.interact(cx.reach(r, Slot::Pill), id, Sense::click());
+        let shot = self.mode == Mode::Shot;
+        let sense = if shot {
+            Sense::click_and_drag()
+        } else {
+            Sense::click()
+        };
+        let resp = ui.interact(cx.reach(r, Slot::Pill), id, sense);
         let k = self.mix;
         let (out, e) = (
             (k * SWAP / OUT).min(1.0),
@@ -323,6 +344,15 @@ impl Island for Pill {
         ui.set_opacity(base);
         if resp.hovered() {
             ui.ctx().set_cursor_icon(CursorIcon::PointingHand)
+        }
+        if shot && let Some(f) = cx.v.fly.clone() {
+            super::shelf::pull(&resp, &[f.file], cx);
+            // Tant que la souris est dessus, elle reste.
+            if resp.contains_pointer()
+                && let Some(x) = &mut self.fly
+            {
+                x.1 = x.1.max(Instant::now() + LINGER)
+            }
         }
         let lit = fade(
             ui.ctx(),
@@ -354,6 +384,7 @@ impl Island for Pill {
                     self.notif_at = None;
                 }
                 Mode::Done(_) => self.done = None,
+                Mode::Shot => self.shelve(false, cx),
                 _ => match self.cell {
                     Some(Cell::Guide) if cx.touring => cx.go(Open::Guide),
                     Some(Cell::Media) => cx.go(Open::Music),
@@ -398,6 +429,84 @@ impl Island for Pill {
     }
 }
 impl Pill {
+    /// La capture passe dans le panneau de l'aimant, avec ses boutons. `light` : on l'allège aussitôt.
+    fn shelve(&mut self, light: bool, cx: &mut Cx) {
+        let Some(f) = cx.s.get().fly.take() else {
+            return;
+        };
+        crate::shelf::put(cx.s, &mut cx.s.get(), vec![f.file], None);
+        if light {
+            crate::shelf::start(cx.s, crate::shelf::Job::Light)
+        }
+        cx.go(Open::Shelf)
+    }
+    fn show_shot(&mut self, ui: &mut Ui, r: Rect, cx: &mut Cx) {
+        let (t, y) = (cx.t, r.center().y);
+        let p = ui.painter().clone();
+        // Pendant qu'elle s'efface, la capture est déjà partie.
+        let Some(f) = cx.v.fly.clone() else { return };
+        let pic = Rect::from_center_size(pos2(r.left() + 36.0, y), vec2(48.0, 28.0));
+        match cx
+            .img
+            .get(&format!("file:{}", f.file.to_string_lossy()), 256)
+        {
+            Some(i) => cover(&p, pic, R_CTRL, &i, ui.opacity()),
+            None => {
+                rr(&p, pic, R_CTRL, t.raised);
+                text(
+                    &p,
+                    pic.center(),
+                    Align2::CENTER_CENTER,
+                    ic::CAMERA,
+                    icon(18.0),
+                    t.accent,
+                );
+            }
+        }
+        let x = icon_btn(
+            ui,
+            pos2(r.right() - 20.0, y),
+            14.0,
+            ic::X,
+            &t,
+            "capture vue",
+        );
+        let b = Rect::from_center_size(pos2(r.right() - 76.0, y), vec2(72.0, 28.0));
+        let (light, h) = hot(ui, b, "alléger");
+        rr(&p, b, R_CTRL, t.raised.gamma_multiply(0.55 + 0.45 * h));
+        text(
+            &p,
+            b.center(),
+            Align2::CENTER_CENTER,
+            "Alléger",
+            semi(12.0),
+            t.text,
+        );
+        let left = pic.right() + 12.0;
+        let w = text_clip(
+            &p,
+            pos2(left, y),
+            Align2::LEFT_CENTER,
+            "Capture prête",
+            semi(13.0),
+            t.text,
+            b.left() - left - 8.0,
+        );
+        text_clip(
+            &p,
+            pos2(w.right() + 8.0, y),
+            Align2::LEFT_CENTER,
+            "Glisse-la où tu veux",
+            regular(12.0),
+            t.dim,
+            b.left() - w.right() - 16.0,
+        );
+        if x.clicked() {
+            cx.s.get().fly = None
+        } else if light.clicked() {
+            self.shelve(true, cx)
+        }
+    }
     fn show(&mut self, ui: &mut Ui, r: Rect, m: &Mode, cx: &mut Cx) {
         let t = cx.t;
         let p = ui.painter().clone();
@@ -410,6 +519,7 @@ impl Pill {
         let room = r.right() - 16.0 - tx;
         match m {
             Mode::Time => self.draw_cells(ui, r, cx),
+            Mode::Shot => self.show_shot(ui, r, cx),
             Mode::Notif => {
                 let Some(n) = cx.v.notifs.first() else { return };
                 if let Some(c) = &n.code {

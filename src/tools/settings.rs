@@ -1327,6 +1327,19 @@ impl Settings {
             line(
                 ui,
                 t,
+                "Montre tes captures d'écran",
+                if self.c.fly {
+                    "Quelques secondes, le temps de la glisser dans une application ou de l'alléger."
+                } else {
+                    "Une capture se fait sans rien dire."
+                },
+                |ui| {
+                    toggle(ui, &mut self.c.fly, t);
+                },
+            );
+            line(
+                ui,
+                t,
                 "Surgit pour une alerte",
                 "Même cachée, elle vient montrer un code, une notification ou la fin d'un minuteur.",
                 |ui| {

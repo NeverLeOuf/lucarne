@@ -51,7 +51,7 @@ use windows::{
 const CLASS: PCWSTR = w!("LucarneHost");
 const MSG: u32 = WM_APP + 7;
 pub(super) static STATE: OnceLock<S> = OnceLock::new();
-static HWND_BAR: AtomicIsize = AtomicIsize::new(0);
+pub(super) static HWND_BAR: AtomicIsize = AtomicIsize::new(0);
 static PREV: AtomicIsize = AtomicIsize::new(0);
 static HIDDEN: AtomicBool = AtomicBool::new(false);
 
@@ -932,6 +932,64 @@ fn media_loop(s: &S) {
 }
 
 // ---------- presse-papiers ----------
+/// Une image vient d'être copiée : est-ce une capture ? L'outil de Windows signe la sienne, et Win+Impr. écran écrit aussi un fichier.
+fn shot(s: &S) {
+    if unsafe { IsClipboardFormatAvailable(windows::Win32::System::Ole::CF_DIB.0 as u32) }.is_err()
+    {
+        return;
+    }
+    let who = unsafe {
+        GetClipboardOwner().ok().map(|h| {
+            let mut pid = 0;
+            GetWindowThreadProcessId(h, Some(&mut pid));
+            exe_of_pid(pid).to_lowercase()
+        })
+    };
+    let tool = who.is_some_and(|w| {
+        [
+            "snippingtool.exe",
+            "screenclippinghost.exe",
+            "screensketch.exe",
+            "sharex.exe",
+            "greenshot.exe",
+            "lightshot.exe",
+        ]
+        .iter()
+        .any(|k| w.ends_with(k))
+    });
+    let known = tool || crate::fly::expected();
+    let s = s.clone();
+    spawn("capture", move || {
+        let png = known.then(|| {
+            let i = arboard::Clipboard::new()
+                .and_then(|mut c| c.get_image())
+                .ok()?;
+            let i =
+                image::RgbaImage::from_raw(i.width as u32, i.height as u32, i.bytes.into_owned())?;
+            let mut b = vec![];
+            i.write_to(&mut std::io::Cursor::new(&mut b), image::ImageFormat::Png)
+                .ok()?;
+            Some(b)
+        });
+        // Le fichier, s'il y en a un, suit la copie de peu.
+        std::thread::sleep(Duration::from_millis(700));
+        let new = dirs::picture_dir()
+            .and_then(|d| std::fs::read_dir(d.join("Screenshots")).ok())
+            .into_iter()
+            .flatten()
+            .flatten()
+            .find(|f| {
+                f.metadata()
+                    .and_then(|m| m.modified())
+                    .is_ok_and(|t| t.elapsed().is_ok_and(|e| e < Duration::from_secs(4)))
+            });
+        if let Some(f) = new {
+            crate::fly::file(&s, f.path())
+        } else if let Some(b) = png.flatten() {
+            crate::fly::paste(&s, &b)
+        }
+    });
+}
 fn clip_loop(s: &S) {
     let ban = unsafe {
         [
@@ -948,6 +1006,9 @@ fn clip_loop(s: &S) {
             continue;
         }
         last = n;
+        if s.get().cfg.fly {
+            shot(s)
+        }
         if !s.get().cfg.clipboard
             || ban
                 .iter()
@@ -1325,7 +1386,10 @@ pub fn act(s: &S, a: Action) -> Result<(), String> {
                 Err("Mise en veille refusée".into())
             }
         }
-        Action::Screenshot => shell_open("ms-screenclip:", None),
+        Action::Screenshot => {
+            crate::fly::asked();
+            shell_open("ms-screenclip:", None)
+        }
         Action::NightLight => shell_open("ms-settings:nightlight", None),
         Action::SystemSettings(p) => shell_open(
             match p {

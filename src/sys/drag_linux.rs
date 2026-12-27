@@ -3,7 +3,7 @@
 //! Wayland ne dit rien d'un glisser aux applications qu'il ne survole pas. Mais pour que les vieilles applications X11
 //! puissent le recevoir, KWin prend la sélection `XdndSelection` au début de chaque glisser, et la rend à la fin. L'écouter
 //! ne demande aucune surveillance : le fil dort entre deux.
-use crate::state::*;
+use crate::{shelf::Pull, state::*};
 use image::DynamicImage;
 use std::{
     io::Write,
@@ -107,7 +107,8 @@ fn listen(s: &S) -> Result<(), Box<dyn std::error::Error>> {
             continue;
         }
         // Un onglet qu'on détache n'est pas à déposer ici, et l'aimant couvrirait les autres onglets.
-        if !s.get().cfg.magnet || (nested && super::kwin::grips_tab()) {
+        // Ce qui part de la barre n'a pas à y revenir.
+        if s.get().drag.mine || !s.get().cfg.magnet || (nested && super::kwin::grips_tab()) {
             continue;
         }
         let wm = c
@@ -217,6 +218,46 @@ pub fn take(
         String::new()
     };
     page(&uris, &html, TEXTS.into_iter().find(|t| has(t)).map(words))
+}
+
+// ---------- ce qu'on donne ----------
+/// Le laissez-passer des applications enfermées (Discord en Flatpak…) : sans lui, elles verraient un chemin interdit.
+const PASS: &str = "application/vnd.portal.filetransfer";
+
+pub fn pass(files: &[PathBuf]) -> Option<String> {
+    use zbus::zvariant::{Fd, Value};
+    let none = std::collections::HashMap::<&str, Value>::new;
+    let open: Vec<_> = files
+        .iter()
+        .map(std::fs::File::open)
+        .collect::<Result<_, _>>()
+        .ok()?;
+    let p = super::linux::proxy(
+        super::linux::session()?,
+        "org.freedesktop.portal.Documents",
+        "/org/freedesktop/portal/documents",
+        "org.freedesktop.portal.FileTransfer",
+    )?;
+    let mut how = none();
+    // Certaines applications lisent une première fois en survol : le laissez-passer sert jusqu'au bout.
+    how.insert("autostop", Value::from(false));
+    let key: String = p.call("StartTransfer", &(how,)).ok()?;
+    let fds: Vec<Fd> = open.iter().map(Fd::from).collect();
+    p.call::<_, _, ()>("AddFiles", &(&key, fds, none())).ok()?;
+    Some(key)
+}
+pub(super) fn offers(p: &Pull) -> Vec<&'static str> {
+    p.pass.iter().map(|_| PASS).chain([URIS]).collect()
+}
+pub(super) fn answer(p: &Pull, mime: &str) -> Vec<u8> {
+    if mime == PASS {
+        return p.pass.clone().unwrap_or_default().into_bytes();
+    }
+    p.files
+        .iter()
+        .map(|f| super::desk::uri(f) + "\r\n")
+        .collect::<String>()
+        .into_bytes()
 }
 
 // ---------- texte d'une image ----------

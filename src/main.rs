@@ -2,6 +2,7 @@
 mod agendas;
 mod ai;
 mod config;
+mod fly;
 mod glass;
 mod guard;
 mod headset;

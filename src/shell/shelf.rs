@@ -246,6 +246,13 @@ fn item(ui: &mut Ui, r: Rect, cx: &mut Cx) {
     {
         cx.go(Open::None)
     }
+    if !x.files.is_empty() {
+        let head = Rect::from_min_max(
+            pic.min - Vec2::splat(4.0),
+            pos2(b.right() - 32.0, pic.bottom() + 4.0),
+        );
+        pull(&hold(ui, head, "tirer"), &x.files, cx)
+    }
     let mut y = r.top() + HEAD;
     let row = |y: f32| Rect::from_min_size(pos2(b.left(), y), vec2(b.width(), 32.0));
     // Ce qu'on peut en faire.
@@ -398,6 +405,8 @@ fn item(ui: &mut Ui, r: Rect, cx: &mut Cx) {
                 t.text,
                 w.left() - b.left() - 40.0,
             );
+            let line = Rect::from_min_max(pos2(b.left(), y), pos2(b.right(), y + 32.0));
+            pull(&hold(ui, line, "tirer le résultat"), v, cx);
             match acts(
                 ui,
                 row(y + 40.0),
@@ -459,6 +468,23 @@ fn copy(s: &str, cx: &mut Cx) {
 fn copy_files(v: &[std::path::PathBuf], cx: &mut Cx) {
     cx.s.act(Action::CopyFiles(v.to_vec()));
     cx.go(Open::None)
+}
+fn hold(ui: &Ui, r: Rect, id: &str) -> Response {
+    ui.interact(r, ui.scope_id().with(id), Sense::click_and_drag())
+}
+/// À appeler avec la réponse d'une chose qu'on peut tirer (`Sense::click_and_drag`) : ces fichiers partent avec la souris,
+/// vers n'importe quelle application.
+pub(super) fn pull(resp: &Response, files: &[std::path::PathBuf], cx: &Cx) {
+    if resp.hovered() {
+        resp.ctx.set_cursor_icon(CursorIcon::Grab)
+    }
+    if resp.is_pointer_button_down_on() && resp.ctx.input(|i| i.pointer.primary_pressed()) {
+        desk::grip(cx.s, files)
+    }
+    if resp.drag_started_by(PointerButton::Primary) {
+        cx.s.get().drag.go = true;
+        resp.ctx.request_repaint()
+    }
 }
 /// Des boutons d'égale largeur. `strong` : ce sont eux qu'on propose.
 fn acts(ui: &Ui, r: Rect, names: &[&str], strong: bool, cx: &Look) -> Option<usize> {

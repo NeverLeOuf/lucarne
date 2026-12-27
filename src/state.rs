@@ -486,6 +486,7 @@ pub struct Data {
     pub drag: crate::shelf::Drag,
     pub shelf: Arc<crate::shelf::Shelf>, // le dernier dépôt, et ce qu'on en fait
     pub ai: Arc<crate::ai::Ai>,
+    pub fly: Option<crate::fly::Fly>, // la capture d'écran qui vient d'être prise
     pub awake: bool,
     pub quiet: bool,
     pub mcp: Arc<crate::mcp::Mcp>, // ce que les assistants IA ont demandé

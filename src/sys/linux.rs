@@ -305,6 +305,8 @@ pub fn start(s: &S) {
     super::clip_wl::start(s);
     super::appmenu::start(s);
     super::drag::watch(s);
+    let c = s.clone();
+    spawn("captures", move || shots_loop(&c));
     super::desk::serve(s);
     let c = s.get().cfg.clone();
     super::kwin::watch(&c, false, &[]);
@@ -752,6 +754,71 @@ fn camera_loop(s: &S) {
             && unsafe { libc::read(fd, buf.as_mut_ptr().cast(), buf.len()) } > 0
         {}
     }
+}
+/// Les outils de capture rangent leurs images dans un dossier : le noyau dit quand il en arrive une, rien ne tourne entre deux.
+fn shots_loop(s: &S) {
+    let fd = unsafe { libc::inotify_init1(libc::IN_CLOEXEC) };
+    let Some(pics) = dirs::picture_dir().filter(|_| fd >= 0) else {
+        return;
+    };
+    let mut on: HashMap<i32, PathBuf> = HashMap::new();
+    let mut buf = [0u8; 8192];
+    loop {
+        // Relu à chaque réveil : le dossier des captures naît souvent avec la première.
+        let set = dirs::config_dir()
+            .and_then(|d| ini(&d.join("spectaclerc"), "ImageSave", "imageSaveLocation"))
+            .map(|u| super::desk::uris(&u).pop().unwrap_or(u.into()));
+        let named = std::fs::read_dir(&pics)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter(|f| shot_name(&f.file_name().to_string_lossy()))
+            .map(|f| f.path());
+        for d in named.chain(set).chain([pics.clone()]) {
+            if on.values().any(|o| *o == d) || !d.is_dir() {
+                continue;
+            }
+            if let Ok(c) = std::ffi::CString::new(d.as_os_str().as_encoded_bytes()) {
+                let mask = libc::IN_CLOSE_WRITE | libc::IN_MOVED_TO | libc::IN_CREATE;
+                let w = unsafe { libc::inotify_add_watch(fd, c.as_ptr(), mask | libc::IN_ONLYDIR) };
+                if w >= 0 {
+                    on.insert(w, d);
+                }
+            }
+        }
+        let n = unsafe { libc::read(fd, buf.as_mut_ptr().cast(), buf.len()) };
+        if n <= 0 {
+            return;
+        }
+        const HEAD: usize = size_of::<libc::inotify_event>();
+        let mut at = 0;
+        while at + HEAD <= n as usize {
+            let e: libc::inotify_event =
+                unsafe { std::ptr::read_unaligned(buf[at..].as_ptr().cast()) };
+            let end = (at + HEAD + e.len as usize).min(n as usize);
+            let name = &buf[at + HEAD..end];
+            let name = &name[..name.iter().position(|b| *b == 0).unwrap_or(name.len())];
+            at = end;
+            if e.mask & libc::IN_IGNORED != 0 {
+                on.remove(&e.wd);
+                continue;
+            }
+            let done = e.mask & (libc::IN_CLOSE_WRITE | libc::IN_MOVED_TO) != 0;
+            if let Some(d) = on.get(&e.wd).filter(|_| done && !name.starts_with(b".")) {
+                let name = String::from_utf8_lossy(name);
+                // Dans le dossier des images lui-même, seul le nom distingue une capture d'une photo.
+                if *d != pics || shot_name(&name) {
+                    crate::fly::file(s, d.join(&*name))
+                }
+            }
+        }
+    }
+}
+fn shot_name(n: &str) -> bool {
+    let n = n.to_lowercase();
+    ["screenshot", "capture d", "capture_", "capture-"]
+        .iter()
+        .any(|k| n.starts_with(k))
 }
 /// Ce thread passe après tout le reste, processeur et disque : personne n'attend ce qu'il fait.
 pub fn calm() {
@@ -1232,6 +1299,7 @@ pub fn act(s: &S, a: Action) -> Result<(), String> {
         Action::Lock => sh("loginctl", &["lock-session"]),
         Action::Suspend => sh("systemctl", &["suspend"]),
         Action::Screenshot => {
+            crate::fly::asked();
             let mut c = if have("spectacle") {
                 let mut c = Command::new("spectacle");
                 c.args(["-r", "-b", "-c"]);

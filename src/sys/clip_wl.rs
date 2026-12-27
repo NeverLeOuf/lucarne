@@ -34,7 +34,7 @@ use quiet;
 macro_rules! protocol { ($m:ident, $v:literal, { $($u:tt)* }) => { mod $m {
     use super::*;
     $($u)*
-    struct St { s: S, mimes: HashMap<ObjectId, Vec<String>> }
+    struct St { s: S, mimes: HashMap<ObjectId, Vec<String>>, told: bool }
 
     pub fn run(s: S) -> Option<()> {
         let c = Connection::connect_to_env().ok()?;
@@ -43,7 +43,7 @@ macro_rules! protocol { ($m:ident, $v:literal, { $($u:tt)* }) => { mod $m {
         let seat: WlSeat = g.bind(&qh, 1..=7, ()).ok()?;
         let man: Man = g.bind(&qh, 1..=$v, ()).ok()?;
         let _d = man.get_data_device(&seat, &qh, ());
-        let mut st = St { s, mimes: HashMap::new() };
+        let mut st = St { s, mimes: HashMap::new(), told: false };
         while q.blocking_dispatch(&mut st).is_ok() {}
         Some(())
     }
@@ -53,6 +53,22 @@ macro_rules! protocol { ($m:ident, $v:literal, { $($u:tt)* }) => { mod $m {
                 dev::Event::Selection { id: Some(o) } => {
                     let m = st.mimes.remove(&o.id()).unwrap_or_default();
                     let on = st.s.get().cfg.clipboard;
+                    let has = |k: &str| m.iter().any(|m| m == k);
+                    // Au démarrage, le bureau redit la dernière copie : ce n'est pas une capture qui vient d'être prise.
+                    let first = !std::mem::replace(&mut st.told, true);
+                    // Le premier type est celui que Spectacle ajoute à ses captures. Une image copiée ailleurs n'en est pas une.
+                    let shot = !first && has("image/png") && (has("x-kde-force-image-copy") || crate::fly::expected()) && st.s.get().cfg.fly;
+                    if shot && let Ok((r, w)) = std::io::pipe() {
+                        o.receive("image/png".into(), w.as_fd());
+                        drop(w);
+                        let _ = c.flush();
+                        let s = st.s.clone();
+                        spawn("capture", move || {
+                            if let Some(b) = super::super::read_by(r, 128 << 20, std::time::Duration::from_secs(10)) { crate::fly::paste(&s, &b) }
+                        });
+                        o.destroy();
+                        return;
+                    }
                     let secret = m.iter().any(|m| m == "x-kde-passwordManagerHint");
                     if let Some(t) = m.iter().find(|m| ["text/plain;charset=utf-8", "UTF8_STRING", "text/plain"].contains(&m.as_str())).filter(|_| on && !secret)
                         && let Ok((r, w)) = std::io::pipe() {
@@ -66,6 +82,7 @@ macro_rules! protocol { ($m:ident, $v:literal, { $($u:tt)* }) => { mod $m {
                     }
                     o.destroy();
                 }
+                dev::Event::Selection { id: None } => st.told = true,
                 dev::Event::PrimarySelection { id: Some(o) } => { st.mimes.remove(&o.id()); o.destroy(); }
                 _ => {}
             }

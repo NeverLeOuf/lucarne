@@ -37,6 +37,72 @@ pub struct Drag {
     pub due: Option<Instant>,     // lâché, contenu en route
     pub files: Vec<PathBuf>,
     pub text: Option<String>,
+    pub hold: Option<Arc<Pull>>, // pris sur la barre, prêt à partir
+    pub go: bool,                // il part : à l'hôte de le confier au système
+    pub mine: bool,              // il vient de la barre : elle ne s'ouvre pas pour elle-même
+}
+/// Des fichiers qu'on tire hors de la barre, vers n'importe quelle application.
+#[derive(Default, Debug)]
+pub struct Pull {
+    pub files: Vec<PathBuf>,
+    pub face: Option<image::RgbaImage>, // ce qui suit la souris, dessiné deux fois plus grand
+    pub pass: Option<String>,           // laissez-passer des applications enfermées (Flatpak)
+}
+/// On vient d'appuyer sur ces fichiers. Tout se prépare à part, le temps que la souris parte.
+pub fn grip(s: &S, files: &[PathBuf]) {
+    let bare = Arc::new(Pull {
+        files: files.to_vec(),
+        ..Default::default()
+    });
+    s.get().drag.hold = Some(bare.clone());
+    let s = s.clone();
+    crate::services::spawn("vignette", move || {
+        let ready = Arc::new(Pull {
+            face: Some(face(&bare.files)),
+            pass: crate::sys::drag::pass(&bare.files),
+            files: bare.files.clone(),
+        });
+        s.update(|d| {
+            let same = d.drag.hold.as_ref().is_some_and(|h| Arc::ptr_eq(h, &bare));
+            if same {
+                d.drag.hold = Some(ready)
+            }
+            false
+        })
+    });
+}
+/// L'image en petit, ou une feuille pour le reste.
+fn face(files: &[PathBuf]) -> image::RgbaImage {
+    let pic = files
+        .first()
+        .filter(|f| picture(f))
+        .and_then(|f| open(f).ok())
+        .map(|i| i.pixels.thumbnail(256, 160).to_rgba8());
+    let mut i = pic.unwrap_or_else(|| {
+        image::RgbaImage::from_fn(80, 96, |x, y| {
+            let ink =
+                (20..60).contains(&x) && [28, 44, 60].iter().any(|l| (*l..l + 4).contains(&y));
+            image::Rgba(if ink {
+                [150, 155, 165, 255]
+            } else {
+                [250, 250, 252, 255]
+            })
+        })
+    });
+    // Coins ronds, et des côtés pairs : l'écran en prend la moitié.
+    let (w, h) = ((i.width() & !1).max(2), (i.height() & !1).max(2));
+    i = image::imageops::crop_imm(&i, 0, 0, w.min(i.width()), h.min(i.height())).to_image();
+    let (w, h, r) = (i.width() as f32, i.height() as f32, 12.0f32);
+    for (x, y, p) in i.enumerate_pixels_mut() {
+        let (x, y) = (x as f32 + 0.5, y as f32 + 0.5);
+        let (dx, dy) = (
+            (r - x).max(x - (w - r)).max(0.0),
+            (r - y).max(y - (h - r)).max(0.0),
+        );
+        let out = (dx * dx + dy * dy).sqrt() - r + 0.5;
+        p.0[3] = (p.0[3] as f32 * (1.0 - out.clamp(0.0, 1.0)) * 0.92) as u8
+    }
+    i
 }
 impl Drag {
     /// Le contenu est là, ou ne viendra pas.
@@ -502,6 +568,7 @@ fn fresh(dir: &Path, stem: &str, ext: &str, b: &[u8]) -> Option<PathBuf> {
         } else {
             format!("{stem} {n}.{ext}")
         });
+        crate::fly::own(&p);
         match std::fs::OpenOptions::new()
             .write(true)
             .create_new(true)

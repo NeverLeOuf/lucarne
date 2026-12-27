@@ -387,6 +387,16 @@ pub fn all(c: &Config) -> Vec<Knob> {
         ic::TRAY,
         flip(|c| &mut c.magnet),
     );
+    add(
+        true,
+        Flip,
+        B,
+        "fly",
+        "L'encoche montre tes captures d'écran",
+        "capture écran image glisser volante screenshot",
+        ic::CAMERA,
+        flip(|c| &mut c.fly),
+    );
 
     const A: &str = "Apparence";
     add(

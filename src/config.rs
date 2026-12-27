@@ -401,6 +401,7 @@ pub struct Config {
     pub show_date: bool,
     pub hub_hover: bool,
     pub magnet: bool, // l'encoche s'ouvre dès qu'un glisser-déposer commence
+    pub fly: bool,    // elle montre une capture d'écran dès qu'elle est prise
     pub hide_taskbar: bool,
     pub city: String,
     pub weather: bool,
@@ -918,6 +919,7 @@ impl Config {
             show_date: true,
             hub_hover: true,
             magnet: true,
+            fly: true,
             hide_taskbar: false,
             city: String::new(),
             weather: false,

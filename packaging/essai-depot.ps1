@@ -22,10 +22,14 @@ $dir = "$env:APPDATA\lucarne"; $null = New-Item -ItemType Directory -Force $dir
 '{"welcomed":true,"hints":false,"split":false,"mode":"fixe","theme":"clair","hub_hover":false}' | Set-Content "$dir\config.json"
 $image = Join-Path ([IO.Path]::GetTempPath()) 'photo.png'
 Copy-Item assets\essai-lecture.png $image -Force
+$got = Join-Path ([IO.Path]::GetTempPath()) 'recu.txt'
+Remove-Item $got -ErrorAction SilentlyContinue
 # La source : le bouton gauche enfoncé donne le fichier à gauche, du texte à droite.
 $form = @'
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
-$f = New-Object Windows.Forms.Form; $f.StartPosition = 'Manual'; $f.Bounds = '100,400,600,300'; $f.Text = 'Source'; $f.TopMost = $true; $f.BackColor = 'Orange'
+$f = New-Object Windows.Forms.Form; $f.StartPosition = 'Manual'; $f.Bounds = '100,400,600,300'; $f.Text = 'Source'; $f.TopMost = $true; $f.BackColor = 'Orange'; $f.AllowDrop = $true
+$f.Add_DragEnter({ $_.Effect = 'Copy' })
+$f.Add_DragDrop({ $_.Data.GetData('FileDrop') | Set-Content 'RECU' })
 $f.Add_Shown({ $f.Activate() })
 $f.Add_MouseDown({
     $d = New-Object Windows.Forms.DataObject
@@ -34,7 +38,7 @@ $f.Add_MouseDown({
     [void]$f.DoDragDrop($d, 'Copy', $b, (New-Object Drawing.Point 8, 8), $true)
 })
 [void]$f.ShowDialog()
-'@.Replace('IMAGE', $image)
+'@.Replace('IMAGE', $image).Replace('RECU', $got)
 # Pas de « -WindowStyle Hidden » : Windows cacherait aussi la fenêtre d'essai, et la souris ne tiendrait rien.
 $source = Start-Process pwsh -PassThru -NoNewWindow -ArgumentList '-NoProfile', '-STA', '-EncodedCommand', ([Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($form)))
 $p = Start-Process $Exe -PassThru
@@ -66,6 +70,12 @@ $null = Shot 'dessus'
 $null = Shot 'image'
 $store = Get-ChildItem $env:APPDATA, $env:LOCALAPPDATA -Recurse -Filter '*.json' -ErrorAction SilentlyContinue | Where-Object { $_.FullName -match 'lucarne' -and (Select-String -Path $_ -SimpleMatch 'photo.png' -Quiet) }
 Say ([bool]$store) 'le fichier lâché rejoint la réserve'
+# Dans l'autre sens : la vignette du panneau, tirée jusqu'à la fenêtre d'essai.
+[Souris]::To($mid - 190, 46); Start-Sleep 1
+[Souris]::Down(); [Souris]::To(300, 560); Start-Sleep 1
+$null = Shot 'sort'
+[Souris]::Up(); Start-Sleep 2
+Say ((Test-Path $got) -and (Get-Content $got) -match 'photo.png') "tiré hors de l'encoche, le fichier arrive dans une autre application"
 [Souris]::To(650, 700); [Souris]::To(600, 560); Start-Sleep 6
 [Souris]::Down(); [Souris]::To($mid, 90); Start-Sleep 1; [Souris]::Up(); Start-Sleep 2
 $n = Moved $rest (Shot 'texte'); Say ($n -gt 1500) "le texte lâché reste dans l'encoche ($n points)"

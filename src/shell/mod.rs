@@ -184,6 +184,7 @@ pub(crate) struct View {
     toast: Option<(String, Instant)>,
     mcp: Arc<crate::mcp::Mcp>,
     drag: crate::shelf::Drag,
+    fly: Option<crate::fly::Fly>,
     shelf: Arc<crate::shelf::Shelf>,
     awake: bool,
     quiet: bool,
@@ -934,6 +935,7 @@ impl Shell {
         } else {
             Default::default()
         };
+        v.fly = d.fly.clone().filter(|_| self.lead);
         v.shelf = d.shelf.clone();
         let saved = v.stash.len();
         drop(d);
@@ -3066,6 +3068,45 @@ mod essais {
         assert_eq!(b.shell.open, Open::Shelf, "la souris dessus le retient");
         b.images(300, vec![egui::Event::PointerMoved(pos2(5.0, 700.0))]);
         assert_eq!(b.shell.open, Open::None);
+    }
+    /// Une capture se montre, se tire sans rien ouvrir, et s'efface seule.
+    #[test]
+    fn capture_volante() {
+        let mut b = Banc::au_calme();
+        let f = std::path::PathBuf::from("/tmp/Capture.png");
+        let press = |m: Pos2, pressed: bool| egui::Event::PointerButton {
+            pos: m,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        crate::fly::file(&b.s, f.clone());
+        b.images(60, vec![]);
+        let r = b.shell.seen(Slot::Pill);
+        assert!(r.width() > 380.0, "{r:?}");
+        let m = pos2(r.left() + 36.0, r.center().y);
+        b.images(10, vec![egui::Event::PointerMoved(m)]);
+        assert_eq!(b.shell.open, Open::None, "elle ne se déplie pas au survol");
+        b.images(2, vec![egui::Event::PointerMoved(m), press(m, true)]);
+        for i in 1..6 {
+            b.image(vec![egui::Event::PointerMoved(
+                m + vec2(0.0, 12.0 * i as f32),
+            )]);
+        }
+        {
+            let d = b.s.get();
+            assert!(d.drag.go && d.drag.hold.as_ref().is_some_and(|h| h.files == [f.clone()]));
+        }
+        b.images(
+            5,
+            vec![press(m + vec2(0.0, 60.0), false), egui::Event::PointerGone],
+        );
+        assert!(b.shell.open == Open::None && b.s.get().fly.is_some());
+        // Un clic l'emmène dans le panneau.
+        b.images(2, vec![egui::Event::PointerMoved(m), press(m, true)]);
+        b.images(40, vec![press(m, false)]);
+        assert!(b.shell.open == Open::Shelf && b.s.get().fly.is_none());
+        assert_eq!(b.s.get().shelf.files, [f]);
     }
     /// Sur l'icône d'une application, un fichier s'ouvre avec elle ; ailleurs sur la barre, il va dans l'encoche et la réserve.
     #[test]

@@ -42,7 +42,7 @@ pub fn from_uri(u: &str) -> Option<PathBuf> {
     let p = u.trim().strip_prefix("file://")?;
     p.find('/').map(|i| unescape(&p[i..]).into())
 }
-fn uris(t: &str) -> Vec<PathBuf> {
+pub(super) fn uris(t: &str) -> Vec<PathBuf> {
     t.lines()
         .filter(|l| !l.starts_with('#'))
         .filter_map(from_uri)

@@ -1,6 +1,6 @@
 //! Hôte Wayland : une surface layer-shell par écran, rendue par EGL, dessinée uniquement
 //! quand quelque chose change et cadencée par le compositeur.
-use crate::{shell::Shell, state::*};
+use crate::{shelf::Pull, shell::Shell, state::*};
 use egui::{Event, Key, PointerButton, pos2, vec2};
 use khronos_egl as egl;
 use smithay_client_toolkit::{
@@ -9,7 +9,7 @@ use smithay_client_toolkit::{
         DataDeviceManagerState, WritePipe,
         data_device::{DataDevice, DataDeviceHandler},
         data_offer::{DataOfferHandler, DragOffer},
-        data_source::DataSourceHandler,
+        data_source::{DataSourceHandler, DragSource},
     },
     delegate_registry,
     output::{OutputHandler, OutputState},
@@ -30,6 +30,7 @@ use smithay_client_toolkit::{
                 wl_output::{Transform, WlOutput},
                 wl_pointer::WlPointer,
                 wl_seat::WlSeat,
+                wl_shm,
                 wl_surface::WlSurface,
             },
         },
@@ -50,7 +51,10 @@ use smithay_client_toolkit::{
             LayerSurfaceConfigure,
         },
     },
-    shm::{Shm, ShmHandler},
+    shm::{
+        Shm, ShmHandler,
+        slot::{Buffer, SlotPool},
+    },
 };
 use std::{
     ffi::c_void,
@@ -299,6 +303,8 @@ struct Host {
     layers: LayerShell,
     dnd: Option<DataDeviceManagerState>,
     data_dev: Option<DataDevice>,
+    press: Option<(WlSurface, u32)>, // le dernier appui : Wayland n'accorde un glisser qu'en échange
+    away: Option<Away>,
     lh: LoopHandle<'static, Host>,
     keyboard: Option<WlKeyboard>,
     pointer: Option<ThemedPointer>,
@@ -309,6 +315,20 @@ struct Host {
     mods: egui::Modifiers,
     start: Instant,
     exit: bool,
+}
+
+/// Un glisser parti de la barre, à garder jusqu'à ce qu'il arrive.
+struct Away {
+    source: DragSource,
+    pull: Arc<Pull>,
+    face: Option<(WlSurface, SlotPool, Buffer)>,
+}
+impl Drop for Away {
+    fn drop(&mut self) {
+        if let Some(f) = &self.face {
+            f.0.destroy()
+        }
+    }
 }
 
 /// Err si le compositeur ne propose pas layer-shell (GNOME) : l'appelant passe en fenêtre.
@@ -369,6 +389,8 @@ pub fn run(s: S) -> Result<(), String> {
         compositor,
         layers,
         data_dev: None,
+        press: None,
+        away: None,
         lh,
         keyboard: None,
         pointer: None,
@@ -443,6 +465,7 @@ fn turn(h: &mut Host, el: &mut EventLoop<Host>, qh: &QueueHandle<Host>) -> Resul
                 }
             }
         }
+        h.carry(qh)
     }
     Ok(())
 }
@@ -455,6 +478,90 @@ fn place(l: &LayerSurface, bottom: bool, fixed: bool, band: i32) {
 }
 
 impl Host {
+    /// Confie au bureau ce qu'on vient de tirer hors de la barre.
+    fn carry(&mut self, qh: &QueueHandle<Host>) {
+        let pull = {
+            let mut d = self.s.get();
+            if !std::mem::take(&mut d.drag.go) {
+                return;
+            }
+            d.drag.hold.take()
+        };
+        let (Some(pull), Some(dnd), Some(dev), Some((from, serial))) =
+            (pull, &self.dnd, &self.data_dev, self.press.take())
+        else {
+            return;
+        };
+        let source =
+            dnd.create_drag_and_drop_source(qh, super::drag::offers(&pull), DndAction::Copy);
+        let face = pull.face.as_ref().and_then(|i| {
+            let (w, h) = (i.width() as i32, i.height() as i32);
+            let mut pool = SlotPool::new((w * h * 4) as usize, &self.shm).ok()?;
+            let (buf, px) = pool
+                .create_buffer(w, h, w * 4, wl_shm::Format::Argb8888)
+                .ok()?;
+            for (to, p) in px.as_chunks_mut::<4>().0.iter_mut().zip(i.pixels()) {
+                let [r, g, b, a] = p.0.map(|v| v as u32);
+                let on = |v: u32| v * a / 255;
+                *to = (a << 24 | on(r) << 16 | on(g) << 8 | on(b)).to_ne_bytes();
+            }
+            Some((self.compositor.create_surface(qh), pool, buf))
+        });
+        self.s.get().drag.mine = true;
+        source.start_drag(dev, &from, face.as_ref().map(|f| &f.0), serial);
+        if let Some((s, _, buf)) = &face {
+            s.set_buffer_scale(2);
+            // Un peu à côté de la pointe : on voit où l'on dépose.
+            if s.version() >= 5 {
+                s.offset(12, 12)
+            }
+            if buf.attach_to(s).is_ok() {
+                s.damage_buffer(0, 0, i32::MAX, i32::MAX);
+                s.commit()
+            }
+        }
+        // Le bureau garde la souris jusqu'au bout : la barre ne verra pas le bouton se relever.
+        for b in self
+            .bars
+            .iter_mut()
+            .filter(|b| *b.layer.wl_surface() == from)
+        {
+            b.events.push(Event::PointerButton {
+                pos: b.mouse,
+                button: PointerButton::Primary,
+                pressed: false,
+                modifiers: Default::default(),
+            });
+            b.events.push(Event::PointerGone);
+            b.over = false;
+            b.dirty = true;
+        }
+        self.away = Some(Away { source, pull, face });
+    }
+    /// Le glisser parti de la barre est fini. `took` : une application l'a pris.
+    fn back(&mut self, source: &WlDataSource, took: bool) {
+        if self
+            .away
+            .as_ref()
+            .is_none_or(|a| a.source.inner() != source)
+        {
+            return;
+        }
+        let pull = self.away.take().map(|a| a.pull.clone());
+        {
+            let mut d = self.s.get();
+            d.drag.mine = false;
+            // La capture a trouvé sa place : l'encoche n'a plus à la proposer.
+            if took
+                && d.fly
+                    .as_ref()
+                    .is_some_and(|f| pull.is_some_and(|p| p.files.contains(&f.file)))
+            {
+                d.fly = None
+            }
+        }
+        self.wake()
+    }
     fn wake(&mut self) {
         for b in &mut self.bars {
             b.events
@@ -1268,6 +1375,11 @@ impl PointerHandler for Host {
                         0x112 => PointerButton::Middle,
                         _ => continue,
                     };
+                    if let (PointerButton::Primary, PointerEventKind::Press { serial, .. }) =
+                        (button, k)
+                    {
+                        self.press = Some((e.surface.clone(), *serial))
+                    }
                     b.events.push(Event::PointerButton {
                         pos: b.mouse,
                         button,
@@ -1313,6 +1425,10 @@ impl DataDeviceHandler for Host {
         let Some((id, zoom)) = self.of(s).map(|b| (b.id, b.zoom)) else {
             return;
         };
+        // Ce qui part de la barre ne s'y repose pas.
+        if self.away.is_some() {
+            return;
+        }
         self.drag = id;
         let Some(o) = self.data_dev.as_ref().and_then(|d| d.data().drag_offer()) else {
             return;
@@ -1414,14 +1530,27 @@ impl DataSourceHandler for Host {
         &mut self,
         _: &Connection,
         _: &QueueHandle<Self>,
-        _: &WlDataSource,
-        _: String,
-        _: WritePipe,
+        x: &WlDataSource,
+        mime: String,
+        to: WritePipe,
     ) {
+        let Some(a) = self.away.as_ref().filter(|a| a.source.inner() == x) else {
+            return;
+        };
+        let b = super::drag::answer(&a.pull, &mime);
+        // À part : celui qui demande peut tarder à lire.
+        crate::services::spawn("donne", move || {
+            use std::io::Write;
+            let _ = std::fs::File::from(std::os::fd::OwnedFd::from(to)).write_all(&b);
+        });
     }
-    fn cancelled(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &WlDataSource) {}
+    fn cancelled(&mut self, _: &Connection, _: &QueueHandle<Self>, x: &WlDataSource) {
+        self.back(x, false)
+    }
     fn dnd_dropped(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &WlDataSource) {}
-    fn dnd_finished(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &WlDataSource) {}
+    fn dnd_finished(&mut self, _: &Connection, _: &QueueHandle<Self>, x: &WlDataSource) {
+        self.back(x, true)
+    }
     fn action(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &WlDataSource, _: DndAction) {}
 }
 impl ShmHandler for Host {

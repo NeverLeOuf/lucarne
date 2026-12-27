@@ -368,6 +368,9 @@ pub fn run(args: &[String]) -> Result<(), String> {
             d.drag.over = arg == "dessus";
             d.drag.kind = crate::shelf::Kind::Image;
         }
+        if f == 2 && name == "volante" {
+            crate::fly::file(&s, "assets/essai-lecture.png".into())
+        }
         if f == 2 && name == "depot" {
             let (files, text) = match arg {
                 "image" => (vec!["assets/essai-lecture.png".into()], None),
@@ -389,6 +392,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
         if f == 30
             && name != "aimant"
             && name != "depot"
+            && name != "volante"
             && tool.is_none()
             && !arg.is_empty()
             && arg != "media"
