@@ -1431,6 +1431,7 @@ pub fn act(s: &S, a: Action) -> Result<(), String> {
         | Action::Save
         | Action::Tool(_)
         | Action::Copy(_)
+        | Action::CopyImage(_)
         | Action::CopyFiles(_) => Err("Action mal aiguillée".into()),
     }
 }
