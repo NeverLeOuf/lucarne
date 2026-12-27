@@ -429,6 +429,9 @@ fn turn(h: &mut Host, el: &mut EventLoop<Host>, qh: &QueueHandle<Host>) -> Resul
                 d.cmds.iter().any(|c| matches!(c, Cmd::Quit)),
             )
         };
+        if orders.1 || super::stop_requested() {
+            return Ok(());
+        }
         for i in 0..h.bars.len() {
             let b = &mut h.bars[i];
             if b.next.is_some_and(|n| n <= Instant::now()) {
@@ -770,7 +773,7 @@ impl Host {
             b.resize(&self.gfx)?
         }
         let bottom = self.s.get().cfg.low_main();
-        let fixed = self.s.get().cfg.mode == Show::Fixed;
+        let fixed = b.shell.fixed_active();
         let z = self.s.get().cfg.zoom();
         let band = (self.s.get().cfg.band(bottom) * z) as i32;
         if (bottom, fixed, z, band) != (b.bottom, b.fixed, b.zoom, b.band) {

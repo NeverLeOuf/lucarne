@@ -75,6 +75,7 @@ panels! {
     Bluetooth bluetooth: bluetooth::Bluetooth, Under(Slot::Status);
     Power power: power::Power, Under(Slot::Status);
     Sound sound: sound::Sound, Under(Slot::Status);
+    BarMenu bar_menu: bar_menu::BarMenu, Under(Slot::Pill);
     Tray tray: tray::TrayMenu, Under(Slot::Status);
     Monitor monitor: monitor::Monitor, Under(Slot::Meters);
     App app: app::AppMenu, Under(Slot::Dock);
@@ -105,6 +106,7 @@ pub(super) enum Ask {
     Day(NaiveDate), // le calendrier sur un jour
     Settings(&'static str), // les réglages à une page
     App(String), // le menu d'une application de la barre
+    BarMenu(Slot), // menu clic droit sur un îlot ou la pilule
     Front,      // celui de l'application au premier plan
     Menu(String), // celui d'une icône de notification
     Fill(String), // la recherche, déjà remplie
