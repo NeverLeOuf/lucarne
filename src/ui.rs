@@ -158,6 +158,10 @@ pub fn hot(ui: &Ui, r: Rect, id: impl std::hash::Hash + std::fmt::Debug) -> (Res
     (resp, h)
 }
 
+/// Bouton qu'on presse : il rentre d'un point et demi, tout de suite, puis revient.
+fn press(ui: &Ui, resp: &Response, r: Rect) -> Rect {
+    r.shrink(1.5 * ui.ctx().animate_bool_with_time(resp.id.with("appui"), resp.is_pointer_button_down_on(), 0.07))
+}
 /// Comme `hot`, avec du relief : la zone se soulève au survol, s'enfonce au clic et rebondit en revenant.
 pub fn tap(ui: &Ui, r: &mut Rect, id: impl std::hash::Hash + std::fmt::Debug) -> (Response, f32) {
     let (resp, h) = hot(ui, *r, id);
@@ -241,6 +245,7 @@ pub fn seek(ui: &Ui, r: Rect, pos: f64, len: f64, c: Color32, t: &Theme, id: &st
 pub fn icon_btn(ui: &Ui, c: Pos2, size: f32, glyph: &str, t: &Theme, id: impl std::hash::Hash + std::fmt::Debug) -> Response {
     let r = Rect::from_center_size(c, Vec2::splat(size + 14.0));
     let (resp, h) = hot(ui, r, id);
+    let r = press(ui, &resp, r);
     rr(ui.painter(), r, 99.0, t.raised.gamma_multiply(h));
     text(ui.painter(), c, Align2::CENTER_CENTER, glyph, icon(size), t.text);
     resp
@@ -253,8 +258,9 @@ pub fn button(ui: &mut Ui, glyph: &str, label: &str, primary: bool, t: &Theme) -
     let iw = if glyph.is_empty() { 0.0 } else { 16.0 };
     let gap = if lw > 0.0 && iw > 0.0 { 7.0 } else { 0.0 };
     let (r, resp) = ui.allocate_exact_size(vec2(lw + iw + gap + 22.0, 32.0), Sense::click());
+    let r = press(ui, &resp, r);
     let h = ui.ctx().animate_bool_with_time(resp.id.with("h"), resp.hovered(), 0.12);
-    let (bg, fg) = if primary { (t.accent.lerp_to_gamma(t.text, h * 0.15), t.on_accent) } else { (t.raised.gamma_multiply(0.55 + 0.45 * h), t.text) };
+    let (bg, fg) = if primary { (t.fill.lerp_to_gamma(t.text, h * 0.15), t.on_accent) } else { (t.raised.gamma_multiply(0.55 + 0.45 * h), t.text) };
     let p = ui.painter();
     rr(p, r, 10.0, bg);
     if iw > 0.0 {
@@ -266,6 +272,44 @@ pub fn button(ui: &mut Ui, glyph: &str, label: &str, primary: bool, t: &Theme) -
     resp
 }
 
+/// Puce à cocher, pour choisir plusieurs choses : teintée et cochée, jamais aussi forte qu'un bouton d'action.
+pub fn pick(ui: &mut Ui, glyph: &str, label: &str, on: bool, t: &Theme) -> Response {
+    let f = semi(13.0);
+    let lw = width(ui.painter(), label, f.clone());
+    let (r, resp) = ui.allocate_exact_size(vec2(lw + 48.0, 32.0), Sense::click());
+    let r = press(ui, &resp, r);
+    let h = ui.ctx().animate_bool_with_time(resp.id.with("h"), resp.hovered(), 0.12);
+    let k = ui.ctx().animate_bool_with_time(resp.id.with("on"), on, 0.16);
+    let p = ui.painter();
+    rr(p, r, 10.0, t.raised.gamma_multiply(0.45 + 0.45 * h).lerp_to_gamma(t.surface.lerp_to_gamma(t.fill, 0.24 + 0.08 * h), k));
+    let (c, dim) = (pos2(r.left() + 19.0, r.center().y), t.dim.gamma_multiply(1.0 - k));
+    text(p, c, Align2::CENTER_CENTER, if glyph.is_empty() { ic::PLUS } else { glyph }, icon(14.0), dim);
+    text(p, c, Align2::CENTER_CENTER, ic::CHECK, icon(14.0), t.text.gamma_multiply(k));
+    text(p, pos2(r.left() + 34.0, r.center().y), Align2::LEFT_CENTER, label, f, t.dim.lerp_to_gamma(t.text, k.max(h)));
+    resp
+}
+
+/// Case choisie, posée sur sa piste : une ombre fine suffit à la détacher, la couleur reste pour ce qui agit.
+pub fn thumb(p: &Painter, r: Rect, radius: f32, t: &Theme) {
+    p.add(epaint::Shadow { offset: [0, 1], blur: 4, spread: 0, color: Color32::from_black_alpha(if t.dark { 40 } else { 34 }) }.as_shape(r, CornerRadius::same(radius as u8)));
+    rr(p, r, radius, t.thumb());
+}
+/// Touche dessinée, à plat : `x` est son bord gauche. Renvoie son bord droit.
+pub fn key(p: &Painter, x: f32, y: f32, s: &str, t: &Theme) -> f32 {
+    let w = (width(p, s, semi(12.0)) + 12.0).max(22.0);
+    let r = Rect::from_min_size(pos2(x, y - 10.0), vec2(w, 20.0));
+    rr(p, r, 5.0, t.raised);
+    text(p, r.center(), Align2::CENTER_CENTER, s, semi(12.0), t.text);
+    r.right()
+}
+/// Suite de touches suivies de ce qu'elles font.
+pub fn keys(p: &Painter, mut x: f32, y: f32, all: &[(&str, &str)], t: &Theme) -> f32 {
+    for (k, what) in all {
+        x = key(p, x, y, k, t) + 6.0;
+        x = text(p, pos2(x, y), Align2::LEFT_CENTER, what, regular(12.0), t.dim).right() + 16.0;
+    }
+    x
+}
 /// Un choix parmi quelques mots, dans une seule piste où la sélection glisse. Renvoie celui qu'on vient de cliquer.
 pub fn segments(ui: &mut Ui, t: &Theme, opts: &[(&str, bool)], full: bool) -> Option<usize> {
     let ws: Vec<f32> = opts.iter().map(|o| width(ui.painter(), o.0, semi(13.0)) + 22.0).collect();
@@ -279,14 +323,14 @@ pub fn segments(ui: &mut Ui, t: &Theme, opts: &[(&str, bool)], full: bool) -> Op
     if let Some(i) = opts.iter().position(|o| o.1) {
         let time = if pace().kind == Motion::Off { 0.0 } else { 0.18 };
         let (l, w) = (ui.ctx().animate_value_with_time(resp.id.with("x"), cells[i].left() - r.left(), time), ui.ctx().animate_value_with_time(resp.id.with("w"), cells[i].width(), time));
-        rr(&p, Rect::from_min_size(pos2(r.left() + l, r.top() + 3.0), vec2(w, 28.0)), 10.0, t.accent);
+        thumb(&p, Rect::from_min_size(pos2(r.left() + l, r.top() + 3.0), vec2(w, 28.0)), 10.0, t);
     }
     let mut hit = None;
     for (i, (c, o)) in cells.iter().zip(opts).enumerate() {
         let (b, h) = hot(ui, *c, (resp.id, i));
         let k = ui.ctx().animate_bool_with_time(b.id.with("on"), o.1, 0.18);
         rr(&p, *c, 10.0, t.raised.gamma_multiply(0.7 * h * (1.0 - k)));
-        text(&p, c.center(), Align2::CENTER_CENTER, o.0, semi(13.0), t.text.lerp_to_gamma(t.on_accent, k));
+        text(&p, c.center(), Align2::CENTER_CENTER, o.0, semi(13.0), t.dim.lerp_to_gamma(t.text, k.max(h)));
         if b.clicked() && !o.1 { hit = Some(i) }
     }
     hit
@@ -301,7 +345,7 @@ pub fn slider(ui: &Ui, r: Rect, v: f32, glyph: &str, t: &Theme, id: &str) -> Opt
     rr(p, r, 14.0, t.raised.gamma_multiply(0.7));
     let mut fill = r;
     fill.set_width((r.width() * shown.clamp(0.0, 1.0)).max(r.height()));
-    rr(p, fill, 14.0, t.accent);
+    rr(p, fill, 14.0, t.fill);
     text(p, pos2(r.left() + r.height() / 2.0, r.center().y), Align2::CENTER_CENTER, glyph, icon_fill(18.0), t.on_accent);
     let over = shown > 0.88;
     text(p, r.right_center() - vec2(14.0, 0.0), Align2::RIGHT_CENTER, format!("{:.0}", v * 100.0), semi(12.0), if over { t.on_accent } else { t.dim });
@@ -319,6 +363,22 @@ pub fn slider(ui: &Ui, r: Rect, v: f32, glyph: &str, t: &Theme, id: &str) -> Opt
     None
 }
 
+/// Curseur fin, pour une ligne parmi d'autres : la piste s'épaissit et le bouton sort au survol.
+pub fn fader(ui: &Ui, r: Rect, v: f32, off: bool, t: &Theme, id: &str) -> Option<f32> {
+    let resp = ui.interact(r.expand2(vec2(6.0, 0.0)), ui.scope_id().with(("fin", id)), Sense::click_and_drag());
+    let h = ui.ctx().animate_bool_with_time(resp.id.with("h"), resp.hovered() || resp.dragged(), 0.12);
+    let shown = ui.ctx().animate_value_with_time(resp.id.with("v"), v.clamp(0.0, 1.0), if resp.dragged() { 0.0 } else { 0.12 });
+    let (p, c) = (ui.painter(), if off { t.dim.gamma_multiply(0.6) } else { t.fill });
+    let b = Rect::from_center_size(r.center(), vec2(r.width(), 5.0 + 2.0 * h));
+    let x = egui::lerp(b.left()..=b.right(), shown);
+    rr(p, b, 5.0, t.raised);
+    rr(p, b.with_max_x(x), 5.0, c);
+    p.circle(pos2(x, b.center().y), 5.0 + 3.0 * h, Color32::WHITE, Stroke::new(1.0, Color32::from_black_alpha(40)));
+    if resp.hovered() { ui.ctx().set_cursor_icon(CursorIcon::PointingHand) }
+    if (resp.dragged() || resp.clicked()) && let Some(m) = resp.interact_pointer_pos() { return Some(((m.x - b.left()) / b.width()).clamp(0.0, 1.0)) }
+    let d = if resp.hovered() { ui.input(|i| i.smooth_scroll_delta().y) } else { 0.0 };
+    (d != 0.0).then(|| (v + d / 900.0).clamp(0.0, 1.0))
+}
 pub fn toggle(ui: &mut Ui, on: &mut bool, t: &Theme) -> Response {
     let (r, mut resp) = ui.allocate_exact_size(vec2(42.0, 24.0), Sense::click());
     if resp.clicked() {
@@ -327,8 +387,12 @@ pub fn toggle(ui: &mut Ui, on: &mut bool, t: &Theme) -> Response {
     }
     let k = ui.ctx().animate_bool_with_time(resp.id, *on, 0.16);
     let p = ui.painter();
-    rr(p, r, 12.0, t.raised.lerp_to_gamma(t.dim, 0.35).lerp_to_gamma(t.accent, k));
-    p.circle_filled(pos2(egui::lerp(r.left() + 12.0..=r.right() - 12.0, k), r.center().y), 9.0, (if t.dark { t.text } else { Color32::WHITE }).lerp_to_gamma(t.on_accent, k));
+    rr(p, r, 12.0, t.raised.lerp_to_gamma(t.dim, 0.35).lerp_to_gamma(t.fill, k));
+    // Le bouton s'étire un peu en route, comme poussé du doigt.
+    let c = pos2(egui::lerp(r.left() + 12.0..=r.right() - 12.0, k), r.center().y);
+    let b = Rect::from_center_size(c, vec2(18.0 + 5.0 * (k * (1.0 - k) * 4.0), 18.0));
+    p.add(epaint::Shadow { offset: [0, 1], blur: 4, spread: 0, color: Color32::from_black_alpha(60) }.as_shape(b, CornerRadius::same(9)));
+    rr(p, b, 9.0, Color32::WHITE);
     resp
 }
 
@@ -412,6 +476,19 @@ pub fn human(n: u64) -> String {
         i += 1;
     }
     if i == 0 || x >= 100.0 { format!("{x:.0} {}", U[i]) } else { format!("{x:.1} {}", U[i]).replace('.', ",") }
+}
+
+/// Dégradé en biais dans un rectangle arrondi : un éventail de triangles depuis le centre.
+pub fn wash(p: &Painter, r: Rect, rad: f32, a: Color32, b: Color32) {
+    let hue = |q: Pos2| { let k = (q - r.min) / r.size(); a.lerp_to_gamma(b, ((k.x + k.y) / 2.0).clamp(0.0, 1.0)) };
+    let mut m = Mesh::default();
+    m.colored_vertex(r.center(), hue(r.center()));
+    let k = r.shrink(rad);
+    for (i, c) in [k.right_bottom(), k.left_bottom(), k.left_top(), k.right_top()].into_iter().enumerate() {
+        for j in 0..=6 { let q = c + rad * Vec2::angled(std::f32::consts::FRAC_PI_2 * (i as f32 + j as f32 / 6.0)); m.colored_vertex(q, hue(q)) }
+    }
+    for i in 1..=28 { m.add_triangle(0, i, i % 28 + 1) }
+    p.add(m);
 }
 
 #[cfg(test)]
