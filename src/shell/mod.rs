@@ -1491,6 +1491,7 @@ mod tests {
             }
             sh
         };
+        let mut places = String::new();
         for w in [1066.0, 1600.0] {
             let size = vec2(w, 800.0);
             let screen = Rect::from_min_size(Pos2::ZERO, size).expand(0.5);
@@ -1500,6 +1501,10 @@ mod tests {
                 c.info = info;
                 let ctx = format!("largeur {w}, disposition {layout}, boutons {:?}, mesures {info:?}, pleine {solid}", c.status);
                 let sh = run(c, size, Open::None);
+                places += &format!("{w} {layout} {status:?} {info:?} {solid}");
+                // La largeur de l'encoche dépend de l'heure qu'il est : seuls son centre et sa hauteur comptent.
+                for i in 0..5 { if i == 3 { continue } let r = sh.fl_h(sh.rects[i].rect(), sh.low(i)); places += &if i == 4 { format!(" {:.1}/{:.1}/{:.1}", r.center().x, r.top(), r.height()) } else { format!(" {:.1}/{:.1}/{:.1}/{:.1}", r.left(), r.top(), r.width(), r.height()) } }
+                places += "\n";
                 let v: Vec<Rect> = [0, 1, 2, 4].into_iter().map(|i| sh.fl_h(sh.rects[i].rect(), sh.low(i))).filter(|r| r.width() > 2.0).collect();
                 for (i, a) in v.iter().enumerate() {
                     assert!(screen.contains_rect(*a), "{a:?} sort de l'écran : {ctx}");
@@ -1512,11 +1517,22 @@ mod tests {
                     c.solid = false;
                     let sh = run(c, size, o);
                     let r = sh.fl_h(sh.rects[3].rect(), sh.low(3));
+                    places += &format!("{o:?} {:.1}/{:.1}/{:.1}/{:.1}\n", r.left(), r.top(), r.width(), r.height());
                     assert!(screen.contains_rect(r) && r.height() > 100.0, "{o:?} {r:?} : {ctx}");
                     if o == Open::Prefs { assert!((r.center() - screen.center()).length() < 1.0, "réglages hors du centre : {ctx}"); continue }
                     assert_eq!(r.center().y > 400.0, sh.low(sh.anchor(o)), "{o:?} du mauvais côté : {ctx}");
                 }
             } } } }
+        }
+        // Places relevées avant la découpe en îlots nommés. Un écart voulu : relancer avec LUCARNE_PLACES=1 et relire la différence.
+        let kept = concat!(env!("CARGO_MANIFEST_DIR"), "/src/shell/places.txt");
+        if std::env::var_os("LUCARNE_PLACES").is_some() { std::fs::write(kept, &places).unwrap() }
+        let old = std::fs::read_to_string(kept).unwrap();
+        let split = |s: &str| s.split([' ', '/']).map(String::from).collect::<Vec<_>>();
+        assert_eq!(old.lines().count(), places.lines().count());
+        for (a, b) in old.lines().zip(places.lines()) {
+            let same = split(a).iter().zip(&split(b)).all(|(a, b)| a == b || matches!((a.parse::<f32>(), b.parse::<f32>()), (Ok(a), Ok(b)) if (a - b).abs() <= 0.5));
+            assert!(same, "avant : {a}\naprès : {b}");
         }
     }
     #[test]
