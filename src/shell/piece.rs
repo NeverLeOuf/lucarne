@@ -70,6 +70,7 @@ panels! {
     Guide guide: guide::Guide, Pill;
     Layout arrange: arrange::Arrange, Pill;
     Shelf shelf: shelf::Shelf, Pill;
+    Card headset: headset::Card, Pill;
     Quick quick: quick::Quick, Under(Slot::Status);
     Net net: net::Net, Under(Slot::Status);
     Bluetooth bluetooth: bluetooth::Bluetooth, Under(Slot::Status);

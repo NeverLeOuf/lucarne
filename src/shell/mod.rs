@@ -19,6 +19,7 @@ mod calendar;
 mod clip;
 mod desks;
 pub(crate) mod guide;
+mod headset;
 mod hub;
 mod monitor;
 mod music;
@@ -165,6 +166,7 @@ pub(crate) struct View {
     desks: Vec<(String, String, bool)>,
     streams: Vec<Stream>,
     outputs: Vec<(String, String, bool)>,
+    headsets: Option<Arc<Vec<crate::headset::Headset>>>,
     media: Option<Media>,
     media_pos: (f64, Option<Instant>),
     lyric: Option<(String, f64)>,
@@ -574,7 +576,7 @@ impl Shell {
     fn modal(&self) -> bool {
         !matches!(
             self.open,
-            Open::None | Open::Hub | Open::Welcome | Open::Shelf
+            Open::None | Open::Hub | Open::Welcome | Open::Shelf | Open::Card
         ) || self.by_key
     }
     /// Vrai tant qu'un panneau est ouvert ou se referme (hôte Windows : fenêtre agrandie).
@@ -853,6 +855,9 @@ impl Shell {
         if v.outputs != d.outputs {
             v.outputs = d.outputs.clone()
         }
+        if !crate::headset::same(&v.headsets, &d.headsets) {
+            v.headsets = d.headsets.clone()
+        }
         v.media = d.media.clone();
         // « Artiste - Titre (Official Video) » → un titre lisible.
         if let Some(m) = &mut v.media {
@@ -1101,6 +1106,7 @@ impl Shell {
         let (hb, split) = (self.v.bar_h(), self.v.cfg.split);
         self.width = screen.width();
         self.high = screen.height();
+        self.headset_tick(&ctx);
         self.pieces.pill.update(
             &self.v,
             now,
@@ -3136,6 +3142,82 @@ mod essais {
             b.shell.open == Open::Shelf
                 && b.s.get().store.stash == [std::path::PathBuf::from("/tmp/b.pdf")]
         );
+    }
+    fn casque(level: Option<u8>) -> crate::headset::Headset {
+        crate::headset::Headset {
+            id: "AA_BB".into(),
+            name: "Mes écouteurs".into(),
+            level,
+            ..Default::default()
+        }
+    }
+    /// Un casque arrive : sa carte descend sans rien prendre au clavier, propose de revenir à la sortie d'avant, puis s'en va.
+    #[test]
+    fn carte_du_casque() {
+        let mut b = Banc::au_calme();
+        let (tx, rx) = std::sync::mpsc::channel();
+        *b.s.tx.lock().unwrap() = Some(tx);
+        let outs = |on: bool| {
+            vec![
+                ("pc".into(), "Enceintes".into(), !on),
+                ("bluez_output.AA_BB.1".into(), "Mes écouteurs".into(), on),
+            ]
+        };
+        b.s.get().outputs = outs(false);
+        b.images(5, vec![]);
+        crate::headset::seen(&b.s, None, vec![]);
+        b.images(5, vec![]);
+        assert_eq!(b.shell.open, Open::None);
+        crate::headset::seen(&b.s, None, vec![casque(None)]);
+        b.s.get().outputs = outs(true);
+        b.images(60, vec![]);
+        assert!(b.shell.open == Open::Card && !b.shell.modal() && !b.shell.keyboard());
+        // La batterie arrive ensuite, sans rouvrir la carte ; puis tout se tient tranquille.
+        crate::headset::seen(&b.s, None, vec![casque(Some(84))]);
+        b.images(90, vec![]);
+        assert!(b.shell.open == Open::Card && b.next > 0.5, "{}", b.next);
+        // Le bouton, au bas de la carte.
+        let r = b.shell.seen(Slot::Pill);
+        let m = pos2(r.center().x, r.bottom() - 30.0);
+        let click = |pressed| egui::Event::PointerButton {
+            pos: m,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        b.images(500, vec![egui::Event::PointerMoved(m)]);
+        assert_eq!(b.shell.open, Open::Card, "la souris dessus la retient");
+        b.images(3, vec![click(true)]);
+        b.images(3, vec![click(false)]);
+        assert!(
+            rx.try_iter()
+                .any(|a| matches!(a, Action::Output(o) if o == "pc"))
+        );
+        b.images(420, vec![egui::Event::PointerMoved(pos2(5.0, 700.0))]);
+        assert_eq!(b.shell.open, Open::None);
+        // Il s'en va, revient : la carte aussi. Il repart pendant qu'on la lit : elle se ferme.
+        crate::headset::seen(&b.s, None, vec![]);
+        b.images(10, vec![]);
+        crate::headset::seen(&b.s, None, vec![casque(Some(84))]);
+        b.images(30, vec![]);
+        assert_eq!(b.shell.open, Open::Card);
+        crate::headset::seen(&b.s, None, vec![]);
+        b.images(60, vec![]);
+        assert!(b.shell.open == Open::None && b.shell.body[Slot::Pill].prog == 0.0);
+    }
+    /// Déjà là au lancement, il n'arrive pas ; et pendant une recherche, la carte ne prend pas sa place.
+    #[test]
+    fn carte_du_casque_discrete() {
+        let mut b = Banc::new();
+        crate::headset::seen(&b.s, None, vec![casque(Some(84))]);
+        b.images(30, vec![]);
+        assert_eq!(b.shell.open, Open::None);
+        crate::headset::seen(&b.s, None, vec![]);
+        b.shell.set_open(Open::Search);
+        b.images(30, vec![]);
+        crate::headset::seen(&b.s, None, vec![casque(Some(84))]);
+        b.images(30, vec![]);
+        assert_eq!(b.shell.open, Open::Search);
     }
     #[test]
     fn au_repos_rien_ne_bouge() {
