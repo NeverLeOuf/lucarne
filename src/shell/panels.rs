@@ -13,14 +13,16 @@ fn night_text(n: Option<&crate::state::Night>) -> String {
 }
 /// Bande de musique de la Journée, écart compris.
 const STRIP: f32 = 66.0;
+/// Minuteur de la Journée, écart compris.
+const QUICK: f32 = 48.0;
 fn title(p: &Painter, pos: Pos2, s: &str, t: &Theme) { text(p, pos, Align2::LEFT_CENTER, s, semi(12.0), t.dim); }
 
 /// Première lettre en capitale.
 fn cap(s: &str) -> String { let mut c = s.chars(); c.next().map_or(String::new(), |f| f.to_uppercase().chain(c).collect()) }
 
 impl Shell {
-    pub(super) fn hub_size(&self) -> Vec2 { vec2(680.0, 14.0 + 36.0 + 10.0 + 230.0 + 14.0 + if self.hub_tab == 0 && self.v.media.is_some() { STRIP } else { 0.0 }) }
-    /// Panneau central : un sujet par onglet, toujours la même taille ; la Journée s'allonge quand il y a de la musique.
+    pub(super) fn hub_size(&self) -> Vec2 { vec2(680.0, 14.0 + 36.0 + 10.0 + 230.0 + 14.0 + if self.hub_tab == 0 { QUICK + if self.v.media.is_some() { STRIP } else { 0.0 } } else { 0.0 }) }
+    /// Panneau central : un sujet par onglet, toujours la même taille ; la Journée porte en plus le minuteur, et la musique quand il y en a.
     pub(super) fn hub_ui(&mut self, ui: &mut Ui, r: Rect, now: DateTime<Local>) {
         let t = self.t;
         let p = ui.painter().clone();
@@ -83,9 +85,42 @@ impl Shell {
         ui.set_opacity(base);
     }
 
+    /// Un minuteur sans changer d'onglet : la souris sur l'encoche, un clic sur la durée.
+    fn timer_strip(&mut self, ui: &mut Ui, r: Rect, now: DateTime<Local>) {
+        let t = self.t;
+        let base = ui.opacity();
+        let (r, p) = self.rise(ui, base, r, 9);
+        let y = r.center().y;
+        hrule(&p, r.x_range(), r.top() - 1.0, &t);
+        let lead = pos2(r.left() + 30.0, y);
+        let cell = |i: usize| Rect::from_min_size(pos2(r.right() - (4 - i) as f32 * 94.0 + 6.0, y - 15.0), vec2(88.0, 30.0));
+        if let Some(tm) = self.v.timer.clone() {
+            let left = (tm.end - now).num_milliseconds() as f32 / 1000.0;
+            ring(&p, lead, 9.0, left / tm.total.max(1) as f32, 2.5, t.fill, t.raised);
+            let a = text(&p, pos2(r.left() + 60.0, y), Align2::LEFT_CENTER, hms(left.ceil() as i64), semi(15.0), t.text);
+            text(&p, pos2(a.right() + 10.0, y), Align2::LEFT_CENTER, if tm.focus { "de concentration" } else { "avant la sonnerie" }, regular(13.0), t.dim);
+            if self.chip(ui, cell(2), "+5 min", "plus") { self.add_time(5, now) }
+            if self.chip(ui, cell(3), "Arrêter", "arret") { self.s.get().store.timer = None; self.s.save_store() }
+        } else {
+            text(&p, lead, Align2::CENTER_CENTER, ic::TIMER, icon(18.0), t.accent);
+            text(&p, pos2(r.left() + 60.0, y), Align2::LEFT_CENTER, "Minuteur", semi(13.0), t.text);
+            for (i, (n, m, f)) in [("5 min", 5, false), ("10 min", 10, false), ("30 min", 30, false), ("Focus 25", 25, true)].into_iter().enumerate() {
+                if self.chip(ui, cell(i), n, n) { self.apply(Intent::Timer { secs: m * 60, focus: f }) }
+            }
+        }
+        ui.set_opacity(base);
+    }
+    fn add_time(&self, m: i64, now: DateTime<Local>) {
+        { let mut d = self.s.get(); if let Some(x) = &mut d.store.timer && x.end + chrono::Duration::minutes(m) > now { x.end += chrono::Duration::minutes(m); x.total = x.total.saturating_add_signed(m * 60).max(60) } }
+        self.s.save_store();
+    }
+
     fn hub_day(&mut self, ui: &mut Ui, mut b: Rect, now: DateTime<Local>) {
         let t = self.t;
         let base = ui.opacity();
+        let r = b.with_min_y(b.bottom() - QUICK + 10.0);
+        b.max.y -= QUICK;
+        self.timer_strip(ui, r, now);
         if self.v.media.is_some() {
             let r = b.with_min_y(b.bottom() - STRIP + 10.0);
             b.max.y -= STRIP;
@@ -293,12 +328,11 @@ impl Shell {
             ring(&p, m, 46.0, left / tm.total.max(1) as f32, 5.0, t.fill, t.raised);
             text(&p, m - vec2(0.0, 5.0), Align2::CENTER_CENTER, hms(left.ceil() as i64), display(20.0), t.text);
             text(&p, m + vec2(0.0, 14.0), Align2::CENTER_CENTER, if tm.focus { "Focus" } else { "restant" }, regular(12.0), t.dim);
-            let add = |s: &Self, m: i64| { let mut d = s.s.get(); if let Some(x) = &mut d.store.timer && x.end + chrono::Duration::minutes(m) > now { x.end += chrono::Duration::minutes(m); x.total = x.total.saturating_add_signed(m * 60).max(60) } drop(d); s.s.save_store() };
-            if self.chip(ui, cell(1), "+5 min", "plus") { add(self, 5) }
+            if self.chip(ui, cell(1), "+5 min", "plus") { self.add_time(5, now) }
             if self.chip(ui, cell(3), "Arrêter", "arret") { self.s.get().store.timer = None; self.s.save_store() }
             // Molette sur le cadran : une minute par cran.
             let (d, over) = ui.input(|i| (i.smooth_scroll_delta().y, i.pointer.hover_pos().is_some_and(|x| x.distance(m) < 50.0)));
-            if over && d != 0.0 { self.dial += d; if self.dial.abs() > 40.0 { add(self, self.dial.signum() as i64); self.dial = 0.0 } }
+            if over && d != 0.0 { self.dial += d; if self.dial.abs() > 40.0 { self.add_time(self.dial.signum() as i64, now); self.dial = 0.0 } }
         } else {
             for (i, (n, m, f)) in [("5 min", 5, false), ("10 min", 10, false), ("30 min", 30, false), ("Focus 25", 25, true)].into_iter().enumerate() {
                 if self.chip(ui, cell(i), n, n) { self.apply(Intent::Timer { secs: m * 60, focus: f }) }

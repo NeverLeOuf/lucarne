@@ -38,15 +38,16 @@ Sur un autre bureau, associe un raccourci à `lucarne search`.
 
 ## Premier lancement
 
-Rien à régler : la barre arrive avec le style **Fluide**, clair ou sombre comme ton système, et tes applications courantes déjà épinglées
+Rien à régler : la barre arrive avec le style **Signature Smooth**, clair ou sombre comme ton système, et tes applications courantes déjà épinglées
 (navigateur, fichiers, courrier, musique…, si elles sont installées). La barre du système se range, et revient quand Lucarne se ferme.
 
 Un accueil en trois étapes s'ouvre au centre, « Passer » le ferme à tout moment :
 
 1. **Un style**, parmi trois : un clic l'applique pour de vrai, sous tes yeux.
-2. **Trois gestes** : la recherche, l'encoche, le bord de l'écran. On les fait vraiment, une coche confirme ; un clic sur la carte montre le geste.
-   Le raccourci affiché est celui qui marche sur ton PC.
-3. **Lancer avec l'ordinateur**, ou pas.
+2. **Le premier super-pouvoir** : presse le raccourci de la recherche (celui qui marche sur ton PC), ou « Essayer d'un clic ». Les touches s'allument
+   et trois idées arrivent : lancer un minuteur de 5 minutes, convertir 50 € en USD, explorer ses fichiers. Chacune fait vraiment ce qu'elle dit.
+   Pressé une deuxième fois, le raccourci ouvre la recherche.
+3. **« C'est parti »**, avec une case déjà cochée : « Démarrer Lucarne avec mon PC ». Rien n'est changé au démarrage avant ce clic, ni avec « Passer ».
 
 Il ne prend ni le clavier ni les clics d'à côté : on peut continuer à travailler, il attend. « Revoir l'accueil » est dans les réglages.
 
@@ -57,13 +58,15 @@ les coupe toutes.
 ## La recherche
 
 À l'ouverture, avant toute frappe : ce qui te sert le plus, ce qui se passe en ce moment (minuteur, rendez-vous proche, lien
-copié, musique) et quelques possibilités à essayer. En choisir une place son exemple dans le champ, sans rien lancer ; elle
-laisse ensuite sa place à une autre. Ctrl+K sur l'une d'elles permet de tout masquer. `?` ou « Tout ce que je sais faire » ouvre le
+copié, musique) et les outils. Au-dessus, trois pilules disent quoi essayer (« Tape = 245 * 19% pour calculer ») et changent tour à tour ; un clic
+place l'exemple dans le champ, sans rien lancer. Ce que tu n'as jamais essayé passe d'abord, la souris dessus les arrête. Pour les masquer : `?`, une ligne
+« Essayer », Ctrl+K. `?` ou « Tout ce que je sais faire » ouvre le
 catalogue complet, et `?son` le filtre. Un mot courant suffit souvent : « pomodoro » ou « traduire » mènent au bon outil.
 
 | Tape | Effet |
 |---|---|
-| `18% de 240`, `10 km en miles` | calcul, conversion |
+| `= 245 * 19%`, `18% de 240`, `10 km en miles` | calcul, conversion |
+| `50 € en USD`, `$20 en euros` | monnaies, au cours du jour de la Banque centrale européenne |
 | `dans 45 jours`, `jours avant 14/07` | dates |
 | `minuteur 10 min`, `focus 25`, `Gym ven 7h`, `todo Pain` | minuteur, rendez-vous, tâche |
 | `g recette crêpes` | recherche web, ou `google recette crêpes`. Aussi `yt`, `w`, `maps`, `tr`, `gh`, `d`, `lbc`, `amz` |
@@ -110,7 +113,10 @@ compartiment, le survol déplie le panneau à l'onglet correspondant : Journée,
 Contrôles.
 Une seule échelle de tailles pour toute l'interface, vérifiée par un test (`echelle_unique`).
 
-**Journée** : quand de la musique est chargée, elle s'y pilote aussi, sur une ligne en bas du panneau.
+Dès que la souris arrive, l'encoche s'étire et s'éclaire, puis s'ouvre.
+
+**Journée** : en bas du panneau, un minuteur se lance d'un clic (5, 10, 30 minutes ou 25 de concentration) ; quand de la musique est chargée, elle s'y
+pilote aussi. Souris sur l'encoche, un clic : c'est parti.
 
 **Micro et caméra** (Linux) : l'encoche dit quelle application écoute ou filme, tant que ça dure. Réglable.
 
@@ -164,8 +170,8 @@ se fond dans la barre.
 
 Réglages, « Style de barre », pour ne rien régler soi-même. Chaque style est complet : disposition, densité, matière, animations, boutons.
 
-- **Fluide** (d'origine) : grandes icônes en bas, tout le reste dans l'encoche. Verre liquide, animations vives.
-- **Pro** : un bouton titré par fenêtre à gauche, mesures du PC, réseau, Bluetooth, son et batterie en haut. Compacte, animations brèves.
+- **Signature Smooth** (d'origine) : grandes icônes en bas, tout le reste dans l'encoche. Verre liquide, animations vives.
+- **Productivité Pro** : un bouton titré par fenêtre à gauche ; en haut, mesures du PC, puis fichiers, outils, raccourcis (« ? »), réseau, Bluetooth, son et batterie. Compacte, animations brèves.
 - **Façon Mac** : nom et menus de l'application en haut à gauche, encoche au centre, boutons à droite, dock en bas.
 - **Minimaliste** : rien à l'écran, chaque bord fait venir sa barre.
 
@@ -352,7 +358,8 @@ illisible est gardée à côté, en `notes.json.bak`.
 
 Sous Linux, aucune connexion par défaut. Sous Windows, la version installée demande à GitHub une fois par jour s'il y a une mise à jour
 (réglable), sans rien envoyer sur toi. La météo (Open-Meteo),
-les paroles (LRCLIB) et les agendas en ligne s'activent dans les réglages.
+les paroles (LRCLIB) et les agendas en ligne s'activent dans les réglages. Convertir une monnaie télécharge la table des cours du jour
+(Frankfurter, données de la Banque centrale européenne) : ni la somme ni les monnaies demandées ne partent, et rien n'est lu tant qu'on ne convertit pas.
 Les adresses d'agenda valent un mot de passe : elles restent dans `~/.config/lucarne/agendas.json`, lisible par toi seul comme la copie
 des rendez-vous (`~/.local/share/lucarne/agendas-lus.json`). Lucarne ne parle qu'au serveur de l'agenda, toujours en https.
 L'historique du presse-papiers reste en mémoire vive.
@@ -387,6 +394,9 @@ dans `~/.local/share/lucarne/store.json` (en clair : n'y garde pas de mot de pas
   posée en haut ou en bas, découpée au contour des îlots si le bureau n'a pas de transparence ; elle demande `libxkbcommon-x11`.
   Essayé avec KWin X11 et Openbox dans le cloud, jamais sur un vrai PC, et pas encore installé. Pas de bande réservée en mode
   fixe, et une seule barre. `lucarne` lancé dans un terminal dit « mode fenêtre » dans ce cas. Le `.exe` n'est pas fait pour Wine.
+- Accueil à essayer, pilules de la recherche, encoche au survol et monnaies (0.8.0) : essayés par des tests, des captures et un premier lancement cliqué de bout en bout sur un bureau X11 virtuel, pas encore installés ni vus sur
+  un vrai KDE, sous Windows ou par un débutant. Avec plusieurs écrans, le raccourci pressé pendant l'accueil peut ouvrir la recherche sur l'autre écran au lieu
+  d'allumer les touches. Les cours sont ceux du dernier jour ouvré ; sans connexion, les derniers lus servent, avec leur date.
 - Barre appelée au bord, retour à l'encoche, réglages au centre et arrêt attendu par `lucarne quit` : vérifiés avec KWin 6.8.4
   et 6.3 sans écran, pas encore sur un vrai PC.
 - Reprise après une erreur : vérifiée sous Sway sans écran, pas encore installée. Elle ne couvre pas un arrêt forcé par le système

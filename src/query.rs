@@ -24,6 +24,7 @@ pub fn parse(q: &str, now: DateTime<Local>) -> Option<Intent> {
             return Some(Intent::Timer { secs, focus });
         }
     }
+    let low = low.trim_start_matches(['=', ' ']).to_owned();
     if let Some(v) = convert(&low).or_else(|| calc_line(&low)).or_else(|| dates(&low, now.date_naive())) {
         return Some(Intent::Value(v));
     }
@@ -208,6 +209,35 @@ pub fn convert(q: &str) -> Option<String> {
     Some(format!("{} {to}", fmt(v)))
 }
 
+// ---------- monnaies ----------
+/// Code, puis tout ce qu'on écrit à sa place.
+const MONEY: [(&str, &[&str]); 21] = [
+    ("EUR", &["€", "euro", "euros"]), ("USD", &["$", "dollar", "dollars"]), ("GBP", &["£", "livre sterling", "livres sterling"]), ("CHF", &["franc suisse", "francs suisses"]),
+    ("JPY", &["¥", "yen", "yens"]), ("CAD", &["dollar canadien", "dollars canadiens"]), ("AUD", &["dollar australien", "dollars australiens"]), ("CNY", &["yuan", "yuans"]),
+    ("SEK", &[]), ("NOK", &[]), ("DKK", &[]), ("PLN", &["zloty", "zlotys"]), ("CZK", &[]), ("HUF", &[]), ("RON", &[]), ("TRY", &[]), ("BRL", &[]), ("INR", &["roupie", "roupies"]), ("KRW", &[]), ("MXN", &[]), ("THB", &["baht", "bahts"]),
+];
+/// « 50 € en USD », « $20 to eur » : la somme, d'où, vers où. Le cours, lui, se lit ailleurs.
+pub fn money(q: &str) -> Option<(f64, &'static str, &'static str)> {
+    let low = q.to_lowercase();
+    let (left, to) = [" en ", " to ", " vers ", " -> "].iter().find_map(|s| low.split_once(s))?;
+    let code = |w: &str| MONEY.iter().find(|m| m.0.eq_ignore_ascii_case(w) || m.1.contains(&w)).map(|m| m.0);
+    let (left, to) = (left.trim(), code(to.trim())?);
+    let digit = |c: char| c.is_ascii_digit();
+    // La monnaie s'écrit avant ou après la somme.
+    let (n, from) = match (left.find(digit), left.rfind(digit)) {
+        (Some(a), Some(b)) => if a > 0 { (&left[a..], &left[..a]) } else { left.split_at(b + 1) },
+        _ => ("1", left),
+    };
+    let from = code(from.trim())?;
+    (from != to).then_some(())?;
+    Some((calc(&n.replace(char::is_whitespace, ""))?, from, to))
+}
+/// Une somme, à deux décimales : « 53,50 USD ».
+pub fn cash(v: f64, code: &str) -> String {
+    let s = fmt((v * 100.0).round() / 100.0);
+    format!("{s}{} {code}", if s.split_once(',').is_some_and(|x| x.1.len() == 1) { "0" } else { "" })
+}
+
 // ---------- dates ----------
 /// « dans 45 jours », « il y a 3 semaines », « jours avant 14/07 ».
 fn dates(q: &str, today: NaiveDate) -> Option<String> {
@@ -289,6 +319,20 @@ mod tests {
     use super::*;
     fn now() -> DateTime<Local> { Local.with_ymd_and_hms(2026, 12, 24, 10, 0, 0).unwrap() } // un jeudi
     fn val(s: &str) -> Option<String> { match parse(s, now()) { Some(Intent::Value(v)) => Some(v), _ => None } }
+    #[test]
+    fn monnaies() {
+        assert_eq!(money("50 € en USD"), Some((50.0, "EUR", "USD")));
+        assert_eq!(money("$1 250,5 to eur"), Some((1250.5, "USD", "EUR")));
+        assert_eq!(money("12,5€ en livres sterling"), Some((12.5, "EUR", "GBP")));
+        assert_eq!(money("dollar en euros"), Some((1.0, "USD", "EUR")));
+        for q in ["50 € en €", "10 km en miles", "50 € en route", "€ 5 5 $ en usd", "en usd", ""] { assert_eq!(money(q), None, "{q}") }
+        assert_eq!((cash(53.475, "USD"), cash(1069.5, "USD"), cash(50.0, "USD")), ("53,48 USD".into(), "1\u{202f}069,50 USD".into(), "50 USD".into()));
+    }
+    #[test]
+    fn signe_egal() {
+        assert!(matches!(parse("= 245 * 19%", Local::now()), Some(Intent::Value(v)) if v == "46,55"));
+        assert!(matches!(parse("timer 10m", Local::now()), Some(Intent::Timer { secs: 600, focus: false })));
+    }
     #[test]
     fn texte_enorme_sans_plantage() { for w in ["sin ", "(", "-", "2^", "abs(", "é"] { assert_eq!(calc(&w.repeat(100_000)), None) } }
     #[test]

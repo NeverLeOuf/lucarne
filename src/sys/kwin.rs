@@ -55,8 +55,8 @@ fn hold() {
 }
 /// Donne un ordre, et attend que le script l'ait exécuté. Muet, il est rechargé une fois.
 pub(super) fn order(o: Value) -> Result<(), String> {
-    if !line().as_ref().unwrap().on { return Err("KWin ne répond pas".into()) }
-    if give(&o) || (load() && give(&o)) { Ok(()) } else { Err("KWin ne répond pas".into()) }
+    if !line().as_ref().unwrap().on { return Err("Le bureau ne répond pas".into()) }
+    if give(&o) || (load() && give(&o)) { Ok(()) } else { Err("Le bureau ne répond pas".into()) }
 }
 fn give(o: &Value) -> bool {
     let (n, w) = { let mut g = line(); let l = g.as_mut().unwrap(); l.next += 1; let n = l.next; l.orders.push(Order { n, v: o.clone(), gone: false }); (n, l.waker.take()) };
