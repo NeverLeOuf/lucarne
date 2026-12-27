@@ -14,12 +14,31 @@ public static class Souris {
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr FindWindow(string c, string t);
     [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
     [DllImport("user32.dll")] static extern short GetAsyncKeyState(int k);
+    delegate void Evt(IntPtr k, uint e, IntPtr h, int o, int c, uint t, uint m);
+    [DllImport("user32.dll")] static extern IntPtr SetWinEventHook(uint a, uint b, IntPtr m, Evt f, uint p, uint t, uint g);
+    [DllImport("user32.dll")] static extern int GetMessage(byte[] m, IntPtr h, uint a, uint b);
+    [DllImport("user32.dll")] static extern bool GetGUIThreadInfo(uint t, ref Gui g);
+    [StructLayout(LayoutKind.Sequential)] struct Gui { public int n, f; public IntPtr active, focus, capture, menu, move, caret; public int a, b, c, d; }
+    static readonly System.Collections.Generic.List<string> Seen = new System.Collections.Generic.List<string>();
+    static Evt Keep;
+    static string Class(IntPtr h) { var s = new System.Text.StringBuilder(99); GetClassName(h, s, 99); return s.ToString(); }
+    /// Garde les évènements que la barre écoute pour deviner un glisser.
+    public static void Ecoute() {
+        Keep = (k, e, h, o, c, t, m) => { if (o != -9) lock (Seen) Seen.Add(e.ToString("x") + " " + Class(h)); };
+        var th = new System.Threading.Thread(() => {
+            SetWinEventHook(8, 15, IntPtr.Zero, Keep, 0, 0, 0); SetWinEventHook(0x8000, 0x8002, IntPtr.Zero, Keep, 0, 0, 0);
+            var b = new byte[64]; while (GetMessage(b, IntPtr.Zero, 0, 0) > 0) { }
+        });
+        th.IsBackground = true; th.Start();
+    }
     static int X, Y;
     /// Ce que Windows voit à cet instant : la fenêtre sous la souris, le bouton, la petite image du glisser.
     public static string Vu() {
-        var s = new System.Text.StringBuilder(99); GetClassName(WindowFromPoint(((long)Y << 32) | (uint)X), s, 99);
+        var s = Class(WindowFromPoint(((long)Y << 32) | (uint)X));
         var d = FindWindow("SysDragImage", null);
-        return "sous la souris " + s + ", bouton " + (GetAsyncKeyState(1) < 0) + ", image " + (d != IntPtr.Zero) + " " + IsWindowVisible(d);
+        var g = new Gui(); g.n = Marshal.SizeOf(typeof(Gui)); GetGUIThreadInfo(0, ref g);
+        string v; lock (Seen) { v = string.Join(", ", Seen); Seen.Clear(); }
+        return "souris tenue par " + Class(g.capture) + ", évènements [" + v + "], sous la souris " + s + ", bouton " + (GetAsyncKeyState(1) < 0) + ", image " + (d != IntPtr.Zero) + " " + IsWindowVisible(d);
     }
     public static void To(int x, int y) {
         for (int i = 1; i <= 25; i++) { SetCursorPos(X + (x - X) * i / 25, Y + (y - Y) * i / 25); mouse_event(1, 0, 0, 0, IntPtr.Zero); System.Threading.Thread.Sleep(16); }
@@ -55,6 +74,7 @@ $f.Add_MouseDown({
 # Pas de « -WindowStyle Hidden » : Windows cacherait aussi la fenêtre d'essai, et la souris ne tiendrait rien.
 $source = Start-Process pwsh -PassThru -NoNewWindow -ArgumentList '-NoProfile', '-STA', '-EncodedCommand', ([Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($form)))
 Start-Sleep 5
+[Souris]::Ecoute()
 # D'abord sans Lucarne : si rien n'est tenu ici, c'est l'essai qui est faux, pas la barre.
 [Souris]::To(250, 560); [Souris]::Down(); [Souris]::Up(); Start-Sleep 2
 [Souris]::Down(); Start-Sleep 1; [Souris]::To(300, 620); Start-Sleep 1
