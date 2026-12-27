@@ -678,6 +678,21 @@ mod tests {
         assert!(f.write() && !disque(&p).contains_key("glass"));
         assert_eq!(std::fs::read_to_string(p.with_extension("v0.json")).unwrap(), r#"{"glass":true}"#);
     }
+    /// Un voisin tient le verrou : on attend son tour au lieu d'écrire par-dessus lui, sauf au moment de quitter.
+    #[test]
+    fn verrou_tenu() {
+        let p = dossier("verrou");
+        let (a, b) = (seul(&p), seul(&p));
+        let c = a.first();
+        a.push(&c, &Config { solid: true, ..c.clone() });
+        let held = b.lock().unwrap();
+        assert!(!a.write() && !p.exists());
+        drop(held);
+        assert!(a.write() && read(&disque(&p)).solid);
+        a.push(&c, &Config { city: "Lille".into(), ..c.clone() });
+        let _held = b.lock().unwrap();
+        assert!(a.last() && read(&disque(&p)).city == "Lille");
+    }
     /// La barre et les réglages écrivent chacun de leur côté, sans s'être relus.
     #[test]
     fn deux_programmes() {
@@ -703,21 +718,6 @@ mod tests {
         assert!(c.solid && c.pinned == ["firefox"]);
         a.push(&c, &Config { city: "Lille".into(), ..c.clone() });
         assert!(a.write() && read(&disque(&p)).pinned == ["firefox"] && p.with_extension("json.bak").exists());
-    }
-    /// Un voisin tient le verrou : on attend son tour au lieu d'écrire par-dessus lui, sauf au moment de quitter.
-    #[test]
-    fn verrou_tenu() {
-        let p = dossier("verrou");
-        let (a, b) = (seul(&p), seul(&p));
-        let c = a.first();
-        a.push(&c, &Config { solid: true, ..c.clone() });
-        let held = b.lock().unwrap();
-        assert!(!a.write() && !p.exists());
-        drop(held);
-        assert!(a.write() && read(&disque(&p)).solid);
-        a.push(&c, &Config { city: "Lille".into(), ..c.clone() });
-        let _held = b.lock().unwrap();
-        assert!(a.last() && read(&disque(&p)).city == "Lille");
     }
     /// Huit programmes écrivent en même temps : aucun réglage ne se perd.
     #[test]
