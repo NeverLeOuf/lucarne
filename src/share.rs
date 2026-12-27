@@ -99,6 +99,7 @@ pub struct Share {
     pub peers: Vec<Peer>,
     pub offer: Option<Offer>,
     pub jobs: Vec<Job>,       // le plus récent d'abord
+    kept: Vec<String>,        // textes venus du téléphone, pour les marquer dans l'historique
     pub shut: Option<String>, // un pare-feu nous cache : ce qui l'ouvrirait
     looked: Option<Instant>,
 }
@@ -113,6 +114,56 @@ impl Share {
         let part = (j.stage == Stage::Going && j.size > 0)
             .then(|| (j.flow.done() as f32 / j.size as f32).min(1.0));
         Some((&j.who, part))
+    }
+}
+#[cfg(test)]
+impl Offer {
+    pub fn said(&self) -> Option<bool> {
+        self.said
+    }
+}
+/// Une seule adresse web, et rien d'autre.
+pub fn link(t: &str) -> bool {
+    let t = t.trim();
+    (t.starts_with("https://") || t.starts_with("http://")) && !t.contains(char::is_whitespace)
+}
+/// Le site où mène un lien, tel que le navigateur le lira : « www.a.fr/b » → « a.fr ».
+pub fn site(url: &str) -> &str {
+    let u = url.trim();
+    let u = u.split_once("://").map_or(u, |x| x.1);
+    let u = u.split(['/', '\\', '?', '#']).next().unwrap_or_default();
+    // « banque.fr@ailleurs.example » mène ailleurs.
+    let u = u.rsplit('@').next().unwrap_or_default();
+    u.strip_prefix("www.").unwrap_or(u)
+}
+impl Share {
+    /// Un lien attend d'être repris ici.
+    pub fn handoff(&self) -> Option<(&Offer, &str)> {
+        let o = self.offer.as_ref()?;
+        Some((o, o.text.as_deref().filter(|t| link(t))?.trim()))
+    }
+    /// Cette copie est venue du téléphone.
+    pub fn brought(&self, t: &str) -> bool {
+        // Windows change les fins de ligne au passage.
+        self.kept
+            .iter()
+            .any(|k| k.trim().lines().eq(t.trim().lines()))
+    }
+}
+/// Un texte accepté rejoint l'historique du presse-papiers, marqué.
+fn keep(s: &S, t: &str) {
+    if s.get().cfg.clipboard && !t.trim().is_empty() {
+        s.update(|d| {
+            d.clips.retain(|c| c != t);
+            d.clips.push_front(t.into());
+            d.clips.truncate(60);
+            true
+        });
+        change(s, |x| {
+            x.kept.retain(|k| k != t);
+            x.kept.insert(0, t.into());
+            x.kept.truncate(60)
+        })
     }
 }
 /// Change le partage : l'état est remplacé en entier, l'interface compare un pointeur.
@@ -221,6 +272,7 @@ pub fn demo(what: &str) -> Share {
         return x;
     }
     x.net = Net::On(53317);
+    x.kept = vec!["https://example.org/article".into()];
     match what {
         "seul" => {}
         "demande" => {
@@ -378,6 +430,9 @@ pub fn kde_peers(s: &S, now: &[(String, String, Kind)]) {
 pub fn kde_got(s: &S, who: &str, url: &str) {
     let file = crate::sys::desk::from_uri(url);
     let size = file.as_ref().and_then(|p| std::fs::metadata(p).ok());
+    if file.is_none() {
+        keep(s, url)
+    }
     begin(
         s,
         Job {
@@ -475,6 +530,33 @@ fn free(p: &Path) -> std::io::Result<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn le_site_ou_mene_un_lien() {
+        for (url, want) in [
+            ("https://www.lemonde.fr/a?b=c", "lemonde.fr"),
+            (" http://a.fr ", "a.fr"),
+            ("https://banque.fr@ailleurs.example/x", "ailleurs.example"),
+            ("https://ailleurs.example\\@banque.fr/", "ailleurs.example"),
+            ("https://a.fr#@b.fr", "a.fr"),
+        ] {
+            assert_eq!(site(url), want, "{url}");
+        }
+        assert!(link("https://a.fr") && !link("voir https://a.fr") && !link("file:///etc"));
+    }
+    /// Accepté, un texte est en tête de l'historique, une seule fois, et marqué ; historique coupé, il n'y va pas.
+    #[test]
+    fn texte_recu_dans_l_historique() {
+        let s = Shared::demo();
+        s.get().cfg.clipboard = true;
+        s.get().clips = ["ancien", "venu\nd'ailleurs"].map(String::from).into();
+        keep(&s, "venu\nd'ailleurs");
+        assert_eq!(s.get().clips, ["venu\nd'ailleurs", "ancien"]);
+        let x = s.get().share.clone();
+        assert!(x.brought("venu\r\nd'ailleurs") && !x.brought("ancien"));
+        s.get().cfg.clipboard = false;
+        keep(&s, "autre");
+        assert_eq!(s.get().clips.len(), 2);
+    }
     #[test]
     fn jamais_hors_du_dossier() {
         let d = Path::new("/r");

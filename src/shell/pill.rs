@@ -42,6 +42,8 @@ impl Cell {
 /// Un contenu sort, puis l'autre entre : jamais deux textes l'un sur l'autre.
 const SWAP: f32 = 0.30;
 const OUT: f32 = 0.09;
+/// Un lien ouvert sur le téléphone, à reprendre ici.
+const GO_ON: &str = "Continuer sur ce PC";
 /// Largeur maximale de la pilule.
 pub(super) const WIDE: f32 = 440.0;
 
@@ -67,6 +69,7 @@ pub(super) struct Pill {
     here: Vec<Cell>, // compartiments déjà montrés : un nouveau se glisse parmi eux
     pub tall: bool,
     pub hinge: Vec2, // l'heure dans la pilule, depuis le milieu de son bord
+    handoff: bool,   // un lien du téléphone attend d'être repris
     read: bool,      // un assistant vient de lire la dernière copie ou les notes
 }
 impl Default for Pill {
@@ -93,6 +96,7 @@ impl Default for Pill {
             here: vec![],
             tall: false,
             hinge: vec2(0.0, H / 2.0),
+            handoff: false,
             read: false,
         }
     }
@@ -101,6 +105,7 @@ impl Pill {
     /// Mérite d'apparaître même quand la barre est cachée.
     pub fn alert(&self) -> bool {
         self.read
+            || self.handoff
             || matches!(
                 self.mode,
                 Mode::Notif | Mode::Done(_) | Mode::Toast(_) | Mode::Headset(..)
@@ -111,7 +116,8 @@ impl Pill {
         self.mode == Mode::Time && self.prev.is_none()
     }
     pub fn hoverable(&self) -> bool {
-        !matches!(self.mode, Mode::Notif | Mode::Done(_))
+        // Un lien à reprendre se clique : le panneau ne doit pas le recouvrir.
+        !self.handoff && !matches!(self.mode, Mode::Notif | Mode::Done(_))
     }
 
     pub fn update(
@@ -173,6 +179,7 @@ impl Pill {
             self.dev_at = Some((Instant::now(), n.clone(), *b))
         }
         self.dev = Some(dev);
+        self.handoff = v.share.handoff().is_some();
         self.read = v.mcp.now().is_some_and(|a| a.what.private());
         let code = v.notifs.first().is_some_and(|n| n.code.is_some());
         let soon = v.events.iter().filter(|e| !e.all_day).any(|e| {
@@ -359,7 +366,14 @@ impl Island for Pill {
                 _ => match self.cell {
                     Some(Cell::Guide) if cx.touring => cx.go(Open::Guide),
                     Some(Cell::Media) => cx.go(Open::Music),
-                    Some(Cell::Phone) => cx.go(Open::Phone),
+                    Some(Cell::Phone) => {
+                        if let Some((o, url)) = cx.v.share.handoff() {
+                            cx.s.act(Action::Url(url.into()));
+                            crate::share::answer(cx.s, o.id, true)
+                        } else {
+                            cx.go(Open::Phone)
+                        }
+                    }
                     Some(Cell::Alert) => cx.ask(Ask::Page(3)),
                     Some(Cell::Timer) => cx.ask(Ask::Page(2)),
                     Some(Cell::Controls | Cell::Live) => cx.ask(Ask::Page(5)),
@@ -711,6 +725,45 @@ impl Pill {
                         right - tx + 1.0,
                     );
                 }
+                Cell::Phone if cx.v.share.handoff().is_some() => {
+                    let Some((o, url)) = cx.v.share.handoff() else {
+                        continue;
+                    };
+                    let g = phone::face(o.kind);
+                    text(
+                        &p,
+                        lead,
+                        Align2::CENTER_CENTER,
+                        g,
+                        icon_fill(18.0),
+                        t.accent,
+                    );
+                    let say = text(
+                        &p,
+                        pos2(tx, y),
+                        Align2::LEFT_CENTER,
+                        GO_ON,
+                        semi(13.0),
+                        t.text,
+                    );
+                    let x = say.right() + 8.0;
+                    text_clip(
+                        &p,
+                        pos2(x, y),
+                        Align2::LEFT_CENTER,
+                        crate::share::site(url),
+                        regular(13.0),
+                        t.dim,
+                        q.right() - 40.0 - x + 1.0,
+                    );
+                    let at = pos2(q.right() - 20.0, y);
+                    if icon_btn(ui, at, 12.0, ic::X, &t, "ignorer le lien")
+                        .on_hover_text("Ignorer")
+                        .clicked()
+                    {
+                        crate::share::answer(cx.s, o.id, false)
+                    }
+                }
                 Cell::Phone => {
                     let Some((who, part)) = cx.v.share.live() else {
                         continue;
@@ -947,7 +1000,13 @@ fn cells(p: &Painter, cx: &Look) -> Vec<(Cell, f32)> {
         ))
     }
     // Un envoi en route, ou une demande qui attend.
-    if let Some((who, part)) = cx.v.share.live() {
+    if let Some((_, url)) = cx.v.share.handoff() {
+        let site = width(p, crate::share::site(url), regular(13.0)).min(130.0);
+        v.push((
+            Cell::Phone,
+            38.0 + width(p, GO_ON, semi(13.0)) + 8.0 + site + 40.0,
+        ))
+    } else if let Some((who, part)) = cx.v.share.live() {
         v.push((
             Cell::Phone,
             12.0 + 18.0

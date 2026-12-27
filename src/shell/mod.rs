@@ -1024,7 +1024,12 @@ impl Shell {
         let seen = self.pieces.phone.seen;
         let came = |j: &&crate::share::Job| !j.out && j.id > seen;
         // KDE Connect range sans demander : c'est une fois arrivé qu'on le montre.
-        let done = x.jobs.iter().filter(came).any(|j| !j.stage.live());
+        // Un lien, il l'a déjà ouvert : rien à ajouter.
+        let done = x
+            .jobs
+            .iter()
+            .filter(came)
+            .any(|j| !j.stage.live() && j.text.is_none());
         let last = (x.jobs.iter().filter(came).map(|j| j.id))
             .chain(x.offer.iter().map(|o| o.id))
             .max()
@@ -1032,7 +1037,9 @@ impl Shell {
         if last <= seen {
             return;
         }
-        let calls = done || x.offer.as_ref().is_some_and(|o| o.id > seen);
+        // Un lien à reprendre tient dans l'encoche, sans la faire descendre.
+        let calls =
+            done || (x.handoff().is_none() && x.offer.as_ref().is_some_and(|o| o.id > seen));
         if calls && self.lead && !self.v.zen && self.open == Open::None {
             self.set_open(Open::Phone);
             self.pieces.phone.auto = true
@@ -3164,6 +3171,40 @@ mod essais {
         b.shell.set_open(Open::None);
         b.images(60, vec![]);
         assert_eq!(b.shell.open, Open::None);
+    }
+    /// Un lien du téléphone tient dans l'encoche : un clic l'ouvre ici, la croix l'ignore.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn continuer_sur_ce_pc() {
+        for go in [true, false] {
+            let mut b = Banc::au_calme();
+            let (tx, rx) = std::sync::mpsc::channel();
+            *b.s.tx.lock().unwrap() = Some(tx);
+            b.s.get().share = Arc::new(crate::share::demo("lien"));
+            b.images(60, vec![]);
+            assert!(b.shell.open == Open::None && b.shell.pieces.pill.alert());
+            let r = b.shell.body[Slot::Pill].rect.rect();
+            let m = pos2(
+                if go { r.center().x } else { r.right() - 20.0 },
+                r.center().y,
+            );
+            b.images(60, vec![egui::Event::PointerMoved(m)]);
+            assert_eq!(b.shell.open, Open::None, "le survol ne le recouvre pas");
+            for pressed in [true, false] {
+                b.image(vec![egui::Event::PointerButton {
+                    pos: m,
+                    button: PointerButton::Primary,
+                    pressed,
+                    modifiers: Default::default(),
+                }]);
+            }
+            b.images(2, vec![]);
+            assert_eq!(b.s.get().share.offer.as_ref().unwrap().said(), Some(go));
+            let opened = rx
+                .try_iter()
+                .any(|a| matches!(a, Action::Url(u) if u.ends_with("/Lucarne")));
+            assert_eq!(opened, go);
+        }
     }
     /// Sur l'icône d'une application, un fichier s'ouvre avec elle ; ailleurs sur la barre, il va dans l'encoche et la réserve.
     #[test]

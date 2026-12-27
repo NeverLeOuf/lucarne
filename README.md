@@ -180,6 +180,8 @@ Fichiers, photos, liens et messages passent entre le téléphone et le PC, sur l
 - **Recevoir** : l'encoche descend et dit qui envoie quoi. Rien n'est écrit sans « Recevoir » ; deux minutes sans réponse valent un non. Les fichiers vont dans
   Téléchargements, sans jamais en remplacer un autre.
 - **Envoyer** : glisse un fichier, les appareils à portée apparaissent sous la zone de dépôt, lâche-le sur l'un d'eux. Ou choisis un fichier de la réserve dans le panneau.
+- **Continuer sur ce PC** : partage un lien depuis le téléphone, l'encoche le propose avec le nom du site. Un clic l'ouvre ici, la croix l'ignore.
+- **Presse-papiers** : un texte ou un lien accepté rejoint l'historique du presse-papiers, marqué d'un petit téléphone.
 - Un transfert en cours se suit dans l'encoche, et s'en va avec lui.
 
 ## Quatre dispositions
@@ -484,6 +486,8 @@ dans `~/.local/share/lucarne/store.json` (en clair : n'y garde pas de mot de pas
   lance-le avant Lucarne : les deux veulent la même porte, et Lucarne sait en prendre une autre. Un pare-feu Linux (ufw ou firewalld) peut cacher le PC ; le panneau propose
   de l'ouvrir au réseau local. Sous Windows, c'est le pare-feu de Windows qui pose la question. KDE Connect range lui-même ce qu'il reçoit et ouvre lui-même les liens, sans
   demander à Lucarne, et n'envoie pas de dossiers. Un fichier reçu s'ouvre ou se montre, mais ne se glisse pas encore vers une fenêtre.
+- « Continuer sur ce PC » et textes reçus (0.15.0) : pas encore installés, essayés par des tests seulement. LocalSend n'a pas de presse-papiers partagé : il faut lui
+  envoyer le texte. Avec KDE Connect, ce qu'on copie sur le téléphone arrive dans l'historique comme une copie ordinaire, sans la marque : il ne dit pas d'où elle vient.
 - Lire le texte d'une image : français et anglais sous Linux, langues installées dans Windows sous Windows. Fait pour des captures et des documents nets, pas pour
   l'écriture à la main. L'AppImage emporte le lecteur ; installé depuis les sources, il lui faut `tesseract` et ses données françaises.
 - Résumer et traduire : essayés avec un faux service, jamais avec une vraie clé. Au-delà de 200 000 caractères, le texte est refusé.

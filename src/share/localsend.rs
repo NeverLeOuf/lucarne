@@ -333,7 +333,8 @@ impl Host {
             stage: Stage::Going,
             flow: flow.clone(),
         };
-        if j.text.is_some() {
+        if let Some(t) = &j.text {
+            keep(&self.s, t);
             j.stage = Stage::Done;
             begin(&self.s, j);
             return refuse(l, (204, String::new()));

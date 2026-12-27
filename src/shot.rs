@@ -264,6 +264,9 @@ pub fn run(args: &[String]) -> Result<(), String> {
         s.get().cfg.share = arg != "eteint";
         s.get().share = std::sync::Arc::new(crate::share::demo(arg))
     }
+    if name == "clip" || name == "lien" {
+        s.get().share = std::sync::Arc::new(crate::share::demo(name))
+    }
     // Un envoi en route, encoche fermée ; et l'aimant avec des appareils à portée.
     if name == "transfert" || (name == "aimant" && arg == "telephone") {
         let what = if name == "aimant" { "" } else { name };

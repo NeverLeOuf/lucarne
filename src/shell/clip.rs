@@ -125,10 +125,28 @@ impl Panel for Clip {
                 t.text,
                 q.width() - 130.0,
             );
+            let phone = cx.v.share.brought(c);
+            if phone {
+                let at = pos2(q.right() - 24.0, q.center().y);
+                text(
+                    p,
+                    at,
+                    Align2::CENTER_CENTER,
+                    ic::DEVICE_MOBILE,
+                    icon(14.0),
+                    t.dim,
+                );
+                ui.interact(
+                    Rect::from_center_size(at, Vec2::splat(24.0)),
+                    ui.scope_id().with(("du téléphone", row)),
+                    Sense::hover(),
+                )
+                .on_hover_text("Venu du téléphone");
+            }
             if n > 1 {
                 text(
                     p,
-                    pos2(q.right() - 16.0, q.center().y),
+                    pos2(q.right() - if phone { 40.0 } else { 16.0 }, q.center().y),
                     Align2::RIGHT_CENTER,
                     format!("{n} lignes"),
                     regular(12.0),

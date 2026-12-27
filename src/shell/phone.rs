@@ -1,6 +1,6 @@
 //! Le téléphone : ce qu'il veut envoyer, ce qui est en route, et à qui envoyer d'ici.
 use super::*;
-use crate::share::{self, Job, Kind, Net, Offer, Share, Stage, Way};
+use crate::share::{self, Job, Kind, Net, Offer, Share, Stage, Way, link};
 
 const HEAD: f32 = 48.0;
 const ROW: f32 = 48.0;
@@ -29,10 +29,6 @@ fn count(n: usize, size: u64) -> String {
     } else {
         n
     }
-}
-fn link(t: &str) -> bool {
-    let t = t.trim();
-    (t.starts_with("https://") || t.starts_with("http://")) && !t.contains(char::is_whitespace)
 }
 fn name(p: &std::path::Path) -> String {
     p.file_name()
