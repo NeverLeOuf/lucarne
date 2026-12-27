@@ -40,15 +40,21 @@ impl eframe::App for Host {
         }
         let (low, split) = { let g = self.s.get(); (g.cfg.low_main(), g.cfg.split) };
         let (tall, bottom) = (self.shell.expanded(), (low, split));
-        if tall != self.tall || self.bottom != Some(bottom) {
+        // Deux bords à la fois : toute la hauteur, découpée au contour des îlots.
+        let h = if split { self.screen.y } else if tall { HEIGHT.min(self.screen.y) } else { BAR };
+        // Exactement à la taille de l'écran, certains pilotes passent en plein écran et noircissent tout : un pixel de plus l'évite.
+        let more = if cfg!(windows) && split { 1.0 / ctx.pixels_per_point() } else { 0.0 };
+        let want = Rect::from_min_size(pos2(0.0, if low { self.screen.y - h } else { 0.0 }), vec2(self.screen.x + more, h));
+        // En réservant sa bande d'écran, la barre fixe en est elle-même chassée par Windows : elle y revient.
+        let away = cfg!(windows) && ctx.input(|i| i.viewport().outer_rect).is_some_and(|r| (r.min - want.min).abs().max_elem() > 1.5 || (r.size() - want.size()).abs().max_elem() > 1.5);
+        if tall != self.tall || self.bottom != Some(bottom) || away {
             (self.tall, self.bottom) = (tall, Some(bottom));
-            // Deux bords à la fois : toute la hauteur, découpée au contour des îlots.
-            let h = if split { self.screen.y } else if tall { HEIGHT.min(self.screen.y) } else { BAR };
-            // Exactement à la taille de l'écran, certains pilotes passent en plein écran et noircissent tout : un pixel de plus l'évite.
-            let more = if cfg!(windows) && split { 1.0 / ctx.pixels_per_point() } else { 0.0 };
-            ctx.send_viewport_cmd(V::InnerSize(vec2(self.screen.x + more, h)));
-            ctx.send_viewport_cmd(V::OuterPosition(pos2(0.0, if low { self.screen.y - h } else { 0.0 })));
-            ctx.request_repaint();
+            ctx.send_viewport_cmd(V::InnerSize(want.size()));
+            ctx.send_viewport_cmd(V::OuterPosition(want.min));
+            // Windows déplace la barre un peu après, sans toujours le dire.
+            if away { ctx.request_repaint_after_secs(0.3) } else { ctx.request_repaint() }
+            #[cfg(windows)]
+            ctx.request_repaint_after_secs(0.5);
         }
         let kb = self.shell.keyboard();
         if kb != self.kb {

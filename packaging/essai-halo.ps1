@@ -52,7 +52,12 @@ foreach ($split in 'false', 'true') {
         $black = 0
         for ($y = 0; $y -lt $r.Height; $y += 2) { for ($x = 0; $x -lt $r.Width; $x += 2) { $c = $b.GetPixel($x, $y); if ($c.R + $c.G + $c.B -lt 24) { $black++ } } }
         Say ($black -lt 400) "deux barres $split, pilote $driver, $black points noirs"
-        if ($driver -eq 'sain') { $rest = $b }
+        if ($driver -eq 'sain') {
+            $rest = $b
+            # Au repos, la barre fixe tient tout entière contre son bord.
+            $n = 0; for ($y = 95; $y -lt 130; $y += 2) { for ($x = 0; $x -lt $r.Width; $x += 2) { if ($b.GetPixel($x, $y).G -lt 200) { $n++ } } }
+            Say ($n -lt 20) "deux barres $split, la barre est à sa place ($n points égarés)"
+        }
     }
     & $Exe close; Start-Sleep 2
     [Dwm]::Click($r.Width / 2, 24); Start-Sleep 2
