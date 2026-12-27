@@ -30,13 +30,31 @@ impl Event {
     /// Premier et dernier jour. Une fin à minuit pile ne déborde pas sur le lendemain.
     pub fn span(&self) -> (NaiveDate, NaiveDate) {
         let a = self.at.date_naive();
-        (a, self.end.map_or(a, |e| (e - chrono::Duration::seconds(1)).date_naive()).max(a))
+        (
+            a,
+            self.end
+                .map_or(a, |e| (e - chrono::Duration::seconds(1)).date_naive())
+                .max(a),
+        )
     }
-    pub fn on(&self, d: NaiveDate) -> bool { let (a, b) = self.span(); a <= d && d <= b }
+    pub fn on(&self, d: NaiveDate) -> bool {
+        let (a, b) = self.span();
+        a <= d && d <= b
+    }
     /// Encore d'actualité : pas fini, ou commencé depuis moins de cinq minutes.
-    pub fn ahead(&self, now: DateTime<Local>) -> bool { self.end.is_some_and(|e| e > now) || self.at > now - chrono::Duration::minutes(5) }
+    pub fn ahead(&self, now: DateTime<Local>) -> bool {
+        self.end.is_some_and(|e| e > now) || self.at > now - chrono::Duration::minutes(5)
+    }
     /// Heure de début, vue d'un jour donné.
-    pub fn hour(&self, d: NaiveDate) -> String { if self.all_day { "journée".into() } else if self.at.date_naive() < d { "suite".into() } else { self.at.format("%H:%M").to_string() } }
+    pub fn hour(&self, d: NaiveDate) -> String {
+        if self.all_day {
+            "journée".into()
+        } else if self.at.date_naive() < d {
+            "suite".into()
+        } else {
+            self.at.format("%H:%M").to_string()
+        }
+    }
 }
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct Timer {
@@ -51,13 +69,22 @@ pub struct Timer {
 pub struct Rates {
     pub day: String,
     pub per: HashMap<String, f64>,
-    #[serde(skip)] pub rev: usize, // change à chaque réponse, bonne ou mauvaise
-    #[serde(skip)] pub bad: bool,
-    #[serde(skip)] pub asked: Option<Instant>,
+    #[serde(skip)]
+    pub rev: usize, // change à chaque réponse, bonne ou mauvaise
+    #[serde(skip)]
+    pub bad: bool,
+    #[serde(skip)]
+    pub asked: Option<Instant>,
 }
 impl Rates {
     pub fn convert(&self, n: f64, from: &str, to: &str) -> Option<f64> {
-        let per = |c: &str| if c == "EUR" { Some(1.0) } else { self.per.get(c).copied().filter(|v| *v > 0.0) };
+        let per = |c: &str| {
+            if c == "EUR" {
+                Some(1.0)
+            } else {
+                self.per.get(c).copied().filter(|v| *v > 0.0)
+            }
+        };
         Some(n / per(from)? * per(to)?)
     }
 }
@@ -71,21 +98,24 @@ pub struct Store {
     pub stash: Vec<PathBuf>,
     pub timer: Option<Timer>,
     pub usage: HashMap<String, u32>,
-    pub favs: Vec<String>,                // éléments en tête de la recherche vide : « app:… », « file:… »
+    pub favs: Vec<String>, // éléments en tête de la recherche vide : « app:… », « file:… »
     pub aliases: HashMap<String, String>, // mot tapé -> élément
-    pub picks: HashMap<String, String>,   // début de frappe -> dernier élément choisi
+    pub picks: HashMap<String, String>, // début de frappe -> dernier élément choisi
     pub links: Vec<crate::launch::Link>,
     pub texts: Vec<crate::launch::Snip>,
     pub known: Vec<String>, // possibilités de la recherche déjà essayées
     pub no_tips: bool,      // ne plus rien proposer d'essayer
     pub opens: u32,         // ouvertures de la recherche, pour varier les propositions
-    pub engine: String,                   // mot-clé du lien qui cherche sur le web par défaut
+    pub engine: String,     // mot-clé du lien qui cherche sur le web par défaut
 }
 impl Store {
     pub fn used(&mut self, key: &str) {
         *self.usage.entry(key.into()).or_default() += 1;
         if self.usage.len() > 2000 {
-            self.usage.retain(|_, n| { *n /= 2; *n > 0 });
+            self.usage.retain(|_, n| {
+                *n /= 2;
+                *n > 0
+            });
         }
     }
 }
@@ -97,26 +127,55 @@ pub struct Win {
     pub app: String, // identifiant d'application (Linux) ou chemin de l'exécutable (Windows)
     pub active: bool,
     pub pid: u32,
-    pub top: bool, // recouvre la bande de la barre, en haut
-    pub low: bool, // idem en bas
-    pub urgent: bool, // demande l'attention
-    pub desks: Vec<String>, // bureaux virtuels où elle se trouve ; vide : partout
-    pub out: String, // écran où elle se trouve ; vide : inconnu
-    pub bare: bool, // sans barre de titre : ses onglets ou boutons touchent le bord
+    pub top: bool,              // recouvre la bande de la barre, en haut
+    pub low: bool,              // idem en bas
+    pub urgent: bool,           // demande l'attention
+    pub desks: Vec<String>,     // bureaux virtuels où elle se trouve ; vide : partout
+    pub out: String,            // écran où elle se trouve ; vide : inconnu
+    pub bare: bool,             // sans barre de titre : ses onglets ou boutons touchent le bord
     pub area: Option<[i32; 4]>, // sa place sur l'écran (gauche, haut, largeur, hauteur) ; rien si on ne la voit pas
 }
 impl Win {
     /// Logo à dessiner : celui de l'application, sinon celui que porte la fenêtre.
-    pub fn icon_key(&self, app: Option<&App>) -> String { format!("icon:{}\u{1f}{}\u{1f}{}\u{1f}{}", app.map_or(&self.app, |a| &a.icon), self.id, self.pid, self.app) }
+    pub fn icon_key(&self, app: Option<&App>) -> String {
+        format!(
+            "icon:{}\u{1f}{}\u{1f}{}\u{1f}{}",
+            app.map_or(&self.app, |a| &a.icon),
+            self.id,
+            self.pid,
+            self.app
+        )
+    }
 }
 /// Icône de la zone de notification.
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct Tray { pub id: String, pub name: String, pub icon: String, pub alert: bool, pub menu: String, pub only_menu: bool }
+pub struct Tray {
+    pub id: String,
+    pub name: String,
+    pub icon: String,
+    pub alert: bool,
+    pub menu: String,
+    pub only_menu: bool,
+}
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct MenuItem { pub id: i32, pub label: String, pub on: Option<bool>, pub enabled: bool, pub sep: bool, pub more: bool, pub sub: Vec<MenuItem> }
+pub struct MenuItem {
+    pub id: i32,
+    pub label: String,
+    pub on: Option<bool>,
+    pub enabled: bool,
+    pub sep: bool,
+    pub more: bool,
+    pub sub: Vec<MenuItem>,
+}
 /// Ce qu'une application affiche sur son icône.
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct Badge { pub count: i64, pub progress: f32, pub show_count: bool, pub show_progress: bool, pub urgent: bool }
+pub struct Badge {
+    pub count: i64,
+    pub progress: f32,
+    pub show_count: bool,
+    pub show_progress: bool,
+    pub urgent: bool,
+}
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Media {
     pub player: String,
@@ -143,14 +202,34 @@ pub struct Status {
 }
 /// Couleurs chaudes du soir, telles que KWin les annonce. `next` : prochain changement, en secondes ; 0 : aucun.
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct Night { pub on: bool, pub paused: bool, pub day: bool, pub next: i64 }
+pub struct Night {
+    pub on: bool,
+    pub paused: bool,
+    pub day: bool,
+    pub next: i64,
+}
 /// Suivre le soleil, ou s'en tenir à une version. `Own` : ce qu'il y avait avant Lucarne.
 #[cfg_attr(windows, allow(dead_code))]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub enum Pick { Auto, Light, Dark, #[default] Own }
+pub enum Pick {
+    Auto,
+    Light,
+    Dark,
+    #[default]
+    Own,
+}
 /// Cycle jour et nuit du bureau. Couleurs chaudes : `Auto` le soir, `Dark` toujours, `Light` jamais.
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct Cycle { pub sun: bool, pub theme: Pick, pub warm: Pick, pub heat: u32, pub wall: Option<Pick>, pub light: String, pub dark: String, pub changed: bool }
+pub struct Cycle {
+    pub sun: bool,
+    pub theme: Pick,
+    pub warm: Pick,
+    pub heat: u32,
+    pub wall: Option<Pick>,
+    pub light: String,
+    pub dark: String,
+    pub changed: bool,
+}
 /// Une application qui joue du son.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Stream {
@@ -164,11 +243,13 @@ pub struct Stream {
 }
 impl Stream {
     pub fn from(&self, w: &Win) -> bool {
-        (w.pid != 0 && self.pids.contains(&w.pid)) || (!self.exe.is_empty() && self.exe.eq_ignore_ascii_case(&w.app))
+        (w.pid != 0 && self.pids.contains(&w.pid))
+            || (!self.exe.is_empty() && self.exe.eq_ignore_ascii_case(&w.app))
     }
 }
 #[derive(Clone, Debug)]
 pub struct Notif {
+    #[allow(dead_code)] // qui l'envoie : reçu des deux systèmes, pas encore montré
     pub app: String,
     pub title: String,
     pub body: String,
@@ -190,7 +271,15 @@ impl App {
     /// La même application, avec des fichiers à ouvrir.
     pub fn with_files(&self, f: &[PathBuf]) -> App {
         let mut a = self.clone();
-        for f in f { a.exec += &format!(" \"{}\"", f.to_string_lossy().replace('\\', "\\\\").replace('"', "\\\"").replace('%', "%%")) }
+        for f in f {
+            a.exec += &format!(
+                " \"{}\"",
+                f.to_string_lossy()
+                    .replace('\\', "\\\\")
+                    .replace('"', "\\\"")
+                    .replace('%', "%%")
+            )
+        }
         a
     }
 }
@@ -200,7 +289,6 @@ pub struct Weather {
     pub temp: f32,
     pub code: u32,
     pub day: bool,
-    pub wind: f32,
     pub days: Vec<(String, u32, f32, f32)>,
 }
 
@@ -234,20 +322,43 @@ pub enum Cmd {
     Prefs,
     Sound,
     Music,
-    Desks, Guide,
-    Do(char), // lettre du guide
+    Desks,
+    Guide,
+    Do(char),   // lettre du guide
     App(usize), // n-ième icône de la barre
 }
 impl Cmd {
     pub const ALL: [(&'static str, Cmd); 14] = [
-        ("search", Cmd::Search), ("switch", Cmd::Switch), ("clip", Cmd::Clip), ("hub", Cmd::Hub), ("quick", Cmd::Quick),
-        ("calendar", Cmd::Calendar), ("monitor", Cmd::Monitor), ("close", Cmd::Close), ("quit", Cmd::Quit), ("prefs", Cmd::Prefs),
-        ("sound", Cmd::Sound), ("music", Cmd::Music), ("guide", Cmd::Guide), ("desks", Cmd::Desks),
+        ("search", Cmd::Search),
+        ("switch", Cmd::Switch),
+        ("clip", Cmd::Clip),
+        ("hub", Cmd::Hub),
+        ("quick", Cmd::Quick),
+        ("calendar", Cmd::Calendar),
+        ("monitor", Cmd::Monitor),
+        ("close", Cmd::Close),
+        ("quit", Cmd::Quit),
+        ("prefs", Cmd::Prefs),
+        ("sound", Cmd::Sound),
+        ("music", Cmd::Music),
+        ("guide", Cmd::Guide),
+        ("desks", Cmd::Desks),
     ];
     pub fn parse(s: &str) -> Option<Cmd> {
-        if let Some(c) = s.strip_prefix("do-").and_then(|c| c.chars().next()) { return Some(Cmd::Do(c.to_ascii_uppercase())) }
-        if let Some(n) = s.strip_prefix("app").and_then(|n| n.parse().ok()).filter(|n| (1..=9).contains(n)) { return Some(Cmd::App(n)) }
-        Self::ALL.iter().find(|(n, _)| *n == s).map(|(_, c)| c.clone())
+        if let Some(c) = s.strip_prefix("do-").and_then(|c| c.chars().next()) {
+            return Some(Cmd::Do(c.to_ascii_uppercase()));
+        }
+        if let Some(n) = s
+            .strip_prefix("app")
+            .and_then(|n| n.parse().ok())
+            .filter(|n| (1..=9).contains(n))
+        {
+            return Some(Cmd::App(n));
+        }
+        Self::ALL
+            .iter()
+            .find(|(n, _)| *n == s)
+            .map(|(_, c)| c.clone())
     }
 }
 
@@ -275,7 +386,7 @@ pub enum Action {
     Launch(Box<App>),
     Open(PathBuf),
     Reveal(PathBuf),
-    Url(String),       // http(s) seulement, dans le navigateur
+    Url(String), // http(s) seulement, dans le navigateur
     Trash(PathBuf),
     Terminal(PathBuf), // dans ce dossier
     Save,              // écrit les données personnelles
@@ -290,10 +401,10 @@ pub enum Action {
     TrayPick(String, String, i32),
     Desktop(String),
     DeskNew,
-    DeskDrop(String), // ses fenêtres passent sur le bureau voisin
-    DeskGather,       // toutes les fenêtres ici, un seul bureau
+    DeskDrop(String),         // ses fenêtres passent sur le bureau voisin
+    DeskGather,               // toutes les fenêtres ici, un seul bureau
     DeskMove(String, String), // fenêtre, bureau
-    Fresh, // va sur un bureau vide
+    Fresh,                    // va sur un bureau vide
     Shots(Vec<String>),
     Kwin(&'static str),  // action de KWin
     Power(&'static str), // promptShutDown | promptReboot | promptLogout
@@ -306,8 +417,8 @@ pub struct Data {
     pub cfg: Config,
     pub store: Store,
     pub feeds: Vec<crate::agendas::Feed>, // agendas en ligne
-    pub feeds_rev: u64, // change avec la liste
-    pub feeds_look: Option<Instant>, // dernière ouverture du calendrier
+    pub feeds_rev: u64,                   // change avec la liste
+    pub feeds_look: Option<Instant>,      // dernière ouverture du calendrier
     pub feed_reads: HashMap<u64, crate::agendas::Read>,
     pub agenda: Arc<Vec<Event>>, // ce qu'ils contiennent, réuni et trié
     pub seed: Seed,
@@ -316,24 +427,24 @@ pub struct Data {
     pub cycle: Option<Cycle>,
     pub cycle_busy: bool,
     pub cycle_err: Option<String>,
-    pub still: bool, // le système demande de couper les animations
-    pub zen: bool, // tout est caché jusqu'à nouvel ordre
-    pub screens: Vec<String>, // écrans qui portent une barre
+    pub still: bool,                    // le système demande de couper les animations
+    pub zen: bool,                      // tout est caché jusqu'à nouvel ordre
+    pub screens: Vec<String>,           // écrans qui portent une barre
     pub edge_hit: [Option<String>; 2], // écran où l'on pousse, haut, bas — KWin : on pousse contre le bord
     pub edge_held: [Option<String>; 2], // écran dont la souris touche encore ce bord — KWin
-    pub edge_kwin: bool,           // KWin surveille le bord à notre place, sans prendre de clic
-    pub edge: [bool; 2], // haut, bas : curseur collé au bord (Windows)
+    pub edge_kwin: bool,               // KWin surveille le bord à notre place, sans prendre de clic
+    pub edge: [bool; 2],               // haut, bas : curseur collé au bord (Windows)
     pub windows: Vec<Win>,
     pub desktop: bool, // « Afficher le bureau » est actif : les fenêtres existent mais ne se voient plus
     pub tray: Vec<Tray>,
     pub app_menus: HashMap<String, (String, String)>, // fenêtre → où lire son menu
-    pub menu: Option<(String, Vec<MenuItem>)>, // menu demandé, une fois reçu
+    pub menu: Option<(String, Vec<MenuItem>)>,        // menu demandé, une fois reçu
     pub badges: HashMap<String, Badge>,
     pub desks: Vec<(String, String, bool)>, // identifiant, nom, en cours
     pub shots: HashMap<String, (u64, Arc<egui::ColorImage>)>,
     pub shooting: bool,
     pub app_keys: HashMap<usize, String>, // raccourci réellement obtenu pour chaque icône
-    pub ask_menu: Option<String>, // icône sans action directe : ouvrir son menu
+    pub ask_menu: Option<String>,         // icône sans action directe : ouvrir son menu
     pub media: Option<Media>,
     pub media_pos: (f64, Option<Instant>),
     pub lyrics: Arc<Vec<(f64, String)>>,
@@ -393,17 +504,37 @@ pub type S = Arc<Shared>;
 impl Shared {
     pub fn new() -> S {
         let file = File::open(crate::config::path());
-        let d = Data { cfg: file.first(), store: load(&store_path()), feeds: crate::agendas::load_feeds(), prefers_dark: None, ..Default::default() };
-        Arc::new(Shared { data: Mutex::new(d), wake: OnceLock::new(), tx: Mutex::new(None), cv: Default::default(), file: Some(file) })
+        let d = Data {
+            cfg: file.first(),
+            store: load(&store_path()),
+            feeds: crate::agendas::load_feeds(),
+            prefers_dark: None,
+            ..Default::default()
+        };
+        Arc::new(Shared {
+            data: Mutex::new(d),
+            wake: OnceLock::new(),
+            tx: Mutex::new(None),
+            cv: Default::default(),
+            file: Some(file),
+        })
     }
     pub fn demo() -> S {
-        Arc::new(Shared { data: Mutex::new(Data::default()), wake: OnceLock::new(), tx: Mutex::new(None), cv: Default::default(), file: None })
+        Arc::new(Shared {
+            data: Mutex::new(Data::default()),
+            wake: OnceLock::new(),
+            tx: Mutex::new(None),
+            cv: Default::default(),
+            file: None,
+        })
     }
     pub fn get(&self) -> MutexGuard<'_, Data> {
         self.data.lock().unwrap_or_else(|e| e.into_inner())
     }
     /// Tire du sommeil les services qui attendent un changement.
-    pub fn poke(&self) { self.cv.notify_all() }
+    pub fn poke(&self) {
+        self.cv.notify_all()
+    }
     /// Dort au plus `d`, ou jusqu'à ce que `until` soit vrai après un `poke`.
     pub fn pause(&self, d: std::time::Duration, until: impl Fn(&Data) -> bool) {
         let _ = self.cv.wait_timeout_while(self.get(), d, |x| !until(x));
@@ -427,16 +558,25 @@ impl Shared {
     }
     pub fn toast(&self, s: impl Into<String>) {
         let s = s.into();
-        self.update(|d| { d.toast = Some((s, Instant::now())); true });
+        self.update(|d| {
+            d.toast = Some((s, Instant::now()));
+            true
+        });
     }
     /// Change des réglages. Seuls ceux qui bougent partent vers le fichier, écrit à part : rien n'attend le disque ici.
     pub fn set(&self, f: impl FnOnce(&mut Config)) {
         let mut d = self.get();
         let mut c = d.cfg.clone();
         f(&mut c);
-        if c == d.cfg { return }
-        if c.roots != d.cfg.roots { d.index_at = None }
-        if let Some(x) = &self.file { x.push(&d.cfg, &c) }
+        if c == d.cfg {
+            return;
+        }
+        if c.roots != d.cfg.roots {
+            d.index_at = None
+        }
+        if let Some(x) = &self.file {
+            x.push(&d.cfg, &c)
+        }
         d.cfg = c;
     }
     /// Reprend ce qu'un autre programme de Lucarne a écrit. Faux : le fichier a bougé entre-temps, à relire.
@@ -445,17 +585,30 @@ impl Shared {
         let (turn, new) = x.read();
         let mut done = true;
         self.update(|d| {
-            let Some(c) = x.merge(turn, new) else { done = false; return false };
-            if d.cfg == c { return false }
-            if d.cfg.roots != c.roots { d.index_at = None }
+            let Some(c) = x.merge(turn, new) else {
+                done = false;
+                return false;
+            };
+            if d.cfg == c {
+                return false;
+            }
+            if d.cfg.roots != c.roots {
+                d.index_at = None
+            }
             d.cfg = c;
             true
         });
         done
     }
-    pub fn config_mtime(&self) -> Option<std::time::SystemTime> { self.file.as_ref()?.mtime() }
+    pub fn config_mtime(&self) -> Option<std::time::SystemTime> {
+        self.file.as_ref()?.mtime()
+    }
     /// Avant de quitter : ce qui attendait d'être écrit l'est.
-    pub fn flush(&self) { if let Some(x) = &self.file { x.last(); } }
+    pub fn flush(&self) {
+        if let Some(x) = &self.file {
+            x.last();
+        }
+    }
     pub fn save_store(&self) {
         let s = self.get().store.clone();
         save(&store_path(), &s);
@@ -463,38 +616,61 @@ impl Shared {
 }
 
 fn store_path() -> PathBuf {
-    dirs::data_dir().unwrap_or_default().join("lucarne/store.json")
+    dirs::data_dir()
+        .unwrap_or_default()
+        .join("lucarne/store.json")
 }
 pub fn data_dir() -> PathBuf {
     dirs::data_dir().unwrap_or_default().join("lucarne")
 }
 pub fn load<T: Default + serde::de::DeserializeOwned>(p: &Path) -> T {
-    let Ok(b) = std::fs::read(p) else { return T::default() };
+    let Ok(b) = std::fs::read(p) else {
+        return T::default();
+    };
     serde_json::from_slice(&b).unwrap_or_else(|e| {
         // Ne jamais écraser en silence un fichier illisible.
-        eprintln!("lucarne : {} illisible ({e}), copie gardée en .bak", p.display());
+        eprintln!(
+            "lucarne : {} illisible ({e}), copie gardée en .bak",
+            p.display()
+        );
         let _ = std::fs::rename(p, p.with_extension("json.bak"));
         T::default()
     })
 }
 /// Écriture atomique : fichier temporaire puis renommage. Son nom n'appartient qu'à cette écriture : deux à la fois ne se
 /// volent pas leur brouillon.
-pub fn save<T: Serialize>(p: &Path, v: &T) -> bool { replace(p, v, false) }
+pub fn save<T: Serialize>(p: &Path, v: &T) -> bool {
+    replace(p, v, false)
+}
 /// Comme `save`, pour ce que les autres comptes de l'ordinateur ne doivent pas lire.
-pub fn save_private<T: Serialize>(p: &Path, v: &T) { replace(p, v, true); }
+pub fn save_private<T: Serialize>(p: &Path, v: &T) {
+    replace(p, v, true);
+}
 fn replace<T: Serialize>(p: &Path, v: &T, private: bool) -> bool {
     static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-    let tmp = p.with_extension(format!("tmp{}-{}", std::process::id(), N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
+    let tmp = p.with_extension(format!(
+        "tmp{}-{}",
+        std::process::id(),
+        N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    ));
     // Un brouillon laissé par un plantage, sous le même numéro, laisse la place.
-    let _ = (p.parent().map(std::fs::create_dir_all), std::fs::remove_file(&tmp));
+    let _ = (
+        p.parent().map(std::fs::create_dir_all),
+        std::fs::remove_file(&tmp),
+    );
     let mut o = std::fs::OpenOptions::new();
     o.write(true).create_new(true);
     // Fermé aux autres dès sa création : le secret n'est jamais lisible, même un instant.
     #[cfg(unix)]
-    if private { std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o600); }
+    if private {
+        std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o600);
+    }
     #[cfg(not(unix))]
     let _ = private;
-    let done = serde_json::to_vec_pretty(v).map_err(std::io::Error::from).and_then(|b| std::io::Write::write_all(&mut o.open(&tmp)?, &b)).and_then(|_| std::fs::rename(&tmp, p));
+    let done = serde_json::to_vec_pretty(v)
+        .map_err(std::io::Error::from)
+        .and_then(|b| std::io::Write::write_all(&mut o.open(&tmp)?, &b))
+        .and_then(|_| std::fs::rename(&tmp, p));
     if let Err(e) = &done {
         let _ = std::fs::remove_file(&tmp);
         eprintln!("lucarne : écriture impossible de {} ({e})", p.display());
@@ -504,7 +680,17 @@ fn replace<T: Serialize>(p: &Path, v: &T, private: bool) -> bool {
 /// Repère un code de connexion (4 à 8 chiffres) si le texte en parle.
 pub fn find_code(text: &str) -> Option<String> {
     let low = text.to_lowercase();
-    if !["code", "otp", "vérification", "verification", "passcode", "2fa"].iter().any(|k| low.contains(k)) {
+    if ![
+        "code",
+        "otp",
+        "vérification",
+        "verification",
+        "passcode",
+        "2fa",
+    ]
+    .iter()
+    .any(|k| low.contains(k))
+    {
         return None;
     }
     let ch: Vec<char> = text.chars().collect();
@@ -516,12 +702,22 @@ pub fn find_code(text: &str) -> Option<String> {
         }
         let st = i;
         let mut digits = String::new();
-        while i < ch.len() && (ch[i].is_ascii_digit() || ((ch[i] == ' ' || ch[i] == '-') && digits.len() == 3 && ch.get(i + 1).is_some_and(|c| c.is_ascii_digit()))) {
-            if ch[i].is_ascii_digit() { digits.push(ch[i]) }
+        while i < ch.len()
+            && (ch[i].is_ascii_digit()
+                || ((ch[i] == ' ' || ch[i] == '-')
+                    && digits.len() == 3
+                    && ch.get(i + 1).is_some_and(|c| c.is_ascii_digit())))
+        {
+            if ch[i].is_ascii_digit() {
+                digits.push(ch[i])
+            }
             i += 1;
         }
         let before = st.checked_sub(1).map(|j| ch[j]);
-        let glued = before.is_some_and(|c| c.is_alphanumeric() || "+.,/€$".contains(c)) || ch.get(i).is_some_and(|c| c.is_alphabetic() || "€$%/".contains(*c));
+        let glued = before.is_some_and(|c| c.is_alphanumeric() || "+.,/€$".contains(c))
+            || ch
+                .get(i)
+                .is_some_and(|c| c.is_alphabetic() || "€$%/".contains(*c));
         if (4..=8).contains(&digits.len()) && !glued {
             return Some(digits);
         }
@@ -534,8 +730,14 @@ mod tests {
     use super::*;
     #[test]
     fn codes() {
-        assert_eq!(find_code("Votre code est 482913.").as_deref(), Some("482913"));
-        assert_eq!(find_code("G-123456 is your verification code").as_deref(), Some("123456"));
+        assert_eq!(
+            find_code("Votre code est 482913.").as_deref(),
+            Some("482913")
+        );
+        assert_eq!(
+            find_code("G-123456 is your verification code").as_deref(),
+            Some("123456")
+        );
         assert_eq!(find_code("Code : 123 456").as_deref(), Some("123456"));
         assert_eq!(find_code("Rendez-vous en 2026"), None);
         assert_eq!(find_code("code promo : 1500€ offerts"), None);

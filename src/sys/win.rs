@@ -1,19 +1,49 @@
 //! Couche système Windows : fenêtres, raccourcis, audio, médias, radios, barre des tâches.
 use super::{AGAIN, again, next_try};
-use crate::{services::{detach, spawn}, state::*, theme::Seed};
-use std::{collections::{HashMap, HashSet}, os::windows::ffi::OsStrExt, path::{Path, PathBuf}, process::Command, sync::{Arc, Condvar, Mutex, OnceLock, atomic::{AtomicBool, AtomicIsize, Ordering::Relaxed}}, time::{Duration, Instant}};
+use crate::{
+    services::{detach, spawn},
+    state::*,
+    theme::Seed,
+};
+use std::{
+    collections::{HashMap, HashSet},
+    os::windows::ffi::OsStrExt,
+    path::{Path, PathBuf},
+    process::Command,
+    sync::{
+        Arc, Condvar, Mutex, OnceLock,
+        atomic::{AtomicBool, AtomicIsize, Ordering::Relaxed},
+    },
+    time::{Duration, Instant},
+};
 use windows::{
     Devices::Radios::{Radio, RadioKind, RadioState},
-    Media::Control::{GlobalSystemMediaTransportControlsSessionManager as Manager, GlobalSystemMediaTransportControlsSessionPlaybackStatus as Playback},
     Foundation::TypedEventHandler,
+    Media::Control::{
+        GlobalSystemMediaTransportControlsSessionManager as Manager,
+        GlobalSystemMediaTransportControlsSessionPlaybackStatus as Playback,
+    },
     Networking::Connectivity::{NetworkInformation, NetworkStatusChangedEventHandler},
     Storage::Streams::DataReader,
     Win32::{
         Foundation::*,
+        Graphics::{
+            Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute},
+            Gdi::*,
+        },
         Storage::FileSystem::*,
-        Graphics::{Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute}, Gdi::*},
-        System::{Com::*, DataExchange::*, Diagnostics::Debug::MessageBeep, LibraryLoader::GetModuleHandleW, Power::*, Registry::*, Shutdown::LockWorkStation, Threading::*},
-        UI::{Accessibility::{HWINEVENTHOOK, SetWinEventHook}, HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI}, Input::KeyboardAndMouse::*, Shell::*, WindowsAndMessaging::*},
+        System::{
+            Com::*, DataExchange::*, Diagnostics::Debug::MessageBeep,
+            LibraryLoader::GetModuleHandleW, Power::*, Registry::*, Shutdown::LockWorkStation,
+            Threading::*,
+        },
+        UI::{
+            Accessibility::{HWINEVENTHOOK, SetWinEventHook},
+            HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI},
+            Input::KeyboardAndMouse::*,
+            Shell::*,
+            WindowsAndMessaging::*,
+        },
     },
     core::{HSTRING, PCWSTR, PWSTR, w},
 };
@@ -28,11 +58,21 @@ static HIDDEN: AtomicBool = AtomicBool::new(false);
 /// Une sonnette : Windows la tire quand quelque chose change, et le fil qui l'attend dort le reste du temps.
 pub(super) struct Bell(Mutex<bool>, Condvar);
 impl Bell {
-    pub(super) const fn new() -> Bell { Bell(Mutex::new(false), Condvar::new()) }
-    pub(super) fn ring(&self) { *self.0.lock().unwrap_or_else(|e| e.into_inner()) = true; self.1.notify_all(); }
+    pub(super) const fn new() -> Bell {
+        Bell(Mutex::new(false), Condvar::new())
+    }
+    pub(super) fn ring(&self) {
+        *self.0.lock().unwrap_or_else(|e| e.into_inner()) = true;
+        self.1.notify_all();
+    }
     /// Vrai si elle a sonné avant `max`. Un coup donné pendant qu'on travaillait compte.
     pub(super) fn wait(&self, max: Duration) -> bool {
-        let (mut g, _) = self.1.wait_timeout_while(self.0.lock().unwrap_or_else(|e| e.into_inner()), max, |x| !*x).unwrap_or_else(|e| e.into_inner());
+        let (mut g, _) = self
+            .1
+            .wait_timeout_while(self.0.lock().unwrap_or_else(|e| e.into_inner()), max, |x| {
+                !*x
+            })
+            .unwrap_or_else(|e| e.into_inner());
         std::mem::take(&mut *g)
     }
 }
@@ -44,15 +84,28 @@ static AWAKE: Bell = Bell::new();
 pub(super) static SOUND: Bell = Bell::new();
 pub(super) static NOTIFS: Bell = Bell::new();
 
-fn wide(p: &Path) -> Vec<u16> { p.as_os_str().encode_wide().chain([0]).collect() }
-pub(super) fn bar() -> isize { HWND_BAR.load(Relaxed) }
-pub(super) fn hw(v: isize) -> HWND { HWND(v as *mut _) }
+fn wide(p: &Path) -> Vec<u16> {
+    p.as_os_str().encode_wide().chain([0]).collect()
+}
+pub(super) fn bar() -> isize {
+    HWND_BAR.load(Relaxed)
+}
+pub(super) fn hw(v: isize) -> HWND {
+    HWND(v as *mut _)
+}
 
 // ---------- instance unique et commandes ----------
 pub fn send(cmd: &str) -> bool {
     // Au-delà de 1000 : une lettre du guide.
-    let i = match (Cmd::ALL.iter().position(|c| c.0 == cmd), Cmd::parse(cmd)) { (Some(i), _) => i, (_, Some(Cmd::Do(c))) => 1000 + c as usize, _ => return false };
-    unsafe { FindWindowW(CLASS, None).is_ok_and(|h| PostMessageW(Some(h), MSG, WPARAM(i), LPARAM(0)).is_ok()) }
+    let i = match (Cmd::ALL.iter().position(|c| c.0 == cmd), Cmd::parse(cmd)) {
+        (Some(i), _) => i,
+        (_, Some(Cmd::Do(c))) => 1000 + c as usize,
+        _ => return false,
+    };
+    unsafe {
+        FindWindowW(CLASS, None)
+            .is_ok_and(|h| PostMessageW(Some(h), MSG, WPARAM(i), LPARAM(0)).is_ok())
+    }
 }
 pub fn single(_: &S) -> bool {
     unsafe {
@@ -61,40 +114,103 @@ pub fn single(_: &S) -> bool {
         for _ in 0..if again() > 0 { 100 } else { 1 } {
             let m = CreateMutexW(None, true, w!("Local\\LucarneUnique"));
             let taken = GetLastError() == ERROR_ALREADY_EXISTS;
-            match m { Ok(_) if !taken => return true, Ok(h) => { let _ = CloseHandle(h); } Err(_) => return false }
+            match m {
+                Ok(_) if !taken => return true,
+                Ok(h) => {
+                    let _ = CloseHandle(h);
+                }
+                Err(_) => return false,
+            }
             std::thread::sleep(Duration::from_millis(50));
         }
         false
     }
 }
 fn push(c: Cmd) {
-    if let Some(s) = STATE.get() { s.update(|d| { d.cmds.push(c); true }) }
+    if let Some(s) = STATE.get() {
+        s.update(|d| {
+            d.cmds.push(c);
+            true
+        })
+    }
 }
 unsafe extern "system" fn wndproc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
-    if m == MSG { if let Some(c) = w.0.checked_sub(1000).and_then(|c| char::from_u32(c as u32)) { push(Cmd::Do(c)) } else if let Some(c) = Cmd::ALL.get(w.0) { push(c.1.clone()) } return LRESULT(0) }
+    if m == MSG {
+        if let Some(c) = w.0.checked_sub(1000).and_then(|c| char::from_u32(c as u32)) {
+            push(Cmd::Do(c))
+        } else if let Some(c) = Cmd::ALL.get(w.0) {
+            push(c.1.clone())
+        }
+        return LRESULT(0);
+    }
     match m {
         WM_CLIPBOARDUPDATE => CLIP.ring(),
         // Batterie, secteur, réveil : la lecture du son s'en charge avec le reste.
-        WM_POWERBROADCAST => { SOUND.ring(); if w.0 as u32 == PBT_APMRESUMEAUTOMATIC { RADIOS.ring() } }
+        WM_POWERBROADCAST => {
+            SOUND.ring();
+            if w.0 as u32 == PBT_APMRESUMEAUTOMATIC {
+                RADIOS.ring()
+            }
+        }
         // Écran branché, ou barre des tâches relancée : à revoir tout de suite.
-        WM_DISPLAYCHANGE => { SCREENS.lock().unwrap_or_else(|e| e.into_inner()).clear(); STIR.ring() }
+        WM_DISPLAYCHANGE => {
+            SCREENS.lock().unwrap_or_else(|e| e.into_inner()).clear();
+            STIR.ring()
+        }
         _ => {}
     }
     unsafe { DefWindowProcW(h, m, w, l) }
 }
 
 // ---------- raccourcis ----------
-pub fn alt_held() -> bool { unsafe { GetAsyncKeyState(VK_MENU.0 as i32) < 0 } }
+pub fn alt_held() -> bool {
+    unsafe { GetAsyncKeyState(VK_MENU.0 as i32) < 0 }
+}
 /// Touche muette : évite que Windows ouvre le menu Démarrer ou active la barre de menus.
 fn mask() {
-    let k = |f| INPUT { r#type: INPUT_KEYBOARD, Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: VIRTUAL_KEY(0xE8), dwFlags: f, ..Default::default() } } };
-    unsafe { SendInput(&[k(KEYBD_EVENT_FLAGS(0)), k(KEYEVENTF_KEYUP)], size_of::<INPUT>() as i32); }
+    let k = |f| INPUT {
+        r#type: INPUT_KEYBOARD,
+        Anonymous: INPUT_0 {
+            ki: KEYBDINPUT {
+                wVk: VIRTUAL_KEY(0xE8),
+                dwFlags: f,
+                ..Default::default()
+            },
+        },
+    };
+    unsafe {
+        SendInput(
+            &[k(KEYBD_EVENT_FLAGS(0)), k(KEYEVENTF_KEYUP)],
+            size_of::<INPUT>() as i32,
+        );
+    }
 }
 /// Bureau virtuel neuf : Windows n'offre pas d'autre voie publique que son raccourci, Win+Ctrl+D.
 fn fresh_desktop() {
-    let k = |v: VIRTUAL_KEY, f| INPUT { r#type: INPUT_KEYBOARD, Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: v, dwFlags: f, ..Default::default() } } };
+    let k = |v: VIRTUAL_KEY, f| INPUT {
+        r#type: INPUT_KEYBOARD,
+        Anonymous: INPUT_0 {
+            ki: KEYBDINPUT {
+                wVk: v,
+                dwFlags: f,
+                ..Default::default()
+            },
+        },
+    };
     let (dn, up, d) = (KEYBD_EVENT_FLAGS(0), KEYEVENTF_KEYUP, VIRTUAL_KEY(0x44));
-    unsafe { SendInput(&[k(VK_LWIN, dn), k(VK_CONTROL, dn), k(d, dn), k(d, up), k(VK_CONTROL, up), k(VK_LWIN, up)], size_of::<INPUT>() as i32); }
+    unsafe {
+        SendInput(
+            &[
+                k(VK_LWIN, dn),
+                k(VK_CONTROL, dn),
+                k(d, dn),
+                k(d, up),
+                k(VK_CONTROL, up),
+                k(VK_LWIN, up),
+            ],
+            size_of::<INPUT>() as i32,
+        );
+    }
 }
 unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
     static WIN: AtomicBool = AtomicBool::new(false);
@@ -106,12 +222,36 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
         if !k.flags.contains(LLKHF_INJECTED) {
             let alt = k.flags.contains(LLKHF_ALTDOWN) || w.0 as u32 == WM_SYSKEYDOWN;
             if vk == VK_LWIN || vk == VK_RWIN {
-                if down { if !WIN.swap(true, Relaxed) { ALONE.store(true, Relaxed) } }
-                else { WIN.store(false, Relaxed); if ALONE.swap(false, Relaxed) { mask(); push(Cmd::Search) } }
+                if down {
+                    if !WIN.swap(true, Relaxed) {
+                        ALONE.store(true, Relaxed)
+                    }
+                } else {
+                    WIN.store(false, Relaxed);
+                    if ALONE.swap(false, Relaxed) {
+                        mask();
+                        push(Cmd::Search)
+                    }
+                }
             } else if down {
                 ALONE.store(false, Relaxed);
-                let c = if alt && vk == VK_TAB { Some(Cmd::Switch) } else if alt && vk == VK_SPACE { Some(Cmd::Search) } else if WIN.load(Relaxed) && vk == VK_V && STATE.get().is_some_and(|s| s.get().cfg.clipboard) { Some(Cmd::Clip) } else { None };
-                if let Some(c) = c { mask(); push(c); return LRESULT(1) }
+                let c = if alt && vk == VK_TAB {
+                    Some(Cmd::Switch)
+                } else if alt && vk == VK_SPACE {
+                    Some(Cmd::Search)
+                } else if WIN.load(Relaxed)
+                    && vk == VK_V
+                    && STATE.get().is_some_and(|s| s.get().cfg.clipboard)
+                {
+                    Some(Cmd::Clip)
+                } else {
+                    None
+                };
+                if let Some(c) = c {
+                    mask();
+                    push(c);
+                    return LRESULT(1);
+                }
             }
         }
     }
@@ -119,45 +259,105 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
 }
 fn keys() {
     unsafe {
-        let Ok(m) = GetModuleHandleW(None) else { return };
-        let c = WNDCLASSW { lpfnWndProc: Some(wndproc), hInstance: m.into(), lpszClassName: CLASS, ..Default::default() };
+        let Ok(m) = GetModuleHandleW(None) else {
+            return;
+        };
+        let c = WNDCLASSW {
+            lpfnWndProc: Some(wndproc),
+            hInstance: m.into(),
+            lpszClassName: CLASS,
+            ..Default::default()
+        };
         RegisterClassW(&c);
-        if let Ok(h) = CreateWindowExW(WINDOW_EX_STYLE(0), CLASS, w!(""), WINDOW_STYLE(0), 0, 0, 0, 0, None, None, Some(m.into()), None) {
+        if let Ok(h) = CreateWindowExW(
+            WINDOW_EX_STYLE(0),
+            CLASS,
+            w!(""),
+            WINDOW_STYLE(0),
+            0,
+            0,
+            0,
+            0,
+            None,
+            None,
+            Some(m.into()),
+            None,
+        ) {
             let _ = AddClipboardFormatListener(h);
             // GUID_BATTERY_PERCENTAGE_REMAINING : chaque pour cent, pas seulement les seuils.
-            let _ = RegisterPowerSettingNotification(HANDLE(h.0), &windows::core::GUID::from_u128(0xa7ad8041_b45a_4cae_87a3_eecbb468a9e1), DEVICE_NOTIFY_WINDOW_HANDLE);
+            let _ = RegisterPowerSettingNotification(
+                HANDLE(h.0),
+                &windows::core::GUID::from_u128(0xa7ad8041_b45a_4cae_87a3_eecbb468a9e1),
+                DEVICE_NOTIFY_WINDOW_HANDLE,
+            );
         }
         let h = SetWindowsHookExW(WH_KEYBOARD_LL, Some(hook), Some(m.into()), 0);
         // Filet de sécurité : si le hook est absent ou retiré par Windows, le raccourci officiel répond.
         let _ = RegisterHotKey(None, 1, MOD_ALT | MOD_NOREPEAT, VK_SPACE.0 as u32);
         let mut msg = MSG_::default();
         while GetMessageW(&mut msg, None, 0, 0).as_bool() {
-            if msg.message == WM_HOTKEY { mask(); push(Cmd::Search) }
+            if msg.message == WM_HOTKEY {
+                mask();
+                push(Cmd::Search)
+            }
             DispatchMessageW(&msg);
         }
-        if let Ok(h) = h { let _ = UnhookWindowsHookEx(h); }
+        if let Ok(h) = h {
+            let _ = UnhookWindowsHookEx(h);
+        }
     }
 }
 use windows::Win32::UI::WindowsAndMessaging::MSG as MSG_;
-pub fn alt_space(_: bool) -> Result<(), String> { Ok(()) }
-pub fn search_key() -> String { "Alt+Espace".into() }
+pub fn alt_space(_: bool) -> Result<(), String> {
+    Ok(())
+}
+pub fn search_key() -> String {
+    "Alt+Espace".into()
+}
 
 // ---------- fenêtre de la barre ----------
 pub fn host_window(f: &eframe::Frame, bottom: bool, fixed: bool, px: f32) {
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
     static DONE: AtomicIsize = AtomicIsize::new(-1);
-    let Ok(RawWindowHandle::Win32(h)) = f.window_handle().map(|h| h.as_raw()) else { return };
+    let Ok(RawWindowHandle::Win32(h)) = f.window_handle().map(|h| h.as_raw()) else {
+        return;
+    };
     let h = h.hwnd.get();
     HWND_BAR.store(h, Relaxed);
     // Réserve la bande d'écran, comme la barre des tâches.
     let key = px as isize * 4 + fixed as isize * 2 + bottom as isize;
-    if DONE.swap(key, Relaxed) == key { return }
+    if DONE.swap(key, Relaxed) == key {
+        return;
+    }
     unsafe {
-        let mut a = APPBARDATA { cbSize: size_of::<APPBARDATA>() as u32, hWnd: hw(h), uCallbackMessage: WM_APP + 8, uEdge: if bottom { ABE_BOTTOM } else { ABE_TOP }, ..Default::default() };
-        if !fixed { SHAppBarMessage(ABM_REMOVE, &mut a); return }
+        let mut a = APPBARDATA {
+            cbSize: size_of::<APPBARDATA>() as u32,
+            hWnd: hw(h),
+            uCallbackMessage: WM_APP + 8,
+            uEdge: if bottom { ABE_BOTTOM } else { ABE_TOP },
+            ..Default::default()
+        };
+        if !fixed {
+            SHAppBarMessage(ABM_REMOVE, &mut a);
+            return;
+        }
         SHAppBarMessage(ABM_NEW, &mut a);
         let (w, hh) = (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN));
-        a.rc = if bottom { RECT { left: 0, top: hh - px as i32, right: w, bottom: hh } } else { RECT { left: 0, top: 0, right: w, bottom: px as i32 } };
+        a.rc = if bottom {
+            RECT {
+                left: 0,
+                top: hh - px as i32,
+                right: w,
+                bottom: hh,
+            }
+        } else {
+            RECT {
+                left: 0,
+                top: 0,
+                right: w,
+                bottom: px as i32,
+            }
+        };
         SHAppBarMessage(ABM_SETPOS, &mut a);
     }
 }
@@ -166,14 +366,34 @@ pub fn host_window(f: &eframe::Frame, bottom: bool, fixed: bool, px: f32) {
 pub fn shape(v: &[(egui::Rect, f32)], ppp: f32) {
     static LAST: std::sync::Mutex<Vec<[i32; 5]>> = std::sync::Mutex::new(vec![]);
     let h = HWND_BAR.load(Relaxed);
-    if h == 0 { return }
+    if h == 0 {
+        return;
+    }
     let m = if super::sheet::live() { 26.0 } else { 0.0 };
-    let q: Vec<[i32; 5]> = v.iter().map(|(r, c)| { let r = r.expand(m); [(r.left() * ppp).floor() as i32, (r.top() * ppp).floor() as i32, (r.right() * ppp).ceil() as i32 + 1, (r.bottom() * ppp).ceil() as i32 + 1, ((c + m) * 2.0 * ppp) as i32] }).collect();
+    let q: Vec<[i32; 5]> = v
+        .iter()
+        .map(|(r, c)| {
+            let r = r.expand(m);
+            [
+                (r.left() * ppp).floor() as i32,
+                (r.top() * ppp).floor() as i32,
+                (r.right() * ppp).ceil() as i32 + 1,
+                (r.bottom() * ppp).ceil() as i32 + 1,
+                ((c + m) * 2.0 * ppp) as i32,
+            ]
+        })
+        .collect();
     let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
-    if *last == q { return }
+    if *last == q {
+        return;
+    }
     unsafe {
         let all = CreateRectRgn(0, 0, 0, 0);
-        for [a, b, c, d, r] in &q { let x = CreateRoundRectRgn(*a, *b, *c, *d, *r, *r); CombineRgn(Some(all), Some(all), Some(x), RGN_OR); let _ = DeleteObject(x.into()); }
+        for [a, b, c, d, r] in &q {
+            let x = CreateRoundRectRgn(*a, *b, *c, *d, *r, *r);
+            CombineRgn(Some(all), Some(all), Some(x), RGN_OR);
+            let _ = DeleteObject(x.into());
+        }
         SetWindowRgn(hw(h), Some(all), true); // la région appartient désormais au système
     }
     *last = q;
@@ -183,7 +403,9 @@ pub fn grab_focus(on: bool) {
         let me = hw(HWND_BAR.load(Relaxed));
         if on {
             let p = GetForegroundWindow();
-            if p != me { PREV.store(p.0 as isize, Relaxed) }
+            if p != me {
+                PREV.store(p.0 as isize, Relaxed)
+            }
             mask(); // autorise le changement de premier plan
             let _ = SetForegroundWindow(me);
         } else if GetForegroundWindow() == me {
@@ -193,12 +415,21 @@ pub fn grab_focus(on: bool) {
     }
 }
 pub(super) fn taskbar(hide: bool) {
-    if HIDDEN.swap(hide, Relaxed) == hide && !hide { return }
+    if HIDDEN.swap(hide, Relaxed) == hide && !hide {
+        return;
+    }
     unsafe {
         let c = if hide { SW_HIDE } else { SW_SHOWNA };
-        if let Some(h) = super::tray_win::real() && IsWindowVisible(h).as_bool() == hide { let _ = ShowWindow(h, c); }
+        if let Some(h) = super::tray_win::real()
+            && IsWindowVisible(h).as_bool() == hide
+        {
+            let _ = ShowWindow(h, c);
+        }
         let mut after = None;
-        while let Ok(h) = FindWindowExW(None, after, w!("Shell_SecondaryTrayWnd"), None) { let _ = ShowWindow(h, c); after = Some(h) }
+        while let Ok(h) = FindWindowExW(None, after, w!("Shell_SecondaryTrayWnd"), None) {
+            let _ = ShowWindow(h, c);
+            after = Some(h)
+        }
     }
 }
 
@@ -206,20 +437,45 @@ pub fn start(s: &S) {
     let _ = STATE.set(s.clone());
     // Quoi qu'il arrive, la barre des tâches revient. Puis Lucarne repart, sauf si les erreurs s'enchaînent.
     let born = Instant::now();
-    if again() > 0 { s.toast("Lucarne est repartie après une erreur") }
+    if again() > 0 {
+        s.toast("Lucarne est repartie après une erreur")
+    }
     crate::guard::install(move || {
         taskbar(false);
-        if let Some(k) = next_try(again(), born.elapsed()) && let Ok(exe) = std::env::current_exe() { let _ = Command::new(exe).env(AGAIN, k.to_string()).spawn(); }
+        if let Some(k) = next_try(again(), born.elapsed())
+            && let Ok(exe) = std::env::current_exe()
+        {
+            let _ = Command::new(exe).env(AGAIN, k.to_string()).spawn();
+        }
     });
     spawn("keys", keys);
-    for (n, f) in [("windows", win_loop as fn(&S)), ("status", super::sound_win::status_loop), ("notifs", super::notif_win::notif_loop), ("radios", radio_loop), ("media", media_loop), ("clipboard", clip_loop)] {
+    for (n, f) in [
+        ("windows", win_loop as fn(&S)),
+        ("status", super::sound_win::status_loop),
+        ("notifs", super::notif_win::notif_loop),
+        ("radios", radio_loop),
+        ("media", media_loop),
+        ("clipboard", clip_loop),
+    ] {
         let s = s.clone();
-        spawn(n, move || { unsafe { let _ = CoInitializeEx(None, COINIT_MULTITHREADED); } f(&s) });
+        spawn(n, move || {
+            unsafe {
+                let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+            }
+            f(&s)
+        });
     }
 }
 pub fn stop() {
     taskbar(false);
-    unsafe { let mut a = APPBARDATA { cbSize: size_of::<APPBARDATA>() as u32, hWnd: hw(HWND_BAR.load(Relaxed)), ..Default::default() }; SHAppBarMessage(ABM_REMOVE, &mut a); }
+    unsafe {
+        let mut a = APPBARDATA {
+            cbSize: size_of::<APPBARDATA>() as u32,
+            hWnd: hw(HWND_BAR.load(Relaxed)),
+            ..Default::default()
+        };
+        SHAppBarMessage(ABM_REMOVE, &mut a);
+    }
 }
 
 // ---------- fenêtres ----------
@@ -230,55 +486,129 @@ unsafe extern "system" fn each(h: HWND, l: LPARAM) -> windows::core::BOOL {
         let mut cloak = 0u32;
         let _ = DwmGetWindowAttribute(h, DWMWA_CLOAKED, &mut cloak as *mut _ as *mut _, 4);
         let owned = GetWindow(h, GW_OWNER).is_ok_and(|o| !o.is_invalid());
-        if IsWindowVisible(h).as_bool() && cloak == 0 && ex & WS_EX_TOOLWINDOW.0 == 0 && (!owned || ex & WS_EX_APPWINDOW.0 != 0) && h.0 as isize != HWND_BAR.load(Relaxed) && GetWindowTextLengthW(h) > 0 { v.push(h) }
+        if IsWindowVisible(h).as_bool()
+            && cloak == 0
+            && ex & WS_EX_TOOLWINDOW.0 == 0
+            && (!owned || ex & WS_EX_APPWINDOW.0 != 0)
+            && h.0 as isize != HWND_BAR.load(Relaxed)
+            && GetWindowTextLengthW(h) > 0
+        {
+            v.push(h)
+        }
     }
     true.into()
 }
 fn exe_of(h: HWND) -> (String, u32) {
     let mut pid = 0;
-    unsafe { GetWindowThreadProcessId(h, Some(&mut pid)); }
+    unsafe {
+        GetWindowThreadProcessId(h, Some(&mut pid));
+    }
     (exe_of_pid(pid), pid)
 }
 /// Ce thread passe après tout le reste, processeur et disque : personne n'attend ce qu'il fait.
-pub fn calm() { unsafe { let _ = SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_BEGIN); } }
+pub fn calm() {
+    unsafe {
+        let _ = SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_BEGIN);
+    }
+}
 pub fn exe_of_pid(pid: u32) -> String {
     unsafe {
-        let Ok(p) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else { return String::new() };
+        let Ok(p) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else {
+            return String::new();
+        };
         let mut b = [0u16; 1024];
         let mut n = b.len() as u32;
-        let ok = QueryFullProcessImageNameW(p, PROCESS_NAME_WIN32, PWSTR(b.as_mut_ptr()), &mut n).is_ok();
+        let ok = QueryFullProcessImageNameW(p, PROCESS_NAME_WIN32, PWSTR(b.as_mut_ptr()), &mut n)
+            .is_ok();
         let _ = CloseHandle(p);
-        if ok { String::from_utf16_lossy(&b[..n as usize]) } else { String::new() }
+        if ok {
+            String::from_utf16_lossy(&b[..n as usize])
+        } else {
+            String::new()
+        }
     }
 }
 /// Windows prévient dès qu'une fenêtre s'ouvre, change ou passe devant, et quand la souris bouge : la barre suit tout de suite, et dort le reste du temps.
-unsafe extern "system" fn stir(_: HWINEVENTHOOK, _: u32, h: HWND, what: i32, child: i32, _: u32, _: u32) {
-    if what == OBJID_CURSOR.0 { return edge() }
+unsafe extern "system" fn stir(
+    _: HWINEVENTHOOK,
+    _: u32,
+    h: HWND,
+    what: i32,
+    child: i32,
+    _: u32,
+    _: u32,
+) {
+    if what == OBJID_CURSOR.0 {
+        return edge();
+    }
     // Les boutons bougent sans cesse : seules les fenêtres entières comptent.
-    if what != OBJID_WINDOW.0 || child != 0 || unsafe { GetAncestor(h, GA_ROOT) } != h { return }
+    if what != OBJID_WINDOW.0 || child != 0 || unsafe { GetAncestor(h, GA_ROOT) } != h {
+        return;
+    }
     STIR.ring();
 }
 fn stirs() {
     unsafe {
-        for (a, b) in [(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_MINIMIZEEND), (EVENT_OBJECT_CREATE, EVENT_OBJECT_NAMECHANGE), (EVENT_OBJECT_CLOAKED, EVENT_OBJECT_UNCLOAKED)] {
-            let _ = SetWinEventHook(a, b, None, Some(stir), 0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
+        for (a, b) in [
+            (EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_MINIMIZEEND),
+            (EVENT_OBJECT_CREATE, EVENT_OBJECT_NAMECHANGE),
+            (EVENT_OBJECT_CLOAKED, EVENT_OBJECT_UNCLOAKED),
+        ] {
+            let _ = SetWinEventHook(
+                a,
+                b,
+                None,
+                Some(stir),
+                0,
+                0,
+                WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS,
+            );
         }
         let mut msg = MSG_::default();
-        while GetMessageW(&mut msg, None, 0, 0).as_bool() { DispatchMessageW(&msg); }
+        while GetMessageW(&mut msg, None, 0, 0).as_bool() {
+            DispatchMessageW(&msg);
+        }
     }
 }
 /// Un écran : sa place dans l'ensemble, son échelle, et s'il porte la barre.
 #[derive(Clone, Debug, PartialEq)]
-pub(super) struct Screen { id: isize, pub name: String, pub area: RECT, pub dpi: f32, pub main: bool }
+pub(super) struct Screen {
+    id: isize,
+    pub name: String,
+    pub area: RECT,
+    pub dpi: f32,
+    pub main: bool,
+}
 static SCREENS: Mutex<Vec<Screen>> = Mutex::new(vec![]);
-unsafe extern "system" fn monitor(h: HMONITOR, _: HDC, _: *mut RECT, l: LPARAM) -> windows::core::BOOL {
+unsafe extern "system" fn monitor(
+    h: HMONITOR,
+    _: HDC,
+    _: *mut RECT,
+    l: LPARAM,
+) -> windows::core::BOOL {
     unsafe {
-        let mut i = MONITORINFOEXW { monitorInfo: MONITORINFO { cbSize: size_of::<MONITORINFOEXW>() as u32, ..Default::default() }, ..Default::default() };
+        let mut i = MONITORINFOEXW {
+            monitorInfo: MONITORINFO {
+                cbSize: size_of::<MONITORINFOEXW>() as u32,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
         let (mut x, mut y) = (96, 96);
         let _ = GetDpiForMonitor(h, MDT_EFFECTIVE_DPI, &mut x, &mut y);
         if GetMonitorInfoW(h, (&raw mut i).cast()).as_bool() {
-            let n = i.szDevice.iter().position(|c| *c == 0).unwrap_or(i.szDevice.len());
-            (*(l.0 as *mut Vec<Screen>)).push(Screen { id: h.0 as isize, name: String::from_utf16_lossy(&i.szDevice[..n]), area: i.monitorInfo.rcMonitor, dpi: x as f32 / 96.0, main: i.monitorInfo.dwFlags & MONITORINFOF_PRIMARY != 0 });
+            let n = i
+                .szDevice
+                .iter()
+                .position(|c| *c == 0)
+                .unwrap_or(i.szDevice.len());
+            (*(l.0 as *mut Vec<Screen>)).push(Screen {
+                id: h.0 as isize,
+                name: String::from_utf16_lossy(&i.szDevice[..n]),
+                area: i.monitorInfo.rcMonitor,
+                dpi: x as f32 / 96.0,
+                main: i.monitorInfo.dwFlags & MONITORINFOF_PRIMARY != 0,
+            });
         }
     }
     true.into()
@@ -287,47 +617,105 @@ unsafe extern "system" fn monitor(h: HMONITOR, _: HDC, _: *mut RECT, l: LPARAM) 
 pub(super) fn screens() -> Vec<Screen> {
     let mut g = SCREENS.lock().unwrap_or_else(|e| e.into_inner());
     if g.is_empty() {
-        unsafe { let _ = EnumDisplayMonitors(None, None, Some(monitor), LPARAM(&mut *g as *mut Vec<Screen> as isize)); }
+        unsafe {
+            let _ = EnumDisplayMonitors(
+                None,
+                None,
+                Some(monitor),
+                LPARAM(&mut *g as *mut Vec<Screen> as isize),
+            );
+        }
         g.sort_by_key(|s| !s.main);
     }
     g.clone()
 }
 /// Où est une fenêtre sur son écran, en points.
-fn placed(r: &RECT, s: &Screen) -> [i32; 4] { [r.left - s.area.left, r.top - s.area.top, r.right - r.left, r.bottom - r.top].map(|v| (v as f32 / s.dpi) as i32) }
+fn placed(r: &RECT, s: &Screen) -> [i32; 4] {
+    [
+        r.left - s.area.left,
+        r.top - s.area.top,
+        r.right - r.left,
+        r.bottom - r.top,
+    ]
+    .map(|v| (v as f32 / s.dpi) as i32)
+}
 fn win_loop(s: &S) {
     spawn("fenetres", stirs);
     let mut exes: HashMap<isize, (String, u32)> = HashMap::new();
-    let me = std::env::current_exe().unwrap_or_default().to_string_lossy().into_owned();
+    let me = std::env::current_exe()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .into_owned();
     loop {
         let mut v: Vec<HWND> = vec![];
-        let fg = unsafe { let _ = EnumWindows(Some(each), LPARAM(&mut v as *mut _ as isize)); GetForegroundWindow() };
+        let fg = unsafe {
+            let _ = EnumWindows(Some(each), LPARAM(&mut v as *mut _ as isize));
+            GetForegroundWindow()
+        };
         let all = screens();
-        let Some(main) = all.first().cloned() else { STIR.wait(Duration::from_secs(2)); continue };
+        let Some(main) = all.first().cloned() else {
+            STIR.wait(Duration::from_secs(2));
+            continue;
+        };
         let (sw, sh) = (main.area.right, main.area.bottom);
-        let (bt, bb) = { let g = s.get(); (g.cfg.band(false) * g.cfg.zoom(), g.cfg.band(true) * g.cfg.zoom()) };
+        let (bt, bb) = {
+            let g = s.get();
+            (
+                g.cfg.band(false) * g.cfg.zoom(),
+                g.cfg.band(true) * g.cfg.zoom(),
+            )
+        };
         let (bt, bb) = ((bt * main.dpi) as i32, (bb * main.dpi) as i32);
         exes.retain(|k, _| v.iter().any(|h| h.0 as isize == *k));
-        let list: Vec<Win> = v.into_iter().map(|h| {
-            let mut b = [0u16; 512];
-            let len = unsafe { GetWindowTextW(h, &mut b) }.max(0) as usize;
-            let id = h.0 as isize;
-            let title = String::from_utf16_lossy(&b[..len]);
-            let (mut app, pid) = exes.entry(id).or_insert_with(|| exe_of(h)).clone();
-            // Nos outils partagent un seul exécutable : le titre les distingue.
-            if app.eq_ignore_ascii_case(&me) && let Some(t) = crate::tools::TITLES.iter().find(|t| t.1 == title) { app = format!("lucarne-{}", t.0) }
-            let mut r = RECT::default();
-            let up = unsafe { GetWindowRect(h, &mut r).is_ok() && !IsIconic(h).as_bool() };
-            let on = unsafe { MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST) }.0 as isize;
-            let on = all.iter().find(|s| s.id == on).unwrap_or(&main);
-            // Les bandes surveillées sont celles de l'écran qui porte la barre.
-            let here = up && r.left < sw && r.right > 0;
-            Win { id: id.to_string(), title, app, active: h == fg, pid, top: here && r.top < bt && r.bottom > 0, low: here && r.bottom > sh - bb && r.top < sh, urgent: false, desks: vec![], bare: false, area: up.then(|| placed(&r, on)), out: on.name.clone(), ..Default::default() }
-        }).collect();
-        s.update(|d| { let c = d.windows != list || d.screens.first() != Some(&main.name); d.windows = list; d.screens = vec![main.name.clone()]; c });
+        let list: Vec<Win> = v
+            .into_iter()
+            .map(|h| {
+                let mut b = [0u16; 512];
+                let len = unsafe { GetWindowTextW(h, &mut b) }.max(0) as usize;
+                let id = h.0 as isize;
+                let title = String::from_utf16_lossy(&b[..len]);
+                let (mut app, pid) = exes.entry(id).or_insert_with(|| exe_of(h)).clone();
+                // Nos outils partagent un seul exécutable : le titre les distingue.
+                if app.eq_ignore_ascii_case(&me)
+                    && let Some(t) = crate::tools::TITLES.iter().find(|t| t.1 == title)
+                {
+                    app = format!("lucarne-{}", t.0)
+                }
+                let mut r = RECT::default();
+                let up = unsafe { GetWindowRect(h, &mut r).is_ok() && !IsIconic(h).as_bool() };
+                let on = unsafe { MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST) }.0 as isize;
+                let on = all.iter().find(|s| s.id == on).unwrap_or(&main);
+                // Les bandes surveillées sont celles de l'écran qui porte la barre.
+                let here = up && r.left < sw && r.right > 0;
+                Win {
+                    id: id.to_string(),
+                    title,
+                    app,
+                    active: h == fg,
+                    pid,
+                    top: here && r.top < bt && r.bottom > 0,
+                    low: here && r.bottom > sh - bb && r.top < sh,
+                    urgent: false,
+                    desks: vec![],
+                    bare: false,
+                    area: up.then(|| placed(&r, on)),
+                    out: on.name.clone(),
+                    ..Default::default()
+                }
+            })
+            .collect();
+        s.update(|d| {
+            let c = d.windows != list || d.screens.first() != Some(&main.name);
+            d.windows = list;
+            d.screens = vec![main.name.clone()];
+            c
+        });
         edge(); // la barre a pu changer de place sous une souris immobile
         // La barre des tâches se remontre à sa guise : on la range à chaque changement.
         let hide = s.get().cfg.hide_taskbar;
-        if hide || HIDDEN.load(Relaxed) { taskbar(hide) }
+        if hide || HIDDEN.load(Relaxed) {
+            taskbar(hide)
+        }
         super::tray_win::tend(hide);
         // Tout ne s'annonce pas : un coup d'œil de loin en loin.
         STIR.wait(Duration::from_secs(10));
@@ -340,53 +728,116 @@ fn win_loop(s: &S) {
 fn edge() {
     static LAST: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
     let mut p = POINT::default();
-    let (w, h) = unsafe { if GetCursorPos(&mut p).is_err() { return } (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)) };
+    let (w, h) = unsafe {
+        if GetCursorPos(&mut p).is_err() {
+            return;
+        }
+        (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN))
+    };
     let x = p.x >= 0 && p.x < w;
     let e = [x && p.y == 0, x && p.y == h - 1];
     let k = e[0] as u8 | (e[1] as u8) << 1;
-    if LAST.swap(k, Relaxed) != k && let Some(s) = STATE.get() { s.update(|d| { d.edge = e; true }) }
+    if LAST.swap(k, Relaxed) != k
+        && let Some(s) = STATE.get()
+    {
+        s.update(|d| {
+            d.edge = e;
+            true
+        })
+    }
 }
 
 // ---------- réseau ----------
-fn radios() -> Vec<Radio> { Radio::GetRadiosAsync().and_then(|a| a.join()).map(|v| v.into_iter().collect()).unwrap_or_default() }
+fn radios() -> Vec<Radio> {
+    Radio::GetRadiosAsync()
+        .and_then(|a| a.join())
+        .map(|v| v.into_iter().collect())
+        .unwrap_or_default()
+}
 fn radio_loop(s: &S) {
-    let _ = NetworkInformation::NetworkStatusChanged(&NetworkStatusChangedEventHandler::new(|_| { RADIOS.ring(); Ok(()) }));
+    let _ =
+        NetworkInformation::NetworkStatusChanged(&NetworkStatusChangedEventHandler::new(|_| {
+            RADIOS.ring();
+            Ok(())
+        }));
     let mut n = 0u32;
     let mut r = vec![];
     loop {
         // Une radio branchée après coup ne s'annonce pas : on redemande la liste de temps en temps.
-        if n % 5 == 0 { r = radios(); for x in &r { let _ = x.StateChanged(&TypedEventHandler::new(|_, _| { RADIOS.ring(); Ok(()) })); } }
+        if n % 5 == 0 {
+            r = radios();
+            for x in &r {
+                let _ = x.StateChanged(&TypedEventHandler::new(|_, _| {
+                    RADIOS.ring();
+                    Ok(())
+                }));
+            }
+        }
         n = n.wrapping_add(1);
-        let on = |k: RadioKind| r.iter().find(|r| r.Kind() == Ok(k)).map(|r| r.State() == Ok(RadioState::On));
-        let name = NetworkInformation::GetInternetConnectionProfile().and_then(|p| p.ProfileName()).map(|n| n.to_string_lossy()).unwrap_or_default();
+        let on = |k: RadioKind| {
+            r.iter()
+                .find(|r| r.Kind() == Ok(k))
+                .map(|r| r.State() == Ok(RadioState::On))
+        };
+        let name = NetworkInformation::GetInternetConnectionProfile()
+            .and_then(|p| p.ProfileName())
+            .map(|n| n.to_string_lossy())
+            .unwrap_or_default();
         let (w, b) = (on(RadioKind::WiFi), on(RadioKind::Bluetooth));
-        s.update(|d| { let c = (d.status.wifi, d.status.bt, &d.status.net_name) != (w, b, &name); d.status.wifi = w; d.status.bt = b; d.status.net_name = name; c });
+        s.update(|d| {
+            let c = (d.status.wifi, d.status.bt, &d.status.net_name) != (w, b, &name);
+            d.status.wifi = w;
+            d.status.bt = b;
+            d.status.net_name = name;
+            c
+        });
         RADIOS.wait(Duration::from_secs(60));
         std::thread::sleep(Duration::from_millis(150));
     }
 }
 fn set_radio(k: RadioKind, on: bool) -> Result<(), String> {
-    let r = radios().into_iter().find(|r| r.Kind() == Ok(k)).ok_or("Radio absente")?;
-    r.SetStateAsync(if on { RadioState::On } else { RadioState::Off }).and_then(|a| a.join()).map(|_| ()).map_err(|e| e.message().to_string())
+    let r = radios()
+        .into_iter()
+        .find(|r| r.Kind() == Ok(k))
+        .ok_or("Radio absente")?;
+    r.SetStateAsync(if on { RadioState::On } else { RadioState::Off })
+        .and_then(|a| a.join())
+        .map(|_| ())
+        .map_err(|e| e.message().to_string())
 }
 
 // ---------- médias ----------
-fn manager() -> windows::core::Result<Manager> { Manager::RequestAsync()?.join() }
+fn manager() -> windows::core::Result<Manager> {
+    Manager::RequestAsync()?.join()
+}
 fn media_loop(s: &S) {
     let Ok(m) = manager() else { return };
     let mut art = (String::new(), String::new());
     static OTHER: Bell = Bell::new();
     OTHER.ring();
-    let _ = m.CurrentSessionChanged(&TypedEventHandler::new(|_, _| { OTHER.ring(); MEDIA.ring(); Ok(()) }));
+    let _ = m.CurrentSessionChanged(&TypedEventHandler::new(|_, _| {
+        OTHER.ring();
+        MEDIA.ring();
+        Ok(())
+    }));
     let mut told = None;
     loop {
         // Un autre lecteur prend la main : c'est lui qu'on écoute.
         if OTHER.wait(Duration::ZERO) {
             told = m.GetCurrentSession().ok();
             if let Some(x) = &told {
-                let _ = x.MediaPropertiesChanged(&TypedEventHandler::new(|_, _| { MEDIA.ring(); Ok(()) }));
-                let _ = x.PlaybackInfoChanged(&TypedEventHandler::new(|_, _| { MEDIA.ring(); Ok(()) }));
-                let _ = x.TimelinePropertiesChanged(&TypedEventHandler::new(|_, _| { MEDIA.ring(); Ok(()) }));
+                let _ = x.MediaPropertiesChanged(&TypedEventHandler::new(|_, _| {
+                    MEDIA.ring();
+                    Ok(())
+                }));
+                let _ = x.PlaybackInfoChanged(&TypedEventHandler::new(|_, _| {
+                    MEDIA.ring();
+                    Ok(())
+                }));
+                let _ = x.TimelinePropertiesChanged(&TypedEventHandler::new(|_, _| {
+                    MEDIA.ring();
+                    Ok(())
+                }));
             }
         }
         let r = (|| -> windows::core::Result<(Media, f64)> {
@@ -397,9 +848,14 @@ fn media_loop(s: &S) {
             let (title, artist) = (p.Title()?.to_string_lossy(), p.Artist()?.to_string_lossy());
             let key = format!("{artist}\n{title}");
             if key != art.0 {
-                if let Some(old) = art.1.strip_prefix("file:") { let _ = std::fs::remove_file(old); }
+                if let Some(old) = art.1.strip_prefix("file:") {
+                    let _ = std::fs::remove_file(old);
+                }
                 // Un nom par morceau, sinon le cache d'images garderait l'ancienne pochette.
-                let h = std::hash::BuildHasher::hash_one(&std::hash::BuildHasherDefault::<std::hash::DefaultHasher>::default(), &key);
+                let h = std::hash::BuildHasher::hash_one(
+                    &std::hash::BuildHasherDefault::<std::hash::DefaultHasher>::default(),
+                    &key,
+                );
                 let f = data_dir().join(format!("pochette-{h:x}.img"));
                 let ok = (|| -> windows::core::Result<Vec<u8>> {
                     let st = p.Thumbnail()?.OpenReadAsync()?.join()?;
@@ -409,17 +865,51 @@ fn media_loop(s: &S) {
                     let mut b = vec![0; n as usize];
                     r.ReadBytes(&mut b)?;
                     Ok(b)
-                })().ok().filter(|b| !b.is_empty()).is_some_and(|b| std::fs::create_dir_all(data_dir()).and_then(|_| std::fs::write(&f, b)).is_ok());
-                art = (key, if ok { format!("file:{}", f.display()) } else { String::new() });
+                })()
+                .ok()
+                .filter(|b| !b.is_empty())
+                .is_some_and(|b| {
+                    std::fs::create_dir_all(data_dir())
+                        .and_then(|_| std::fs::write(&f, b))
+                        .is_ok()
+                });
+                art = (
+                    key,
+                    if ok {
+                        format!("file:{}", f.display())
+                    } else {
+                        String::new()
+                    },
+                );
             }
             let pos = t.Position()?.duration as f64 / 1e7;
-            Ok((Media { player: x.SourceAppUserModelId()?.to_string_lossy(), title, artist, playing, len: t.EndTime()?.duration as f64 / 1e7, art: art.1.clone() }, pos))
-        })().ok().filter(|m| !m.0.title.is_empty());
+            Ok((
+                Media {
+                    player: x.SourceAppUserModelId()?.to_string_lossy(),
+                    title,
+                    artist,
+                    playing,
+                    len: t.EndTime()?.duration as f64 / 1e7,
+                    art: art.1.clone(),
+                },
+                pos,
+            ))
+        })()
+        .ok()
+        .filter(|m| !m.0.title.is_empty());
         s.update(|d| {
             let (m, pos) = r.map_or((None, 0.0), |(m, p)| (Some(m), p));
             // Windows ne rafraîchit la position que par à-coups : on avance nous-mêmes entre deux.
-            let same = m.as_ref().map(|m| &m.title) == d.media.as_ref().map(|m| &m.title) && (pos - d.media_pos.0).abs() < 0.01 && m.as_ref().is_some_and(|m| m.playing) && d.media_pos.1.is_some();
-            if !same { d.media_pos = (pos, m.as_ref().filter(|m| m.playing).map(|_| Instant::now())) }
+            let same = m.as_ref().map(|m| &m.title) == d.media.as_ref().map(|m| &m.title)
+                && (pos - d.media_pos.0).abs() < 0.01
+                && m.as_ref().is_some_and(|m| m.playing)
+                && d.media_pos.1.is_some();
+            if !same {
+                d.media_pos = (
+                    pos,
+                    m.as_ref().filter(|m| m.playing).map(|_| Instant::now()),
+                )
+            }
             let c = m != d.media;
             d.media = m;
             c
@@ -431,30 +921,79 @@ fn media_loop(s: &S) {
 
 // ---------- presse-papiers ----------
 fn clip_loop(s: &S) {
-    let ban = unsafe { [w!("ExcludeClipboardContentFromMonitorProcessing"), w!("Clipboard Viewer Ignore")].map(|n| RegisterClipboardFormatW(n)) };
+    let ban = unsafe {
+        [
+            w!("ExcludeClipboardContentFromMonitorProcessing"),
+            w!("Clipboard Viewer Ignore"),
+        ]
+        .map(|n| RegisterClipboardFormatW(n))
+    };
     let mut last = unsafe { GetClipboardSequenceNumber() };
     loop {
         CLIP.wait(Duration::from_secs(60));
         let n = unsafe { GetClipboardSequenceNumber() };
-        if n == last { continue }
+        if n == last {
+            continue;
+        }
         last = n;
-        if !s.get().cfg.clipboard || ban.iter().any(|f| unsafe { IsClipboardFormatAvailable(*f) }.is_ok()) { continue }
-        if let Ok(t) = arboard::Clipboard::new().and_then(|mut c| c.get_text()) && !t.trim().is_empty() && t.len() < 1 << 20 {
-            s.update(|d| { d.clips.retain(|c| *c != t); d.clips.push_front(t); d.clips.truncate(60); true });
+        if !s.get().cfg.clipboard
+            || ban
+                .iter()
+                .any(|f| unsafe { IsClipboardFormatAvailable(*f) }.is_ok())
+        {
+            continue;
+        }
+        if let Ok(t) = arboard::Clipboard::new().and_then(|mut c| c.get_text())
+            && !t.trim().is_empty()
+            && t.len() < 1 << 20
+        {
+            s.update(|d| {
+                d.clips.retain(|c| *c != t);
+                d.clips.push_front(t);
+                d.clips.truncate(60);
+                true
+            });
         }
     }
 }
 /// Suit les disques de l'index : Windows dit où un nom apparaît ou disparaît, rien ne tourne entre-temps.
-pub struct Follow { tx: std::sync::mpsc::Sender<Option<PathBuf>>, rx: Mutex<std::sync::mpsc::Receiver<Option<PathBuf>>>, on: Arc<Mutex<HashSet<PathBuf>>> }
+pub struct Follow {
+    tx: std::sync::mpsc::Sender<Option<PathBuf>>,
+    rx: Mutex<std::sync::mpsc::Receiver<Option<PathBuf>>>,
+    on: Arc<Mutex<HashSet<PathBuf>>>,
+}
 impl Follow {
-    pub fn new() -> Option<Follow> { let (tx, rx) = std::sync::mpsc::channel(); Some(Follow { tx, rx: Mutex::new(rx), on: Default::default() }) }
+    pub fn new() -> Option<Follow> {
+        let (tx, rx) = std::sync::mpsc::channel();
+        Some(Follow {
+            tx,
+            rx: Mutex::new(rx),
+            on: Default::default(),
+        })
+    }
     /// Les disques fixes seulement : suivre une clé USB empêcherait de l'éjecter.
     pub fn cover(&self, roots: &[PathBuf], _: impl Iterator<Item = PathBuf>) {
         for r in roots {
-            let disk: PathBuf = r.components().take(1).map(|c| c.as_os_str().to_owned()).collect::<PathBuf>().join("\\");
-            if unsafe { GetDriveTypeW(&HSTRING::from(disk.as_path())) } != 3 || !self.on.lock().unwrap_or_else(|e| e.into_inner()).insert(r.clone()) { continue }
+            let disk: PathBuf = r
+                .components()
+                .take(1)
+                .map(|c| c.as_os_str().to_owned())
+                .collect::<PathBuf>()
+                .join("\\");
+            if unsafe { GetDriveTypeW(&HSTRING::from(disk.as_path())) } != 3
+                || !self
+                    .on
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .insert(r.clone())
+            {
+                continue;
+            }
             let (r, tx, on) = (r.clone(), self.tx.clone(), self.on.clone());
-            spawn("veille", move || { follow(&r, &tx); on.lock().unwrap_or_else(|e| e.into_inner()).remove(&r); });
+            spawn("veille", move || {
+                follow(&r, &tx);
+                on.lock().unwrap_or_else(|e| e.into_inner()).remove(&r);
+            });
         }
     }
     /// Dort jusqu'au prochain changement, et rend les dossiers touchés. None : trop de changements d'un coup, il faut tout revoir.
@@ -468,20 +1007,60 @@ impl Follow {
 }
 fn follow(root: &Path, tx: &std::sync::mpsc::Sender<Option<PathBuf>>) {
     unsafe {
-        let Ok(h) = CreateFileW(&HSTRING::from(root), FILE_LIST_DIRECTORY.0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, None, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, None) else { return };
+        let Ok(h) = CreateFileW(
+            &HSTRING::from(root),
+            FILE_LIST_DIRECTORY.0,
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+            None,
+            OPEN_EXISTING,
+            FILE_FLAG_BACKUP_SEMANTICS,
+            None,
+        ) else {
+            return;
+        };
         let mut buf = vec![0u32; 16384];
         loop {
             let mut n = 0;
-            if ReadDirectoryChangesW(h, buf.as_mut_ptr().cast(), (buf.len() * 4) as u32, true, FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_DIR_NAME, Some(&mut n), None, None).is_err() { break }
-            if n == 0 { if tx.send(None).is_err() { break } continue }
+            if ReadDirectoryChangesW(
+                h,
+                buf.as_mut_ptr().cast(),
+                (buf.len() * 4) as u32,
+                true,
+                FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_DIR_NAME,
+                Some(&mut n),
+                None,
+                None,
+            )
+            .is_err()
+            {
+                break;
+            }
+            if n == 0 {
+                if tx.send(None).is_err() {
+                    break;
+                }
+                continue;
+            }
             let b = std::slice::from_raw_parts(buf.as_ptr().cast::<u8>(), n as usize);
             let mut at = 0;
             while let Some(e) = b.get(at..at + 12) {
-                let int = |k: usize| u32::from_le_bytes([e[k], e[k + 1], e[k + 2], e[k + 3]]) as usize;
-                let name: Vec<u16> = b[at + 12..(at + 12 + int(8)).min(b.len())].as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes(*c)).collect();
+                let int =
+                    |k: usize| u32::from_le_bytes([e[k], e[k + 1], e[k + 2], e[k + 3]]) as usize;
+                let name: Vec<u16> = b[at + 12..(at + 12 + int(8)).min(b.len())]
+                    .as_chunks::<2>()
+                    .0
+                    .iter()
+                    .map(|c| u16::from_le_bytes(*c))
+                    .collect();
                 let name = String::from_utf16_lossy(&name);
-                if !name.split('\\').any(crate::index::skipped) && let Some(d) = root.join(&name).parent() { let _ = tx.send(Some(d.to_owned())); }
-                if int(0) == 0 { break }
+                if !name.split('\\').any(crate::index::skipped)
+                    && let Some(d) = root.join(&name).parent()
+                {
+                    let _ = tx.send(Some(d.to_owned()));
+                }
+                if int(0) == 0 {
+                    break;
+                }
                 at += int(0);
             }
         }
@@ -490,54 +1069,126 @@ fn follow(root: &Path, tx: &std::sync::mpsc::Sender<Option<PathBuf>>) {
 }
 
 /// Ce dont dépend l'allure de la barre : thème et fond de Windows, réglages de Lucarne. Dort jusqu'à ce que l'un change.
-pub struct Watch { keys: Vec<(HKEY, HANDLE)>, dir: Option<HANDLE> }
+pub struct Watch {
+    keys: Vec<(HKEY, HANDLE)>,
+    dir: Option<HANDLE>,
+}
 impl Watch {
     pub fn new() -> Watch {
         let d = dirs::config_dir().unwrap_or_default().join("lucarne");
         let _ = std::fs::create_dir_all(&d);
         unsafe {
-            let keys = [w!("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize"), w!("Control Panel\\Desktop")].into_iter().filter_map(|k| {
+            let keys = [
+                w!("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize"),
+                w!("Control Panel\\Desktop"),
+            ]
+            .into_iter()
+            .filter_map(|k| {
                 let mut h = HKEY::default();
-                RegOpenKeyExW(HKEY_CURRENT_USER, k, None, KEY_NOTIFY, &mut h).ok().ok()?;
+                RegOpenKeyExW(HKEY_CURRENT_USER, k, None, KEY_NOTIFY, &mut h)
+                    .ok()
+                    .ok()?;
                 let e = CreateEventW(None, false, false, None).ok()?;
                 let _ = RegNotifyChangeKeyValue(h, true, REG_NOTIFY_CHANGE_LAST_SET, Some(e), true);
                 Some((h, e))
-            }).collect();
-            Watch { keys, dir: FindFirstChangeNotificationW(&HSTRING::from(d.as_path()), false, FILE_NOTIFY_CHANGE_LAST_WRITE | FILE_NOTIFY_CHANGE_FILE_NAME).ok() }
+            })
+            .collect();
+            Watch {
+                keys,
+                dir: FindFirstChangeNotificationW(
+                    &HSTRING::from(d.as_path()),
+                    false,
+                    FILE_NOTIFY_CHANGE_LAST_WRITE | FILE_NOTIFY_CHANGE_FILE_NAME,
+                )
+                .ok(),
+            }
         }
     }
     pub fn wait(&mut self) {
         let v: Vec<HANDLE> = self.keys.iter().map(|k| k.1).chain(self.dir).collect();
-        if v.is_empty() { std::thread::sleep(Duration::from_secs(3)); return }
+        if v.is_empty() {
+            std::thread::sleep(Duration::from_secs(3));
+            return;
+        }
         let n = unsafe { WaitForMultipleObjects(&v, false, 60_000) }.0 as usize;
         // Un changement en amène d'autres : ils comptent pour un seul.
         std::thread::sleep(Duration::from_millis(80));
         // Réarmé avant la relecture : rien ne se perd entre les deux.
         unsafe {
-            if let Some((h, e)) = self.keys.get(n) { let _ = RegNotifyChangeKeyValue(*h, true, REG_NOTIFY_CHANGE_LAST_SET, Some(*e), true); }
-            else if n == self.keys.len() && let Some(d) = self.dir { let _ = FindNextChangeNotification(d); }
+            if let Some((h, e)) = self.keys.get(n) {
+                let _ =
+                    RegNotifyChangeKeyValue(*h, true, REG_NOTIFY_CHANGE_LAST_SET, Some(*e), true);
+            } else if n == self.keys.len()
+                && let Some(d) = self.dir
+            {
+                let _ = FindNextChangeNotification(d);
+            }
         }
     }
 }
-pub fn paste(_: Duration) -> Option<String> { arboard::Clipboard::new().and_then(|mut c| c.get_text()).ok() }
-pub fn copy(t: &str) -> Result<(), String> { arboard::Clipboard::new().and_then(|mut c| c.set_text(t)).map_err(|e| e.to_string()) }
+pub fn paste(_: Duration) -> Option<String> {
+    arboard::Clipboard::new()
+        .and_then(|mut c| c.get_text())
+        .ok()
+}
+pub fn copy(t: &str) -> Result<(), String> {
+    arboard::Clipboard::new()
+        .and_then(|mut c| c.set_text(t))
+        .map_err(|e| e.to_string())
+}
 
 // ---------- actions ----------
 fn shell_open(what: &str, args: Option<&str>) -> Result<(), String> {
     let (w, a) = (HSTRING::from(what), args.map(HSTRING::from));
-    let r = unsafe { ShellExecuteW(None, w!("open"), &w, a.as_ref().map_or(PCWSTR::null(), |a| PCWSTR(a.as_ptr())), None, SW_SHOWNORMAL) };
-    if r.0 as isize > 32 { Ok(()) } else { Err(format!("Impossible d'ouvrir {what}")) }
+    let r = unsafe {
+        ShellExecuteW(
+            None,
+            w!("open"),
+            &w,
+            a.as_ref().map_or(PCWSTR::null(), |a| PCWSTR(a.as_ptr())),
+            None,
+            SW_SHOWNORMAL,
+        )
+    };
+    if r.0 as isize > 32 {
+        Ok(())
+    } else {
+        Err(format!("Impossible d'ouvrir {what}"))
+    }
 }
 /// La fenêtre « Arrêter Windows », celle d'Alt+F4 sur le bureau : elle demande avant d'éteindre.
 fn power() -> Result<(), String> {
-    unsafe { CoCreateInstance::<_, IShellDispatch>(&Shell, None, CLSCTX_ALL).and_then(|x| x.ShutdownWindows()) }.map_err(|e| e.message().to_string())
+    unsafe {
+        CoCreateInstance::<_, IShellDispatch>(&Shell, None, CLSCTX_ALL)
+            .and_then(|x| x.ShutdownWindows())
+    }
+    .map_err(|e| e.message().to_string())
 }
 /// Les gestes de KWin, traduits pour Windows.
 fn gesture(n: &str) -> Result<(), String> {
     let win = |v: VIRTUAL_KEY| {
-        let k = |v: VIRTUAL_KEY, f| INPUT { r#type: INPUT_KEYBOARD, Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: v, dwFlags: f, ..Default::default() } } };
+        let k = |v: VIRTUAL_KEY, f| INPUT {
+            r#type: INPUT_KEYBOARD,
+            Anonymous: INPUT_0 {
+                ki: KEYBDINPUT {
+                    wVk: v,
+                    dwFlags: f,
+                    ..Default::default()
+                },
+            },
+        };
         let (dn, up) = (KEYBD_EVENT_FLAGS(0), KEYEVENTF_KEYUP);
-        if unsafe { SendInput(&[k(VK_LWIN, dn), k(v, dn), k(v, up), k(VK_LWIN, up)], size_of::<INPUT>() as i32) } == 4 { Ok(()) } else { Err("Windows a refusé le raccourci".to_string()) }
+        if unsafe {
+            SendInput(
+                &[k(VK_LWIN, dn), k(v, dn), k(v, up), k(VK_LWIN, up)],
+                size_of::<INPUT>() as i32,
+            )
+        } == 4
+        {
+            Ok(())
+        } else {
+            Err("Windows a refusé le raccourci".to_string())
+        }
     };
     // La barre a pris le clavier : le geste vise la fenêtre d'avant.
     std::thread::sleep(Duration::from_millis(160));
@@ -547,77 +1198,197 @@ fn gesture(n: &str) -> Result<(), String> {
         "Window Quick Tile Left" => win(VK_LEFT),
         "Window Quick Tile Right" => win(VK_RIGHT),
         "Window Maximize" => win(VK_UP),
-        "Window Minimize" => unsafe { let _ = ShowWindow(GetForegroundWindow(), SW_MINIMIZE); Ok(()) },
+        "Window Minimize" => unsafe {
+            let _ = ShowWindow(GetForegroundWindow(), SW_MINIMIZE);
+            Ok(())
+        },
         "Window Above Other Windows" => unsafe {
             let h = GetForegroundWindow();
-            if h.is_invalid() || h.0 as isize == HWND_BAR.load(Relaxed) { return Err("Aucune fenêtre à garder devant".into()) }
+            if h.is_invalid() || h.0 as isize == HWND_BAR.load(Relaxed) {
+                return Err("Aucune fenêtre à garder devant".into());
+            }
             let up = GetWindowLongPtrW(h, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST.0 != 0;
-            SetWindowPos(h, Some(if up { HWND_NOTOPMOST } else { HWND_TOPMOST }), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE).map_err(|e| e.message().to_string())
+            SetWindowPos(
+                h,
+                Some(if up { HWND_NOTOPMOST } else { HWND_TOPMOST }),
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+            )
+            .map_err(|e| e.message().to_string())
         },
         _ => Err("Ce geste n'existe pas sous Windows".into()),
     }
 }
 pub fn act(s: &S, a: Action) -> Result<(), String> {
     let e = |e: windows::core::Error| e.message().to_string();
-    unsafe { let _ = CoInitializeEx(None, COINIT_MULTITHREADED); }
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+    }
     match a {
         Action::Volume(v) => super::sound_win::volume(v),
         Action::Mute | Action::MicMute => super::sound_win::mute(matches!(a, Action::MicMute)),
-        Action::Media(m) => manager().and_then(|x| x.GetCurrentSession()).and_then(|x| match m { "Next" => x.TrySkipNextAsync()?.join(), "Previous" => x.TrySkipPreviousAsync()?.join(), _ => x.TryTogglePlayPauseAsync()?.join() }).map(|_| ()).map_err(e),
-        Action::Seek(x) => manager().and_then(|m| m.GetCurrentSession()).and_then(|m| m.TryChangePlaybackPositionAsync((x * 1e7) as i64)?.join()).map(|_| ()).map_err(e),
+        Action::Media(m) => manager()
+            .and_then(|x| x.GetCurrentSession())
+            .and_then(|x| match m {
+                "Next" => x.TrySkipNextAsync()?.join(),
+                "Previous" => x.TrySkipPreviousAsync()?.join(),
+                _ => x.TryTogglePlayPauseAsync()?.join(),
+            })
+            .map(|_| ())
+            .map_err(e),
+        Action::Seek(x) => manager()
+            .and_then(|m| m.GetCurrentSession())
+            .and_then(|m| m.TryChangePlaybackPositionAsync((x * 1e7) as i64)?.join())
+            .map(|_| ())
+            .map_err(e),
         Action::Awake(on) => {
-            s.update(|d| { let c = d.awake != on; d.awake = on; c });
+            s.update(|d| {
+                let c = d.awake != on;
+                d.awake = on;
+                c
+            });
             let s = s.clone();
             // La demande tient tant que ce fil vit.
-            if on { crate::services::spawn("eveil", move || { unsafe { SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED); } while s.get().awake { AWAKE.wait(Duration::from_secs(60)); } }) } else { AWAKE.ring() }
+            if on {
+                crate::services::spawn("eveil", move || {
+                    unsafe {
+                        SetThreadExecutionState(
+                            ES_CONTINUOUS | ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED,
+                        );
+                    }
+                    while s.get().awake {
+                        AWAKE.wait(Duration::from_secs(60));
+                    }
+                })
+            } else {
+                AWAKE.ring()
+            }
             Ok(())
         }
-        Action::Quiet(on) => { s.update(|d| { d.quiet = on; true }); Ok(()) }
+        Action::Quiet(on) => {
+            s.update(|d| {
+                d.quiet = on;
+                true
+            });
+            Ok(())
+        }
         Action::Wifi(on) => set_radio(RadioKind::WiFi, on),
         Action::Bluetooth(on) => set_radio(RadioKind::Bluetooth, on),
         Action::Brightness(_) => Err("Luminosité non gérée sous Windows pour l'instant".into()),
         Action::Focus(id) => unsafe {
             let h = hw(id.parse().map_err(|_| "fenêtre invalide")?);
-            if IsIconic(h).as_bool() { let _ = ShowWindow(h, SW_RESTORE); }
+            if IsIconic(h).as_bool() {
+                let _ = ShowWindow(h, SW_RESTORE);
+            }
             mask();
-            if SetForegroundWindow(h).as_bool() { Ok(()) } else { Err("Windows a refusé le changement de fenêtre".into()) }
+            if SetForegroundWindow(h).as_bool() {
+                Ok(())
+            } else {
+                Err("Windows a refusé le changement de fenêtre".into())
+            }
         },
-        Action::CloseWin(id) => unsafe { PostMessageW(Some(hw(id.parse().map_err(|_| "fenêtre invalide")?)), WM_CLOSE, WPARAM(0), LPARAM(0)).map_err(e) },
-        Action::Minimize(id) => unsafe { let _ = ShowWindow(hw(id.parse().map_err(|_| "fenêtre invalide")?), SW_MINIMIZE); Ok(()) },
+        Action::CloseWin(id) => unsafe {
+            PostMessageW(
+                Some(hw(id.parse().map_err(|_| "fenêtre invalide")?)),
+                WM_CLOSE,
+                WPARAM(0),
+                LPARAM(0),
+            )
+            .map_err(e)
+        },
+        Action::Minimize(id) => unsafe {
+            let _ = ShowWindow(hw(id.parse().map_err(|_| "fenêtre invalide")?), SW_MINIMIZE);
+            Ok(())
+        },
         Action::StreamVolume(v, x) => super::sound_win::stream_volume(&v, x),
         Action::StreamMute(v, on) => super::sound_win::stream_mute(&v, on),
         Action::Lock => unsafe { LockWorkStation().map_err(e) },
-        Action::Suspend => if unsafe { SetSuspendState(0, 0, 0) } != 0 { Ok(()) } else { Err("Mise en veille refusée".into()) },
+        Action::Suspend => {
+            if unsafe { SetSuspendState(0, 0, 0) } != 0 {
+                Ok(())
+            } else {
+                Err("Mise en veille refusée".into())
+            }
+        }
         Action::Screenshot => shell_open("ms-screenclip:", None),
         Action::NightLight => shell_open("ms-settings:nightlight", None),
-        Action::SystemSettings(p) => shell_open(match p { "wifi" => "ms-settings:network-status", "bluetooth" => "ms-settings:bluetooth", "sound" => "ms-settings:sound", _ => "ms-settings:" }, None),
-        Action::Fresh => { fresh_desktop(); Ok(()) }
-        Action::DeskNew => { fresh_desktop(); Ok(()) }
+        Action::SystemSettings(p) => shell_open(
+            match p {
+                "wifi" => "ms-settings:network-status",
+                "bluetooth" => "ms-settings:bluetooth",
+                "sound" => "ms-settings:sound",
+                _ => "ms-settings:",
+            },
+            None,
+        ),
+        Action::Fresh => {
+            fresh_desktop();
+            Ok(())
+        }
+        Action::DeskNew => {
+            fresh_desktop();
+            Ok(())
+        }
         Action::Tray(id, how) => super::tray_win::act(&id, how),
         Action::Power(_) => power(),
         Action::Kwin(n) => gesture(n),
         // Windows n'offre pas de voie publique pour ceux-là : le dire vaut mieux que ne rien faire.
-        Action::Desktop(_) | Action::DeskDrop(_) | Action::DeskGather | Action::DeskMove(..) => Err("Windows ne laisse pas gérer ses bureaux ; Win+Tab les montre".into()),
+        Action::Desktop(_) | Action::DeskDrop(_) | Action::DeskGather | Action::DeskMove(..) => {
+            Err("Windows ne laisse pas gérer ses bureaux ; Win+Tab les montre".into())
+        }
         Action::Output(_) => shell_open("ms-settings:sound", None),
         Action::Pick => Err("Pas de pipette sous Windows pour l'instant".into()),
         Action::Shots(_) => Err("Pas d'aperçu des fenêtres sous Windows pour l'instant".into()),
-        Action::TrayScroll(..) | Action::TrayMenu(..) | Action::TrayPick(..) => Err("Sous Windows, ces icônes n'ont que des clics".into()),
+        Action::TrayScroll(..) | Action::TrayMenu(..) | Action::TrayPick(..) => {
+            Err("Sous Windows, ces icônes n'ont que des clics".into())
+        }
         // Faites plus haut, dans `services::act`. Sans « _ », une action nouvelle ne peut plus être oubliée ici.
-        Action::Launch(_) | Action::Open(_) | Action::Reveal(_) | Action::Url(_) | Action::Trash(_) | Action::Terminal(_) | Action::Save | Action::Tool(_) | Action::Copy(_) => Err("Action mal aiguillée".into()),
+        Action::Launch(_)
+        | Action::Open(_)
+        | Action::Reveal(_)
+        | Action::Url(_)
+        | Action::Trash(_)
+        | Action::Terminal(_)
+        | Action::Save
+        | Action::Tool(_)
+        | Action::Copy(_) => Err("Action mal aiguillée".into()),
     }
 }
-pub fn open(p: &Path) -> Result<(), String> { shell_open(&p.to_string_lossy(), None) }
+pub fn open(p: &Path) -> Result<(), String> {
+    shell_open(&p.to_string_lossy(), None)
+}
 pub fn terminal(dir: &Path) -> Result<(), String> {
     let mut c = Command::new("wt.exe");
     c.arg("-d").arg(dir);
-    detach(c).or_else(|_| { let mut c = Command::new("cmd.exe"); c.args(["/c", "start", "powershell.exe"]).current_dir(dir); detach(c) })
+    detach(c).or_else(|_| {
+        let mut c = Command::new("cmd.exe");
+        c.args(["/c", "start", "powershell.exe"]).current_dir(dir);
+        detach(c)
+    })
 }
-pub fn recents(_: &App) -> Vec<PathBuf> { vec![] }
-pub fn launch(a: &App) -> Result<(), String> { shell_open(&a.exec, None) }
-pub fn chime() { unsafe { let _ = MessageBeep(MB_ICONASTERISK); } }
+pub fn recents(_: &App) -> Vec<PathBuf> {
+    vec![]
+}
+pub fn launch(a: &App) -> Result<(), String> {
+    shell_open(&a.exec, None)
+}
+pub fn chime() {
+    unsafe {
+        let _ = MessageBeep(MB_ICONASTERISK);
+    }
+}
 
 // ---------- applications et icônes ----------
-pub(super) unsafe fn take(p: PWSTR) -> String { unsafe { let s = p.to_string().unwrap_or_default(); CoTaskMemFree(Some(p.0 as *const _)); s } }
+pub(super) unsafe fn take(p: PWSTR) -> String {
+    unsafe {
+        let s = p.to_string().unwrap_or_default();
+        CoTaskMemFree(Some(p.0 as *const _));
+        s
+    }
+}
 /// Le dossier virtuel « Applications » réunit logiciels classiques et du Store.
 fn apps_folder() -> windows::core::Result<Vec<App>> {
     unsafe {
@@ -626,12 +1397,28 @@ fn apps_folder() -> windows::core::Result<Vec<App>> {
         let mut v = vec![];
         loop {
             let mut x = [None];
-            if it.Next(&mut x, None).is_err() { break }
+            if it.Next(&mut x, None).is_err() {
+                break;
+            }
             let Some(x) = x[0].take() else { break };
-            let (Ok(n), Ok(id)) = (x.GetDisplayName(SIGDN_NORMALDISPLAY), x.GetDisplayName(SIGDN_PARENTRELATIVEPARSING)) else { continue };
+            let (Ok(n), Ok(id)) = (
+                x.GetDisplayName(SIGDN_NORMALDISPLAY),
+                x.GetDisplayName(SIGDN_PARENTRELATIVEPARSING),
+            ) else {
+                continue;
+            };
             let (name, id) = (take(n), take(id));
             let path = format!("shell:AppsFolder\\{id}");
-            v.push(App { class: String::new(), hint: String::new(), icon: path.clone(), exec: path, name, id, terminal: false, acts: vec![] });
+            v.push(App {
+                class: String::new(),
+                hint: String::new(),
+                icon: path.clone(),
+                exec: path,
+                name,
+                id,
+                terminal: false,
+                acts: vec![],
+            });
         }
         Ok(v)
     }
@@ -639,22 +1426,65 @@ fn apps_folder() -> windows::core::Result<Vec<App>> {
 fn start_menu(v: &mut Vec<App>, d: &Path) {
     for e in std::fs::read_dir(d).into_iter().flatten().flatten() {
         let p = e.path();
-        if p.is_dir() { start_menu(v, &p); continue }
-        if p.extension().is_some_and(|e| e.eq_ignore_ascii_case("lnk") || e.eq_ignore_ascii_case("appref-ms")) {
+        if p.is_dir() {
+            start_menu(v, &p);
+            continue;
+        }
+        if p.extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("lnk") || e.eq_ignore_ascii_case("appref-ms"))
+        {
             let s = p.to_string_lossy().into_owned();
-            v.push(App { id: s.clone(), name: p.file_stem().unwrap_or_default().to_string_lossy().into_owned(), hint: String::new(), exec: s.clone(), icon: s, class: String::new(), terminal: false, acts: vec![] });
+            v.push(App {
+                id: s.clone(),
+                name: p
+                    .file_stem()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .into_owned(),
+                hint: String::new(),
+                exec: s.clone(),
+                icon: s,
+                class: String::new(),
+                terminal: false,
+                acts: vec![],
+            });
         }
     }
 }
 /// Change quand une application est installée ou retirée.
 pub fn apps_stamp() -> Vec<Option<std::time::SystemTime>> {
-    ["ProgramData", "APPDATA"].iter().map(|k| std::fs::metadata(PathBuf::from(std::env::var_os(k)?).join("Microsoft\\Windows\\Start Menu\\Programs")).ok()?.modified().ok()).collect()
+    ["ProgramData", "APPDATA"]
+        .iter()
+        .map(|k| {
+            std::fs::metadata(
+                PathBuf::from(std::env::var_os(k)?)
+                    .join("Microsoft\\Windows\\Start Menu\\Programs"),
+            )
+            .ok()?
+            .modified()
+            .ok()
+        })
+        .collect()
 }
 pub fn apps() -> Vec<App> {
-    unsafe { let _ = CoInitializeEx(None, COINIT_MULTITHREADED); }
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+    }
     let mut v = apps_folder().unwrap_or_default();
-    if v.is_empty() { for k in ["ProgramData", "APPDATA"] { if let Some(d) = std::env::var_os(k) { start_menu(&mut v, &PathBuf::from(d).join("Microsoft\\Windows\\Start Menu\\Programs")) } } }
-    v.retain(|a| { let l = a.name.to_lowercase(); !l.contains("uninstall") && !l.contains("désinstall") });
+    if v.is_empty() {
+        for k in ["ProgramData", "APPDATA"] {
+            if let Some(d) = std::env::var_os(k) {
+                start_menu(
+                    &mut v,
+                    &PathBuf::from(d).join("Microsoft\\Windows\\Start Menu\\Programs"),
+                )
+            }
+        }
+    }
+    v.retain(|a| {
+        let l = a.name.to_lowercase();
+        !l.contains("uninstall") && !l.contains("désinstall")
+    });
     v.sort_by_key(|a| a.name.to_lowercase());
     v
 }
@@ -662,17 +1492,49 @@ pub fn apps() -> Vec<App> {
 unsafe fn pixels(bmp: HBITMAP) -> Option<(u32, u32, Vec<u8>)> {
     unsafe {
         let mut b = BITMAP::default();
-        if GetObjectW(bmp.into(), size_of::<BITMAP>() as i32, Some(&mut b as *mut _ as *mut _)) == 0 { return None }
+        if GetObjectW(
+            bmp.into(),
+            size_of::<BITMAP>() as i32,
+            Some(&mut b as *mut _ as *mut _),
+        ) == 0
+        {
+            return None;
+        }
         let (w, h) = (b.bmWidth, b.bmHeight.abs());
         let mut out = vec![0u8; (w * h * 4).max(0) as usize];
-        let mut i = BITMAPINFO { bmiHeader: BITMAPINFOHEADER { biSize: size_of::<BITMAPINFOHEADER>() as u32, biWidth: w, biHeight: -h, biPlanes: 1, biBitCount: 32, ..Default::default() }, ..Default::default() };
+        let mut i = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: w,
+                biHeight: -h,
+                biPlanes: 1,
+                biBitCount: 32,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
         let dc = GetDC(None);
-        let got = GetDIBits(dc, bmp, 0, h as u32, Some(out.as_mut_ptr() as *mut _), &mut i, DIB_RGB_COLORS);
+        let got = GetDIBits(
+            dc,
+            bmp,
+            0,
+            h as u32,
+            Some(out.as_mut_ptr() as *mut _),
+            &mut i,
+            DIB_RGB_COLORS,
+        );
         ReleaseDC(None, dc);
-        if got == 0 { return None }
+        if got == 0 {
+            return None;
+        }
         // BGRA prémultiplié ; certaines vieilles icônes n'ont pas d'alpha.
         let opaque = out.chunks_exact(4).all(|p| p[3] == 0);
-        for p in out.chunks_exact_mut(4) { p.swap(0, 2); if opaque { p[3] = 255 } }
+        for p in out.chunks_exact_mut(4) {
+            p.swap(0, 2);
+            if opaque {
+                p[3] = 255
+            }
+        }
         Some((w as u32, h as u32, out))
     }
 }
@@ -681,8 +1543,16 @@ pub(super) unsafe fn icon_pixels(h: HICON) -> Option<(u32, u32, Vec<u8>)> {
     unsafe {
         let mut i = ICONINFO::default();
         GetIconInfo(h, &mut i).ok()?;
-        let v = if i.hbmColor.is_invalid() { None } else { pixels(i.hbmColor) };
-        for b in [i.hbmColor, i.hbmMask] { if !b.is_invalid() { let _ = DeleteObject(b.into()); } }
+        let v = if i.hbmColor.is_invalid() {
+            None
+        } else {
+            pixels(i.hbmColor)
+        };
+        for b in [i.hbmColor, i.hbmMask] {
+            if !b.is_invalid() {
+                let _ = DeleteObject(b.into());
+            }
+        }
         v
     }
 }
@@ -691,35 +1561,84 @@ pub fn icon(name: &str, px: u32) -> Option<egui::ColorImage> {
         let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
         let n = HSTRING::from(name);
         let f: IShellItemImageFactory = SHCreateItemFromParsingName(&n, None).ok()?;
-        let bmp = f.GetImage(SIZE { cx: px as i32, cy: px as i32 }, SIIGBF_ICONONLY).ok()?;
+        let bmp = f
+            .GetImage(
+                SIZE {
+                    cx: px as i32,
+                    cy: px as i32,
+                },
+                SIIGBF_ICONONLY,
+            )
+            .ok()?;
         let got = pixels(bmp);
         let _ = DeleteObject(bmp.into());
         let (w, h, px) = got?;
-        Some(egui::ColorImage::from_rgba_premultiplied([w as usize, h as usize], &px))
+        Some(egui::ColorImage::from_rgba_premultiplied(
+            [w as usize, h as usize],
+            &px,
+        ))
     }
 }
 
 // ---------- apparence ----------
-pub fn wall_stamp() -> Option<std::time::SystemTime> { None }
-pub fn plain_wall() -> bool { true }
+pub fn wall_stamp() -> Option<std::time::SystemTime> {
+    None
+}
+pub fn plain_wall() -> bool {
+    true
+}
 pub fn wallpaper() -> Option<PathBuf> {
     let mut b = [0u16; 1024];
-    unsafe { SystemParametersInfoW(SPI_GETDESKWALLPAPER, b.len() as u32, Some(b.as_mut_ptr() as *mut _), SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0)).ok()? };
+    unsafe {
+        SystemParametersInfoW(
+            SPI_GETDESKWALLPAPER,
+            b.len() as u32,
+            Some(b.as_mut_ptr() as *mut _),
+            SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
+        )
+        .ok()?
+    };
     let n = b.iter().position(|c| *c == 0)?;
     let p = PathBuf::from(String::from_utf16_lossy(&b[..n]));
     // Copie tenue par Windows, valable aussi pour les diaporamas.
-    let t = PathBuf::from(std::env::var_os("APPDATA")?).join("Microsoft\\Windows\\Themes\\TranscodedWallpaper");
-    if p.is_file() { Some(p) } else { t.is_file().then_some(t) }
+    let t = PathBuf::from(std::env::var_os("APPDATA")?)
+        .join("Microsoft\\Windows\\Themes\\TranscodedWallpaper");
+    if p.is_file() {
+        Some(p)
+    } else {
+        t.is_file().then_some(t)
+    }
 }
-pub fn cached_seed() -> Option<Seed> { Seed::from_image(&wallpaper()?) }
+pub fn cached_seed() -> Option<Seed> {
+    Seed::from_image(&wallpaper()?)
+}
 /// « Effets d'animation » coupés dans les réglages de Windows.
 pub fn still() -> bool {
     let mut on = windows::core::BOOL(1);
-    unsafe { SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, Some(&mut on as *mut _ as *mut _), SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0)) }.is_ok() && !on.as_bool()
+    unsafe {
+        SystemParametersInfoW(
+            SPI_GETCLIENTAREAANIMATION,
+            0,
+            Some(&mut on as *mut _ as *mut _),
+            SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
+        )
+    }
+    .is_ok()
+        && !on.as_bool()
 }
 pub fn prefers_dark() -> Option<bool> {
     let (mut v, mut n) = (1u32, 4u32);
-    let r = unsafe { RegGetValueW(HKEY_CURRENT_USER, w!("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize"), w!("AppsUseLightTheme"), RRF_RT_REG_DWORD, None, Some(&mut v as *mut _ as *mut _), Some(&mut n)) };
+    let r = unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            w!("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize"),
+            w!("AppsUseLightTheme"),
+            RRF_RT_REG_DWORD,
+            None,
+            Some(&mut v as *mut _ as *mut _),
+            Some(&mut n),
+        )
+    };
     r.is_ok().then_some(v == 0)
 }
 pub fn autostart(set: Option<bool>) -> Result<bool, String> {
@@ -729,12 +1648,32 @@ pub fn autostart(set: Option<bool>) -> Result<bool, String> {
             Some(true) => {
                 let exe = std::env::current_exe().map_err(|e| e.to_string())?;
                 let v = wide(Path::new(&format!("\"{}\"", exe.display())));
-                RegSetKeyValueW(HKEY_CURRENT_USER, k, w!("Lucarne"), REG_SZ.0, Some(v.as_ptr() as *const _), v.len() as u32 * 2).ok().map_err(|e| e.message().to_string())?;
+                RegSetKeyValueW(
+                    HKEY_CURRENT_USER,
+                    k,
+                    w!("Lucarne"),
+                    REG_SZ.0,
+                    Some(v.as_ptr() as *const _),
+                    v.len() as u32 * 2,
+                )
+                .ok()
+                .map_err(|e| e.message().to_string())?;
             }
-            Some(false) => { let _ = RegDeleteKeyValueW(HKEY_CURRENT_USER, k, w!("Lucarne")); }
+            Some(false) => {
+                let _ = RegDeleteKeyValueW(HKEY_CURRENT_USER, k, w!("Lucarne"));
+            }
             None => {}
         }
-        Ok(RegGetValueW(HKEY_CURRENT_USER, k, w!("Lucarne"), RRF_RT_REG_SZ, None, None, None).is_ok())
+        Ok(RegGetValueW(
+            HKEY_CURRENT_USER,
+            k,
+            w!("Lucarne"),
+            RRF_RT_REG_SZ,
+            None,
+            None,
+            None,
+        )
+        .is_ok())
     }
 }
 
@@ -745,42 +1684,114 @@ mod essais {
     fn wait(f: impl Fn() -> bool) -> bool {
         (0..100).any(|_| {
             std::thread::sleep(Duration::from_millis(50));
-            unsafe { let mut m = MSG_::default(); while PeekMessageW(&mut m, None, 0, 0, PM_REMOVE).as_bool() { DispatchMessageW(&m); } }
+            unsafe {
+                let mut m = MSG_::default();
+                while PeekMessageW(&mut m, None, 0, 0, PM_REMOVE).as_bool() {
+                    DispatchMessageW(&m);
+                }
+            }
             f()
         })
     }
-    fn state() -> &'static S { let _ = STATE.set(Shared::demo()); STATE.get().unwrap() }
+    fn state() -> &'static S {
+        let _ = STATE.set(Shared::demo());
+        STATE.get().unwrap()
+    }
     #[test]
     fn ecrans_et_places() {
         let v = screens();
-        assert!(!v.is_empty() && v[0].main && v[0].dpi > 0.4 && !v[0].name.is_empty(), "{v:?}");
-        let s = Screen { id: 1, name: "B".into(), area: RECT { left: 1920, top: -200, right: 4480, bottom: 1240 }, dpi: 2.0, main: false };
-        assert_eq!(placed(&RECT { left: 2020, top: 0, right: 3020, bottom: 800 }, &s), [50, 100, 500, 400]);
+        assert!(
+            !v.is_empty() && v[0].main && v[0].dpi > 0.4 && !v[0].name.is_empty(),
+            "{v:?}"
+        );
+        let s = Screen {
+            id: 1,
+            name: "B".into(),
+            area: RECT {
+                left: 1920,
+                top: -200,
+                right: 4480,
+                bottom: 1240,
+            },
+            dpi: 2.0,
+            main: false,
+        };
+        assert_eq!(
+            placed(
+                &RECT {
+                    left: 2020,
+                    top: 0,
+                    right: 3020,
+                    bottom: 800
+                },
+                &s
+            ),
+            [50, 100, 500, 400]
+        );
     }
     /// Le vrai Windows sonne : presse-papiers, souris au bord, fenêtre ouverte.
     #[test]
     fn windows_previent() {
         let s = state();
         s.get().cfg.clipboard = true;
-        for f in [win_loop as fn(&S), clip_loop] { let s = s.clone(); std::thread::spawn(move || f(&s)); }
+        for f in [win_loop as fn(&S), clip_loop] {
+            let s = s.clone();
+            std::thread::spawn(move || f(&s));
+        }
         std::thread::spawn(keys);
         std::thread::sleep(Duration::from_millis(700));
         copy("texte d'essai").unwrap();
-        assert!(wait(|| s.get().clips.iter().any(|c| c == "texte d'essai")), "copie vue");
+        assert!(
+            wait(|| s.get().clips.iter().any(|c| c == "texte d'essai")),
+            "copie vue"
+        );
         unsafe {
-            let h = CreateWindowExW(WINDOW_EX_STYLE(0), w!("STATIC"), w!("fenêtre d'essai"), WS_OVERLAPPEDWINDOW | WS_VISIBLE, 50, 60, 300, 200, None, None, None, None).unwrap();
+            let h = CreateWindowExW(
+                WINDOW_EX_STYLE(0),
+                w!("STATIC"),
+                w!("fenêtre d'essai"),
+                WS_OVERLAPPEDWINDOW | WS_VISIBLE,
+                50,
+                60,
+                300,
+                200,
+                None,
+                None,
+                None,
+                None,
+            )
+            .unwrap();
             // Une fenêtre de notre propre programme ne prévient pas : le bureau, lui, change de premier plan.
             STIR.ring();
-            assert!(wait(|| s.get().windows.iter().any(|w| w.title == "fenêtre d'essai" && w.out == screens()[0].name && w.area.is_some())), "fenêtre vue");
+            assert!(
+                wait(
+                    || s.get().windows.iter().any(|w| w.title == "fenêtre d'essai"
+                        && w.out == screens()[0].name
+                        && w.area.is_some())
+                ),
+                "fenêtre vue"
+            );
             let _ = DestroyWindow(h);
-            for (y, at) in [(300, false), (0, true), (300, false)] { SetCursorPos(400, y).unwrap(); assert!(wait(|| s.get().edge[0] == at), "souris à {y}"); }
+            for (y, at) in [(300, false), (0, true), (300, false)] {
+                SetCursorPos(400, y).unwrap();
+                assert!(wait(|| s.get().edge[0] == at), "souris à {y}");
+            }
         }
     }
     #[test]
     fn reglages_suivis() {
         let mut w = Watch::new();
-        let f = dirs::config_dir().unwrap().join("lucarne").join("essai.tmp");
-        std::thread::spawn({ let f = f.clone(); move || { std::thread::sleep(Duration::from_millis(300)); std::fs::write(f, "x").unwrap() } });
+        let f = dirs::config_dir()
+            .unwrap()
+            .join("lucarne")
+            .join("essai.tmp");
+        std::thread::spawn({
+            let f = f.clone();
+            move || {
+                std::thread::sleep(Duration::from_millis(300));
+                std::fs::write(f, "x").unwrap()
+            }
+        });
         let t = Instant::now();
         w.wait();
         assert!(t.elapsed() < Duration::from_secs(5), "{:?}", t.elapsed());
