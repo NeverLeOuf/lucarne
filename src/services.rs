@@ -182,6 +182,10 @@ pub fn start(s: &S) {
     crate::guard::service("look", move || look(&s2, true));
     let s2 = s.clone();
     crate::guard::service("agendas", move || crate::agendas::run(&s2));
+    let s2 = s.clone();
+    crate::guard::service("agents", move || crate::agents::run(&s2));
+    let s2 = s.clone();
+    crate::guard::service("github", move || crate::agents::github::run(&s2));
     if s.get().cfg.vault {
         crate::vault::open(s, false)
     }

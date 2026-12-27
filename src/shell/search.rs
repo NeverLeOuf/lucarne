@@ -2475,6 +2475,12 @@ fn commands() -> Vec<(&'static str, &'static str, &'static str, Do)> {
             Do::Go(Open::Clip),
         ),
         (
+            "Agents IA",
+            "claude codex antigravity quotas github builds pull request terminal",
+            ic::SPARKLE,
+            Do::Go(Open::Agents),
+        ),
+        (
             "Calendrier",
             "agenda rendez-vous",
             ic::CALENDAR_BLANK,

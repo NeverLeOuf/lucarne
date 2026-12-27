@@ -155,6 +155,7 @@ pub fn remove() -> Result<(), String> {
     let _ = super::replace_panel(false);
     let _ = super::alt_space(false);
     let _ = super::desk::manager(Some(false));
+    let _ = crate::agents::command(&["unlink".into()]);
     let bin = home().join("lucarne");
     for (id, ..) in TOOLS {
         let f = menus().join(file(id));

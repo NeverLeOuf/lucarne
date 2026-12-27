@@ -390,12 +390,14 @@ pub enum Cmd {
     Codes,
     Phone,
     Guide,
+    Agents,
+    Stir, // un agent IA a changé d'état : ne concerne que son service
     Studio,
     Do(char),   // lettre du guide
     App(usize), // n-ième icône de la barre
 }
 impl Cmd {
-    pub const ALL: [(&'static str, Cmd); 17] = [
+    pub const ALL: [(&'static str, Cmd); 19] = [
         ("search", Cmd::Search),
         ("switch", Cmd::Switch),
         ("clip", Cmd::Clip),
@@ -410,6 +412,8 @@ impl Cmd {
         ("music", Cmd::Music),
         ("guide", Cmd::Guide),
         ("desks", Cmd::Desks),
+        ("agents", Cmd::Agents),
+        ("stir", Cmd::Stir),
         ("codes", Cmd::Codes),
         ("phone", Cmd::Phone),
         ("studio", Cmd::Studio),
@@ -551,6 +555,7 @@ pub struct Data {
     pub ai: Arc<crate::ai::Ai>,
     pub awake: bool,
     pub quiet: bool,
+    pub agents: Arc<crate::agents::Agents>,
     pub mcp: Arc<crate::mcp::Mcp>, // ce que les assistants IA ont demandé
     pub toast: Option<(String, Instant)>,
     pub squeezed: Vec<String>, // demandé dans les réglages, mais sans place à l'écran
@@ -630,6 +635,16 @@ impl Shared {
         if changed {
             self.wake();
         }
+    }
+    /// Un ordre venu d'un raccourci ou d'une autre Lucarne.
+    pub fn order(self: &Arc<Self>, c: Cmd) {
+        if c == Cmd::Stir {
+            return crate::agents::stir(self);
+        }
+        self.update(|d| {
+            d.cmds.push(c);
+            true
+        })
     }
     pub fn act(&self, a: Action) {
         if let Some(tx) = self.tx.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
