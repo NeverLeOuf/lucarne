@@ -171,6 +171,17 @@ sur ton PC, ou une autre adresse compatible. Sans choix, rien d'autre ne change.
 
 Un onglet de navigateur qu'on détache n'ouvre pas l'aimant. Réglages, « L'encoche attire ce que tu glisses », le coupe : le dépôt sur l'encoche marche toujours.
 
+## Le téléphone
+
+Fichiers, photos, liens et messages passent entre le téléphone et le PC, sur le même Wi-Fi, sans câble ni compte. Éteint au départ : il s'allume dans Réglages, Données,
+« Partage avec le téléphone », ou depuis le panneau « Téléphone » (Alt+Espace, « téléphone »). Tant qu'il est éteint, rien n'écoute sur le réseau.
+
+- **Sur l'iPhone ou l'Android** : installe [LocalSend](https://localsend.org), gratuit. Sous Linux, KDE Connect marche aussi s'il est déjà associé.
+- **Recevoir** : l'encoche descend et dit qui envoie quoi. Rien n'est écrit sans « Recevoir » ; deux minutes sans réponse valent un non. Les fichiers vont dans
+  Téléchargements, sans jamais en remplacer un autre.
+- **Envoyer** : glisse un fichier, les appareils à portée apparaissent sous la zone de dépôt, lâche-le sur l'un d'eux. Ou choisis un fichier de la réserve dans le panneau.
+- Un transfert en cours se suit dans l'encoche, et s'en va avec lui.
+
 ## Quatre dispositions
 
 Meta+Ctrl+J ou les réglages avancés en changent à chaud :
@@ -489,6 +500,11 @@ dans `~/.local/share/lucarne/store.json` (en clair : n'y garde pas de mot de pas
   une application Wayland et une application X11. Sous Windows, essayés seulement sur le Windows de GitHub. L'ouverture dès le début du glisser demande KDE
   avec Xwayland, ou Windows ; ailleurs, l'encoche réagit quand on arrive dessus. Avec un KWin d'avant sa réécriture (6.3 par exemple), elle peut rester ouverte six
   secondes après un glisser abandonné. Glisser hors de l'encoche vers une autre application n'existe pas encore.
+- Partage avec le téléphone (0.14.0) : pas encore installé. Essayé dans le cloud avec le vrai programme LocalSend dans les deux sens, et avec un faux KDE Connect ;
+  jamais avec un vrai téléphone, un vrai KDE ni un vrai Windows. Un appareil dont LocalSend a le chiffrement coupé n'est pas proposé. Si LocalSend tourne aussi sur ce PC,
+  lance-le avant Lucarne : les deux veulent la même porte, et Lucarne sait en prendre une autre. Un pare-feu Linux (ufw ou firewalld) peut cacher le PC ; le panneau propose
+  de l'ouvrir au réseau local. Sous Windows, c'est le pare-feu de Windows qui pose la question. KDE Connect range lui-même ce qu'il reçoit et ouvre lui-même les liens, sans
+  demander à Lucarne, et n'envoie pas de dossiers. Un fichier reçu s'ouvre ou se montre, mais ne se glisse pas encore vers une fenêtre.
 - Lire le texte d'une image : français et anglais sous Linux, langues installées dans Windows sous Windows. Fait pour des captures et des documents nets, pas pour
   l'écriture à la main. L'AppImage emporte le lecteur ; installé depuis les sources, il lui faut `tesseract` et ses données françaises.
 - Résumer et traduire : essayés avec un faux service, jamais avec une vraie clé. Au-delà de 200 000 caractères, le texte est refusé.

@@ -17,6 +17,9 @@ pub mod keyring;
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "linux")]
+#[path = "phone_linux.rs"]
+pub mod phone;
+#[cfg(target_os = "linux")]
 #[path = "probe_linux.rs"]
 pub mod probe;
 #[cfg(target_os = "linux")]
@@ -63,6 +66,9 @@ mod headset;
 pub mod keyring;
 #[cfg(windows)]
 mod notif_win;
+#[cfg(windows)]
+#[path = "phone_win.rs"]
+pub mod phone;
 #[cfg(windows)]
 #[path = "probe_win.rs"]
 pub mod probe;

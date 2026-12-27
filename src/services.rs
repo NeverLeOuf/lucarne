@@ -185,6 +185,10 @@ pub fn start(s: &S) {
     if s.get().cfg.vault {
         crate::vault::open(s, false)
     }
+    let s2 = s.clone();
+    crate::guard::service("partage", move || crate::share::run(&s2));
+    let s2 = s.clone();
+    crate::guard::service("kdeconnect", move || sys::phone::run(&s2));
     sys::start(s);
 }
 

@@ -260,6 +260,15 @@ pub fn run(args: &[String]) -> Result<(), String> {
             w.desks = vec![format!("d{}", i * 3 / n.max(1))]
         }
     }
+    if name == "phone" {
+        s.get().cfg.share = arg != "eteint";
+        s.get().share = std::sync::Arc::new(crate::share::demo(arg))
+    }
+    // Un envoi en route, encoche fermée ; et l'aimant avec des appareils à portée.
+    if name == "transfert" || (name == "aimant" && arg == "telephone") {
+        let what = if name == "aimant" { "" } else { name };
+        s.get().share = std::sync::Arc::new(crate::share::demo(what))
+    }
     if name == "timer" {
         s.get().store.timer = Some(Timer {
             end: chrono::Local::now() + chrono::Duration::seconds(754),
@@ -395,6 +404,9 @@ pub fn run(args: &[String]) -> Result<(), String> {
             d.drag.away = Some(Instant::now());
             d.drag.over = arg == "dessus";
             d.drag.kind = crate::shelf::Kind::Image;
+            if arg == "telephone" {
+                (d.drag.over, d.drag.pos) = (true, Some(pos2(640.0, 180.0)))
+            }
         }
         if f == 2 && name == "depot" {
             let (files, text) = match arg {

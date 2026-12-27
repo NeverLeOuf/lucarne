@@ -388,13 +388,14 @@ pub enum Cmd {
     Music,
     Desks,
     Codes,
+    Phone,
     Guide,
     Studio,
     Do(char),   // lettre du guide
     App(usize), // n-ième icône de la barre
 }
 impl Cmd {
-    pub const ALL: [(&'static str, Cmd); 16] = [
+    pub const ALL: [(&'static str, Cmd); 17] = [
         ("search", Cmd::Search),
         ("switch", Cmd::Switch),
         ("clip", Cmd::Clip),
@@ -410,6 +411,7 @@ impl Cmd {
         ("guide", Cmd::Guide),
         ("desks", Cmd::Desks),
         ("codes", Cmd::Codes),
+        ("phone", Cmd::Phone),
         ("studio", Cmd::Studio),
     ];
     pub fn parse(s: &str) -> Option<Cmd> {
@@ -537,6 +539,7 @@ pub struct Data {
     pub notif_seq: u64,
     pub vault: Arc<crate::vault::Vault>, // codes à 6 chiffres
     pub clips: VecDeque<ClipEntry>,
+    pub share: Arc<crate::share::Share>, // échanges avec le téléphone
     pub own_copy: Option<String>,
     pub apps: Arc<Vec<App>>,
     pub index: Arc<Index>,
@@ -655,6 +658,8 @@ impl Shared {
             x.push(&d.cfg, &c)
         }
         d.cfg = c;
+        // Un service peut attendre ce réglage pour commencer ou s'arrêter.
+        self.poke()
     }
     /// Reprend ce qu'un autre programme de Lucarne a écrit. Faux : le fichier a bougé entre-temps, à relire.
     pub fn reread(&self) -> bool {
@@ -673,6 +678,7 @@ impl Shared {
                 d.index_at = None
             }
             d.cfg = c;
+            self.poke();
             true
         });
         done

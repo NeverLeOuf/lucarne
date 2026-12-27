@@ -2184,6 +2184,15 @@ impl Settings {
             line(
                 ui,
                 t,
+                "Partage avec le téléphone",
+                "Fichiers et liens par LocalSend ou KDE Connect, sur ton réseau seulement. Éteint, Lucarne y est invisible.",
+                |ui| {
+                    toggle(ui, &mut self.c.share, t);
+                },
+            );
+            line(
+                ui,
+                t,
                 "Le son suit le casque Bluetooth",
                 "Il y passe quand le casque se connecte, et revient où il était quand il s'en va. Un choix fait à la main reste.",
                 |ui| {

@@ -408,6 +408,7 @@ pub struct Config {
     pub rhythm: bool,  // les barres de musique suivent le son
     pub updates: bool, // cherche une nouvelle version une fois par jour (Windows)
     pub clipboard: bool,
+    pub share: bool, // échanges avec le téléphone ; éteint, rien n'écoute sur le réseau
     pub notifications: bool,
     pub vault: bool,     // le coffre propose le code quand une page le demande
     pub headset: bool,   // le son passe sur le casque Bluetooth qui se connecte
@@ -926,6 +927,7 @@ impl Config {
             rhythm: true,
             updates: true,
             clipboard: true,
+            share: false,
             notifications: true,
             vault: false,
             headset: true,
