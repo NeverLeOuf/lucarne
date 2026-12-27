@@ -25,7 +25,7 @@ Copy-Item assets\essai-lecture.png $image -Force
 # La source : le bouton gauche enfoncé donne le fichier à gauche, du texte à droite.
 $form = @'
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
-$f = New-Object Windows.Forms.Form; $f.StartPosition = 'Manual'; $f.Bounds = '100,400,600,300'; $f.Text = 'Source'; $f.TopMost = $true
+$f = New-Object Windows.Forms.Form; $f.StartPosition = 'Manual'; $f.Bounds = '100,400,600,300'; $f.Text = 'Source'; $f.TopMost = $true; $f.BackColor = 'Orange'
 $f.Add_Shown({ $f.Activate() })
 $f.Add_MouseDown({
     $d = New-Object Windows.Forms.DataObject
@@ -35,7 +35,8 @@ $f.Add_MouseDown({
 })
 [void]$f.ShowDialog()
 '@.Replace('IMAGE', $image)
-$source = Start-Process pwsh -PassThru -WindowStyle Hidden -ArgumentList '-NoProfile', '-STA', '-EncodedCommand', ([Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($form)))
+# Pas de « -WindowStyle Hidden » : Windows cacherait aussi la fenêtre d'essai, et la souris ne tiendrait rien.
+$source = Start-Process pwsh -PassThru -NoNewWindow -ArgumentList '-NoProfile', '-STA', '-EncodedCommand', ([Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($form)))
 $p = Start-Process $Exe -PassThru
 Start-Sleep 8
 $r = [Windows.Forms.Screen]::PrimaryScreen.Bounds
@@ -50,8 +51,11 @@ function Shot($name) {
 }
 # Points qui diffèrent sous la barre, là où l'encoche s'ouvre.
 function Moved($a, $b) { $n = 0; for ($y = 70; $y -lt 130; $y += 2) { for ($x = $mid - 190; $x -lt $mid + 190; $x += 2) { if ($a.GetPixel($x, $y) -ne $b.GetPixel($x, $y)) { $n++ } } }; $n }
-[Souris]::To(250, 560); Start-Sleep 1
+[Souris]::To(250, 560)
+# Un clic d'abord : la fenêtre d'essai passe devant avant l'image de référence.
+[Souris]::Down(); [Souris]::Up(); Start-Sleep 5
 $rest = Shot 'repos'
+$c = $rest.GetPixel(400, 600); Say ($c.R -gt 200 -and $c.B -lt 60) "la fenêtre d'essai se voit ($($c.Name))"
 [Souris]::Down(); [Souris]::To(300, 620); Start-Sleep 2
 $n = Moved $rest (Shot 'commence'); Say ($n -gt 1500) "un glisser commence loin d'elle, l'encoche s'ouvre ($n points)"
 [Souris]::Up(); Start-Sleep 3
