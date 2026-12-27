@@ -26,7 +26,7 @@ const OUT: f32 = 0.09;
 /// Largeur maximale de la pilule.
 pub(super) const WIDE: f32 = 440.0;
 
-pub(crate) struct PillState {
+pub(super) struct Pill {
     mode: Mode,
     prev: Option<Mode>,
     mix: f32,
@@ -46,16 +46,15 @@ pub(crate) struct PillState {
     pub stash_n: usize,
     pub cell: Option<Cell>,
     here: Vec<Cell>, // compartiments déjà montrés : un nouveau se glisse parmi eux
-    pub typing: bool,
     pub tall: bool,
-    pub screen_h: f32,
+    pub hinge: Vec2, // l'heure dans la pilule, depuis le milieu de son bord
 }
-impl Default for PillState {
+impl Default for Pill {
     fn default() -> Self {
-        Self { mode: Mode::Time, prev: None, mix: 1.0, notif_seq: 0, notif_at: None, vol: None, vol_at: None, light: None, light_at: None, mic: None, plug: None, flash: None, swipe: 0.0, dev: None, dev_at: None, done: None, stash_n: usize::MAX, cell: None, here: vec![], typing: false, tall: false, screen_h: HEIGHT }
+        Self { mode: Mode::Time, prev: None, mix: 1.0, notif_seq: 0, notif_at: None, vol: None, vol_at: None, light: None, light_at: None, mic: None, plug: None, flash: None, swipe: 0.0, dev: None, dev_at: None, done: None, stash_n: usize::MAX, cell: None, here: vec![], tall: false, hinge: vec2(0.0, H / 2.0) }
     }
 }
-impl PillState {
+impl Pill {
     /// Mérite d'apparaître même quand la barre est cachée.
     pub fn alert(&self) -> bool { matches!(self.mode, Mode::Notif | Mode::Done(_) | Mode::Drop | Mode::Toast(_) | Mode::Headset(..)) }
     /// L'heure est là, et rien ne la remplace.
@@ -113,65 +112,21 @@ impl PillState {
     }
     pub fn note(&mut self, g: &'static str, s: String) { self.flash = Some((Instant::now(), g, s)) }
     pub fn finish(&mut self, focus: bool) { self.done = Some((Instant::now(), focus)) }
-}
-
-impl Shell {
-    fn soon(&self, now: DateTime<Local>) -> Option<(&Event, i64)> {
-        self.v.events.iter().filter(|e| !e.all_day).map(|e| (e, (e.at - now).num_seconds())).filter(|e| (-300..=1800).contains(&e.1)).min_by_key(|e| e.1.abs())
-    }
-    fn media_line(&self) -> (String, String) {
-        match (&self.v.lyric, &self.v.media) {
-            (Some((l, _)), _) if !l.is_empty() => (l.clone(), String::new()),
-            (_, Some(m)) => (m.title.clone(), m.artist.clone()),
-            _ => Default::default(),
-        }
-    }
-    /// Qui écoute ou filme en ce moment. Micro coupé : personne n'entend rien.
-    fn live(&self) -> Option<(&'static str, String)> {
-        let s = &self.v.st;
-        if !self.v.cfg.live { return None }
-        // La caméra passe avant : elle suppose presque toujours le micro, et l'inverse surprend plus.
-        let (g, what, by) = if !s.cam_by.is_empty() { (ic::VIDEO_CAMERA, "Caméra", &s.cam_by) } else if !s.mic_by.is_empty() && !s.mic_muted { (ic::MICROPHONE, "Micro", &s.mic_by) } else { return None };
-        // PipeWire ouvre la caméra pour le compte d'une autre application : son nom n'apprend rien.
-        Some((g, match by.iter().find(|n| *n != "pipewire") { Some(n) => format!("{what} : {n}"), None => format!("{what} en service") }))
-    }
-    fn soon_text(s: i64) -> String { if s > 60 { format!("dans {} min", s / 60) } else if s > -60 { "maintenant".into() } else { format!("depuis {} min", -s / 60) } }
-    fn alert_text(a: (&str, f32)) -> String { format!("{} {:.0} {}", a.0, a.1, if a.0 == "Mémoire" { "%" } else { "°C" }) }
-    /// Compartiments présents et leur largeur ; le plus long se serre pour que tout tienne.
-    fn cells(&self, p: &Painter, now: DateTime<Local>) -> Vec<(Cell, f32)> {
-        let date = if self.v.cfg.show_date { width(p, &self.date_label(now), regular(13.0)) + 8.0 } else { 0.0 };
-        let mut v = vec![(Cell::Clock, date + width(p, "00:00", semi(13.0)) + 32.0)];
-        if self.touring() { v.push((Cell::Guide, width(p, "‹  Guide", semi(13.0)) + 32.0)) }
-        if let Some(t) = &self.v.timer { v.push((Cell::Timer, 12.0 + 18.0 + 8.0 + width(p, &hms((t.end - now).num_seconds().max(0)).replace(|c: char| c.is_ascii_digit(), "0"), semi(13.0)) + 16.0)) }
-        if let Some((e, s)) = self.soon(now) { v.push((Cell::Soon, 12.0 + 18.0 + 8.0 + width(p, &e.title, semi(13.0)).min(110.0) + 8.0 + width(p, &Self::soon_text(s), regular(13.0)) + 16.0)) }
-        if self.v.cfg.info_in_pill() && let Some(a) = self.v.alert { v.push((Cell::Alert, 12.0 + 18.0 + 8.0 + width(p, &Self::alert_text(a), semi(13.0)) + 16.0)) }
-        if let Some((_, s)) = self.live() { v.push((Cell::Live, 12.0 + 18.0 + 8.0 + width(p, &s, semi(13.0)).min(130.0) + 16.0)) }
-        // Réseau et son, sauf quand leurs boutons sont déjà juste à côté.
-        let c = &self.v.cfg;
-        if c.pill_status && (c.status_in_pill() || (c.split && !c.status_top())) { v.push((Cell::Controls, 72.0)) }
-        if self.v.media.as_ref().is_some_and(|m| m.playing) {
-            let (a, b) = self.media_line();
-            let want = 12.0 + 22.0 + 8.0 + width(p, &a, semi(13.0)) + if b.is_empty() { 0.0 } else { width(p, &b, regular(13.0)) + 8.0 } + 12.0 + 18.0 + 16.0;
-            let room = WIDE - v.iter().map(|c| c.1).sum::<f32>();
-            // Trop serré pour un titre : la pochette et les barres suffisent.
-            v.insert(1, (Cell::Media, if room < 190.0 { 78.0 } else { want.min(room) }));
-        }
-        v
-    }
-    pub(super) fn pill_width(&mut self, p: &Painter, now: DateTime<Local>) -> f32 {
+    pub fn width(&mut self, p: &Painter, cx: &Look) -> f32 {
+        let now = cx.clock;
         // Fin du minuteur : détectée ici car la pilule en a besoin tout de suite.
-        if self.lead && let Some(t) = &self.v.timer && t.end <= now {
-            self.pill.finish(t.focus);
-            self.s.get().store.timer = None;
-            self.s.save_store();
+        if cx.lead && let Some(t) = &cx.v.timer && t.end <= now {
+            self.finish(t.focus);
+            cx.s.get().store.timer = None;
+            cx.s.save_store();
             spawn("son", crate::sys::chime);
             p.ctx().request_repaint();
         }
         let w = |s: &str| width(p, s, semi(13.0));
-        (match &self.pill.mode {
-            Mode::Time => self.cells(p, now).iter().map(|c| c.1).sum(),
+        (match &self.mode {
+            Mode::Time => cells(p, cx).iter().map(|c| c.1).sum(),
             Mode::Drop => 260.0,
-            Mode::Notif => { let n = self.v.notifs.first(); if n.is_some_and(|n| n.code.is_some()) { 300.0 } else { n.map_or(0.0, |n| w(&n.title) + 12.0 + width(p, &n.body.chars().take(60).collect::<String>(), regular(13.0))) + 60.0 } }
+            Mode::Notif => { let n = cx.v.notifs.first(); if n.is_some_and(|n| n.code.is_some()) { 300.0 } else { n.map_or(0.0, |n| w(&n.title) + 12.0 + width(p, &n.body.chars().take(60).collect::<String>(), regular(13.0))) + 60.0 } }
             Mode::Toast(s) => w(s) + 58.0,
             Mode::Volume | Mode::Light => 220.0,
             Mode::Flash(_, s) => w(s) + 58.0,
@@ -179,41 +134,43 @@ impl Shell {
             Mode::Done(_) => 220.0,
         }).clamp(72.0, WIDE)
     }
+}
 
-    pub(super) fn draw_pill(&mut self, ui: &mut Ui, r: Rect, now: DateTime<Local>) {
+impl Island for Pill {
+    fn draw(&mut self, ui: &mut Ui, r: Rect, cx: &mut Cx) {
         let id = ui.scope_id().with("pilule");
-        let resp = ui.interact(self.reach(r, Slot::Pill), id, Sense::click());
-        let k = self.pill.mix;
+        let resp = ui.interact(cx.reach(r, Slot::Pill), id, Sense::click());
+        let k = self.mix;
         let (out, e) = ((k * SWAP / OUT).min(1.0), ease((k * SWAP - OUT) / (SWAP - OUT)));
         let far = if pace().kind == Motion::Calm { 0.0 } else { 8.0 };
         let base = ui.opacity();
-        if let Some(m) = self.pill.prev.clone() && out < 1.0 {
+        if let Some(m) = self.prev.clone() && out < 1.0 {
             ui.set_opacity(base * (1.0 - out));
-            self.draw_mode(ui, r.translate(vec2(0.0, -far * out)), &m, now);
+            self.show(ui, r.translate(vec2(0.0, -far * out)), &m, cx);
         }
         ui.set_opacity(base * e);
-        self.draw_mode(ui, r.translate(vec2(0.0, far * (1.0 - e))), &self.pill.mode.clone(), now);
+        self.show(ui, r.translate(vec2(0.0, far * (1.0 - e))), &self.mode.clone(), cx);
         ui.set_opacity(base);
         if resp.hovered() { ui.ctx().set_cursor_icon(CursorIcon::PointingHand) }
-        let lit = fade(ui.ctx(), id.with("lueur"), resp.hovered() && self.open == Open::None, 0.14);
-        if lit > 0.0 { let low = self.low(Slot::Pill); gleam(ui.painter(), pos2(r.center().x, if low { r.top() + 2.5 } else { r.bottom() - 2.5 }), 26.0 + 14.0 * lit, if low { -16.0 } else { 16.0 }, &self.t, lit) }
+        let lit = fade(ui.ctx(), id.with("lueur"), resp.hovered() && cx.open == Open::None, 0.14);
+        if lit > 0.0 { let low = cx.low(Slot::Pill); gleam(ui.painter(), pos2(r.center().x, if low { r.top() + 2.5 } else { r.bottom() - 2.5 }), 26.0 + 14.0 * lit, if low { -16.0 } else { 16.0 }, &cx.t, lit) }
         if resp.clicked() {
-            match self.pill.mode.clone() {
+            match self.mode.clone() {
                 Mode::Notif => {
-                    if let Some(c) = self.v.notifs.first().and_then(|n| n.code.clone()) {
-                        self.s.act(Action::Copy(c));
-                        self.s.toast("Code copié");
+                    if let Some(c) = cx.v.notifs.first().and_then(|n| n.code.clone()) {
+                        cx.s.act(Action::Copy(c));
+                        cx.s.toast("Code copié");
                     }
-                    self.pill.notif_at = None;
+                    self.notif_at = None;
                 }
-                Mode::Done(_) => self.pill.done = None,
-                _ => match self.pill.cell {
-                    Some(Cell::Guide) if self.touring() => self.set_open(Open::Guide),
-                    Some(Cell::Media) => self.set_open(Open::Music),
-                    Some(Cell::Alert) => { self.hub_tab = 3; self.set_open(Open::Hub) }
-                    Some(Cell::Timer) => { self.hub_tab = 2; self.set_open(Open::Hub) }
-                    Some(Cell::Controls | Cell::Live) => { self.hub_tab = 5; self.set_open(Open::Hub) }
-                    _ => self.set_open(Open::Calendar),
+                Mode::Done(_) => self.done = None,
+                _ => match self.cell {
+                    Some(Cell::Guide) if cx.touring => cx.go(Open::Guide),
+                    Some(Cell::Media) => cx.go(Open::Music),
+                    Some(Cell::Alert) => { cx.ask(Ask::Page(3)) }
+                    Some(Cell::Timer) => { cx.ask(Ask::Page(2)) }
+                    Some(Cell::Controls | Cell::Live) => { cx.ask(Ask::Page(5)) }
+                    _ => cx.go(Open::Calendar),
                 },
             }
         }
@@ -221,21 +178,22 @@ impl Shell {
         if resp.hovered() {
             let d = ui.input(|i| i.smooth_scroll_delta());
             if d.y != 0.0 && d.x.abs() < d.y.abs() {
-                let v = (self.v.st.vol + d.y / 900.0).clamp(0.0, 1.0);
-                self.s.get().status.vol = v;
-                self.s.act(Action::Volume(v));
+                let v = (cx.v.st.vol + d.y / 900.0).clamp(0.0, 1.0);
+                cx.s.get().status.vol = v;
+                cx.s.act(Action::Volume(v));
             }
-            if self.v.media.is_some() && d.x.abs() > d.y.abs() {
-                self.pill.swipe += d.x;
-                if self.pill.swipe.abs() > 70.0 { self.s.act(Action::Media(if self.pill.swipe < 0.0 { "Next" } else { "Previous" })); self.pill.swipe = 0.0 }
-            } else if d.x == 0.0 { self.pill.swipe *= 0.9 }
+            if cx.v.media.is_some() && d.x.abs() > d.y.abs() {
+                self.swipe += d.x;
+                if self.swipe.abs() > 70.0 { cx.s.act(Action::Media(if self.swipe < 0.0 { "Next" } else { "Previous" })); self.swipe = 0.0 }
+            } else if d.x == 0.0 { self.swipe *= 0.9 }
         }
-        if resp.middle_clicked() && self.v.media.is_some() { self.s.act(Action::Media("PlayPause")) }
-        if resp.secondary_clicked() { self.s.act(Action::Tool(vec!["settings".into()])) }
+        if resp.middle_clicked() && cx.v.media.is_some() { cx.s.act(Action::Media("PlayPause")) }
+        if resp.secondary_clicked() { cx.s.act(Action::Tool(vec!["settings".into()])) }
     }
-
-    fn draw_mode(&mut self, ui: &mut Ui, r: Rect, m: &Mode, now: DateTime<Local>) {
-        let t = self.t;
+}
+impl Pill {
+    fn show(&mut self, ui: &mut Ui, r: Rect, m: &Mode, cx: &mut Cx) {
+        let t = cx.t;
         let p = ui.painter().clone();
         let y = r.center().y;
         let lead = pos2(r.left() + 20.0, y);
@@ -243,15 +201,15 @@ impl Shell {
         let tx = r.left() + 38.0;
         let room = r.right() - 16.0 - tx;
         match m {
-            Mode::Time => self.draw_cells(ui, r, now),
+            Mode::Time => self.draw_cells(ui, r, cx),
             Mode::Drop => {
                 ico(ic::TRAY, t.accent);
                 text(&p, pos2(tx, y), Align2::LEFT_CENTER, "Déposer pour garder sous la main", semi(12.0), t.text);
             }
             Mode::Notif => {
-                let Some(n) = self.v.notifs.first() else { return };
+                let Some(n) = cx.v.notifs.first() else { return };
                 if let Some(c) = &n.code {
-                    let left = 1.0 - self.pill.notif_at.map_or(1.0, |t| t.elapsed().as_secs_f32() / 30.0);
+                    let left = 1.0 - self.notif_at.map_or(1.0, |t| t.elapsed().as_secs_f32() / 30.0);
                     ring(&p, lead, 8.0, left, 2.5, t.fill, t.raised);
                     text(&p, pos2(tx, y), Align2::LEFT_CENTER, c, display(15.0), t.text);
                     text(&p, pos2(r.right() - 16.0, y), Align2::RIGHT_CENTER, "Cliquer pour copier", regular(12.0), t.dim);
@@ -265,7 +223,7 @@ impl Shell {
             Mode::Flash(g, s) => { ico(g, t.accent); text_clip(&p, pos2(tx, y), Align2::LEFT_CENTER, s, semi(13.0), t.text, room); }
             Mode::Volume | Mode::Light => {
                 let light = *m == Mode::Light;
-                let (v, mute) = if light { (self.v.st.brightness.unwrap_or(0.0), false) } else { (self.v.st.vol, self.v.st.muted) };
+                let (v, mute) = if light { (cx.v.st.brightness.unwrap_or(0.0), false) } else { (cx.v.st.vol, cx.v.st.muted) };
                 ico(if light { ic::SUN } else { vol_icon(v, mute) }, t.accent);
                 let bar = Rect::from_min_max(pos2(tx, y - 3.0), pos2(r.right() - 46.0, y + 3.0));
                 rr(&p, bar, FULL, t.raised);
@@ -281,16 +239,16 @@ impl Shell {
             Mode::Done(f) => { ico(ic::BELL, t.accent); text(&p, pos2(tx, y), Align2::LEFT_CENTER, if *f { "Session terminée, bravo !" } else { "Minuteur terminé" }, semi(13.0), t.text); }
         }
     }
-
-    fn draw_cells(&mut self, ui: &mut Ui, r: Rect, now: DateTime<Local>) {
-        let t = self.t;
+    fn draw_cells(&mut self, ui: &mut Ui, r: Rect, cx: &mut Cx) {
+        let now = cx.clock;
+        let t = cx.t;
         let p = ui.painter().clone();
         let y = r.center().y;
-        let cells = self.cells(&p, now);
-        let mouse = ui.input(|i| i.pointer.hover_pos()).filter(|m| self.reach(r, Slot::Pill).contains(*m));
+        let cells = cells(&p, cx);
+        let mouse = ui.input(|i| i.pointer.hover_pos()).filter(|m| cx.reach(r, Slot::Pill).contains(*m));
         let mut x = r.center().x - cells.iter().map(|c| c.1).sum::<f32>() / 2.0;
         // Un compartiment arrive ou s'en va : les autres glissent jusqu'à leur nouvelle place, l'heure comprise.
-        let was = std::mem::replace(&mut self.pill.here, cells.iter().map(|c| c.0).collect());
+        let was = std::mem::replace(&mut self.here, cells.iter().map(|c| c.0).collect());
         let base = ui.opacity();
         for (n, (c, w)) in cells.into_iter().enumerate() {
             let (at, seen) = (ui.scope_id().with(("place", c)), ui.scope_id().with(("là", c)));
@@ -302,7 +260,7 @@ impl Shell {
             let q = Rect::from_min_size(pos2(r.center().x + left, r.top()), vec2(w, r.height()));
             x += w;
             let over = mouse.is_some_and(|m| q.x_range().contains(m.x));
-            if over { self.pill.cell = Some(c) }
+            if over { self.cell = Some(c) }
             let h = fade(ui.ctx(), ui.scope_id().with(("case", c)), over, 0.12);
             rr(&p, q.shrink(4.0), FULL, t.raised.gamma_multiply(h * 0.7));
             if n > 0 { sep(&p, q.left(), y, &t) }
@@ -311,48 +269,48 @@ impl Shell {
             match c {
                 Cell::Clock => {
                     // Le panneau s'ouvre : c'est `draw_hinge` qui porte l'heure, d'ici jusqu'à son coin.
-                    let gone = self.body[Slot::Pill].prog > 0.0 && self.body[Slot::Pill].shown == Open::Hub && self.pill.idle();
+                    let gone = cx.hub && self.idle();
                     let a = text(&p, pos2(right, y), Align2::RIGHT_CENTER, now.format("%H:%M"), semi(13.0), if gone { Color32::TRANSPARENT } else { t.text });
-                    if !gone { self.hinge = vec2(a.center().x - r.center().x, if self.low(Slot::Pill) { r.bottom() - y } else { y - r.top() }) }
-                    if self.v.cfg.show_date { text(&p, pos2(a.left() - 8.0, y), Align2::RIGHT_CENTER, self.date_label(now), regular(13.0), t.dim); }
+                    if !gone { self.hinge = vec2(a.center().x - r.center().x, if cx.low(Slot::Pill) { r.bottom() - y } else { y - r.top() }) }
+                    if cx.v.cfg.show_date { text(&p, pos2(a.left() - 8.0, y), Align2::RIGHT_CENTER, date_label(now), regular(13.0), t.dim); }
                 }
                 Cell::Timer => {
-                    let Some(tm) = &self.v.timer else { continue };
+                    let Some(tm) = &cx.v.timer else { continue };
                     let left = (tm.end - now).num_milliseconds() as f32 / 1000.0;
                     ring(&p, lead, 8.0, left / tm.total.max(1) as f32, 2.5, t.fill, t.raised);
                     text(&p, pos2(tx, y), Align2::LEFT_CENTER, hms(left.ceil() as i64), semi(13.0), t.text);
                 }
                 Cell::Guide => { text(&p, q.center(), Align2::CENTER_CENTER, "‹  Guide", semi(13.0), t.accent.lerp_to_gamma(t.text, h)); }
                 Cell::Controls => {
-                    let muted = self.v.st.muted;
-                    for (x, g, warn) in [(-13.0, self.net().0, false), (13.0, vol_icon(self.v.st.vol, muted), muted)] { text(&p, pos2(q.center().x + x, y), Align2::CENTER_CENTER, g, icon(18.0), if warn { t.warn } else { t.dim.lerp_to_gamma(t.text, 0.6 + 0.4 * h) }); }
+                    let muted = cx.v.st.muted;
+                    for (x, g, warn) in [(-13.0, cx.v.net().0, false), (13.0, vol_icon(cx.v.st.vol, muted), muted)] { text(&p, pos2(q.center().x + x, y), Align2::CENTER_CENTER, g, icon(18.0), if warn { t.warn } else { t.dim.lerp_to_gamma(t.text, 0.6 + 0.4 * h) }); }
                 }
                 Cell::Live => {
-                    let Some((g, s)) = self.live() else { continue };
+                    let Some((g, s)) = cx.v.live() else { continue };
                     text(&p, lead, Align2::CENTER_CENTER, g, icon_fill(18.0), t.warn);
                     text_clip(&p, pos2(tx, y), Align2::LEFT_CENTER, &s, semi(13.0), t.text, right - tx + 1.0);
                 }
                 Cell::Alert => {
-                    let Some(a) = self.v.alert else { continue };
+                    let Some(a) = cx.v.alert else { continue };
                     text(&p, lead, Align2::CENTER_CENTER, ic::GAUGE, icon_fill(18.0), t.warn);
-                    text(&p, pos2(tx, y), Align2::LEFT_CENTER, Self::alert_text(a), semi(13.0), t.text);
+                    text(&p, pos2(tx, y), Align2::LEFT_CENTER, alert_text(a), semi(13.0), t.text);
                 }
                 Cell::Soon => {
-                    let Some((e, s)) = self.soon(now) else { continue };
+                    let Some((e, s)) = cx.v.soon(now) else { continue };
                     text(&p, lead, Align2::CENTER_CENTER, ic::CALENDAR_BLANK, icon_fill(18.0), t.accent);
-                    let b = text(&p, pos2(right, y), Align2::RIGHT_CENTER, Self::soon_text(s), regular(13.0), t.dim);
+                    let b = text(&p, pos2(right, y), Align2::RIGHT_CENTER, soon_text(s), regular(13.0), t.dim);
                     text_clip(&p, pos2(tx, y), Align2::LEFT_CENTER, &e.title, semi(13.0), t.text, b.left() - tx - 7.0);
                 }
                 Cell::Media => {
-                    let (a, b) = self.media_line();
-                    let (art, len) = self.v.media.as_ref().map(|m| (m.art.clone(), m.len)).unwrap_or_default();
-                    let pos = self.v.media_pos.0 + self.v.media_pos.1.map_or(0.0, |t| t.elapsed().as_secs_f64());
+                    let (a, b) = cx.v.media_line();
+                    let (art, len) = cx.v.media.as_ref().map(|m| (m.art.clone(), m.len)).unwrap_or_default();
+                    let pos = cx.v.media_at();
                     // Couleur tirée de la pochette.
-                    let hue = self.img.tint(&art).map_or(t.accent, |c| vivid(c, t.dark));
+                    let hue = cx.img.tint(&art).map_or(t.accent, |c| vivid(c, t.dark));
                     let lead = pos2(q.left() + 23.0, y);
-                    if let Some(x) = self.img.get(&art, 256) { cover(&p, Rect::from_center_size(lead, Vec2::splat(18.0)), FULL, &x, 1.0) } else { text(&p, lead, Align2::CENTER_CENTER, ic::MUSIC_NOTE, icon_fill(12.0), hue); }
+                    if let Some(x) = cx.img.get(&art, 256) { cover(&p, Rect::from_center_size(lead, Vec2::splat(18.0)), FULL, &x, 1.0) } else { text(&p, lead, Align2::CENTER_CENTER, ic::MUSIC_NOTE, icon_fill(12.0), hue); }
                     if len > 0.0 { ring(&p, lead, 11.0, (pos / len) as f32, 2.0, hue, t.raised) }
-                    music_bars(&p, pos2(right - 9.0, y), 5, 14.0, self.now, hue);
+                    music_bars(&p, pos2(right - 9.0, y), 5, 14.0, cx.now, hue);
                     let (tx, room) = (q.left() + 42.0, right - 18.0 - 12.0 - q.left() - 42.0);
                     if room > 20.0 {
                         let w = text_clip(&p, pos2(tx, y), Align2::LEFT_CENTER, &a, semi(13.0), t.text, room + 1.0);
@@ -363,6 +321,33 @@ impl Shell {
         }
         ui.set_opacity(base);
     }
+}
+fn date_label(now: DateTime<Local>) -> String {
+    format!("{} {}", day_short(now.weekday()), now.day())
+}
+fn soon_text(s: i64) -> String { if s > 60 { format!("dans {} min", s / 60) } else if s > -60 { "maintenant".into() } else { format!("depuis {} min", -s / 60) } }
+fn alert_text(a: (&str, f32)) -> String { format!("{} {:.0} {}", a.0, a.1, if a.0 == "Mémoire" { "%" } else { "°C" }) }
+/// Compartiments présents et leur largeur ; le plus long se serre pour que tout tienne.
+fn cells(p: &Painter, cx: &Look) -> Vec<(Cell, f32)> {
+    let now = cx.clock;
+    let date = if cx.v.cfg.show_date { width(p, &date_label(now), regular(13.0)) + 8.0 } else { 0.0 };
+    let mut v = vec![(Cell::Clock, date + width(p, "00:00", semi(13.0)) + 32.0)];
+    if cx.touring { v.push((Cell::Guide, width(p, "‹  Guide", semi(13.0)) + 32.0)) }
+    if let Some(t) = &cx.v.timer { v.push((Cell::Timer, 12.0 + 18.0 + 8.0 + width(p, &hms((t.end - now).num_seconds().max(0)).replace(|c: char| c.is_ascii_digit(), "0"), semi(13.0)) + 16.0)) }
+    if let Some((e, s)) = cx.v.soon(now) { v.push((Cell::Soon, 12.0 + 18.0 + 8.0 + width(p, &e.title, semi(13.0)).min(110.0) + 8.0 + width(p, &soon_text(s), regular(13.0)) + 16.0)) }
+    if cx.v.cfg.info_in_pill() && let Some(a) = cx.v.alert { v.push((Cell::Alert, 12.0 + 18.0 + 8.0 + width(p, &alert_text(a), semi(13.0)) + 16.0)) }
+    if let Some((_, s)) = cx.v.live() { v.push((Cell::Live, 12.0 + 18.0 + 8.0 + width(p, &s, semi(13.0)).min(130.0) + 16.0)) }
+    // Réseau et son, sauf quand leurs boutons sont déjà juste à côté.
+    let c = &cx.v.cfg;
+    if c.pill_status && (c.status_in_pill() || (c.split && !c.status_top())) { v.push((Cell::Controls, 72.0)) }
+    if cx.v.media.as_ref().is_some_and(|m| m.playing) {
+        let (a, b) = cx.v.media_line();
+        let want = 12.0 + 22.0 + 8.0 + width(p, &a, semi(13.0)) + if b.is_empty() { 0.0 } else { width(p, &b, regular(13.0)) + 8.0 } + 12.0 + 18.0 + 16.0;
+        let room = WIDE - v.iter().map(|c| c.1).sum::<f32>();
+        // Trop serré pour un titre : la pochette et les barres suffisent.
+        v.insert(1, (Cell::Media, if room < 190.0 { 78.0 } else { want.min(room) }));
+    }
+    v
 }
 
 /// Barres de musique : un mouvement qui vit, pas une mesure du son.
