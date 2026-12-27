@@ -446,11 +446,12 @@ impl Panel for Studio {
         }
         y += 44.0;
 
-        // Zone 2 : Tiroir de widgets avec aperçu en direct (grille 3 × 2).
+        // Zone 2 : Tiroir de widgets avec aperçu en direct (grille 3 × 2, hauteur adaptée à l'écran).
         title(&p, pos2(l, y), "Tiroir de modules (aperçu en direct)", &t);
         y += 16.0;
+        let fy = r.bottom() - 32.0;
         let cw = (w - 16.0) / 3.0;
-        let ch = 128.0;
+        let ch = ((fy - 32.0 - y - 8.0) / 2.0).clamp(96.0, 128.0);
         for (i, wid) in Module::ALL.into_iter().enumerate() {
             let col = (i % 3) as f32;
             let row = (i / 3) as f32;
@@ -602,7 +603,6 @@ impl Panel for Studio {
         }
 
         // Pied de panneau.
-        let fy = r.bottom() - 32.0;
         hrule(&p, Rangef::new(l, l + w), fy - 24.0, &t);
         text(
             &p,
@@ -612,12 +612,14 @@ impl Panel for Studio {
             regular(12.0),
             t.dim,
         );
-        if cx.chip(
-            ui,
-            Rect::from_center_size(pos2(l + w - 180.0, fy), vec2(116.0, 32.0)),
-            "Tout retirer",
-            "studio vider",
-        ) {
+        if !cx.v.cfg.studio.is_empty()
+            && cx.chip(
+                ui,
+                Rect::from_center_size(pos2(l + w - 176.0, fy), vec2(112.0, 32.0)),
+                "Tout retirer",
+                "studio vider",
+            )
+        {
             cx.s.set(|c| c.studio.clear());
         }
         let mut ok_r = Rect::from_center_size(pos2(l + w - 56.0, fy), vec2(112.0, 32.0));

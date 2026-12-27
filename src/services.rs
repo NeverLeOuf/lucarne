@@ -195,6 +195,7 @@ fn run(s: &S, a: Action) {
             s.get().own_copy = Some(t.clone());
             sys::copy(&t)
         }
+        Action::CopyImage(p) => sys::copy_image(&p),
         Action::CopyFiles(v) => sys::copy_files(&v).map(|_| {
             s.toast(if v.len() > 1 {
                 "Fichiers copiés, prêts à coller"

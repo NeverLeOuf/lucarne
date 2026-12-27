@@ -80,7 +80,7 @@ impl Panel for AppMenu {
                     0.0
                 }
                 + list(acts)
-                + list(self.recents.lock().unwrap().len())
+                + list(self.recents.lock().unwrap_or_else(|e| e.into_inner()).len())
                 + if i
                     .as_ref()
                     .is_some_and(|i| i.app.is_some() || i.wins.len() > 1)
@@ -99,7 +99,7 @@ impl Panel for AppMenu {
             spawn("recents", move || {
                 let v = crate::sys::recents(&a);
                 if !v.is_empty() {
-                    *slot.lock().unwrap() = v;
+                    *slot.lock().unwrap_or_else(|e| e.into_inner()) = v;
                     s.update(|_| true)
                 }
             });

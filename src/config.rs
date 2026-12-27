@@ -53,13 +53,13 @@ pub enum Shade {
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum Show {
     /// S'efface devant une fenêtre.
-    #[default]
     #[serde(rename = "esquive")]
     Dodge,
     /// Jamais, sauf si on l'appelle.
     #[serde(rename = "cachee")]
     Hidden,
-    /// Toujours.
+    /// Toujours visible (s'efface uniquement devant un plein écran).
+    #[default]
     #[serde(rename = "fixe")]
     Fixed,
 }
@@ -604,7 +604,7 @@ impl Config {
         (self.mode, self.pill_mode) = if i == BARE {
             (Show::Hidden, Show::Hidden)
         } else {
-            (Show::Dodge, Show::Dodge)
+            (Show::Fixed, Show::Fixed)
         };
         self.buttons = if i == PRO {
             vec![
@@ -789,7 +789,7 @@ pub const PRESETS: [(usize, &str, &str, &str); 4] = [
         FLUID,
         "Signature Smooth",
         "Fluide et vivante",
-        "Encoche vivante au centre, statuts indépendants à droite, dock fluide en bas. Tout s'efface devant tes fenêtres.",
+        "Encoche vivante au centre, statuts indépendants à droite, dock fluide en bas. Toujours visible, s'efface en plein écran.",
     ),
     (
         PRO,
@@ -913,7 +913,7 @@ impl Config {
             accent: Accent::Auto,
             opacity: 1.0,
             bottom: false,
-            mode: Show::Dodge,
+            mode: Show::Fixed,
             delay: 0.12,
             peek: true,
             show_apps: true,
@@ -931,7 +931,7 @@ impl Config {
             headset: true,
             labels: false,
             split: false,
-            pill_mode: Show::Dodge,
+            pill_mode: Show::Fixed,
             info: Info::Auto,
             status: Place::Bar,
             buttons: MINIMAL.to_vec(),
@@ -1499,7 +1499,7 @@ mod tests {
             r#"{"mode":"flottante","palette":"futur","delay":null,"accent":"NaN","city":"Lille","solid":true,"widgets":["cpu","lune","temp"]}"#,
         ));
         assert!(
-            c.mode == Show::Dodge
+            c.mode == Show::Fixed
                 && c.palette == Colors::Wall
                 && c.delay == 0.12
                 && c.accent == Accent::Auto

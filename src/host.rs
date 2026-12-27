@@ -137,9 +137,13 @@ impl eframe::App for Host {
             #[cfg(not(windows))]
             crate::sys::x11::focus(kb);
         }
-        if self.shell.quit {
+        if self.shell.quit || crate::sys::stop_requested() {
             ctx.send_viewport_cmd(V::Close)
         }
+    }
+    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        self.s.flush();
+        crate::sys::stop();
     }
 }
 

@@ -54,6 +54,12 @@ pub(super) static STATE: OnceLock<S> = OnceLock::new();
 static HWND_BAR: AtomicIsize = AtomicIsize::new(0);
 static PREV: AtomicIsize = AtomicIsize::new(0);
 static HIDDEN: AtomicBool = AtomicBool::new(false);
+static STOPPING: AtomicBool = AtomicBool::new(false);
+static STOPPED: AtomicBool = AtomicBool::new(false);
+
+pub fn stop_requested() -> bool {
+    STOPPING.load(Relaxed)
+}
 
 /// Une sonnette : Windows la tire quand quelque chose change, et le fil qui l'attend dort le reste du temps.
 pub(super) struct Bell(Mutex<bool>, Condvar);
@@ -151,6 +157,11 @@ unsafe extern "system" fn wndproc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRES
     }
     match m {
         WM_CLIPBOARDUPDATE => CLIP.ring(),
+        WM_QUERYENDSESSION => return LRESULT(1),
+        WM_ENDSESSION | WM_CLOSE | WM_DESTROY => {
+            stop();
+            push(Cmd::Quit);
+        }
         // Batterie, secteur, réveil : la lecture du son s'en charge avec le reste.
         WM_POWERBROADCAST => {
             SOUND.ring();
@@ -422,6 +433,9 @@ pub fn grab_focus(on: bool) {
     }
 }
 pub(super) fn taskbar(hide: bool) {
+    if hide && STOPPING.load(Relaxed) {
+        return;
+    }
     if HIDDEN.swap(hide, Relaxed) == hide && !hide {
         return;
     }
@@ -435,6 +449,19 @@ pub(super) fn taskbar(hide: bool) {
         let mut after = None;
         while let Ok(h) = FindWindowExW(None, after, w!("Shell_SecondaryTrayWnd"), None) {
             let _ = ShowWindow(h, c);
+            after = Some(h)
+        }
+    }
+}
+fn force_restore_taskbar() {
+    HIDDEN.store(false, Relaxed);
+    unsafe {
+        if let Some(h) = super::tray_win::real() {
+            let _ = ShowWindow(h, SW_SHOWNA);
+        }
+        let mut after = None;
+        while let Ok(h) = FindWindowExW(None, after, w!("Shell_SecondaryTrayWnd"), None) {
+            let _ = ShowWindow(h, SW_SHOWNA);
             after = Some(h)
         }
     }
@@ -480,7 +507,11 @@ pub fn start(s: &S) {
     }
 }
 pub fn stop() {
-    taskbar(false);
+    STOPPING.store(true, Relaxed);
+    if STOPPED.swap(true, Relaxed) {
+        return;
+    }
+    force_restore_taskbar();
     unsafe {
         let mut a = APPBARDATA {
             cbSize: size_of::<APPBARDATA>() as u32,
@@ -703,6 +734,12 @@ fn win_loop(s: &S) {
                 let on = all.iter().find(|s| s.id == on).unwrap_or(&main);
                 // Les bandes surveillées sont celles de l'écran qui porte la barre.
                 let here = up && r.left < sw && r.right > 0;
+                let fs = up
+                    && r.left <= on.area.left
+                    && r.top <= on.area.top
+                    && r.right >= on.area.right
+                    && r.bottom >= on.area.bottom
+                    && !title.eq_ignore_ascii_case("Program Manager");
                 Win {
                     id: id.to_string(),
                     title,
@@ -714,9 +751,9 @@ fn win_loop(s: &S) {
                     urgent: false,
                     desks: vec![],
                     bare: false,
+                    fullscreen: fs,
                     area: up.then(|| placed(&r, on)),
                     out: on.name.clone(),
-                    ..Default::default()
                 }
             })
             .collect();
@@ -727,12 +764,14 @@ fn win_loop(s: &S) {
             c
         });
         edge(); // la barre a pu changer de place sous une souris immobile
-        // La barre des tâches se remontre à sa guise : on la range à chaque changement.
-        let hide = s.get().cfg.hide_taskbar;
-        if hide || HIDDEN.load(Relaxed) {
-            taskbar(hide)
+        // La barre des tâches se remontre à sa guise : on la range à chaque changement (sauf pendant l'arrêt).
+        if !STOPPING.load(Relaxed) {
+            let hide = s.get().cfg.hide_taskbar;
+            if hide || HIDDEN.load(Relaxed) {
+                taskbar(hide)
+            }
+            super::tray_win::tend(hide);
         }
-        super::tray_win::tend(hide);
         // Tout ne s'annonce pas : un coup d'œil de loin en loin.
         STIR.wait(Duration::from_secs(10));
         // Une fenêtre qu'on déplace prévient cent fois par seconde.
@@ -959,16 +998,27 @@ fn clip_loop(s: &S) {
         {
             continue;
         }
-        if let Ok(t) = arboard::Clipboard::new().and_then(|mut c| c.get_text())
-            && !t.trim().is_empty()
-            && t.len() < 1 << 20
-        {
-            s.update(|d| {
-                d.clips.retain(|c| *c != t);
-                d.clips.push_front(t);
-                d.clips.truncate(60);
-                true
-            });
+        if let Ok(mut c) = arboard::Clipboard::new() {
+            let entry = if let Ok(files) = c.get().file_list()
+                && !files.is_empty()
+            {
+                Some(ClipEntry::Files(files))
+            } else if let Ok(t) = c.get_text()
+                && !t.trim().is_empty()
+                && t.len() < 1 << 20
+            {
+                Some(ClipEntry::Text(t))
+            } else {
+                None
+            };
+            if let Some(entry) = entry {
+                s.update(|d| {
+                    d.clips.retain(|x| *x != entry);
+                    d.clips.push_front(entry);
+                    d.clips.truncate(60);
+                    true
+                });
+            }
         }
     }
 }
@@ -1151,6 +1201,9 @@ pub fn copy(t: &str) -> Result<(), String> {
     arboard::Clipboard::new()
         .and_then(|mut c| c.set_text(t))
         .map_err(|e| e.to_string())
+}
+pub fn copy_image(p: &Path) -> Result<(), String> {
+    super::drag::copy_files(&[p.to_path_buf()])
 }
 
 // ---------- actions ----------
@@ -1762,7 +1815,12 @@ mod essais {
         std::thread::sleep(Duration::from_millis(700));
         copy("texte d'essai").unwrap();
         assert!(
-            wait(|| s.get().clips.iter().any(|c| c == "texte d'essai")),
+            wait(|| {
+                s.get()
+                    .clips
+                    .iter()
+                    .any(|c| c.as_text() == Some("texte d'essai"))
+            }),
             "copie vue"
         );
         unsafe {

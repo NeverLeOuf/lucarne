@@ -1192,7 +1192,10 @@ impl Search {
         }
         let (store, clip) = {
             let d = cx.s.get();
-            (d.store.clone(), d.clips.front().cloned())
+            (
+                d.store.clone(),
+                d.clips.front().and_then(|c| c.as_text()).map(str::to_owned),
+            )
         };
         let q = self.pick.q.trim().to_owned();
         let all = self.kind == Kind::All;
@@ -1666,6 +1669,7 @@ impl Search {
             for c in d
                 .clips
                 .iter()
+                .filter_map(|c| c.as_text())
                 .filter(|c| index::fold(&c.chars().take(2000).collect::<String>()).contains(&f))
                 .take(3)
             {
@@ -1674,7 +1678,7 @@ impl Search {
                     c.trim().chars().take(200).collect::<String>(),
                     "Dans ce que tu as copié",
                     "Copie",
-                    Do::Act(Action::Copy(c.clone())),
+                    Do::Act(Action::Copy(c.to_owned())),
                     60,
                 ))
             }
@@ -2176,7 +2180,13 @@ impl Search {
             Do::Key(c) => cx.key(c),
             Do::Pin(id) => cx.pin(&id),
             Do::Text(b) => {
-                let clip = s.get().clips.front().cloned().unwrap_or_default();
+                let clip = s
+                    .get()
+                    .clips
+                    .front()
+                    .and_then(|c| c.as_text())
+                    .unwrap_or_default()
+                    .to_owned();
                 s.act(Action::Copy(launch::expand(&b, now, &clip)));
                 s.toast("Copié, prêt à coller");
             }
