@@ -7,17 +7,19 @@ use std::sync::Mutex;
 /// Hauteur d'une astuce, au pied d'un panneau.
 pub(super) const TIP: f32 = 40.0;
 const SIZE: Vec2 = vec2(700.0, 440.0);
-/// Rechercher, encoche, bord : les trois gestes à essayer.
-const FIND: usize = 0;
-const NOTCH: usize = 1;
-const EDGE: usize = 2;
+/// Temps laissé à une fenêtre qu'on vient d'ouvrir depuis l'accueil, avant qu'il ne revienne au centre.
+const AWAY: f64 = 15.0;
 
-/// Raccourci de la recherche et lancement au démarrage, lus à part : KDE peut mettre des secondes à répondre.
-type Facts = Arc<Mutex<Option<(String, bool)>>>;
+/// Raccourci de la recherche, lu à part : KDE peut mettre des secondes à répondre.
+type Facts = Arc<Mutex<Option<String>>>;
 #[derive(Default)]
 pub(super) struct Hello {
     step: usize,
-    done: [bool; 3],
+    pub won: Option<f64>,     // le raccourci essayé, et quand
+    pop: Option<Spring>,  // le ressort des touches
+    pub tried: [bool; 3],     // suggestions déjà cliquées
+    away: f64,            // l'accueil s'efface jusque-là
+    manual: bool,         // case du démarrage décochée
     facts: Option<Facts>,
     pub tip: Option<Tip>, // astuce au pied du panneau ouvert
     told: Option<f64>,    // dernière astuce dite par l'encoche
@@ -28,7 +30,7 @@ pub(super) struct Hello {
 
 fn words(t: Tip) -> &'static str {
     match t {
-        Tip::Search => "Tape aussi un calcul, « 10 km en miles », ou le nom d'un fichier.",
+        Tip::Search => "Clic droit sur un résultat, ou Ctrl+K : tout ce qu'on peut en faire.",
         Tip::Clip => "Entrée recopie la ligne choisie. Il ne reste qu'à coller où tu veux.",
         Tip::Hub => "Fais tourner la molette sur les onglets pour passer de l'un à l'autre.",
         Tip::Quick => "La molette sur l'icône du son règle le volume, sans rien ouvrir.",
@@ -65,9 +67,10 @@ impl Shell {
             // Revu plus tard, l'accueil ne touche pas aux applications choisies entre-temps, même s'il n'y en a aucune.
             self.hello = Hello { facts: Some(slot.clone()), pinned: self.v.cfg.base.is_some() || self.open == Open::Prefs, ..Default::default() };
             let s = self.s.clone();
-            spawn("accueil", move || { let v = (crate::sys::search_key(), crate::sys::autostart(None).unwrap_or(false)); *slot.lock().unwrap() = Some(v); s.update(|_| true) });
+            spawn("accueil", move || { let v = crate::sys::search_key(); *slot.lock().unwrap() = Some(v); s.update(|_| true) });
         }
         self.first_pins();
+        if self.now < self.hello.away { return }
         if self.open == Open::None || (fresh && self.open == Open::Prefs) { self.set_open(Open::Welcome) }
     }
     /// Une barre neuve n'arrive pas vide : le navigateur, les fichiers et les grands classiques, s'ils sont installés.
@@ -79,8 +82,8 @@ impl Shell {
     }
     /// Pour les captures : l'accueil ouvert d'emblée sur une étape.
     #[cfg(target_os = "linux")]
-    pub(crate) fn welcome_at(&mut self, step: usize) {
-        self.hello = Hello { step, facts: Some(Arc::new(Mutex::new(Some(("Alt+Espace".into(), false))))), ..Default::default() };
+    pub(crate) fn welcome_at(&mut self, step: usize, won: bool) {
+        self.hello = Hello { step, won: won.then_some(0.0), facts: Some(Arc::new(Mutex::new(Some("Alt+Espace".into())))), ..Default::default() };
         self.set_open(Open::Welcome);
     }
     pub(super) fn welcome_end(&mut self) {
@@ -89,23 +92,30 @@ impl Shell {
         self.s.set(|c| c.welcomed = true);
         self.set_open(Open::None);
     }
-    /// Ce que l'accueil impose à une barre : la montrer, ou la cacher le temps d'essayer de la rappeler. Rien : elle fait comme d'habitude.
+    /// Pendant l'accueil, la barre reste sous les yeux même si une fenêtre la touche. « Minimaliste » se montre tel qu'il est : caché,
+    /// sauf quand un minuteur vient d'être lancé dans l'encoche.
     pub(super) fn staged(&self, g: Band) -> Option<bool> {
         if !self.welcoming() || self.v.zen || self.hello.facts.is_none() { return None }
-        let (split, hidden) = (self.v.cfg.split, self.v.cfg.mode == Show::Hidden);
-        match (self.hello.step, g) {
-            (1, Band::Main) if split && !self.hello.done[EDGE] => Some(true),
-            (1, Band::Top) if split => Some(false),
-            _ if hidden => None,
-            _ => Some(false),
-        }
+        let shy = match g { Band::Main => self.v.cfg.mode, Band::Top => self.v.cfg.pill_mode } == Show::Hidden;
+        (!shy || self.hello.tried[0] && self.v.timer.is_some() && g == self.side(self.low(Slot::Pill))).then_some(false)
     }
     /// La souris a poussé contre le bord.
-    pub(super) fn pushed(&mut self) { if self.welcoming() && self.hello.step == 1 { self.hello.done[EDGE] = true } self.learn(Tip::Edge) }
+    pub(super) fn pushed(&mut self) { self.learn(Tip::Edge) }
+    /// Le raccourci de la recherche, pressé sur l'écran qui y invite : on fête d'abord, la recherche s'ouvrira la fois d'après.
+    pub(super) fn first_power(&mut self) -> bool {
+        if self.open != Open::Welcome || self.hello.step != 1 || self.hello.won.is_some() { return false }
+        self.hello.won = Some(self.now);
+        let mut p = Spring::new(0.0);
+        p.to = 100.0;
+        self.hello.pop = Some(p);
+        (self.wave, self.wave_from) = (self.now + 0.12, vec2(0.0, 22.0));
+        self.s.poke();
+        true
+    }
     /// Un panneau s'ouvre : le geste est acquis, et ce panneau a peut-être quelque chose à apprendre.
     pub(super) fn greet(&mut self, o: Open) {
         self.hello.tip = None;
-        match o { Open::Search => self.hello.done[FIND] = true, Open::Hub => { self.hello.done[NOTCH] = true; self.learn(Tip::Pill) } _ => {} }
+        if o == Open::Hub { self.learn(Tip::Pill) }
         let tip = match o { Open::Search => Tip::Search, Open::Clip => Tip::Clip, Open::Hub => Tip::Hub, Open::Quick => Tip::Quick, _ => return };
         // Pendant l'accueil, une seule chose à la fois.
         let due = !self.welcoming() && { let c = &self.s.get().cfg; c.tip_due(tip) } && !(o == Open::Clip && self.s.get().clips.is_empty());
@@ -145,53 +155,47 @@ impl Shell {
         let p = ui.painter().clone();
         let q = r.shrink2(vec2(28.0, 0.0));
         let facts = self.hello.facts.as_ref().and_then(|f| f.lock().unwrap().clone());
-        let (title, sub) = match self.hello.step {
-            0 => ("Bienvenue. Quel style te ressemble ?", "Un clic l'essaie tout de suite, sur ton écran. Tu pourras en changer quand tu veux."),
-            1 => ("Trois gestes suffisent", "Essaie-les pour de vrai, ou clique une carte pour la voir faire."),
-            _ => ("C'est prêt", "Tu sais déjà l'essentiel. Lucarne te soufflera le reste au bon moment."),
+        let (title, sub) = match (self.hello.step, self.hello.won) {
+            (0, _) => ("Bienvenue ! Choisis ton style", "Un clic, et ton écran change."),
+            (1, None) => ("Ton premier super-pouvoir", if facts.as_ref().is_some_and(|k| k.is_empty()) { "Une seule loupe pour tout trouver, tout calculer, tout lancer." } else { "Appuie sur ces touches, où que tu sois." }),
+            (1, _) => ("Bien joué !", "Tu peux tout demander ici. Essaie, d'un clic :"),
+            _ => ("Tout est prêt", "Lucarne te soufflera le reste au bon moment."),
         };
         text(&p, pos2(q.left(), r.top() + 38.0), Align2::LEFT_CENTER, title, display(20.0), t.text);
         text(&p, pos2(q.left(), r.top() + 64.0), Align2::LEFT_CENTER, sub, regular(13.0), t.dim);
-        let (skip, h) = hot(ui, Rect::from_center_size(pos2(q.right() - 26.0, r.top() + 36.0), vec2(72.0, 30.0)), "passer");
-        text(&p, pos2(q.right() - 26.0, r.top() + 36.0), Align2::CENTER_CENTER, "Passer", semi(13.0), t.dim.lerp_to_gamma(t.text, h));
+        let last = self.hello.step == 2;
+        if !last {
+            let c = Rect::from_center_size(pos2(q.right() - 26.0, r.top() + 36.0), vec2(72.0, 30.0));
+            let (skip, h) = hot(ui, c, "passer");
+            text(&p, c.center(), Align2::CENTER_CENTER, "Passer", semi(13.0), t.dim.lerp_to_gamma(t.text, h));
+            if skip.clicked() { return self.welcome_end() }
+        }
         let b = Rect::from_min_max(pos2(q.left(), r.top() + 90.0), pos2(q.right(), r.bottom() - 74.0));
         let base = ui.opacity();
-        match self.hello.step { 0 => self.styles(ui, b, base), 1 => self.gestures(ui, b, base, facts.as_ref().map_or("", |f| &f.0)), _ => self.recap(ui, b, base, facts.as_ref().map_or(("", false), |f| (&f.0, f.1))) }
+        match self.hello.step { 0 => self.styles(ui, b, base), 1 => self.power(ui, b, base, facts.as_deref().unwrap_or("")), _ => if self.anchor_ui(ui, b, base) { ui.set_opacity(base); return self.welcome_end() } }
         ui.set_opacity(base);
-        // Où l'on en est : trois points, le nôtre s'étire.
+        // Où l'on en est : trois points, le nôtre s'étire. Un clic y ramène.
         let y = r.bottom() - 38.0;
         let mut x = q.left();
         for i in 0..3 {
             let k = ui.ctx().animate_bool_with_time(ui.scope_id().with(("étape", i)), i == self.hello.step, 0.2);
             let w = 7.0 + 15.0 * k;
-            rr(&p, Rect::from_min_size(pos2(x, y - 3.5), vec2(w, 7.0)), 3.5, t.raised.lerp_to_gamma(t.fill, k));
+            let c = Rect::from_min_size(pos2(x, y - 3.5), vec2(w, 7.0));
+            let (resp, h) = hot(ui, c.expand2(vec2(3.0, 12.0)), ("point", i));
+            rr(&p, c, 3.5, t.raised.lerp_to_gamma(t.dim, 0.6 * h).lerp_to_gamma(t.fill, k));
+            if resp.clicked() && i != self.hello.step { self.welcome_step(i) }
             x += w + 6.0;
         }
-        let mut right = q.right();
-        let mut at = |ui: &Ui, s: &str| { let w = width(ui.painter(), s, semi(13.0)) + 36.0; right -= w; let c = Rect::from_min_size(pos2(right, y - 18.0), vec2(w, 36.0)); right -= 10.0; c };
-        if skip.clicked() { return self.welcome_end() }
-        if self.hello.step < 2 {
-            let c = at(ui, "Continuer");
-            if self.big(ui, c, "Continuer", true) { self.welcome_step(self.hello.step + 1) }
-        } else if facts.as_ref().is_some_and(|f| f.1) {
-            let c = at(ui, "Commencer");
-            if self.big(ui, c, "Commencer", true) { return self.welcome_end() }
-        } else {
-            let (yes, no) = ("Lancer avec l'ordinateur", "Pas cette fois");
-            let (a, b) = (at(ui, yes), at(ui, no));
-            if self.big(ui, a, yes, true) {
-                let s = self.s.clone();
-                spawn("démarrage", move || s.toast(match crate::sys::autostart(Some(true)) { Ok(_) => "Lucarne s'ouvrira avec ta session".into(), Err(e) => format!("Lancement au démarrage impossible : {e}") }));
-                return self.welcome_end();
-            }
-            if self.big(ui, b, no, false) { return self.welcome_end() }
+        if !last {
+            // Avant d'avoir essayé, avancer reste possible mais n'est pas ce qu'on propose.
+            let main = self.hello.step == 0 || self.hello.won.is_some();
+            let w = width(&p, "Continuer", semi(13.0)) + 36.0;
+            if self.big(ui, Rect::from_min_size(pos2(q.right() - w, y - 18.0), vec2(w, 36.0)), "Continuer", main) { self.welcome_step(self.hello.step + 1) }
         }
-        if self.hello.step > 0 { let c = at(ui, "Retour"); if self.big(ui, c, "Retour", false) { self.welcome_step(self.hello.step - 1) } }
     }
     fn welcome_step(&mut self, i: usize) {
         (self.wave, self.wave_from) = (self.now, vec2(if i > self.hello.step { 34.0 } else { -34.0 }, 0.0));
         self.hello.step = i;
-        if i == 1 { self.hello.done = [false; 3] }
         self.s.poke();
     }
     fn big(&self, ui: &Ui, mut r: Rect, s: &str, main: bool) -> bool {
@@ -219,13 +223,16 @@ impl Shell {
             let s = Rect::from_min_size(c.min + vec2(10.0, 10.0), vec2(c.width() - 20.0, 142.0));
             crate::tools::preset_art(&p, s, &art, id);
             if on { p.rect_stroke(c, CornerRadius::same(14), Stroke::new(2.0, t.fill), StrokeKind::Inside); }
-            text(&p, pos2(c.center().x, c.bottom() - 52.0), Align2::CENTER_CENTER, name, semi(15.0), t.text);
+            let g = match id { FLUID => ic::SPARKLE, PRO => ic::LIGHTNING, _ => ic::FEATHER };
+            let w = width(&p, name, semi(15.0));
+            text(&p, pos2(c.center().x - w / 2.0 - 4.0, c.bottom() - 52.0), Align2::CENTER_CENTER, g, icon_fill(18.0), t.accent);
+            text(&p, pos2(c.center().x + 11.0, c.bottom() - 52.0), Align2::CENTER_CENTER, name, semi(15.0), t.text);
             text(&p, pos2(c.center().x, c.bottom() - 28.0), Align2::CENTER_CENTER, promise, regular(12.0), t.dim);
             if id == FLUID {
-                let w = width(&p, "Conseillé", semi(10.0)) + 14.0;
+                let w = width(&p, "Recommandé", semi(10.0)) + 14.0;
                 let g = Rect::from_min_size(s.min + vec2(6.0, 6.0), vec2(w, 18.0));
                 rr(&p, g, 9.0, t.fill);
-                text(&p, g.center(), Align2::CENTER_CENTER, "Conseillé", semi(10.0), t.on_accent);
+                text(&p, g.center(), Align2::CENTER_CENTER, "Recommandé", semi(10.0), t.on_accent);
             }
             if resp.hovered() { seen = Some(id) }
             if resp.clicked() && !on { self.s.set(|c| c.choose(id)) }
@@ -236,117 +243,103 @@ impl Shell {
         ui.painter().galley(pos2(b.left(), b.top() + 248.0), g, t.dim);
     }
 
-    fn gestures(&mut self, ui: &mut Ui, b: Rect, base: f32, key: &str) {
+    /// Les touches à presser, en grand. Pressées, elles bondissent, s'allument, et trois idées arrivent.
+    fn power(&mut self, ui: &mut Ui, b: Rect, base: f32, key: &str) {
         let t = self.t;
-        let art = crate::tools::theme(&self.s);
-        let still = pace().kind == Motion::Off;
-        // Chaque dessin rejoue son geste, à trente images par seconde, et seulement ici.
-        let k = if still { 0.8 } else { ui.ctx().request_repaint_after_secs(0.033); ((self.now / 3.6).fract()) as f32 };
-        let low = self.v.cfg.low_main();
-        let all = [
-            (if key.is_empty() { "La loupe" } else { key }, "Tout trouver", "Une application, un fichier, un calcul : tape, Entrée ouvre."),
-            ("Souris sur l'encoche", "Ta journée", "Musique, minuteur, rendez-vous et notifications se déplient."),
-            (if low { "Souris tout en bas" } else { "Souris tout en haut" }, "Rappeler la barre", "Elle s'efface devant tes fenêtres. Pousse contre le bord, elle revient."),
+        let won = self.hello.won.map(|w| (self.now - w) as f32);
+        let k = match (&mut self.hello.pop, won) {
+            (_, None) => 0.0,
+            (Some(s), _) => { let k = s.step(ui.input(|i| i.stable_dt).min(0.05), 17.0, 0.5) / 100.0; if !s.done() { ui.ctx().request_repaint() } k }
+            _ => 1.0,
+        };
+        let p = ui.painter().clone();
+        // Avant : une respiration lente, qui invite. Après : elles montent et laissent la place.
+        let calm = pace().kind != Motion::Lively;
+        let breath = if won.is_some() || calm { 0.0 } else { ui.ctx().request_repaint_after_secs(0.033); (self.now as f32 * 2.4).sin() * 0.5 + 0.5 };
+        let y = lerp(b.top() + 84.0..=b.top() + 30.0, k);
+        let size = lerp(1.0..=0.62, k);
+        let names: Vec<&str> = if key.is_empty() { vec![] } else { key.split('+').map(str::trim).filter(|s| !s.is_empty()).collect() };
+        let (h, gap) = (72.0 * size, 14.0 * size);
+        let font = |s: f32| FontId::new(20.0 * s, semi(20.0).family);
+        let ws: Vec<f32> = if names.is_empty() { vec![h] } else { names.iter().map(|n| (width(&p, n, font(1.0)) + 56.0).max(84.0) * size).collect() };
+        let total = ws.iter().sum::<f32>() + gap * (ws.len() - 1) as f32;
+        let lit = won.map_or(0.0, |_| k.clamp(0.0, 1.0));
+        // La lueur part des touches, s'élargit et s'éteint ; il en reste le trait de lumière.
+        if let Some(a) = won.filter(|a| *a < 0.9 && !calm) {
+            let e = 1.0 - (1.0 - a / 0.9).powi(3);
+            for (d, w) in [(0.0, 3.0), (18.0, 2.0)] { p.rect_stroke(Rect::from_center_size(pos2(b.center().x, y), vec2(total, h)).expand(e * 70.0 - d * e), CornerRadius::same((18.0 + 50.0 * e) as u8), Stroke::new(w, t.fill.gamma_multiply((1.0 - e) * 0.55)), StrokeKind::Outside); }
+            ui.ctx().request_repaint();
+        }
+        gleam(&p, pos2(b.center().x, y + h / 2.0 + 12.0), total * (0.45 + 0.35 * lit), 26.0 + 44.0 * lit, &t, (0.25 + 0.3 * breath).max(lit));
+        let mut x = b.center().x - total / 2.0;
+        for (i, w) in ws.iter().enumerate() {
+            let c = Rect::from_min_size(pos2(x, y - h / 2.0 + 3.0 * breath), vec2(*w, h));
+            rr(&p, c.translate(vec2(0.0, (5.0 - 3.0 * breath) * size)), 16.0 * size, t.line);
+            rr(&p, c, 16.0 * size, crate::tools::theme(&self.s).raised.lerp_to_gamma(t.fill, lit));
+            let ink = t.text.lerp_to_gamma(t.on_accent, lit);
+            match names.get(i) { Some(n) => text(&p, c.center(), Align2::CENTER_CENTER, n, font(size), ink), None => text(&p, c.center(), Align2::CENTER_CENTER, ic::MAGNIFYING_GLASS, icon(28.0), ink) };
+            x += w + gap;
+        }
+        if won.is_none() {
+            let (w, y) = (width(&p, "Essayer d'un clic", semi(13.0)) + 44.0, b.top() + 196.0);
+            if !names.is_empty() { text(&p, pos2(b.center().x, y - 34.0), Align2::CENTER_CENTER, "ou", regular(13.0), t.dim); }
+            if self.big(ui, Rect::from_center_size(pos2(b.center().x, y), vec2(w, 40.0)), "Essayer d'un clic", true) { self.first_power(); }
+            return;
+        }
+        let gone = self.hello.tried[0] && self.v.timer.is_none();
+        let ideas = [
+            (ic::TIMER, "Lancer un minuteur 5 min", if gone { "C'est fini. Un clic le relance" } else if self.hello.tried[0] { "C'est parti : regarde l'encoche" } else { "Il s'affiche dans l'encoche" }),
+            (ic::CURRENCY_EUR, "Convertir 50 € en USD", "Au cours du jour"),
+            (ic::FOLDER, "Explorer mes fichiers", "Documents, images, musique"),
         ];
-        for (i, (how, name, say)) in all.into_iter().enumerate() {
-            let (mut c, p) = self.rise(ui, base, Self::third(b, i, 262.0), i);
-            let (resp, h) = tap(ui, &mut c, ("geste", i));
-            let ok = ui.ctx().animate_bool_with_time(resp.id.with("fait"), self.hello.done[i], 0.25);
-            rr(&p, c, 14.0, t.raised.gamma_multiply(0.35 + 0.4 * h));
-            let s = Rect::from_min_size(c.min + vec2(10.0, 10.0), vec2(c.width() - 20.0, 108.0));
-            match i { FIND => Self::art_find(&p, s, &art, k), _ => Self::art_mouse(&p, s, &art, k, i == NOTCH || !low, i == NOTCH) }
-            // Geste réussi : une coche dans le coin, comme dans le guide.
-            if ok > 0.0 {
-                let at = s.right_top() + vec2(-14.0, 14.0);
-                p.circle_filled(at, 11.0 * ok, t.fill);
-                text(&p, at, Align2::CENTER_CENTER, ic::CHECK, icon(12.0), t.on_accent.gamma_multiply(ok));
-            }
-            let w = width(&p, how, semi(12.0)) + 16.0;
-            let g = Rect::from_center_size(pos2(c.center().x, s.bottom() + 24.0), vec2(w, 24.0));
-            rr(&p, g.translate(vec2(0.0, 1.5)), 7.0, t.line);
-            rr(&p, g, 7.0, t.raised);
-            text(&p, g.center(), Align2::CENTER_CENTER, how, semi(12.0), t.text);
-            text(&p, pos2(c.center().x, s.bottom() + 56.0), Align2::CENTER_CENTER, name, semi(15.0), t.text);
-            let mut job = text::LayoutJob::simple(say.into(), regular(12.0), t.dim, c.width() - 24.0);
-            job.halign = Align::Center;
-            let g = p.layout_job(job);
-            p.galley(pos2(c.center().x, s.bottom() + 74.0), g, t.dim);
+        for (i, (g, what, how)) in ideas.into_iter().enumerate() {
+            let (mut c, p) = self.rise(ui, base, Self::third(b.with_min_y(b.top() + 92.0), i, 168.0), i * 3);
+            let (resp, h) = tap(ui, &mut c, ("idée", i));
+            let ok = ui.ctx().animate_bool_with_time(resp.id.with("fait"), self.hello.tried[i], 0.25);
+            rr(&p, c, 14.0, t.raised.gamma_multiply(0.4 + 0.45 * h));
+            let m = pos2(c.center().x, c.top() + 52.0);
+            p.circle_filled(m, 28.0 + 2.0 * h, t.fill.gamma_multiply(if t.dark { 0.22 } else { 0.16 }));
+            text(&p, m, Align2::CENTER_CENTER, g, icon_fill(28.0), t.accent);
+            if ok > 0.0 { let at = m + vec2(22.0, -20.0); p.circle_filled(at, 10.0 * ok, t.fill); text(&p, at, Align2::CENTER_CENTER, ic::CHECK, icon(12.0), t.on_accent.gamma_multiply(ok)); }
+            text(&p, pos2(c.center().x, c.top() + 108.0), Align2::CENTER_CENTER, what, semi(13.0), t.text);
+            text(&p, pos2(c.center().x, c.top() + 131.0), Align2::CENTER_CENTER, how, regular(12.0), t.dim);
             if resp.clicked() {
+                self.hello.tried[i] = true;
                 match i {
-                    FIND => self.set_open(Open::Search),
-                    NOTCH => self.hub_at(0),
-                    _ => { let now = self.now; let v = &mut self.vis[Band::Main]; (v.summoned, v.grace, v.away_since) = (true, now + 2.5, None); self.hello.done[EDGE] = true }
+                    0 => if self.v.timer.is_none() { self.apply(crate::query::Intent::Timer { secs: 300, focus: false }) },
+                    1 => { self.set_open(Open::Search); self.search.fill("50 € en USD".into()) }
+                    _ => { self.s.act(Action::Tool(vec!["files".into()])); self.set_open(Open::None); self.hello.away = self.now + AWAY; ui.ctx().request_repaint_after_secs(AWAY as f32 + 0.05) }
                 }
             }
         }
         ui.set_opacity(base);
     }
-    /// Un champ où l'on tape, et sa réponse.
-    fn art_find(p: &Painter, s: Rect, t: &Theme, k: f32) {
-        crate::tools::backdrop(p, s, t);
-        let f = Rect::from_center_size(s.center(), vec2(s.width() - 24.0, 64.0));
-        p.add(epaint::Shadow { offset: [0, 4], blur: 14, spread: 0, color: Color32::from_black_alpha(if t.dark { 90 } else { 40 }) }.as_shape(f, CornerRadius::same(12)));
-        rr(p, f, 12.0, t.bg);
-        text(p, f.min + vec2(18.0, 18.0), Align2::CENTER_CENTER, ic::MAGNIFYING_GLASS, icon(14.0), t.accent);
-        let q = "10 km en miles";
-        let n = ((k / 0.45).min(1.0) * q.len() as f32) as usize;
-        let e = text(p, f.min + vec2(32.0, 18.0), Align2::LEFT_CENTER, &q[..n], semi(12.0), t.text);
-        if k < 0.5 { p.vline(e.right() + 1.5, Rangef::new(f.top() + 12.0, f.top() + 24.0), Stroke::new(1.0, t.fill)); }
-        let a = ((k - 0.5) / 0.08).clamp(0.0, 1.0);
-        let l = Rect::from_min_max(f.min + vec2(6.0, 34.0), f.max - vec2(6.0, 6.0));
-        rr(p, l, 8.0, t.raised.gamma_multiply(0.8 * a));
-        text(p, pos2(l.left() + 12.0, l.center().y), Align2::CENTER_CENTER, ic::EQUALS, icon(12.0), t.accent.gamma_multiply(a));
-        text(p, pos2(l.left() + 26.0, l.center().y), Align2::LEFT_CENTER, "6,21 miles", semi(12.0), t.text.gamma_multiply(a));
-    }
-    /// Une souris va au bord, l'encoche se déplie ou la barre arrive.
-    fn art_mouse(p: &Painter, s: Rect, t: &Theme, k: f32, top: bool, notch: bool) {
-        crate::tools::backdrop(p, s, t);
-        let ease = |a: f32, b: f32| { let x = ((k - a) / (b - a)).clamp(0.0, 1.0); x * x * (3.0 - 2.0 * x) };
-        let go = ease(0.05, 0.32) - ease(0.86, 0.98);
-        let open = ease(0.34, 0.44) - ease(0.84, 0.92);
-        let q = p.with_clip_rect(s.intersect(p.clip_rect()));
-        let win = Rect::from_center_size(s.center(), s.size() * vec2(0.62, 0.5));
-        if !notch { rr(&q, win, 6.0, t.surface); for (i, w) in [0.4, 0.75, 0.6].into_iter().enumerate() { rr(&q, Rect::from_min_size(win.min + vec2(8.0, 11.0 + i as f32 * 12.0), vec2(win.width() * w, 3.0)), 1.5, t.line) } }
-        if notch {
-            let f = Rect::from_min_size(pos2(0.0, s.top()), lerp(vec2(46.0, 12.0)..=vec2(116.0, 56.0), open));
-            let f = f.translate(vec2(s.center().x - f.width() / 2.0, 0.0));
-            q.rect_filled(f, CornerRadius { nw: 0, ne: 0, sw: 9, se: 9 }, Color32::from_black_alpha(225));
-            rr(&q, Rect::from_center_size(pos2(f.center().x, s.top() + 6.0), vec2(18.0, 2.5)), 1.5, Color32::from_white_alpha(210).gamma_multiply(1.0 - open));
-            let w = |a: f32| Color32::from_white_alpha(a as u8).gamma_multiply(open);
-            rr(&q, Rect::from_min_size(f.min + vec2(12.0, 14.0), vec2(28.0, 28.0)), 7.0, t.fill.gamma_multiply(open));
-            text(&q, f.min + vec2(26.0, 28.0), Align2::CENTER_CENTER, ic::MUSIC_NOTES, icon(14.0), t.on_accent.gamma_multiply(open));
-            for (i, l) in [46.0, 32.0, 54.0].into_iter().enumerate() { rr(&q, Rect::from_min_size(f.min + vec2(48.0, 17.0 + i as f32 * 9.0), vec2(l, 3.0)), 1.5, w(if i == 0 { 220.0 } else { 120.0 })) }
-        } else {
-            let y = if top { s.top() - 12.0 + 26.0 * open } else { s.bottom() + 12.0 - 26.0 * open };
-            let f = Rect::from_center_size(pos2(s.center().x, y), vec2(92.0, 20.0));
-            rr(&q, f, 10.0, if t.dark { Color32::from_black_alpha(190) } else { Color32::from_white_alpha(235) });
-            for (i, c) in [t.fill, t.second, t.warn, t.accent, t.dim].into_iter().enumerate() { rr(&q, Rect::from_center_size(pos2(f.center().x + (i as f32 - 2.0) * 15.0, y), Vec2::splat(10.0)), 3.5, c) }
-        }
-        // La flèche, claire et cernée : visible sur tous les fonds.
-        let from = s.center() + vec2(26.0, if top { 34.0 } else { -14.0 });
-        let to = pos2(s.center().x + if notch { 4.0 } else { 10.0 }, if top { s.top() + 5.0 } else { s.bottom() - 11.0 });
-        let m = from + (to - from) * go;
-        let v = [vec2(0.0, 0.0), vec2(0.0, 13.0), vec2(3.4, 9.8), vec2(9.0, 9.2)].map(|d| m + d);
-        for tri in [[v[0], v[1], v[2]], [v[0], v[2], v[3]]] { q.add(Shape::convex_polygon(tri.to_vec(), Color32::WHITE, Stroke::NONE)); }
-        q.add(Shape::closed_line(v.to_vec(), Stroke::new(1.0, Color32::from_black_alpha(170))));
-    }
 
-    fn recap(&mut self, ui: &mut Ui, b: Rect, base: f32, (key, auto): (&str, bool)) {
+    /// Une case déjà cochée, un seul bouton. Vrai quand on l'a pressé.
+    fn anchor_ui(&mut self, ui: &mut Ui, b: Rect, base: f32) -> bool {
         let t = self.t;
-        let all = [
-            (ic::MAGNIFYING_GLASS, "Tout trouver", if key.is_empty() { "La loupe de la barre".to_owned() } else { key.into() }),
-            (ic::GEAR_SIX, "Changer de style, de thème ou de taille", "Clic droit sur l'encoche".into()),
-            (ic::POWER, "Lancer Lucarne avec l'ordinateur", if auto { "C'est déjà réglé" } else { "Conseillé : la barre t'attend à chaque démarrage" }.into()),
-        ];
-        for (i, (g, what, how)) in all.into_iter().enumerate() {
-            let (c, p) = self.rise(ui, base, Rect::from_min_size(b.min + vec2(0.0, 8.0 + i as f32 * 82.0), vec2(b.width(), 70.0)), i);
-            if i > 0 { hrule(&p, c.x_range(), c.top() - 6.0, &t) }
-            p.circle_filled(pos2(c.left() + 24.0, c.center().y), 22.0, t.fill.gamma_multiply(if t.dark { 0.22 } else { 0.16 }));
-            text(&p, pos2(c.left() + 24.0, c.center().y), Align2::CENTER_CENTER, g, icon(22.0), t.accent);
-            text(&p, pos2(c.left() + 64.0, c.center().y - 11.0), Align2::LEFT_CENTER, what, semi(15.0), t.text);
-            text(&p, pos2(c.left() + 64.0, c.center().y + 12.0), Align2::LEFT_CENTER, how, regular(13.0), t.dim);
-        }
-        ui.set_opacity(base);
+        let (c, p) = self.rise(ui, base, Rect::from_center_size(pos2(b.center().x, b.top() + 46.0), Vec2::splat(76.0)), 0);
+        p.circle_filled(c.center(), 38.0, t.fill.gamma_multiply(if t.dark { 0.22 } else { 0.16 }));
+        text(&p, c.center(), Align2::CENTER_CENTER, ic::SPARKLE, icon_fill(44.0), t.accent);
+        let say = "Démarrer Lucarne avec mon PC";
+        let (mut c, p) = self.rise(ui, base, Rect::from_center_size(pos2(b.center().x, b.top() + 126.0), vec2(width(ui.painter(), say, semi(15.0)) + 74.0, 44.0)), 3);
+        let (resp, h) = tap(ui, &mut c, "démarrage");
+        if resp.clicked() { self.hello.manual = !self.hello.manual }
+        let k = ui.ctx().animate_bool_with_time(resp.id.with("coché"), !self.hello.manual, 0.16);
+        rr(&p, c, 14.0, t.raised.gamma_multiply(0.6 * h));
+        let m = Rect::from_center_size(pos2(c.left() + 26.0, c.center().y), Vec2::splat(24.0));
+        rr(&p, m, 7.0, t.raised.lerp_to_gamma(t.fill, k));
+        if k < 1.0 { p.rect_stroke(m, CornerRadius::same(7), Stroke::new(1.5, t.dim.gamma_multiply(1.0 - k)), StrokeKind::Inside); }
+        text(&p, m.center(), Align2::CENTER_CENTER, ic::CHECK, icon(14.0), t.on_accent.gamma_multiply(k));
+        text(&p, pos2(c.left() + 50.0, c.center().y), Align2::LEFT_CENTER, say, semi(15.0), t.text);
+        let (mut c, p) = self.rise(ui, base, Rect::from_center_size(pos2(b.center().x, b.top() + 206.0), vec2(220.0, 52.0)), 6);
+        let (resp, h) = tap(ui, &mut c, "c'est parti");
+        rr(&p, c, 16.0, t.fill.lerp_to_gamma(t.text, h * 0.15));
+        text(&p, c.center(), Align2::CENTER_CENTER, "C'est parti", semi(15.0), t.on_accent);
+        if !resp.clicked() { return false }
+        let (s, want) = (self.s.clone(), !self.hello.manual);
+        spawn("démarrage", move || if crate::sys::autostart(None).unwrap_or(false) != want && let Err(e) = crate::sys::autostart(Some(want)) { s.toast(format!("Lancement au démarrage impossible : {e}")) });
+        true
     }
 }
 

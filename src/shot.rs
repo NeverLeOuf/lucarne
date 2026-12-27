@@ -50,7 +50,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
     demo(&s, dark);
     let opt = |k: &str| args.iter().find_map(|a| a.strip_prefix(k));
     if let Some(j) = opt("--cfg=") { s.get().cfg = serde_json::from_str(j).map_err(|e| e.to_string())? }
-    // L'accueil ne s'invite que si on le demande : « welcome », « welcome:1 », « welcome:2 ».
+    // L'accueil ne s'invite que si on le demande : « welcome », « welcome:1 », « welcome:1+ » (raccourci pressé), « welcome:2 ».
     s.get().cfg.welcomed = true;
     if args.iter().any(|a| a == "--zone") { s.get().tray = ["Discord", "Nextcloud", "Bitwarden", "Steam"].map(|n| Tray { id: n.into(), name: n.into(), ..Default::default() }).to_vec() }
     let mouse = opt("--mouse=").and_then(|m| m.split_once(',')).and_then(|(x, y)| Some(pos2(x.parse().ok()?, y.parse().ok()?)));
@@ -80,7 +80,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
     if matches!(name, "search") { s.get().index_at = None; crate::services::reindex(&s) }
     let mut tool = crate::tools::make(name, arg, &ctx, &s);
     let mut shell = Shell::new(&ctx, s.clone());
-    if name == "welcome" { s.get().cfg.welcomed = false; shell.welcome_at(arg.parse().unwrap_or(0)) }
+    if name == "welcome" { s.get().cfg.welcomed = false; shell.welcome_at(arg.trim_end_matches('+').parse().unwrap_or(0), arg.ends_with('+')) }
     let bg = wall.and_then(|w| crate::services::load_file(&w, 1600)).map(|i| ctx.load_texture("fond", i, Default::default()));
     // Le flou du compositeur, imité pour juger le verre.
     let soft = crate::sys::wallpaper().and_then(|w| crate::services::load_file(&w, 48)).filter(|_| args.iter().any(|a| a == "--flou")).map(|i| ctx.load_texture("flou", i, TextureOptions::LINEAR));

@@ -203,12 +203,32 @@ pub const SKILLS: [Skill; 20] = {
     ]
 };
 pub fn skills() -> impl Iterator<Item = &'static Skill> { SKILLS.iter().filter(|s| cfg!(target_os = "linux") || !s.linux) }
-/// Celles à proposer : jamais essayées, et d'autres toutes les quelques ouvertures si on n'y touche pas.
-pub fn to_try(known: &[String], opens: u32, n: usize) -> Vec<&'static Skill> {
-    let v: Vec<&Skill> = skills().filter(|s| !known.iter().any(|k| k == s.id)).collect();
-    if v.is_empty() { return v }
-    let at = (opens / 5) as usize * 3 % v.len();
-    v.iter().cycle().skip(at).take(n.min(v.len())).copied().collect()
+/// Une pilule de la recherche vide : quelques mots, ce qu'il faut taper, et la fin de la phrase. Sans rien à taper, elle montre l'endroit.
+#[derive(Debug)]
+pub struct Spark { pub id: &'static str, pub glyph: &'static str, pub before: &'static str, pub ask: &'static str, pub after: &'static str }
+const fn spark(id: &'static str, glyph: &'static str, before: &'static str, ask: &'static str, after: &'static str) -> Spark { Spark { id, glyph, before, ask, after } }
+pub const SPARKS: [Spark; 12] = {
+    use crate::icons as ic;
+    [
+        spark("calc", ic::CALCULATOR, "Tape", "= 245 * 19%", "pour calculer"),
+        spark("timer", ic::TIMER, "Tape", "timer 10m", ""),
+        spark("stash", ic::TRAY, "Glisse un fichier sur l'encoche", "", ""),
+        spark("money", ic::CURRENCY_EUR, "Tape", "50 € en USD", ""),
+        spark("clip", ic::CLIPBOARD_TEXT, "Retrouve ce que tu as copié", "", ""),
+        spark("web", ic::GLOBE, "Tape", "google météo demain", ""),
+        spark("emoji", ic::TEXT_AA, "Tape", ":coeur", "pour un émoji"),
+        spark("event", ic::CALENDAR_PLUS, "Tape", "Dentiste mardi 14h", ""),
+        spark("volume", ic::SPEAKER_HIGH, "Tape", "volume 40", ""),
+        spark("todo", ic::CHECK_CIRCLE, "Tape", "todo Acheter du pain", ""),
+        spark("tune", ic::SLIDERS_HORIZONTAL, "Tape", "/", "pour régler la barre"),
+        spark("tr", ic::CHAT_CIRCLE, "Tape", "traduire how are you", ""),
+    ]
+};
+/// Dans l'ordre où elles passent : ce qu'on n'a jamais essayé d'abord, le reste ensuite.
+pub fn sparks(known: &[String]) -> Vec<&'static Spark> {
+    let mut v: Vec<&Spark> = SPARKS.iter().collect();
+    v.sort_by_key(|s| known.iter().any(|k| k == s.id));
+    v
 }
 
 /// Correspondance d'une commande : son nom, sinon un de ses autres mots.
@@ -283,12 +303,13 @@ mod tests {
     }
     #[test]
     fn suggestions() {
-        let ids = |k: &[&str], o| to_try(&k.iter().map(|k| k.to_string()).collect::<Vec<_>>(), o, 3).iter().map(|s| s.id).collect::<Vec<_>>();
-        assert_eq!(ids(&[], 0), ["web", "calc", "clip"]);
-        assert_eq!(ids(&["web", "clip"], 4)[..2], ["calc", "timer"]);
-        assert_ne!(ids(&[], 0), ids(&[], 5));
-        assert!(ids(&SKILLS.map(|s| s.id), 7).is_empty());
-        assert_eq!(to_try(&[], 999, 50).len(), skills().count());
+        let ids = |k: &[&str]| sparks(&k.iter().map(|k| k.to_string()).collect::<Vec<_>>()).iter().map(|s| s.id).collect::<Vec<_>>();
+        assert_eq!(ids(&[])[..3], ["calc", "timer", "stash"]);
+        assert_eq!(ids(&["calc", "stash"])[..2], ["timer", "money"]);
+        assert_eq!(ids(&["calc"]).last(), Some(&"calc"), "déjà essayée, elle passe en dernier sans disparaître");
+        for s in SPARKS.iter().filter(|s| !s.ask.is_empty()) {
+            assert!(ask(s.ask, &links(&[]), None).is_some() || crate::query::parse(s.ask, Local::now()).is_some() || crate::query::money(s.ask).is_some() || s.ask.starts_with([':', '/']), "{}", s.ask);
+        }
         // Chaque exemple proposé doit vraiment donner quelque chose.
         let l = links(&[]);
         for s in &SKILLS {

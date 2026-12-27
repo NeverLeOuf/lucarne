@@ -26,11 +26,11 @@ pub fn all(c: &Config) -> Vec<Knob> {
     use Mode::*;
 
     const B: &str = "Barre";
-    add(true, One, B, "preset", "Barre toute prête", "préréglage preset style fluide pro façon mac macos minimaliste essentiel complet modèle", ic::SPARKLE, PRESETS.map(|(i, n, ..)| way(n, c.is_preset(i), &|c| c.choose(i))).into());
+    add(true, One, B, "preset", "Barre toute prête", "préréglage preset style signature smooth fluide productivité pro façon mac macos minimaliste essentiel complet modèle", ic::SPARKLE, PRESETS.map(|(i, n, ..)| way(n, c.is_preset(i), &|c| c.choose(i))).into());
     add(true, One, B, "layout", "Disposition", "place encoche haut bas deux barres", ic::LAYOUT, [("Tout en haut", 0), ("Encoche + barre", 1), ("Deux barres", 3), ("Tout en bas", 2)].map(|(n, i)| way(n, c.layout() == i, &|c| c.set_layout(i))).into());
     add(c.split, One, B, "density", "Densité de la barre", "hauteur icônes grandes petites compacte confort épaisseur", ic::ARROWS_DOWN_UP, vec![way("Compacte", !c.thick, &|c| c.thick = false), way("Confort", c.thick, &|c| c.thick = true)]);
-    add(true, One, B, "mode", if c.split { "Barre du bas : quand se montrer" } else { "Quand montrer la barre" }, "cacher masquer toujours visible esquive automatique", ic::EYE, show(|c| &mut c.mode));
-    add(c.split, One, B, "pill_mode", if c.status_top() || c.side_top() { "Barre du haut : quand se montrer" } else { "Encoche : quand se montrer" }, "cacher masquer toujours visible esquive automatique", ic::EYE, show(|c| &mut c.pill_mode));
+    add(true, One, B, "mode", if c.split { "Barre du bas : quand se montrer" } else { "Quand montrer la barre" }, "cacher masquer toujours visible s'efface automatique", ic::EYE, show(|c| &mut c.mode));
+    add(c.split, One, B, "pill_mode", if c.status_top() || c.side_top() { "Barre du haut : quand se montrer" } else { "Encoche : quand se montrer" }, "cacher masquer toujours visible s'efface automatique", ic::EYE, show(|c| &mut c.pill_mode));
     add(true, One, B, "solid", "Fond de la barre", "îlots séparés pleine largeur", ic::STACK, vec![way("Îlots", !c.solid, &|c| c.solid = false), way("Barre pleine", c.solid, &|c| c.solid = true)]);
     add(c.split && c.show_apps, One, B, "center", "Place des applications", "centre gauche aligner icônes", ic::COLUMNS, vec![way("Au centre", c.center, &|c| c.center = true), way("À gauche", !c.center, &|c| c.center = false)]);
     add(true, Flip, B, "apps", "Applications dans la barre", "icônes dock épinglées", ic::SQUARES_FOUR, flip(|c| &mut c.show_apps));

@@ -243,7 +243,7 @@ fn hotkeys(s: &S) -> Option<()> {
 }
 /// Donne Alt+Espace à Lucarne (ou le rend à KRunner). Seulement sur demande explicite.
 pub fn alt_space(take: bool) -> Result<(), String> {
-    let p = accel().ok_or("KGlobalAccel indisponible : associe Alt+Espace à « lucarne search » dans ton bureau")?;
+    let p = accel().ok_or("Ce bureau ne laisse pas choisir le raccourci d'ici : associe Alt+Espace à « lucarne search » dans ton bureau")?;
     let e = |e: zbus::Error| e.to_string();
     let mine = ["lucarne", "search", "Lucarne", "Rechercher"];
     let old: Vec<i32> = p.call("shortcut", &(&KRUNNER[..],)).map_err(e)?;
@@ -484,13 +484,13 @@ pub fn act(s: &S, a: Action) -> Result<(), String> {
         Action::MicMute => super::sound::mic_mute(),
         Action::Media(m) => {
             let p = s.get().media.as_ref().map(|m| m.player.clone()).ok_or("Aucun lecteur")?;
-            session().ok_or("D-Bus")?.call_method(Some(p.as_str()), "/org/mpris/MediaPlayer2", Some("org.mpris.MediaPlayer2.Player"), m, &()).map(|_| ()).map_err(z)
+            session().ok_or("Le bureau ne répond pas")?.call_method(Some(p.as_str()), "/org/mpris/MediaPlayer2", Some("org.mpris.MediaPlayer2.Player"), m, &()).map(|_| ()).map_err(z)
         }
         Action::Seek(x) => {
             let who = s.get().media.as_ref().map(|m| m.player.clone()).ok_or("Aucun lecteur")?;
-            let p = proxy(session().ok_or("D-Bus")?, &who, "/org/mpris/MediaPlayer2", "org.mpris.MediaPlayer2.Player").ok_or("Lecteur")?;
+            let p = proxy(session().ok_or("Le bureau ne répond pas")?, &who, "/org/mpris/MediaPlayer2", "org.mpris.MediaPlayer2.Player").ok_or("Le lecteur ne répond pas")?;
             // Déplacement relatif : compris même des lecteurs qui n'identifient pas leurs pistes.
-            let now = proxy(session().ok_or("D-Bus")?, &who, "/org/mpris/MediaPlayer2", "org.freedesktop.DBus.Properties").and_then(|p| p.call::<_, _, OwnedValue>("Get", &("org.mpris.MediaPlayer2.Player", "Position")).ok()).and_then(|v| n_of(&v)).ok_or("Position inconnue")?;
+            let now = proxy(session().ok_or("Le bureau ne répond pas")?, &who, "/org/mpris/MediaPlayer2", "org.freedesktop.DBus.Properties").and_then(|p| p.call::<_, _, OwnedValue>("Get", &("org.mpris.MediaPlayer2.Player", "Position")).ok()).and_then(|v| n_of(&v)).ok_or("Position inconnue")?;
             p.call_method("Seek", &((x * 1e6 - now) as i64,)).map_err(z)?;
             s.update(|d| { d.media_pos = (x, d.media.as_ref().filter(|m| m.playing).map(|_| Instant::now())); true });
             Ok(())
@@ -498,7 +498,7 @@ pub fn act(s: &S, a: Action) -> Result<(), String> {
         Action::Awake(on) => {
             // Levées d'elles-mêmes si Lucarne s'arrête : elles tiennent à sa connexion.
             static HELD: std::sync::Mutex<Vec<(&str, &str, u32)>> = std::sync::Mutex::new(vec![]);
-            let c = session().ok_or("D-Bus")?;
+            let c = session().ok_or("Le bureau ne répond pas")?;
             let mut held = HELD.lock().unwrap_or_else(|e| e.into_inner());
             let to = |n: &'static str| n.trim_end_matches(".Inhibit");
             for (n, p, id) in held.drain(..) { let _ = c.call_method(Some(to(n)), p, Some(n), "UnInhibit", &(id,)); }
@@ -511,7 +511,7 @@ pub fn act(s: &S, a: Action) -> Result<(), String> {
         }
         Action::Quiet(on) => {
             static HELD: std::sync::Mutex<Option<u32>> = std::sync::Mutex::new(None);
-            let c = session().ok_or("D-Bus")?;
+            let c = session().ok_or("Le bureau ne répond pas")?;
             let mut held = HELD.lock().unwrap_or_else(|e| e.into_inner());
             let n = "org.freedesktop.Notifications";
             if let Some(id) = held.take() { let _ = c.call_method(Some(n), "/org/freedesktop/Notifications", Some(n), "UnInhibit", &(id,)); }
@@ -533,16 +533,16 @@ pub fn act(s: &S, a: Action) -> Result<(), String> {
             });
             Ok(())
         }
-        Action::Wifi(on) => nm().ok_or("NetworkManager absent")?.set_property("WirelessEnabled", on).map_err(|e| e.to_string()),
+        Action::Wifi(on) => nm().ok_or("Le réseau ne répond pas")?.set_property("WirelessEnabled", on).map_err(|e| e.to_string()),
         Action::Bluetooth(on) => {
             let o = bluez();
             let (path, _) = o.iter().find(|(_, i)| i.contains_key("org.bluez.Adapter1")).ok_or("Aucun adaptateur Bluetooth")?;
-            proxy(system().ok_or("D-Bus")?, "org.bluez", path.as_str(), "org.bluez.Adapter1").ok_or("BlueZ")?.set_property("Powered", on).map_err(|e| e.to_string())
+            proxy(system().ok_or("Le système ne répond pas")?, "org.bluez", path.as_str(), "org.bluez.Adapter1").ok_or("Le Bluetooth ne répond pas")?.set_property("Powered", on).map_err(|e| e.to_string())
         }
         Action::Brightness(v) => {
             let (p, m) = backlight().ok_or("Pas d'écran réglable")?;
             let n = p.file_name().unwrap_or_default().to_string_lossy().into_owned();
-            proxy(system().ok_or("D-Bus")?, "org.freedesktop.login1", "/org/freedesktop/login1/session/auto", "org.freedesktop.login1.Session").ok_or("logind")?
+            proxy(system().ok_or("Le système ne répond pas")?, "org.freedesktop.login1", "/org/freedesktop/login1/session/auto", "org.freedesktop.login1.Session").ok_or("Le système ne répond pas")?
                 .call_method("SetBrightness", &("backlight", n, (v.clamp(0.02, 1.0) * m) as u32)).map(|_| ()).map_err(z)
         }
         Action::Focus(id) => super::kwin::order(json!(["focus", id])),
@@ -585,9 +585,9 @@ pub fn act(s: &S, a: Action) -> Result<(), String> {
         Action::Kwin(n) => {
             // Laisse à la recherche le temps de rendre le clavier à la fenêtre visée.
             std::thread::sleep(Duration::from_millis(160));
-            session().ok_or("D-Bus")?.call_method(Some("org.kde.kglobalaccel"), "/component/kwin", Some("org.kde.kglobalaccel.Component"), "invokeShortcut", &(n,)).map(|_| ()).map_err(z)
+            session().ok_or("Le bureau ne répond pas")?.call_method(Some("org.kde.kglobalaccel"), "/component/kwin", Some("org.kde.kglobalaccel.Component"), "invokeShortcut", &(n,)).map(|_| ()).map_err(z)
         }
-        Action::Power(n) => session().ok_or("D-Bus")?.call_method(Some("org.kde.LogoutPrompt"), "/LogoutPrompt", Some("org.kde.LogoutPrompt"), n, &()).map(|_| ()).map_err(z),
+        Action::Power(n) => session().ok_or("Le bureau ne répond pas")?.call_method(Some("org.kde.LogoutPrompt"), "/LogoutPrompt", Some("org.kde.LogoutPrompt"), n, &()).map(|_| ()).map_err(z),
         Action::Lock => sh("loginctl", &["lock-session"]),
         Action::Suspend => sh("systemctl", &["suspend"]),
         Action::Screenshot => {
@@ -598,7 +598,7 @@ pub fn act(s: &S, a: Action) -> Result<(), String> {
         }
         // Coupées dans KDE : un raccourci n'y ferait rien, on les allume.
         Action::NightLight if super::cycle::night().is_some_and(|n| !n.on) => super::cycle::set_warm(Pick::Auto),
-        Action::NightLight => session().ok_or("D-Bus")?.call_method(Some("org.kde.kglobalaccel"), "/component/kwin", Some("org.kde.kglobalaccel.Component"), "invokeShortcut", &("Toggle Night Color",)).map(|_| ()).map_err(z),
+        Action::NightLight => session().ok_or("Le bureau ne répond pas")?.call_method(Some("org.kde.kglobalaccel"), "/component/kwin", Some("org.kde.kglobalaccel.Component"), "invokeShortcut", &("Toggle Night Color",)).map(|_| ()).map_err(z),
         Action::SystemSettings(p) => {
             let (cmd, arg) = if have("systemsettings") { ("systemsettings", match p { "wifi" => "kcm_networkmanagement", "bluetooth" => "kcm_bluetooth", "sound" => "kcm_pulseaudio", "night" => "kcm_nightlight", _ => "" }) } else { ("gnome-control-center", p) };
             let mut c = Command::new(cmd);
@@ -811,7 +811,7 @@ pub fn launch(a: &App) -> Result<(), String> {
         let t = ["konsole", "kitty", "alacritty", "foot", "xterm"].into_iter().find(|t| have(t)).ok_or("Aucun terminal trouvé")?;
         v.splice(0..0, [t.to_string(), "-e".into()]);
     }
-    let (cmd, args) = v.split_first().ok_or("Exec vide")?;
+    let (cmd, args) = v.split_first().ok_or("Cette application ne dit pas comment la lancer")?;
     let mut c = Command::new(cmd);
     c.args(args);
     // Le moniteur retrouve ainsi l'application derrière chaque processus.
