@@ -120,7 +120,13 @@ macro_rules! protocol { ($m:ident, $v:literal, { $($u:tt)* }) => { mod $m {
                         let _ = c.flush();
                         let s = st.s.clone();
                         spawn("capture", move || {
-                            if let Some(b) = super::super::read_by(r, 128 << 20, std::time::Duration::from_secs(10)) { crate::fly::paste(&s, &b) }
+                            if let Some(b) = super::super::read_by(r, 128 << 20, std::time::Duration::from_secs(10)) {
+                                // La capture rejoint aussi l'historique, comme toute image copiée.
+                                if on && let Some((path, w, h)) = save_clip_image(&b, "png") {
+                                    push_entry(&s, ClipEntry::Image { path, w, h });
+                                }
+                                crate::fly::paste(&s, &b)
+                            }
                         });
                         o.destroy();
                         return;
