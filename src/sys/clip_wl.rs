@@ -217,6 +217,9 @@ mod tests {
         assert_eq!(paste(), None);
         crate::sys::copy("bonjour").unwrap();
         nap();
-        assert_eq!(s.get().clips.front().map(String::as_str), Some("bonjour"));
+        assert_eq!(
+            s.get().clips.front().and_then(|c| c.as_text()),
+            Some("bonjour")
+        );
     }
 }
