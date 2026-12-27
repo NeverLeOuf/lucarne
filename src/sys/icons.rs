@@ -2,7 +2,7 @@
 //! celle que montre la barre de KDE : c'est la seule que donnent les jeux et les programmes Windows.
 use super::linux::{data_dirs, icon_theme};
 use super::appmenu::key;
-use crate::services::{load_file, svg, to_color};
+use crate::services::{load_file, to_color};
 use egui::ColorImage;
 use smithay_client_toolkit::reexports::client::{Connection, Dispatch, Proxy, QueueHandle, globals::{GlobalListContents, registry_queue_init}, protocol::wl_registry::WlRegistry};
 use std::{io::Read, os::fd::{AsFd, AsRawFd}, path::{Path, PathBuf}, time::{Duration, Instant}};

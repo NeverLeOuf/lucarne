@@ -1,7 +1,7 @@
 //! Index de fichiers en mémoire : parcours parallèle, noms repliés (casse + accents)
 //! dans un seul tampon contigu, recherche SIMD (memmem) répartie sur les cœurs.
 use rayon::prelude::*;
-use std::path::{Path, PathBuf};
+use std::{collections::{HashMap, HashSet}, path::{Path, PathBuf}};
 
 const SAME: u32 = u32::MAX;
 const DIR: u32 = 1 << 31;
@@ -15,6 +15,32 @@ pub struct Index {
     parent: Vec<u32>,  // bit de poids fort : dossier
     depth: Vec<u8>,    // nombre de dossiers au-dessus, sous la racine
     roots: Vec<PathBuf>, // les premières entrées sont les racines
+    dirs: Vec<Folder>, // dossiers lus, dans l'ordre de leur numéro
+    born: u64, // dernière lecture complète, en secondes
+}
+
+/// Un dossier lu : ses entrées se suivent. `at` est sa date, qui change dès qu'un nom y apparaît ou en part.
+#[derive(Clone, Copy, PartialEq, Debug)]
+struct Folder { id: u32, start: u32, count: u32, at: i64 }
+/// Date d'un dossier ; -1 s'il ne répond pas.
+fn stamp(p: &Path) -> i64 { std::fs::metadata(p).and_then(|m| m.modified()).ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(-1, |d| d.as_nanos() as i64) }
+fn now() -> u64 { std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs() }
+/// Ce que l'index ne suit pas : dossiers cachés et dossiers de machine.
+pub fn skipped(name: &str) -> bool { name.starts_with('.') || SKIP.contains(&name) }
+/// Ce qu'il y a dans un dossier, et sa date. Modifié à l'instant, il peut l'être encore sans changer de date : 0, à revoir.
+fn list(p: &Path) -> (i64, Vec<(String, bool)>) {
+    let at = stamp(p);
+    let at = if at > 0 && (at / 1_000_000_000) as u64 + 2 >= now() { 0 } else { at };
+    let Ok(rd) = std::fs::read_dir(p) else { return (at, vec![]) };
+    (at, rd.flatten().filter_map(|e| {
+        let n = e.file_name().into_string().ok()?;
+        let d = e.file_type().ok()?.is_dir();
+        (!n.starts_with('.') && !(d && SKIP.contains(&n.as_str()))).then_some((n, d))
+    }).collect())
+}
+/// Sur ses propres threads, peu pressés : une recherche en cours n'attend jamais la lecture d'un dossier.
+fn quietly<T: Send>(f: impl FnOnce() -> T + Send) -> T {
+    match rayon::ThreadPoolBuilder::new().num_threads(3).thread_name(|_| "index".into()).start_handler(|_| crate::sys::calm()).build() { Ok(p) => p.install(f), Err(_) => f() }
 }
 
 #[derive(Clone, Debug)]
@@ -47,6 +73,12 @@ impl Kind {
 }
 
 const SKIP: &[&str] = &["node_modules", "target", "__pycache__", "$RECYCLE.BIN", "System Volume Information", "AppData", "venv", "site-packages", "lost+found"];
+const MAGIC: &[u8] = b"lucarne index 1";
+/// Repère un fichier abîmé ou écrit à moitié.
+fn sum(b: &[u8]) -> u64 {
+    let (w, r) = b.as_chunks::<8>();
+    w.iter().map(|x| u64::from_le_bytes(*x)).chain(r.iter().map(|x| *x as u64)).fold(b.len() as u64, |h, x| (h.rotate_left(5) ^ x).wrapping_mul(0x517c_c1b7_2722_0a95))
+}
 
 /// Replie un caractère : minuscule et sans accent latin.
 fn fold_char(c: char, out: &mut Vec<u8>) {
@@ -146,47 +178,81 @@ impl Index {
         id
     }
 
-    /// Parcours en largeur : chaque niveau est lu en parallèle, puis fusionné.
-    /// Sur ses propres threads, peu pressés : une recherche en cours n'attend jamais la lecture d'un dossier.
-    pub fn build(roots: &[PathBuf]) -> Index {
-        let pool = rayon::ThreadPoolBuilder::new().num_threads(3).thread_name(|_| "index".into()).start_handler(|_| crate::sys::calm()).build();
-        match pool { Ok(p) => p.install(|| Self::read(roots)), Err(_) => Self::read(roots) }
+    /// Reprend une entrée d'un autre index, sans la replier de nouveau.
+    fn take(&mut self, o: &Index, i: usize, parent: u32) -> u32 {
+        let id = self.parent.len() as u32;
+        self.fold_off.push(self.fold.len() as u32);
+        self.fold.extend_from_slice(o.fold_name(i));
+        self.fold.push(0);
+        if o.orig_off[i] == SAME { self.orig_off.push(SAME) } else {
+            self.orig_off.push(self.orig.len() as u32);
+            self.orig.extend_from_slice(o.name(i).as_bytes());
+            self.orig.push(0);
+        }
+        self.parent.push(parent | o.parent[i] & DIR);
+        self.depth.push(o.depth[i]);
+        id
     }
-    fn read(roots: &[PathBuf]) -> Index {
+
+    pub fn build(roots: &[PathBuf]) -> Index { quietly(|| Index { born: now(), ..Self::read(roots, &Index::default(), &HashSet::new()) }) }
+    /// Le même, à jour : seuls les dossiers `dirty` sont relus, et ceux qu'on y découvre.
+    pub fn refresh(&self, dirty: &HashSet<u32>) -> Index { quietly(|| Index { born: self.born, ..Self::read(&self.roots, self, dirty) }) }
+    /// Les dossiers dont la date a changé : bien plus rapide que de tout relire.
+    pub fn stale(&self) -> HashSet<u32> { quietly(|| self.dirs.par_iter().filter(|d| d.at == 0 || stamp(&self.path(d.id as usize)) != d.at).map(|d| d.id).collect()) }
+    pub fn covers(&self, roots: &[PathBuf]) -> bool { !self.parent.is_empty() && self.roots == roots && now().saturating_sub(self.born) < 3 * 86400 }
+    /// À jour, au plus court : l'index `old`, sinon celui du disque, sinon une lecture complète.
+    pub fn fresh(old: Option<&Index>, roots: &[PathBuf]) -> Index {
+        let kept = if old.is_some_and(|o| o.covers(roots)) { None } else { Index::load(roots) };
+        match old.filter(|o| o.covers(roots)).or(kept.as_ref()) { Some(o) => o.refresh(&o.stale()), None => Index::build(roots) }
+    }
+
+    /// Parcours en largeur : chaque niveau est lu en parallèle, puis fusionné.
+    fn read(roots: &[PathBuf], old: &Index, dirty: &HashSet<u32>) -> Index {
+        enum Kids { Same(Folder), New(i64, Vec<(String, bool)>, Option<Folder>) }
         let mut ix = Index { roots: roots.to_vec(), ..Default::default() };
         let mut buf = Vec::new();
-        let mut level: Vec<(u32, PathBuf)> = roots
+        let known = old.roots == roots;
+        let mut level: Vec<(u32, PathBuf, Option<u32>)> = roots
             .iter()
             .enumerate()
-            .map(|(i, r)| (ix.push(&r.to_string_lossy(), i as u32, true, &mut buf), r.clone()))
+            .map(|(i, r)| (ix.push(&r.to_string_lossy(), i as u32, true, &mut buf), r.clone(), known.then_some(i as u32)))
             .collect();
         while !level.is_empty() {
             let mut next = Vec::new();
             for chunk in level.chunks(4096) {
-                let read: Vec<Vec<(String, bool)>> = chunk
+                let read: Vec<Kids> = chunk
                     .par_iter()
-                    .map(|(_, p)| {
-                        let Ok(rd) = std::fs::read_dir(p) else { return vec![] };
-                        rd.flatten()
-                            .filter_map(|e| {
-                                let n = e.file_name().into_string().ok()?;
-                                let d = e.file_type().ok()?.is_dir();
-                                (!n.starts_with('.') && !(d && SKIP.contains(&n.as_str()))).then_some((n, d))
-                            })
-                            .collect()
+                    .map(|(_, p, was)| {
+                        let f = was.and_then(|o| old.folder(o));
+                        if let Some(f) = f && !dirty.contains(&f.id) { return Kids::Same(f) }
+                        let (at, v) = list(p);
+                        Kids::New(at, v, f)
                     })
                     .collect();
-                for ((pid, path), entries) in chunk.iter().zip(read) {
-                    for (n, d) in entries {
-                        // Garde-fou des décalages 32 bits.
-                        if self::SAME as usize - ix.fold.len() < 4096 {
-                            return ix;
+                for ((pid, path, _), kids) in chunk.iter().zip(read) {
+                    let start = ix.len() as u32;
+                    // Garde-fou des décalages 32 bits.
+                    let room = |ix: &Index| SAME as usize - ix.fold.len() >= 4096;
+                    let at = match kids {
+                        Kids::Same(f) => {
+                            for i in f.start..f.start + f.count {
+                                if !room(&ix) { return ix }
+                                let id = ix.take(old, i as usize, *pid);
+                                if old.parent[i as usize] & DIR != 0 { next.push((id, path.join(old.name(i as usize)), Some(i))) }
+                            }
+                            f.at
                         }
-                        let id = ix.push(&n, *pid, d, &mut buf);
-                        if d {
-                            next.push((id, path.join(&n)));
+                        Kids::New(at, v, f) => {
+                            let had: HashMap<&str, u32> = f.iter().flat_map(|f| f.start..f.start + f.count).filter(|i| old.parent[*i as usize] & DIR != 0).map(|i| (old.name(i as usize), i)).collect();
+                            for (n, d) in v {
+                                if !room(&ix) { return ix }
+                                let id = ix.push(&n, *pid, d, &mut buf);
+                                if d { next.push((id, path.join(&n), had.get(n.as_str()).copied())) }
+                            }
+                            at
                         }
-                    }
+                    };
+                    ix.dirs.push(Folder { id: *pid, start, count: ix.len() as u32 - start, at });
                 }
             }
             level = next;
@@ -197,7 +263,65 @@ impl Index {
         ix.depth.shrink_to_fit();
         ix.fold_off.shrink_to_fit();
         ix.orig_off.shrink_to_fit();
+        ix.dirs.shrink_to_fit();
         ix
+    }
+    fn folder(&self, id: u32) -> Option<Folder> { self.dirs.binary_search_by_key(&id, |f| f.id).ok().map(|i| self.dirs[i]) }
+    /// Le numéro d'un dossier de l'index, d'après son chemin.
+    pub fn locate(&self, d: &Path) -> Option<u32> { self.roots.iter().enumerate().find_map(|(r, root)| self.down(r as u32, d.strip_prefix(root).ok()?)) }
+    fn down(&self, mut at: u32, rest: &Path) -> Option<u32> {
+        for c in rest.components() {
+            let (c, f) = (c.as_os_str().to_str()?, self.folder(at)?);
+            at = (f.start..f.start + f.count).find(|i| self.parent[*i as usize] & DIR != 0 && self.name(*i as usize) == c)?;
+        }
+        Some(at)
+    }
+    /// Chemins des dossiers, des plus hauts aux plus profonds.
+    pub fn folders(&self) -> impl Iterator<Item = PathBuf> + '_ { self.dirs.iter().map(|f| self.path(f.id as usize)) }
+
+    // ---------- gardé sur disque ----------
+    pub fn file() -> PathBuf { if cfg!(test) { std::env::temp_dir().join(format!("lucarne-index-{}.bin", std::process::id())) } else { dirs::cache_dir().unwrap_or_else(std::env::temp_dir).join("lucarne/index.bin") } }
+    pub fn save(&self) { let _ = self.save_to(&Self::file()); }
+    fn save_to(&self, p: &Path) -> std::io::Result<()> {
+        let mut b: Vec<u8> = Vec::with_capacity(self.fold.len() + self.orig.len() + self.len() * 14 + self.dirs.len() * 20);
+        let mut put = |v: &[u8]| { b.extend((v.len() as u64).to_le_bytes()); b.extend_from_slice(v) };
+        put(MAGIC);
+        put(&serde_json::to_vec(&self.roots).unwrap_or_default());
+        put(&self.born.to_le_bytes());
+        put(&self.fold);
+        put(&self.orig);
+        put(&self.depth);
+        for v in [&self.fold_off, &self.orig_off, &self.parent] { put(&v.iter().flat_map(|x| x.to_le_bytes()).collect::<Vec<_>>()) }
+        put(&self.dirs.iter().flat_map(|f| { let mut x = [0; 20]; x[..4].copy_from_slice(&f.id.to_le_bytes()); x[4..8].copy_from_slice(&f.start.to_le_bytes()); x[8..12].copy_from_slice(&f.count.to_le_bytes()); x[12..].copy_from_slice(&f.at.to_le_bytes()); x }).collect::<Vec<_>>());
+        b.extend(sum(&b).to_le_bytes());
+        // Écrit à côté puis mis en place d'un coup : la barre et les Fichiers peuvent le lire à tout moment.
+        let tmp = p.with_extension(format!("{}.tmp", std::process::id()));
+        std::fs::create_dir_all(p.parent().unwrap_or(p))?;
+        let mut o = std::fs::OpenOptions::new();
+        o.write(true).create(true).truncate(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o600);
+        o.open(&tmp).and_then(|mut f| std::io::Write::write_all(&mut f, &b)).and_then(|_| std::fs::rename(&tmp, p)).inspect_err(|_| { let _ = std::fs::remove_file(&tmp); })
+    }
+    /// Celui du disque, s'il est entier et concerne ces racines.
+    pub fn load(roots: &[PathBuf]) -> Option<Index> { Self::load_from(&Self::file()).filter(|i| i.covers(roots)) }
+    fn load_from(p: &Path) -> Option<Index> {
+        let b = std::fs::read(p).ok()?;
+        let (body, end) = b.split_last_chunk::<8>()?;
+        if sum(body) != u64::from_le_bytes(*end) { return None }
+        let mut rest = body;
+        let mut get = || -> Option<&[u8]> { let (n, r) = rest.split_first_chunk::<8>()?; let (v, r) = r.split_at_checked(u64::from_le_bytes(*n) as usize)?; rest = r; Some(v) };
+        if get()? != MAGIC { return None }
+        let ints = |v: &[u8]| v.as_chunks::<4>().0.iter().map(|x| u32::from_le_bytes(*x)).collect::<Vec<_>>();
+        let ix = Index {
+            roots: serde_json::from_slice(get()?).ok()?,
+            born: u64::from_le_bytes(get()?.try_into().ok()?),
+            fold: get()?.to_vec(), orig: get()?.to_vec(), depth: get()?.to_vec(),
+            fold_off: ints(get()?), orig_off: ints(get()?), parent: ints(get()?),
+            dirs: get()?.as_chunks::<20>().0.iter().map(|x| { let n = |i: usize| u32::from_le_bytes([x[i], x[i + 1], x[i + 2], x[i + 3]]); Folder { id: n(0), start: n(4), count: n(8), at: i64::from_le_bytes(x[12..].try_into().unwrap()) } }).collect(),
+        };
+        let n = ix.len();
+        (n >= ix.roots.len() && [ix.depth.len(), ix.fold_off.len(), ix.orig_off.len()] == [n; 3]).then_some(ix)
     }
 
     fn fold_name(&self, i: usize) -> &[u8] {
@@ -230,12 +354,7 @@ impl Index {
     fn place(&self, d: &Path) -> Vec<u32> {
         self.roots.iter().enumerate().filter_map(|(r, root)| {
             if root.starts_with(d) { return Some(r as u32) }
-            let mut at = r as u32;
-            for c in d.strip_prefix(root).ok()?.components() {
-                let c = c.as_os_str().to_str()?;
-                at = (self.roots.len()..self.len()).find(|i| self.parent[*i] == at | DIR && self.name(*i) == c)? as u32;
-            }
-            Some(at)
+            self.down(r as u32, d.strip_prefix(root).ok()?)
         }).collect()
     }
 
@@ -366,6 +485,62 @@ mod tests {
         assert_eq!(names("ete", Kind::Images), ["photos/été.jpg"]);
         assert!(names("absent", Kind::All).is_empty());
         assert_eq!(ix.search("facture", Kind::All, Some(&d.join("Impôts/2023")), 10, &|_| 0).len(), 1);
+    }
+    fn all(ix: &Index) -> Vec<PathBuf> { let mut v: Vec<_> = (0..ix.len()).map(|i| ix.path(i)).collect(); v.sort(); v }
+    #[test]
+    fn mis_a_jour_comme_relu() {
+        let (d, ix) = sample();
+        assert_eq!(ix.locate(&d.join("Impôts/2023")).map(|i| ix.path(i as usize)), Some(d.join("Impôts/2023")));
+        std::fs::rename(d.join("Impôts/2023"), d.join("photos/Année 2023")).unwrap();
+        std::fs::create_dir_all(d.join("neuf/dedans")).unwrap();
+        std::fs::write(d.join("neuf/dedans/Été.txt"), "").unwrap();
+        std::fs::remove_file(d.join("notes.txt")).unwrap();
+        // Seuls les dossiers touchés sont relus ; le résultat est celui d'une lecture complète.
+        let dirty: HashSet<u32> = [d.clone(), d.join("Impôts"), d.join("photos")].iter().filter_map(|p| ix.locate(p)).collect();
+        let (new, full) = (ix.refresh(&dirty), Index::build(&[d.clone()]));
+        assert_eq!((dirty.len(), all(&new)), (3, all(&full)));
+        let find = |ix: &Index, q: &str| ix.search(q, Kind::All, Some(&d), 10, &|_| 0).into_iter().map(|h| (h.path, h.score)).collect::<Vec<_>>();
+        for q in ["facture", "2023 facture", "ete", "neuf"] { assert_eq!(find(&new, q), find(&full, q), "{q}") }
+        // Par les dates seules, sans qu'on nous dise rien.
+        assert_eq!(all(&ix.refresh(&ix.stale())), all(&full));
+    }
+    #[test]
+    fn suit_les_dossiers() {
+        let (d, ix) = sample();
+        let w = crate::sys::Follow::new().unwrap();
+        w.cover(&[d.clone()], ix.folders());
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        std::fs::write(d.join("photos/.cache"), "").unwrap();
+        std::fs::rename(d.join("Impôts/2023"), d.join("photos/2023")).unwrap();
+        let v = w.wait().unwrap();
+        assert!(v.contains(&d.join("Impôts")) && v.contains(&d.join("photos")) && !v.contains(&d), "{v:?}");
+        // Le dossier déplacé est suivi à sa nouvelle place, et le nouvel index l'y trouve.
+        let ix = ix.refresh(&v.iter().filter_map(|p| ix.locate(p)).collect());
+        w.cover(&[d.clone()], ix.folders());
+        std::fs::write(d.join("photos/2023/neuf.txt"), "").unwrap();
+        let v = w.wait().unwrap();
+        assert!(v.contains(&d.join("photos/2023")), "{v:?}");
+        let ix = ix.refresh(&v.iter().filter_map(|p| ix.locate(p)).collect());
+        assert_eq!(ix.search("neuf", Kind::All, None, 5, &|_| 0)[0].path, d.join("photos/2023/neuf.txt"));
+    }
+    #[test]
+    fn garde_sur_disque() {
+        let (d, ix) = sample();
+        let f = d.with_extension("bin");
+        ix.save_to(&f).unwrap();
+        let back = Index::load_from(&f).unwrap();
+        assert_eq!((all(&back), &back.dirs, &back.depth), (all(&ix), &ix.dirs, &ix.depth));
+        assert!(back.covers(&[d.clone()]) && !back.covers(&[d.join("photos")]));
+        // Coupé ou abîmé, il est ignoré.
+        let mut b = std::fs::read(&f).unwrap();
+        let n = b.len();
+        b[n / 2] ^= 1;
+        std::fs::write(&f, &b).unwrap();
+        assert!(Index::load_from(&f).is_none());
+        b[n / 2] ^= 1;
+        std::fs::write(&f, &b[..n - 9]).unwrap();
+        assert!(Index::load_from(&f).is_none());
+        std::fs::remove_file(&f).unwrap();
     }
     #[test]
     fn souple() {

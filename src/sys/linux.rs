@@ -1,6 +1,6 @@
 //! Couche système Linux : D-Bus (MPRIS, NetworkManager, BlueZ, KWin…), .desktop, icônes.
-use super::{AGAIN, again, next_try, note_crash, probe};
-use crate::{services::{detach, spawn, svg, load_file}, state::*};
+use super::{AGAIN, again, next_try, note_crash};
+use crate::{services::{detach, spawn}, state::*};
 use std::{
     collections::{HashMap, HashSet},
     path::{Path, PathBuf},
@@ -8,6 +8,7 @@ use std::{
     sync::OnceLock,
     time::{Duration, Instant},
 };
+use serde_json::json;
 use zbus::{blocking::{Connection, MessageIterator, Proxy, connection}, zvariant::{OwnedObjectPath, OwnedValue, Value}};
 
 const NAME: &str = "org.lucarne.Shell";
@@ -68,14 +69,9 @@ impl Bus {
         }
     }
     /// Appelé par notre script KWin à chaque changement de fenêtre.
-    fn windows(&self, json: &str) {
-        #[derive(serde::Deserialize)]
-        struct W { id: String, title: String, app: String, active: bool, #[serde(default)] pid: i64, #[serde(default)] top: bool, #[serde(default)] low: bool, #[serde(default)] urgent: bool, #[serde(default)] desks: Vec<String>, #[serde(default)] bare: bool, #[serde(default)] out: String, #[serde(default)] area: Option<[f64; 4]> }
-        if let Ok(v) = serde_json::from_str::<Vec<W>>(json) {
-            let v: Vec<Win> = v.into_iter().map(|w| Win { id: w.id, title: w.title, app: w.app, active: w.active, pid: w.pid.max(0) as u32, top: w.top, low: w.low, urgent: w.urgent, desks: w.desks, bare: w.bare, out: w.out, area: w.area.map(|a| a.map(|v| v.round() as i32)) }).collect();
-            self.0.update(|d| { let c = d.windows != v; d.windows = v; c });
-        }
-    }
+    fn windows(&self, json: &str) { super::kwin::windows(&self.0, json) }
+    /// Le script demande ce qu'il a à faire ; la réponse attend qu'il y ait quelque chose.
+    async fn orders(&self, turn: &str) -> String { super::kwin::Orders { turn: turn.parse().unwrap_or(0), since: None }.await }
     /// Le script KWin annonce qu'on pousse contre le bord.
     fn edge(&self, low: bool, screen: &str, held: bool) {
         self.0.update(|d| { d.edge_hit[low as usize] = Some(screen.into()); d.edge_held[low as usize] = held.then(|| screen.into()); true })
@@ -157,7 +153,7 @@ pub fn start(s: &S) {
     let c = s.clone();
     spawn("status", move || status_loop(&c));
     let c = s.clone();
-    spawn("audio", move || loop { audio_loop(&c) });
+    spawn("audio", move || super::sound::follow(&c));
     let c = s.clone();
     spawn("camera", move || camera_loop(&c));
     let c = s.clone();
@@ -167,11 +163,11 @@ pub fn start(s: &S) {
     let c = s.clone();
     spawn("keys", move || { let _ = hotkeys(&c); });
     super::clip_wl::start(s);
-    super::tray::start(s);
     super::appmenu::start(s);
     super::desk::serve(s);
     let c = s.get().cfg.clone();
-    watch(&c, false, &[]);
+    super::kwin::watch(&c, false, &[]);
+    super::tray::start(s); // après : il donne ses ordres au script
     let c = s.clone();
     spawn("bureau", move || { let _ = desktop_loop(&c); });
 }
@@ -187,224 +183,7 @@ fn desktop_loop(s: &S) -> Option<()> {
 pub fn stop() {
     // La barre de KDE revient telle qu'elle était.
     let _ = super::tray::replace_panel(false);
-    kwin("unloadScript", "lucarne-watch");
-    kwin("unloadScript", "lucarne-bureaux");
-}
-
-// ---------- bureaux virtuels automatiques ----------
-const DESKS: &str = r#"
-const used = d => workspace.stackingOrder.some(w => w.normalWindow && !w.skipSwitcher && !w.onAllDesktops && w.desktops.some(x => x.id === d.id));
-"#;
-const DESKS_AUTO: &str = r#"
-function tidy() {
-  let v = workspace.desktops.slice();
-  const cur = workspace.currentDesktop, last = v[v.length - 1];
-  if (used(last)) { if (v.length < 12) workspace.createDesktop(v.length, "Bureau " + (v.length + 1)); }
-  // Le bureau où l'on se trouve vient de se vider juste avant le vide de réserve : un seul suffit.
-  else if (v.length > 1 && v[v.length - 2].id === cur.id && !used(cur)) workspace.removeDesktop(last);
-  v = workspace.desktops.slice();
-  for (let i = v.length - 2; i >= 0; i--) if (v[i].id !== cur.id && !used(v[i])) workspace.removeDesktop(v[i]);
-  // Les numéros restent dans l'ordre ; un nom choisi à la main n'est jamais touché.
-  workspace.desktops.forEach((d, i) => { if (/^(Bureau|Desktop) \d+$/.test(d.name) && d.name !== "Bureau " + (i + 1)) d.name = "Bureau " + (i + 1); });
-}
-// Après l'animation de passage, et une seule fois par rafale d'ouvertures.
-const later = new QTimer(); later.singleShot = true; later.interval = 450; later.timeout.connect(tidy);
-const soon = () => later.start();
-const hook = w => w.desktopsChanged.connect(soon);
-workspace.stackingOrder.forEach(hook);
-workspace.windowAdded.connect(w => { hook(w); soon(); });
-workspace.windowRemoved.connect(soon);
-workspace.currentDesktopChanged.connect(soon);
-tidy();
-"#;
-/// Fonctions communes aux gestes sur les bureaux. Une fenêtre présente sur plusieurs ne perd que celui qui part.
-const DESK_DO: &str = r#"
-const leave = (d, to) => workspace.stackingOrder.forEach(w => { if (!w.onAllDesktops && w.desktops.some(x => x.id === d.id)) { const v = w.desktops.filter(x => x.id !== d.id); w.desktops = v.length ? v : [to]; } });
-const names = () => workspace.desktops.forEach((d, i) => { if (/^(Bureau|Desktop) \d+$/.test(d.name) && d.name !== "Bureau " + (i + 1)) d.name = "Bureau " + (i + 1); });
-"#;
-fn desk_do(js: &str) -> Result<(), String> { kwin_script(&format!("{DESK_DO}{js}"), "lucarne-do", false).then_some(()).ok_or_else(|| "KWin ne répond pas".into()) }
-fn plain_id(id: &str) -> Result<&str, String> { if !id.is_empty() && id.chars().all(|c| c.is_ascii_hexdigit() || "{}-".contains(c)) { Ok(id) } else { Err("identifiant invalide".into()) } }
-fn drop_desk(id: &str) -> Result<(), String> {
-    desk_do(&format!(r#"{{
-  const v = workspace.desktops.slice(), i = v.findIndex(d => d.id === "{}");
-  if (i >= 0 && v.length > 1) {{
-    const to = v[i > 0 ? i - 1 : 1];
-    leave(v[i], to);
-    if (workspace.currentDesktop.id === v[i].id) workspace.currentDesktop = to;
-    workspace.removeDesktop(v[i]);
-    names();
-  }}
-}}"#, plain_id(id)?))
-}
-/// Tout sur le bureau en cours. Les bureaux automatiques en recréeraient un aussitôt : ils se coupent.
-fn gather(s: &S) -> Result<(), String> {
-    let auto = s.get().cfg.desks_auto;
-    if auto { kwin("unloadScript", "lucarne-bureaux"); }
-    desk_do("{ const here = workspace.currentDesktop; workspace.desktops.slice().forEach(d => { if (d.id !== here.id) { leave(d, here); workspace.removeDesktop(d); } }); names(); }")?;
-    if auto {
-        let _ = std::fs::write(data_dir().join("bureaux.json"), "1");
-        s.set(|c| c.desks_auto = false);
-        s.poke();
-    }
-    s.toast(if auto { "Un seul bureau, bureaux automatiques coupés" } else { "Toutes les fenêtres sont ici" });
-    Ok(())
-}
-/// Allume ou éteint la gestion. À l'arrêt, on retrouve le nombre de bureaux d'avant ; aucune fenêtre n'est touchée.
-pub(super) fn auto_desks(on: bool) {
-    let f = data_dir().join("bureaux.json");
-    if on {
-        if !f.exists() && let Some(n) = super::tray::desk_count() { let _ = std::fs::create_dir_all(data_dir()); let _ = std::fs::write(&f, n.to_string()); }
-        kwin_script(&format!("{DESKS}{DESKS_AUTO}"), "lucarne-bureaux", true);
-        return;
-    }
-    let Some(n) = read(&f).and_then(|t| t.trim().parse::<u32>().ok()) else { return };
-    kwin("unloadScript", "lucarne-bureaux");
-    let n = n.clamp(1, 20);
-    kwin_script(&format!("{DESKS} for (let i = workspace.desktops.length - 1; i >= 0 && workspace.desktops.length > {n}; i--) {{ const d = workspace.desktops[i]; if (!used(d) && d.id !== workspace.currentDesktop.id) workspace.removeDesktop(d); }} while (workspace.desktops.length < {n}) workspace.createDesktop(workspace.desktops.length, \"Bureau \" + (workspace.desktops.length + 1));"), "lucarne-do", false);
-    let _ = std::fs::remove_file(f);
-}
-
-// ---------- fenêtres (KWin) ----------
-/// Suit les fenêtres ; la bande surveillée a la hauteur réelle de la barre.
-pub(super) fn watch(c: &Config, zen: bool, screens: &[String]) {
-    let z = c.zoom();
-    let side = |low: bool| {
-        let (main, pill) = (c.low_main() == low, c.low_pill() == low);
-        // Cachée même sans fenêtre dessous : le bord doit pouvoir l'appeler à tout moment.
-        let always = zen || (main && c.mode == Show::Hidden) || (pill && c.split && c.pill_mode == Show::Hidden);
-        format!("{{ top: {}, on: {}, always: {always}, band: {:.0}, since: 0, from: 0, done: false }}", !low, main || pill, c.band(low) * z)
-    };
-    let js = WATCH.replace("BARRES", &serde_json::to_string(screens).unwrap_or("[]".into())).replace("COTES", &format!("[{}, {}]", side(false), side(true))).replace("CENTRE", &format!("{:.0}", 150.0 * z)).replace("ATTENTE", &format!("{:.0}", c.delay.clamp(0.0, 1.0) * 1000.0))
-        .replace("REGLE", match c.edge { Edge::Wide => "large", Edge::Never => "jamais", Edge::Smart => "malin" });
-    kwin_script(&js, "lucarne-watch", true);
-}
-const WATCH: &str = r#"
-// Écrans qui portent une barre ; pas encore connus, celui actif au lancement.
-const bars = BARRES, first = workspace.activeScreen;
-function ours(o) { return !!o && (bars.length ? bars.indexOf(o.name) >= 0 : o === first); }
-const seen = {};
-// Vrai quand la dernière chose activée est le fond d'écran. Un panneau ou notre recherche n'y changent rien.
-let desk = false;
-// Une fenêtre recouvre-t-elle la bande de la barre en haut (ou en bas) de l'écran ?
-const sides = COTES;
-function covers(w, top) {
-  if (desk || w.minimized || !ours(w.output)) return false;
-  if (!w.onAllDesktops && w.desktops.length && w.desktops.indexOf(workspace.currentDesktop) < 0) return false;
-  const g = w.frameGeometry, s = w.output.geometry;
-  return top ? g.y < s.y + sides[0].band : g.y + g.height > s.y + s.height - sides[1].band;
-}
-// Sa place sur son écran, si on la voit : le verre liquide a besoin de savoir ce qu'il a derrière lui.
-function area(w) {
-  if (w.minimized || !w.output || (!w.onAllDesktops && w.desktops.length && w.desktops.indexOf(workspace.currentDesktop) < 0)) return null;
-  const g = w.frameGeometry, s = w.output.geometry;
-  return [g.x - s.x, g.y - s.y, g.width, g.height];
-}
-// Navigateurs et applications à onglets : leur contenu touche le bord, sans barre de titre au-dessus.
-function bare(w) { return !!w.noBorder || Math.abs(w.frameGeometry.height - w.clientGeometry.height) < 2; }
-// Le curseur est lu par à-coups, et seulement quand une fenêtre cache la barre : aucune surface
-// ne prend de clic au bord, et KWin n'y dessine pas son halo.
-// Souris immobile et rien à décider : on attend son prochain mouvement, sans réveiller le processeur.
-let watching = false, armed = false, at = null;
-function wake() { sleepless(true); beat.start(); }
-function sleepless(v) { if (armed !== v) return; armed = !v; if (v) workspace.cursorPosChanged.disconnect(wake); else workspace.cursorPosChanged.connect(wake); }
-function push() {
-  for (const e of sides) if (e.on) pushSide(e);
-  const c = workspace.cursorPos, still = at && c.x === at.x && c.y === at.y;
-  at = { x: c.x, y: c.y };
-  if (still && !sides.some(e => e.since && !e.done)) { beat.stop(); sleepless(false); }
-}
-// Tant que la souris reste au bord, la barre reste là : Lucarne ne la voit pas, elle n'y a aucune surface.
-function leave(e) {
-  if (e.held) { e.held = false; callDBus("org.lucarne.Shell", "/", "org.lucarne.Shell", "EdgeLeft", !e.top); }
-  e.since = 0; e.done = false;
-}
-function pushSide(e) {
-  const c = workspace.cursorPos;
-  const o = workspace.screens.find(o => { const g = o.geometry; return ours(o) && c.x >= g.x && c.x < g.x + g.width && c.y >= g.y - 1 && c.y <= g.y + g.height; });
-  if (o !== e.out) { e.out = o; leave(e); }
-  const s = o && o.geometry;
-  if (!o || (e.top ? c.y > s.y + 1 : c.y < s.y + s.height - 2)) { leave(e); return; }
-  let over = null;
-  for (const w of workspace.stackingOrder) if (w.normalWindow && !w.skipSwitcher && w.output === o && covers(w, e.top)) over = w;
-  if (over ? over.fullScreen : !e.always) return;
-  // En bas, pas d'onglets à protéger : un simple temps d'arrêt suffit.
-  const careful = e.top && "REGLE" === "malin" && over && bare(over), now = Date.now();
-  // Viser un onglet fait glisser la souris le long du bord : on repart alors de zéro.
-  if (!e.since || (careful && Math.abs(c.x - e.from) > 24)) { e.since = now; e.from = c.x; }
-  if (e.done || (careful && Math.abs(c.x - s.x - s.width / 2) > CENTRE)) return;
-  if (now - e.since >= ATTENTE + (careful ? 330 : 0)) { e.done = true; e.held = !careful; callDBus("org.lucarne.Shell", "/", "org.lucarne.Shell", "Edge", !e.top, String(o.name), !careful); }
-}
-const beat = new QTimer(); beat.interval = 60;
-beat.timeout.connect(push);
-callDBus("org.lucarne.Shell", "/", "org.lucarne.Shell", "EdgeReady");
-function dump() {
-  const f = workspace.activeWindow;
-  if (f && (f.desktopWindow || (f.normalWindow && !f.skipSwitcher))) desk = f.desktopWindow;
-  const a = [];
-  for (const w of workspace.stackingOrder)
-    if (w.normalWindow && !w.skipSwitcher)
-      a.unshift({ id: String(w.internalId), title: String(w.caption), app: String(w.desktopFileName || w.resourceClass), active: w === workspace.activeWindow, pid: Number(w.pid) || 0, top: covers(w, true), low: covers(w, false), urgent: !!w.demandsAttention, desks: w.onAllDesktops ? [] : w.desktops.map(d => String(d.id)), bare: bare(w), out: w.output ? String(w.output.name) : "", area: area(w) });
-  const need = "REGLE" !== "jamais" && sides.some(e => e.on && (e.always || a.some(w => e.top ? w.top : w.low)));
-  if (need !== watching) { watching = need; sleepless(true); if (need) beat.start(); else { beat.stop(); sides.forEach(leave); } }
-  callDBus("org.lucarne.Shell", "/", "org.lucarne.Shell", "Windows", JSON.stringify(a));
-}
-// Pendant qu'on la déplace, une fenêtre ne donne sa place qu'en touchant ou en quittant une barre.
-function check(w) { const k = covers(w, true) + "/" + covers(w, false) + (w.move || w.resize ? "" : "/" + area(w)); if (seen[w.internalId] !== k) { seen[w.internalId] = k; dump(); } }
-// Un terminal qui anime son titre en change dix fois par seconde : la barre n'en suit que quatre.
-let waiting = false;
-const title = new QTimer(); title.singleShot = true; title.interval = 250; title.timeout.connect(() => { waiting = false; dump(); });
-function titled() { if (!waiting) { waiting = true; title.start(); } }
-function hook(w) {
-  // Le titre change pendant qu'on est au bord : c'est un onglet qu'on visait, pas la barre.
-  w.captionChanged.connect(() => { if (w === workspace.activeWindow) for (const e of sides) if (e.top && e.since) e.done = true; titled(); }); w.frameGeometryChanged.connect(() => check(w)); if (w.interactiveMoveResizeFinished) w.interactiveMoveResizeFinished.connect(() => check(w)); w.minimizedChanged.connect(dump); w.desktopsChanged.connect(dump); w.outputChanged.connect(dump); if (w.demandsAttentionChanged) w.demandsAttentionChanged.connect(dump); }
-workspace.stackingOrder.forEach(hook);
-workspace.windowAdded.connect(w => { hook(w); dump(); });
-workspace.windowRemoved.connect(dump);
-workspace.windowActivated.connect(dump);
-workspace.currentDesktopChanged.connect(dump);
-dump();
-"#;
-fn kwin(method: &str, name: &str) -> bool {
-    session().is_some_and(|c| c.call_method(Some("org.kde.KWin"), "/Scripting", Some("org.kde.kwin.Scripting"), method, &(name,)).is_ok())
-}
-fn kwin_script(js: &str, name: &str, keep: bool) -> bool {
-    static ONE: std::sync::Mutex<u32> = std::sync::Mutex::new(0);
-    let mut n = ONE.lock().unwrap_or_else(|e| e.into_inner());
-    let Some(c) = session() else { return false };
-    let dir = dirs::runtime_dir().unwrap_or_else(data_dir).join("lucarne");
-    let _ = std::fs::create_dir_all(&dir);
-    let f = dir.join(format!("{name}.js"));
-    if std::fs::write(&f, js).is_err() { return false }
-    kwin("unloadScript", name);
-    // KWin numérote un script d'après leur nombre. Dès qu'un ancien est parti, le nouveau peut recevoir le numéro d'un
-    // autre, et ne démarre jamais. Des scripts vides, retirés aussitôt, avancent le compte jusqu'à un numéro libre.
-    let taken = script_ids(c);
-    let load = |f: &Path, name: &str| c.call_method(Some("org.kde.KWin"), "/Scripting", Some("org.kde.kwin.Scripting"), "loadScript", &(f.to_string_lossy().as_ref(), name)).ok().and_then(|m| m.body().deserialize::<i32>().ok()).filter(|i| *i >= 0);
-    let (blank, mut pads) = (dir.join("lucarne-vide.js"), vec![]);
-    let mut id = load(&f, name);
-    while let Some(i) = id && taken.contains(&i) && pads.len() < 40 {
-        // Le script vide prend le numéro occupé à la place du nôtre.
-        kwin("unloadScript", name);
-        *n += 1;
-        let pad = format!("lucarne-vide-{n}");
-        if std::fs::write(&blank, "").is_err() || load(&blank, &pad).is_none() { break }
-        pads.push(pad);
-        id = load(&f, name);
-    }
-    let ok = id.is_some_and(|i| !taken.contains(&i) && c.call_method(Some("org.kde.KWin"), format!("/Scripting/Script{i}").as_str(), Some("org.kde.kwin.Script"), "run", &()).is_ok());
-    if !keep || !ok { kwin("unloadScript", name); }
-    for p in pads { kwin("unloadScript", &p); }
-    ok
-}
-/// Numéros des scripts déjà chargés dans KWin, les nôtres et ceux des autres.
-fn script_ids(c: &Connection) -> Vec<i32> {
-    let x = c.call_method(Some("org.kde.KWin"), "/Scripting", Some("org.freedesktop.DBus.Introspectable"), "Introspect", &()).ok().and_then(|m| m.body().deserialize::<String>().ok()).unwrap_or_default();
-    x.split("\"Script").skip(1).filter_map(|t| t.split('"').next()?.parse().ok()).collect()
-}
-fn win_script(id: &str, js: &str) -> Result<(), String> {
-    if !id.chars().all(|c| c.is_ascii_hexdigit() || "{}-".contains(c)) { return Err("identifiant de fenêtre invalide".into()) }
-    let ok = kwin_script(&format!("for (const w of workspace.stackingOrder) if (String(w.internalId) === '{id}') {{ {js} }}"), "lucarne-do", false);
-    ok.then_some(()).ok_or_else(|| "KWin ne répond pas".into())
+    super::kwin::stop();
 }
 
 // ---------- raccourcis globaux ----------
@@ -576,63 +355,6 @@ pub(super) fn out(cmd: &str, args: &[&str]) -> Option<String> {
     let o = bounded(Command::new(cmd).args(args), patience(cmd)).ok()?;
     o.status.success().then(|| String::from_utf8_lossy(&o.stdout).into_owned())
 }
-fn read_audio(s: &S) {
-    let f = |t: &str| -> Option<(f32, bool)> {
-        let o = out("wpctl", &["get-volume", t])?;
-        Some((o.split_whitespace().nth(1)?.parse().ok().filter(|v: &f32| v.is_finite())?, o.contains("MUTED")))
-    };
-    let (Some((v, m)), mic) = (f("@DEFAULT_AUDIO_SINK@"), f("@DEFAULT_AUDIO_SOURCE@")) else { return };
-    s.update(|d| {
-        let n = (v, m, mic.is_some_and(|x| x.1));
-        let c = n != (d.status.vol, d.status.muted, d.status.mic_muted);
-        (d.status.vol, d.status.muted, d.status.mic_muted) = n;
-        c
-    });
-}
-/// Sorties et applications qui jouent du son, d'après PulseAudio/PipeWire.
-fn read_streams(s: &S) {
-    let list = |k: &str| out("pactl", &["-f", "json", "list", k]).and_then(|o| serde_json::from_str::<Vec<serde_json::Value>>(&o).ok()).unwrap_or_default();
-    let def = out("pactl", &["get-default-sink"]).unwrap_or_default().trim().to_owned();
-    let sinks = list("sinks").iter().filter_map(|x| { let n = x["name"].as_str()?; Some((n.to_owned(), x["description"].as_str().unwrap_or(n).to_owned(), n == def)) }).collect::<Vec<_>>();
-    let inputs = list("sink-inputs");
-    // Les applications PipeWire natives ne disent leur processus que dans la fiche du client.
-    let clients = if inputs.iter().any(|x| x["properties"]["application.process.id"].is_null()) { list("clients") } else { vec![] };
-    let v: Vec<Stream> = inputs.iter().filter_map(|x| parse_stream(x, &clients)).collect();
-    s.update(|d| { let c = d.streams != v || d.outputs != sinks; d.streams = v; d.outputs = sinks; c });
-}
-fn parse_stream(x: &serde_json::Value, clients: &[serde_json::Value]) -> Option<Stream> {
-    let num = |v: &serde_json::Value| v.as_u64().or_else(|| v.as_str()?.parse().ok());
-    let owner = || { let id = num(&x["client"])?; let c = &clients.iter().find(|c| num(&c["index"]) == Some(id))?["properties"]; num(&c["application.process.id"]).or_else(|| num(&c["pipewire.sec.pid"])) };
-    let p = &x["properties"];
-    // Les filtres internes (égaliseur, son surround) ne sont pas des applications.
-    if p["node.virtual"] == "true" || p["node.link-group"].is_string() || p["application.id"] == "org.pulseaudio.pavucontrol" { return None }
-    let t = |k: &str| p[k].as_str().unwrap_or("").to_owned();
-    let bin = t("application.process.binary");
-    let name = [t("application.name"), bin.clone(), t("node.name"), t("media.name")].into_iter().find(|n| !n.is_empty())?;
-    let vol = x["volume"].as_object().and_then(|o| o.values().filter_map(|c| c["value"].as_f64()).reduce(f64::max)).unwrap_or(0.0) / 65536.0;
-    Some(Stream { id: x["index"].as_u64()?.to_string(), name, exe: String::new(), pids: probe::ancestors(num(&p["application.process.id"]).or_else(owner).unwrap_or(0) as u32), vol: vol as f32, muted: x["mute"] == true, live: x["corked"] == false })
-}
-/// Applications qui enregistrent un vrai micro. Écouter la sortie du PC (visualiseurs) ou mesurer un niveau
-/// (curseur de volume du bureau) ne compte pas.
-fn recorders(outputs: &[serde_json::Value], sources: &[serde_json::Value]) -> Vec<String> {
-    let mut v: Vec<String> = outputs.iter().filter_map(|x| {
-        let p = &x["properties"];
-        let t = |k: &str| p[k].as_str().unwrap_or("");
-        let src = sources.iter().find(|s| s["index"] == x["source"])?;
-        if x["corked"] == true || src["name"].as_str().is_some_and(|n| n.ends_with(".monitor")) || src["properties"]["device.class"] == "monitor" || t("stream.monitor") == "true" { return None }
-        if t("node.virtual") == "true" || p["node.link-group"].is_string() || t("media.name").to_lowercase().contains("peak") || x["resample_method"] == "peaks" || t("application.id") == "org.pulseaudio.pavucontrol" { return None }
-        ["application.name", "application.process.binary", "node.name"].iter().map(|k| t(k)).find(|n| !n.is_empty()).map(String::from)
-    }).collect();
-    v.sort();
-    v.dedup();
-    v
-}
-fn read_recorders(s: &S) {
-    let list = |k: &str| out("pactl", &["-f", "json", "list", k]).and_then(|o| serde_json::from_str::<Vec<serde_json::Value>>(&o).ok()).unwrap_or_default();
-    let o = list("source-outputs");
-    let v = if o.is_empty() { vec![] } else { recorders(&o, &list("sources")) };
-    s.update(|d| { let c = d.status.mic_by != v; d.status.mic_by = v; c });
-}
 /// Processus de l'utilisateur qui tiennent un fichier dont le chemin commence par `prefix`.
 fn holders(prefix: &str) -> Vec<String> {
     let mut v = vec![];
@@ -675,43 +397,6 @@ pub fn calm() {
 /// KDE : vitesse des animations réglée sur « instantanée ».
 pub fn still() -> bool {
     dirs::config_dir().and_then(|d| ini(&d.join("kdeglobals"), "KDE", "AnimationDurationFactor")).and_then(|v| v.parse::<f32>().ok()).is_some_and(|v| v <= 0.0)
-}
-fn audio_loop(s: &S) {
-    use std::{io::BufRead, os::unix::process::CommandExt};
-    read_audio(s);
-    read_streams(s);
-    read_recorders(s);
-    // Piloté par événements : aucun sondage tant que rien ne change.
-    let mut c = Command::new("pactl");
-    c.arg("subscribe").env("LC_ALL", "C").stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null());
-    unsafe { c.pre_exec(|| { libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM); Ok(()) }) };
-    if let Ok(mut ch) = c.spawn() {
-        // Les événements arrivent en rafale (un curseur en produit des dizaines) : on les regroupe.
-        let (tx, rx) = std::sync::mpsc::channel();
-        let o = ch.stdout.take().unwrap();
-        spawn("pactl", move || for l in std::io::BufReader::new(o).lines().map_while(Result::ok) { if tx.send(l).is_err() { break } });
-        while let Ok(l) = rx.recv() {
-            let (mut dev, mut app, mut rec) = (false, false, false);
-            let mut note = |l: &str| { rec |= l.contains("source-output") || l.contains("server"); dev |= l.contains("sink #") || l.contains("source #") || l.contains("server"); app |= l.contains("sink-input") || l.contains("server") || (l.contains("sink #") && !l.contains("'change'")) };
-            note(&l);
-            std::thread::sleep(Duration::from_millis(60));
-            while let Ok(l) = rx.try_recv() { note(&l) }
-            if dev { read_audio(s) }
-            if app { read_streams(s) }
-            if rec { read_recorders(s) }
-        }
-        let _ = ch.wait();
-        // Le serveur de son redémarre sans doute : on revient s'abonner.
-        return std::thread::sleep(Duration::from_secs(3));
-    }
-    // Sans `pactl`, il ne reste que le volume à relire de temps en temps ; sans `wpctl` non plus, rien.
-    if !have("wpctl") { loop { std::thread::park() } }
-    loop {
-        std::thread::sleep(Duration::from_secs(5));
-        read_audio(s);
-        read_streams(s);
-        read_recorders(s);
-    }
 }
 
 // ---------- MPRIS ----------
@@ -781,18 +466,7 @@ fn notif_loop(s: &S) -> zbus::Result<()> {
         if m.header().member().is_none_or(|x| x.as_str() != "Notify") { continue }
         type N = (String, u32, String, String, String, Vec<String>, HashMap<String, OwnedValue>, i32);
         let Ok((app, _, _, title, body, ..)) = m.body().deserialize::<N>() else { continue };
-        let body = strip_tags(&body);
-        s.update(|d| {
-            if !d.cfg.notifications || title.is_empty() { return false }
-            let quiet = d.quiet;
-            let code = find_code(&format!("{title} {body}"));
-            let coded = code.is_some();
-            d.notifs.insert(0, Notif { app, title, body, at: chrono::Local::now(), code });
-            d.notifs.truncate(30);
-            // En silence, elle attend dans la liste ; un code demandé reste utile tout de suite.
-            if !quiet || coded { d.notif_seq += 1 }
-            true
-        });
+        super::notified(s, app, title, strip_tags(&body));
     }
     Ok(())
 }
@@ -813,9 +487,9 @@ pub(super) fn sh(cmd: &str, args: &[&str]) -> Result<(), String> {
 pub fn act(s: &S, a: Action) -> Result<(), String> {
     let z = |e: zbus::Error| e.to_string();
     match a {
-        Action::Volume(v) => sh("wpctl", &["set-volume", "@DEFAULT_AUDIO_SINK@", &format!("{:.2}", v.clamp(0.0, 1.0))]),
-        Action::Mute => sh("wpctl", &["set-mute", "@DEFAULT_AUDIO_SINK@", "toggle"]),
-        Action::MicMute => sh("wpctl", &["set-mute", "@DEFAULT_AUDIO_SOURCE@", "toggle"]),
+        Action::Volume(v) => super::sound::volume(v),
+        Action::Mute => super::sound::mute(),
+        Action::MicMute => super::sound::mic_mute(),
         Action::Media(m) => {
             let p = s.get().media.as_ref().map(|m| m.player.clone()).ok_or("Aucun lecteur")?;
             session().ok_or("D-Bus")?.call_method(Some(p.as_str()), "/org/mpris/MediaPlayer2", Some("org.mpris.MediaPlayer2.Player"), m, &()).map(|_| ()).map_err(z)
@@ -879,12 +553,12 @@ pub fn act(s: &S, a: Action) -> Result<(), String> {
             proxy(system().ok_or("D-Bus")?, "org.freedesktop.login1", "/org/freedesktop/login1/session/auto", "org.freedesktop.login1.Session").ok_or("logind")?
                 .call_method("SetBrightness", &("backlight", n, (v.clamp(0.02, 1.0) * m) as u32)).map(|_| ()).map_err(z)
         }
-        Action::Focus(id) => win_script(&id, "w.minimized = false; workspace.activeWindow = w;"),
-        Action::CloseWin(id) => win_script(&id, "w.closeWindow();"),
-        Action::Minimize(id) => win_script(&id, "w.minimized = true;"),
-        Action::StreamVolume(v, x) => v.iter().try_for_each(|i| sh("pactl", &["set-sink-input-volume", i, &format!("{:.0}%", x.clamp(0.0, 1.0) * 100.0)])),
-        Action::StreamMute(v, on) => v.iter().try_for_each(|i| sh("pactl", &["set-sink-input-mute", i, if on { "1" } else { "0" }])),
-        Action::Output(n) => sh("pactl", &["set-default-sink", &n]),
+        Action::Focus(id) => super::kwin::order(json!(["focus", id])),
+        Action::CloseWin(id) => super::kwin::order(json!(["close", id])),
+        Action::Minimize(id) => super::kwin::order(json!(["minimize", id])),
+        Action::StreamVolume(v, x) => super::sound::stream_volume(&v, x),
+        Action::StreamMute(v, on) => super::sound::stream_mute(&v, on),
+        Action::Output(n) => super::sound::output(&n),
         Action::Tray(id, how) => {
             let r = super::tray::tray_do(&id, how);
             // Certaines applications n'offrent qu'un menu, sans l'annoncer.
@@ -895,11 +569,11 @@ pub fn act(s: &S, a: Action) -> Result<(), String> {
         Action::TrayMenu(id, path) => super::tray::tray_menu(s, &id, &path),
         Action::TrayPick(id, path, n) => super::tray::tray_pick(&id, &path, n),
         Action::DeskNew => super::tray::add_desktop(),
-        Action::DeskDrop(id) => drop_desk(&id),
-        Action::DeskGather => gather(s),
-        Action::DeskMove(w, d) => { let d = plain_id(&d)?; win_script(&w, &format!("const d = workspace.desktops.find(x => x.id === \"{d}\"); if (d) w.desktops = [d];")) }
+        Action::DeskDrop(id) => super::kwin::order(json!(["drop", id])),
+        Action::DeskGather => super::kwin::gather(s),
+        Action::DeskMove(w, d) => super::kwin::order(json!(["move", w, d])),
         Action::Desktop(id) => super::tray::set_desktop(&id),
-        Action::Fresh => kwin_script(&format!("{DESKS} let d = workspace.desktops.slice().reverse().find(d => !used(d)); if (!d) {{ workspace.createDesktop(workspace.desktops.length, \"Bureau \" + (workspace.desktops.length + 1)); d = workspace.desktops[workspace.desktops.length - 1]; }} workspace.currentDesktop = d;"), "lucarne-do", false).then_some(()).ok_or_else(|| "KWin ne répond pas".into()),
+        Action::Fresh => super::kwin::order(json!(["fresh"])),
         Action::Shots(ids) => {
             let s = s.clone();
             // À part : une capture ne doit retarder ni un clic ni le volume.
@@ -996,6 +670,67 @@ impl Watch {
     }
 }
 impl Drop for Watch { fn drop(&mut self) { if self.fd >= 0 { unsafe { libc::close(self.fd); } } } }
+
+/// Suit les dossiers de l'index : le noyau dit où un nom apparaît ou disparaît, rien ne tourne entre-temps.
+pub struct Follow { fd: i32, at: std::sync::Mutex<Eyes> }
+#[derive(Default)]
+struct Eyes { on: HashMap<i32, PathBuf>, seen: HashSet<PathBuf> }
+impl Follow {
+    pub fn new() -> Option<Follow> { let fd = unsafe { libc::inotify_init1(libc::IN_CLOEXEC | libc::IN_NONBLOCK) }; (fd >= 0).then(|| Follow { fd, at: Default::default() }) }
+    /// Suit ces dossiers, les plus hauts d'abord. Le noyau en accorde un nombre limité à toutes les applications : on n'en
+    /// prend qu'une part, et la date des autres est revue à l'ouverture de la recherche.
+    pub fn cover(&self, _: &[PathBuf], dirs: impl Iterator<Item = PathBuf>) {
+        use std::os::unix::ffi::OsStrExt;
+        let max = std::fs::read_to_string("/proc/sys/fs/inotify/max_user_watches").ok().and_then(|t| t.trim().parse::<usize>().ok()).unwrap_or(8192) / 4;
+        for d in dirs.take(max.min(16384)) {
+            let mut g = self.at.lock().unwrap();
+            if g.seen.contains(&d) { continue }
+            let Ok(c) = std::ffi::CString::new(d.as_os_str().as_bytes()) else { continue };
+            let w = unsafe { libc::inotify_add_watch(self.fd, c.as_ptr(), libc::IN_CREATE | libc::IN_DELETE | libc::IN_MOVE | libc::IN_ONLYDIR | libc::IN_EXCL_UNLINK) };
+            if w < 0 { if std::io::Error::last_os_error().raw_os_error() == Some(libc::ENOSPC) { return } continue }
+            // Un dossier déplacé garde son numéro : son ancien chemin ne vaut plus rien.
+            if let Some(o) = g.on.insert(w, d.clone()) { g.seen.remove(&o); }
+            g.seen.insert(d);
+        }
+    }
+    /// Dort jusqu'au prochain changement, et rend les dossiers touchés. None : trop de changements d'un coup, il faut tout revoir.
+    pub fn wait(&self) -> Option<HashSet<PathBuf>> {
+        loop {
+            let mut p = libc::pollfd { fd: self.fd, events: libc::POLLIN, revents: 0 };
+            unsafe { libc::poll(&mut p, 1, -1) };
+            // Une archive qui se déplie ne compte que pour une fois.
+            std::thread::sleep(Duration::from_millis(700));
+            let v = self.drain();
+            if v.as_ref().is_none_or(|v| !v.is_empty()) { return v }
+        }
+    }
+    fn drain(&self) -> Option<HashSet<PathBuf>> {
+        const HEAD: usize = std::mem::size_of::<libc::inotify_event>();
+        let (mut buf, mut out, mut lost) = ([0u8; 16384], HashSet::new(), false);
+        loop {
+            let n = unsafe { libc::read(self.fd, buf.as_mut_ptr().cast(), buf.len()) };
+            if n <= 0 { return (!lost).then_some(out) }
+            let (mut i, n) = (0, n as usize);
+            while i + HEAD <= n {
+                let int = |k: usize| u32::from_ne_bytes(buf[i + k..i + k + 4].try_into().unwrap());
+                let (w, mask, len) = (int(0) as i32, int(4), int(12) as usize);
+                let name = String::from_utf8_lossy(buf[i + HEAD..(i + HEAD + len).min(n)].split(|b| *b == 0).next().unwrap_or_default()).into_owned();
+                i += HEAD + len;
+                let mut g = self.at.lock().unwrap();
+                if mask & libc::IN_Q_OVERFLOW != 0 { lost = true; continue }
+                if mask & libc::IN_IGNORED != 0 { if let Some(d) = g.on.remove(&w) { g.seen.remove(&d); } continue }
+                let Some(d) = g.on.get(&w).cloned().filter(|_| !crate::index::skipped(&name)) else { continue };
+                if mask & libc::IN_ISDIR != 0 && mask & (libc::IN_MOVED_FROM | libc::IN_DELETE) != 0 {
+                    let gone = d.join(&name);
+                    let old: Vec<i32> = g.on.iter().filter(|x| x.1.starts_with(&gone)).map(|x| *x.0).collect();
+                    for w in old { unsafe { libc::inotify_rm_watch(self.fd, w); } if let Some(p) = g.on.remove(&w) { g.seen.remove(&p); } }
+                }
+                out.insert(d);
+            }
+        }
+    }
+}
+impl Drop for Follow { fn drop(&mut self) { unsafe { libc::close(self.fd); } } }
 
 pub fn have(cmd: &str) -> bool {
     std::env::var_os("PATH").is_some_and(|p| std::env::split_paths(&p).any(|d| d.join(cmd).is_file()))
@@ -1258,15 +993,6 @@ mod tests {
         for h in [0.0, 1.0, 2.0, 3.0] { let r = egui::Rect::from_min_size(egui::pos2(5.0, 5.0), egui::vec2(9.0, h)).shrink(2.0); crate::sys::layer::bands(r, 12.0); }
     }
     #[test]
-    fn micro_ecoute_par_qui() {
-        let j = |s: &str| serde_json::from_str::<Vec<serde_json::Value>>(s).unwrap();
-        let src = j(r#"[{"index":1,"name":"alsa_input.usb"},{"index":2,"name":"alsa_output.pci.monitor"}]"#);
-        let o = j(r#"[{"source":1,"corked":false,"properties":{"application.name":"Discord"}},{"source":1,"corked":false,"properties":{"application.name":"Discord"}},
-            {"source":2,"corked":false,"properties":{"application.name":"cava"}},{"source":1,"corked":true,"properties":{"application.name":"OBS"}},
-            {"source":1,"corked":false,"properties":{"application.name":"plasmashell","media.name":"Peak detect"}},{"source":9,"corked":false,"properties":{"application.name":"perdu"}}]"#);
-        assert_eq!(recorders(&o, &src), ["Discord"]);
-    }
-    #[test]
     fn qui_tient_un_fichier() {
         let p = std::env::temp_dir().join(format!("lucarne-camera-{}", std::process::id()));
         let f = std::fs::File::create(&p).unwrap();
@@ -1310,14 +1036,6 @@ mod tests {
         let a = parse_desktop("x.desktop", t, "fr").unwrap();
         assert_eq!((a.id.as_str(), a.name.as_str(), a.exec.as_str()), ("x", "Fichiers", "x %u"));
         assert!(parse_desktop("x", "[Desktop Entry]\nType=Application\nNoDisplay=true\nExec=x", "fr").is_none());
-    }
-    #[test]
-    fn flux_audio() {
-        let f = |p: &str| parse_stream(&serde_json::from_str(&format!(r#"{{"index":7,"client":"9","corked":false,"mute":true,"volume":{{"front-left":{{"value":32768}}}},"properties":{p}}}"#)).unwrap(), &[serde_json::json!({"index": 9, "properties": {"pipewire.sec.pid": std::process::id().to_string()}})]);
-        let s = f(r#"{"application.name":"Firefox","application.process.id":"1"}"#).unwrap();
-        assert!(s.id == "7" && s.name == "Firefox" && s.muted && s.live && (s.vol - 0.5).abs() < 0.01);
-        assert_eq!(f(r#"{"application.name":"natif"}"#).unwrap().pids[0], std::process::id());
-        assert!(f(r#"{"application.name":"Filtre","node.link-group":"filter-chain-1"}"#).is_none());
     }
     #[test]
     fn balises() { assert_eq!(strip_tags("<b>Code</b> &amp; 12"), "Code & 12"); }

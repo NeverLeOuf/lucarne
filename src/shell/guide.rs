@@ -108,7 +108,7 @@ impl Shell {
             // Dans le guide, un essai doit pouvoir se défaire.
             'K' if self.open == Open::Guide && self.v.timer.is_some() => { self.s.get().store.timer = None; self.s.save_store(); self.s.toast("Minuteur arrêté") }
             'K' => { self.leave(); self.apply(crate::query::Intent::Timer { secs: 1500, focus: true }) }
-            'G' | 'H' | 'U' if cfg!(windows) => self.s.toast("Pas encore disponible sous Windows"),
+            'G' if cfg!(windows) => self.s.toast("Pas encore disponible sous Windows"),
             'Q' => {
                 self.set_open(Open::None);
                 if cfg!(target_os = "linux") && !self.v.cfg.desks_auto {
@@ -211,7 +211,7 @@ impl Shell {
         }
         let x = d.left() + 62.0;
         text(&p, pos2(x, d.top() + 22.0), Align2::LEFT_CENTER, name, semi(15.0), t.text);
-        let say = if cfg!(windows) && matches!(c, 'G' | 'H' | 'U') { "Pas encore disponible sous Windows." } else { about(c) };
+        let say = if cfg!(windows) && c == 'G' { "Pas encore disponible sous Windows." } else { about(c) };
         let say = p.layout(say.into(), regular(13.0), t.dim, right - x);
         p.galley(pos2(x, d.top() + 38.0), say, t.dim);
         // Deuxième partie : les gestes directs.

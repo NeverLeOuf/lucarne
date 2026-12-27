@@ -87,7 +87,7 @@ pub fn start(s: &S) {
         for _ in 0..24 { std::thread::sleep(Duration::from_secs(5)); if sys::apps_stamp() != seen { break } }
     });
     let s2 = s.clone();
-    spawn("index", move || { peek(&s2); reindex(&s2) });
+    spawn("index", move || { peek(&s2); follow(&s2) });
     let s2 = s.clone();
     spawn("stats", move || stats(&s2));
     let s2 = s.clone();
@@ -224,11 +224,48 @@ pub fn reindex(s: &S) {
         d.index_at = Some(Instant::now());
     }
     let roots = s.get().cfg.roots();
-    let ix = Arc::new(Index::build(&roots));
-    let old = { let mut d = s.get(); std::mem::replace(&mut d.index, ix) };
+    renew(s, &roots, |old| {
+        // Au lancement, celui de la dernière fois sert tout de suite ; il est mis à jour juste après.
+        let old = if old.covers(&roots) { old } else if let Some(i) = Index::load(&roots) { show(s, i) } else { return Some(Index::build(&roots)) };
+        let dirty = old.stale();
+        (!dirty.is_empty()).then(|| old.refresh(&dirty))
+    });
+}
+fn show(s: &S, i: Index) -> Arc<Index> {
+    let i = Arc::new(i);
+    let old = std::mem::replace(&mut s.get().index, i.clone());
     s.wake();
     drop(old);
+    i
+}
+static FOLLOW: std::sync::OnceLock<Option<sys::Follow>> = std::sync::OnceLock::new();
+/// Remplace l'index, un changement à la fois, et le garde sur disque : au plus toutes les dix minutes, les dates rattrapent le reste.
+fn renew(s: &S, roots: &[PathBuf], f: impl FnOnce(Arc<Index>) -> Option<Index>) {
+    static ONE: Mutex<Option<Instant>> = Mutex::new(None);
+    let mut saved = ONE.lock().unwrap();
+    let old = s.get().index.clone();
+    if let Some(i) = f(old) {
+        let i = show(s, i);
+        if saved.is_none_or(|t| t.elapsed() > Duration::from_secs(600)) { i.save(); *saved = Some(Instant::now()) }
+    }
+    if let Some(Some(w)) = FOLLOW.get() { let i = s.get().index.clone(); w.cover(roots, i.folders()) }
     tidy();
+}
+/// Un fichier créé, renommé ou effacé se retrouve dans la recherche en une seconde environ.
+fn follow(s: &S) {
+    let Some(w) = FOLLOW.get_or_init(sys::Follow::new) else { return };
+    reindex(s);
+    loop {
+        let (dirs, t) = (w.wait(), Instant::now());
+        let roots = s.get().cfg.roots();
+        renew(s, &roots, |old| {
+            if !old.covers(&roots) { return None }
+            let dirty = match dirs { Some(v) => v.iter().filter_map(|d| old.locate(d)).collect(), None => old.stale() };
+            (!dirty.is_empty()).then(|| old.refresh(&dirty))
+        });
+        // Un dossier qui change sans arrêt ne prend jamais plus d'un vingtième d'un cœur.
+        std::thread::sleep((t.elapsed() * 20).clamp(Duration::from_secs(1), Duration::from_secs(60)));
+    }
 }
 
 /// Rend au système la mémoire déjà libérée, que la bibliothèque C garderait sinon pour elle.

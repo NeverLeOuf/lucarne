@@ -44,13 +44,13 @@ pub fn start(s: &S) {
         let look = || { let g = c.get(); (g.cfg.clone(), g.zen, g.screens.clone()) };
         // Lancement : reprend la gestion, ou défait celle d'une session où elle a été coupée.
         let mut auto = c.get().cfg.desks_auto;
-        super::linux::auto_desks(auto);
+        super::kwin::auto_desks(auto);
         let (mut was, mut last) = (false, { let (g, z, on) = look(); key(&g, z, &on) });
         loop {
             let (g, zen, bars) = look();
             let k = key(&g, zen, &bars);
-            if k != last { last = k; watch(&g, zen, &bars) }
-            if g.desks_auto != auto { auto = g.desks_auto; super::linux::auto_desks(auto) }
+            if k != last { last = k; super::kwin::watch(&g, zen, &bars) }
+            if g.desks_auto != auto { auto = g.desks_auto; super::kwin::auto_desks(auto) }
             let on = c.get().cfg.hide_taskbar;
             if on != was || (!on && saved_path().exists()) {
                 if let Err(m) = replace_panel(on) { c.toast(m) }
