@@ -6,6 +6,8 @@ use std::path::PathBuf;
 const ROW: f32 = 46.0;
 const HEAD: f32 = 58.0;
 const MAX: usize = 9;
+/// Ce qu'une image peut attendre les fichiers sans que l'œil le voie.
+const HASTE: Duration = Duration::from_millis(if cfg!(test) { 2000 } else { 3 });
 const TITLE: f32 = 26.0; // titre d'un groupe
 const DIGITS: [Key; 9] = [Key::Num1, Key::Num2, Key::Num3, Key::Num4, Key::Num5, Key::Num6, Key::Num7, Key::Num8, Key::Num9];
 
@@ -55,7 +57,9 @@ impl Facts {
 #[derive(Default)]
 pub(crate) struct SearchState {
     q: String,
-    last: Option<(String, Kind, usize)>,
+    last: Option<(String, Kind, [usize; 3])>, // frappe, filtre, et ce qui a servi à répondre
+    hits: Vec<index::Hit>, // fichiers trouvés, ajoutés au reste dès qu'ils arrivent
+    since: Option<Instant>,
     kind: Kind,
     items: Vec<Item>,
     sub: Option<Sub>,
@@ -173,7 +177,7 @@ impl Shell {
         let (kind, id) = key.split_once(':')?;
         match kind {
             "app" => self.v.apps.iter().find(|a| a.id == id).map(|a| Self::app_row(a, 0)),
-            "file" => { let p = PathBuf::from(id); let m = std::fs::metadata(&p).ok()?; Some(Self::file_row(p, m.is_dir(), 0)) }
+            "file" => { let p = PathBuf::from(id); let dir = self.known(&p)?; Some(Self::file_row(p, dir, 0)) }
             "link" => launch::links(&store.links).iter().find(|l| l.key == id).map(|l| Self::link_row(l, 0)),
             "text" => store.texts.iter().find(|x| x.key == id).map(|x| Self::text_row(x, 0)),
             "sign" => launch::sign_name(id).map(|_| Self::sign_row(id)),
@@ -186,15 +190,24 @@ impl Shell {
         Item::new(t.3, t.1, t.2, "Outil", Do::Act(Action::Tool(vec![t.0.into()])), score).key(format!("tool:{}", t.0))
     }
 
-    fn build_items(&mut self, now: DateTime<Local>) {
-        let ix = self.s.get().index.clone();
-        let key = (self.search.q.clone(), self.search.kind, ix.len() ^ self.v.apps.len());
-        if self.search.last.as_ref() == Some(&key) { return }
+    /// Un fichier familier : dossier ou non, None s'il a disparu. Pas encore regardé, il est supposé là.
+    fn known(&self, p: &std::path::Path) -> Option<bool> { self.s.get().known.get(p).copied().unwrap_or(Some(p.extension().is_none())) }
+    pub(super) fn is_dir(&self, p: &std::path::Path) -> bool { self.known(p) == Some(true) }
+    fn arrived(&mut self, h: Vec<index::Hit>) {
+        self.search.hits = h;
+        if let Some(t) = self.search.since.take() { self.search.took = t.elapsed().as_secs_f32() * 1000.0 }
+    }
+    /// Refait la liste si la frappe a changé ou si des fichiers viennent d'arriver, attendus au plus `wait`.
+    fn build_items(&mut self, now: DateTime<Local>, wait: Duration) {
+        let landed = match self.hunt.take(wait) { Some(h) => { self.arrived(h); true } None => false };
+        let (ix, known) = { let d = self.s.get(); (d.index.clone(), Arc::as_ptr(&d.known) as usize) };
+        let key = (self.search.q.clone(), self.search.kind, [Arc::as_ptr(&ix) as usize, Arc::as_ptr(&self.v.apps) as usize, known]);
+        let same = self.search.last.as_ref() == Some(&key);
+        if same && !landed { return }
         let typed = self.search.last.as_ref().is_some_and(|l| (&l.0, l.1) != (&key.0, key.1));
         self.search.last = Some(key);
         if typed { self.search.sel = 0; self.search.scroll = 0 }
         if self.search.sub.is_some() { self.search.items = self.sub_items(); return }
-        let t0 = Instant::now();
         let (store, clip) = { let d = self.s.get(); (d.store.clone(), d.clips.front().cloned()) };
         let q = self.search.q.trim().to_owned();
         let all = self.search.kind == Kind::All;
@@ -216,8 +229,19 @@ impl Shell {
             v = self.home(&store, clip.as_deref(), now);
         } else {
             if all { self.named(&q, &store, &links, clip.as_deref(), now, &web, &mut v) }
-            let boost = |p: &std::path::Path| { let k = p.to_string_lossy(); store.usage.get(k.as_ref()).map_or(0, |n| ((*n as f32 + 1.0).log2() * 20.0) as i32) };
-            v.extend(ix.search(&q, self.search.kind, None, 60, &boost).into_iter().map(|h| Self::file_row(h.path, h.dir, h.score)));
+            let boost = |usage: &std::collections::HashMap<String, u32>, p: &std::path::Path| usage.get(p.to_string_lossy().as_ref()).map_or(0, |n| ((*n as f32 + 1.0).log2() * 20.0) as i32);
+            if !same {
+                let (q, kind, usage) = (q.clone(), self.search.kind, store.usage.clone());
+                self.search.since = Some(Instant::now());
+                self.hunt.ask(move || ix.search(&q, kind, None, 60, &|p| boost(&usage, p)));
+                // Presque toujours là avant l'image suivante. Sinon la liste s'affiche sans attendre, avec ce qui
+                // convient encore de la frappe d'avant.
+                match self.hunt.take(HASTE) {
+                    Some(h) => self.arrived(h),
+                    None => { let f = index::fold(&self.search.q); self.search.hits.retain(|h| { let p = index::fold(&h.path.to_string_lossy()); f.split_whitespace().all(|t| p.contains(t)) }) }
+                }
+            }
+            v.extend(self.search.hits.iter().map(|h| Self::file_row(h.path.clone(), h.dir, h.score)));
             for i in &mut v { if let Some(k) = &i.key { i.score += store.learned(&q, k) } }
             v.sort_by_key(|i| std::cmp::Reverse(i.score));
             v.truncate(80);
@@ -227,7 +251,6 @@ impl Shell {
                 if launch::ask(&q, &links, clip.as_deref()).is_none() && !q.starts_with('>') && let Some(l) = launch::engine(&links, &store.engine) { v.insert(v.len().min(MAX - 1), web(&l, &q, 0)) }
             }
         }
-        self.search.took = t0.elapsed().as_secs_f32() * 1000.0;
         self.search.items = v;
     }
     /// Sans frappe : ce qui sert le plus, ce qui se passe maintenant, et de quoi découvrir le reste.
@@ -546,7 +569,9 @@ impl Shell {
             if d != 0 { let i = KINDS.iter().position(|k| k.0 == self.search.kind).unwrap_or(0) as i32; self.search.kind = KINDS[(i + d).rem_euclid(6) as usize].0 }
         }
         let enter = self.field(ui, Rect::from_min_size(r.min, vec2(r.width(), HEAD)), match &sub { Some((_, true)) => "Un mot court, comme « ff »", Some(_) => "Que faire ?", None => "Chercher, calculer, lancer, ranger…" }, match &sub { Some((_, true)) => ic::TAG, Some(_) => ic::LIST, None => ic::MAGNIFYING_GLASS });
-        self.build_items(now);
+        self.build_items(now, Duration::ZERO);
+        // Entrée suit la frappe de près : on attend alors les fichiers, pour ouvrir le bon.
+        if enter { self.build_items(now, Duration::from_millis(250)) }
         // Filtres
         let mut x = r.left() + 16.0;
         if let Some((title, alias)) = &sub {
@@ -569,7 +594,7 @@ impl Shell {
             list.max.x -= 270.0;
         }
         if self.search.items.is_empty() {
-            let m = if sub.as_ref().is_some_and(|s| s.1) { "Tape le mot, puis Entrée" } else if self.search.q.is_empty() { "Tape pour chercher partout" } else { "Rien trouvé" };
+            let m = if sub.as_ref().is_some_and(|s| s.1) { "Tape le mot, puis Entrée" } else if self.search.q.is_empty() { "Tape pour chercher partout" } else if self.hunt.pending() { "" } else { "Rien trouvé" };
             text(ui.painter(), list.center(), Align2::CENTER_CENTER, m, regular(13.0), t.dim);
         }
         let n = self.search.items.len();

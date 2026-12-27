@@ -1,5 +1,5 @@
 //! Couche système Linux : D-Bus (MPRIS, NetworkManager, BlueZ, KWin…), .desktop, icônes.
-use super::probe;
+use super::{AGAIN, again, next_try, note_crash, probe};
 use crate::{services::{detach, spawn, svg, load_file}, state::*};
 use std::{
     collections::{HashMap, HashSet},
@@ -118,12 +118,6 @@ pub fn single(s: &S) -> bool {
 }
 
 // ---------- repartir après une erreur ----------
-const AGAIN: &str = "LUCARNE_REPRISE";
-fn again() -> u32 { std::env::var(AGAIN).ok().and_then(|v| v.parse().ok()).unwrap_or(0) }
-/// Combien de reprises de suite, ou None s'il vaut mieux s'arrêter : une erreur dès le départ se répéterait sans fin.
-fn next_try(done: u32, up: Duration) -> Option<u32> {
-    if up > Duration::from_secs(60) { Some(1) } else { (done < 3).then_some(done + 1) }
-}
 /// Relance Lucarne dans le même processus. Ne revient que si les erreurs s'enchaînent : la barre de KDE est alors rendue.
 fn relaunch() {
     use std::os::unix::process::CommandExt;
@@ -147,9 +141,7 @@ pub fn revive(s: &S) {
         // Une seule reprise, même si deux fils tombent ensemble : l'autre attend d'être remplacé.
         if once.swap(true, std::sync::atomic::Ordering::SeqCst) { loop { std::thread::park() } }
         old(i);
-        let t = format!("{} · Lucarne {} · {}\n{i}\n", chrono::Local::now().format("%d/%m/%Y %H:%M:%S"), env!("CARGO_PKG_VERSION"), std::thread::current().name().unwrap_or("?"));
-        let _ = std::fs::create_dir_all(data_dir());
-        let _ = std::fs::write(data_dir().join("plantage.txt"), t);
+        note_crash(i);
         relaunch();
     }));
 }
@@ -359,9 +351,13 @@ function dump() {
 }
 // Pendant qu'on la déplace, une fenêtre ne donne sa place qu'en touchant ou en quittant une barre.
 function check(w) { const k = covers(w, true) + "/" + covers(w, false) + (w.move || w.resize ? "" : "/" + area(w)); if (seen[w.internalId] !== k) { seen[w.internalId] = k; dump(); } }
+// Un terminal qui anime son titre en change dix fois par seconde : la barre n'en suit que quatre.
+let waiting = false;
+const title = new QTimer(); title.singleShot = true; title.interval = 250; title.timeout.connect(() => { waiting = false; dump(); });
+function titled() { if (!waiting) { waiting = true; title.start(); } }
 function hook(w) {
   // Le titre change pendant qu'on est au bord : c'est un onglet qu'on visait, pas la barre.
-  w.captionChanged.connect(() => { if (w === workspace.activeWindow) for (const e of sides) if (e.top && e.since) e.done = true; dump(); }); w.frameGeometryChanged.connect(() => check(w)); if (w.interactiveMoveResizeFinished) w.interactiveMoveResizeFinished.connect(() => check(w)); w.minimizedChanged.connect(dump); w.desktopsChanged.connect(dump); w.outputChanged.connect(dump); if (w.demandsAttentionChanged) w.demandsAttentionChanged.connect(dump); }
+  w.captionChanged.connect(() => { if (w === workspace.activeWindow) for (const e of sides) if (e.top && e.since) e.done = true; titled(); }); w.frameGeometryChanged.connect(() => check(w)); if (w.interactiveMoveResizeFinished) w.interactiveMoveResizeFinished.connect(() => check(w)); w.minimizedChanged.connect(dump); w.desktopsChanged.connect(dump); w.outputChanged.connect(dump); if (w.demandsAttentionChanged) w.demandsAttentionChanged.connect(dump); }
 workspace.stackingOrder.forEach(hook);
 workspace.windowAdded.connect(w => { hook(w); dump(); });
 workspace.windowRemoved.connect(dump);
@@ -668,6 +664,13 @@ fn camera_loop(s: &S) {
         std::thread::sleep(Duration::from_millis(500));
         let mut more = libc::pollfd { fd, events: libc::POLLIN, revents: 0 };
         while unsafe { libc::poll(&mut more, 1, 0) } > 0 && unsafe { libc::read(fd, buf.as_mut_ptr().cast(), buf.len()) } > 0 {}
+    }
+}
+/// Ce thread passe après tout le reste, processeur et disque : personne n'attend ce qu'il fait.
+pub fn calm() {
+    unsafe {
+        libc::setpriority(libc::PRIO_PROCESS, 0, 10); // sous Linux, 0 désigne le thread et non le programme
+        libc::syscall(libc::SYS_ioprio_set, 1, 0, 2 << 13 | 7);
     }
 }
 /// KDE : vitesse des animations réglée sur « instantanée ».

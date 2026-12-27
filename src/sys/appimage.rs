@@ -79,6 +79,7 @@ pub fn remove() -> Result<(), String> {
     for (id, ..) in TOOLS { let f = menus().join(file(id)); if ours(&f, &bin) { let _ = fs::remove_file(f); } }
     let _ = super::autostart(Some(false));
     if home().exists() { fs::remove_dir_all(home()).map_err(|e| e.to_string())? }
+    if let Some(c) = dirs::cache_dir() { let _ = fs::remove_dir_all(c.join("lucarne")); } // rien que des vignettes
     println!("Lucarne est retirée. Tes notes et réglages sont conservés. Il reste à supprimer le fichier AppImage.");
     Ok(())
 }

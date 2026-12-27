@@ -67,6 +67,18 @@ impl Dispatch<ExtBackgroundEffectManagerV1, ()> for Host {
 impl Dispatch<ExtBackgroundEffectSurfaceV1, ()> for Host {
     fn event(_: &mut Self, _: &ExtBackgroundEffectSurfaceV1, _: fx_surf::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {}
 }
+use wayland_protocols::wp::{fractional_scale::v1::client::{wp_fractional_scale_manager_v1::WpFractionalScaleManagerV1, wp_fractional_scale_v1::{self as frac, WpFractionalScaleV1}}, viewporter::client::{wp_viewport::WpViewport, wp_viewporter::WpViewporter}};
+/// À 125 ou 150 %, le bureau dit l'échelle exacte : on dessine à cette taille, au lieu d'une image double qu'il réduirait en la floutant.
+struct Fine { scale: WpFractionalScaleV1, port: WpViewport }
+struct On(WlSurface);
+impl Dispatch<WpFractionalScaleV1, On> for Host {
+    fn event(h: &mut Self, _: &WpFractionalScaleV1, e: frac::Event, on: &On, _: &Connection, _: &QueueHandle<Self>) {
+        if let frac::Event::PreferredScale { scale } = e { h.rescale(&on.0, scale as f32 / 120.0) }
+    }
+}
+impl Dispatch<WpFractionalScaleManagerV1, ()> for Host { fn event(_: &mut Self, _: &WpFractionalScaleManagerV1, _: <WpFractionalScaleManagerV1 as Proxy>::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {} }
+impl Dispatch<WpViewporter, ()> for Host { fn event(_: &mut Self, _: &WpViewporter, _: <WpViewporter as Proxy>::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {} }
+impl Dispatch<WpViewport, ()> for Host { fn event(_: &mut Self, _: &WpViewport, _: <WpViewport as Proxy>::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {} }
 /// Un rectangle arrondi en bandes horizontales : les régions Wayland ne connaissent que des rectangles.
 pub(super) fn bands(r: egui::Rect, rad: f32) -> Vec<[i32; 4]> {
     let (l, rt, t, b) = (r.left().round() as i32, r.right().round() as i32, r.top().round() as i32, r.bottom().round() as i32);
@@ -90,6 +102,7 @@ struct Bar {
     on: Option<WlOutput>, // écran demandé ; None : au choix du compositeur
     out: Option<WlOutput>, // écran où elle se trouve
     fx: Option<ExtBackgroundEffectSurfaceV1>,
+    fine: Option<Fine>,
     panes: Vec<(egui::Rect, f32)>,
     last: Vec<egui::ClippedPrimitive>, // image précédente
     full: u8, // images à envoyer en entier
@@ -103,7 +116,7 @@ struct Bar {
     over: bool, // la souris est dessus
     size: (u32, u32),
     fresh: bool, // la surface n'a pas encore cette taille
-    scale: i32,
+    scale: f32,
     dirty: bool,
     waiting: bool,
     drawn: Instant,
@@ -125,6 +138,8 @@ struct Host {
     sync: Option<Instant>, // quand revoir quelles barres il faut
     drag: usize,  // barre que survole ou a reçu un fichier
     fx: Option<ExtBackgroundEffectManagerV1>,
+    fine: Option<(WpFractionalScaleManagerV1, WpViewporter)>,
+    pasted: Arc<std::sync::Mutex<Vec<(usize, String)>>>, // textes à coller, lus à part
     swap: Option<SwapDamage>,
     registry: RegistryState,
     seats: SeatState,
@@ -170,7 +185,8 @@ pub fn run(s: S) -> Result<(), String> {
     let multi = s.get().cfg.screens;
     let mut h = Host {
         bars: vec![], count: 0, multi, sync: Some(Instant::now()), drag: 0,
-        fx: globals.bind::<ExtBackgroundEffectManagerV1, _, _>(&qh, 1..=1, ()).ok(), swap,
+        fx: globals.bind::<ExtBackgroundEffectManagerV1, _, _>(&qh, 1..=1, ()).ok(), swap, pasted: Default::default(),
+        fine: globals.bind::<WpFractionalScaleManagerV1, _, _>(&qh, 1..=1, ()).ok().zip(globals.bind::<WpViewporter, _, _>(&qh, 1..=1, ()).ok()),
         registry: RegistryState::new(&globals),
         seats: SeatState::new(&globals, &qh),
         outputs: OutputState::new(&globals, &qh),
@@ -222,7 +238,15 @@ fn place(l: &LayerSurface, bottom: bool, fixed: bool, band: i32) {
 }
 
 impl Host {
-    fn wake(&mut self) { for b in &mut self.bars { b.dirty = true } }
+    fn wake(&mut self) {
+        for (id, t) in self.pasted.lock().unwrap().drain(..) { if let Some(b) = self.bars.iter_mut().find(|b| b.id == id) { b.events.push(Event::Paste(t)) } }
+        for b in &mut self.bars { b.dirty = true }
+    }
+    fn rescale(&mut self, s: &WlSurface, f: f32) {
+        let Some(b) = self.of(s).filter(|b| f != b.scale && f > 0.0) else { return };
+        b.scale = f;
+        (b.fresh, b.dirty) = (b.size.0 > 0, true);
+    }
     fn of(&mut self, s: &WlSurface) -> Option<&mut Bar> { self.bars.iter_mut().find(|b| b.layer.wl_surface() == s) }
     /// Les barres qu'il faut, ni plus ni moins : une par écran, ou une seule.
     fn arrange(&mut self, qh: &QueueHandle<Host>) {
@@ -252,6 +276,7 @@ impl Host {
         place(&layer, bottom, fixed, band);
         layer.set_size(0, crate::shell::HEIGHT as u32); // ajustée dès que l'écran est connu
         let fx = self.fx.as_ref().map(|m| m.get_background_effect(layer.wl_surface(), qh, ()));
+        let fine = self.fine.as_ref().map(|(m, v)| { let s = layer.wl_surface(); Fine { scale: m.get_fractional_scale(s, qh, On(s.clone())), port: v.get_viewport(s, qh, ()) } });
         layer.commit();
         let ctx = egui::Context::default();
         // Les threads d'images réveillent la boucle ; pendant une frame, repaint_delay suffit.
@@ -261,14 +286,15 @@ impl Host {
         let mut shell = Shell::new(&ctx, self.s.clone());
         shell.id = self.count;
         self.bars.push(Bar {
-            id: self.count, out: on.clone(), on, fx, panes: vec![], last: vec![], full: FRESH, window: None, painter: None, layer, ctx, shell,
-            events: vec![], mouse: pos2(-1.0, -1.0), over: false, size: (0, 0), fresh: false, scale: 1, dirty: true, waiting: false, drawn: Instant::now(), hurry: Instant::now(), next: None,
+            id: self.count, out: on.clone(), on, fx, fine, panes: vec![], last: vec![], full: FRESH, window: None, painter: None, layer, ctx, shell,
+            events: vec![], mouse: pos2(-1.0, -1.0), over: false, size: (0, 0), fresh: false, scale: 1.0, dirty: true, waiting: false, drawn: Instant::now(), hurry: Instant::now(), next: None,
             kb: false, focused: false, region: vec![], cursor: Default::default(), bottom, fixed, zoom, band,
         });
     }
     fn remove(&mut self, i: usize) {
         let mut b = self.bars.remove(i);
         if let Some(fx) = b.fx.take() { fx.destroy() }
+        if let Some(f) = b.fine.take() { f.scale.destroy(); f.port.destroy() }
         if let Some((_win, es)) = b.window.take() {
             let g = &self.gfx;
             let _ = g.egl.make_current(g.dpy, Some(es), Some(es), Some(g.ctx));
@@ -310,8 +336,8 @@ impl Host {
         }
         b.dirty = false;
         // Agrandir l'interface revient à dessiner moins de points, plus gros : le texte reste net.
-        let scale = b.scale as f32 * z;
-        let px = [b.size.0 * b.scale as u32, b.size.1 * b.scale as u32];
+        let scale = b.scale * z;
+        let px = b.px();
         let mut raw = egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(pos2(0.0, 0.0), vec2(b.size.0 as f32, b.size.1 as f32) / z)),
             time: Some(self.start.elapsed().as_secs_f64()),
@@ -380,7 +406,7 @@ impl Host {
         p.clear(px, [0.0; 4]);
         p.paint_and_update_textures(px, out.pixels_per_point, &prims, &mut out.textures_delta);
         let surf = b.layer.wl_surface();
-        surf.set_buffer_scale(b.scale);
+        if b.fine.is_none() { surf.set_buffer_scale(b.scale as i32) }
         surf.frame(qh, FrameCallbackData(surf.clone()));
         b.waiting = true;
         // Seul ce qui a changé : le compositeur n'a pas à recomposer tout l'écran.
@@ -441,13 +467,17 @@ impl Host {
                 Some(Key::C) => b.events.push(Event::Copy),
                 Some(Key::X) => b.events.push(Event::Cut),
                 Some(Key::V) => {
-                    use std::io::Read;
-                    use wl_clipboard_rs::paste::{ClipboardType, MimeType, Seat, get_contents};
-                    let mut t = String::new();
-                    if let Ok((r, _)) = get_contents(ClipboardType::Regular, Seat::Unspecified, MimeType::Text) {
-                        let _ = r.take(1 << 20).read_to_string(&mut t);
-                        b.events.push(Event::Paste(t));
-                    }
+                    // À part : l'application qui a copié peut être lente, ou figée, et la barre le serait avec elle.
+                    let (out, id, ping) = (self.pasted.clone(), b.id, self.ping.clone());
+                    crate::services::spawn("coller", move || {
+                        use std::io::Read;
+                        use wl_clipboard_rs::paste::{ClipboardType, MimeType, Seat, get_contents};
+                        let Ok((r, _)) = get_contents(ClipboardType::Regular, Seat::Unspecified, MimeType::Text) else { return };
+                        let mut t = vec![];
+                        let _ = r.take(1 << 20).read_to_end(&mut t);
+                        out.lock().unwrap().push((id, String::from_utf8_lossy(&t).into_owned()));
+                        ping.ping();
+                    });
                 }
                 _ => {}
             }
@@ -462,11 +492,14 @@ impl Host {
     }
 }
 impl Bar {
+    /// Taille de l'image en vrais points. Le protocole veut l'arrondi au plus proche.
+    fn px(&self) -> [u32; 2] { [self.size.0, self.size.1].map(|n| ((n as f32 * self.scale).round() as u32).max(1)) }
     /// Au moment de dessiner, quand la taille est arrêtée : l'écran en annonce souvent plusieurs d'affilée.
     fn resize(&mut self, gfx: &Gfx) -> Result<(), String> {
         self.fresh = false;
         self.full = FRESH;
-        let (w, h) = ((self.size.0 as i32 * self.scale).max(1), (self.size.1 as i32 * self.scale).max(1));
+        let [w, h] = self.px().map(|n| n as i32);
+        if let Some(f) = &self.fine { f.port.set_destination(self.size.0 as i32, self.size.1 as i32) }
         if let Some((win, _)) = &self.window { win.resize(w, h, 0, 0); return Ok(()) }
         let win = wayland_egl::WlEglSurface::new(self.layer.wl_surface().id(), w, h).map_err(|e| e.to_string())?;
         let s = unsafe { gfx.egl.create_window_surface(gfx.dpy, gfx.cfg, win.ptr() as *mut c_void, None) }.map_err(|e| e.to_string())?;
@@ -485,9 +518,8 @@ fn set_cursor(p: &Option<ThemedPointer>, conn: &Connection, c: egui::CursorIcon)
 
 impl CompositorHandler for Host {
     fn scale_factor_changed(&mut self, _: &Connection, _: &QueueHandle<Self>, s: &WlSurface, f: i32) {
-        let Some(b) = self.bars.iter_mut().find(|b| b.layer.wl_surface() == s).filter(|b| f != b.scale && f > 0) else { return };
-        b.scale = f;
-        (b.fresh, b.dirty) = (b.size.0 > 0, true);
+        // L'échelle exacte, quand le bureau la donne, passe avant l'arrondie.
+        if self.fine.is_none() { self.rescale(s, f as f32) }
     }
     fn transform_changed(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &WlSurface, _: Transform) {}
     fn frame(&mut self, _: &Connection, _: &QueueHandle<Self>, s: &WlSurface, _: u32) { if let Some(b) = self.of(s) { b.waiting = false } }

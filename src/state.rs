@@ -551,6 +551,7 @@ pub struct Data {
     pub apps: Arc<Vec<App>>,
     pub index: Arc<Index>,
     pub index_at: Option<Instant>,
+    pub known: Arc<HashMap<PathBuf, Option<bool>>>, // fichiers familiers : dossier ou non, None s'il a disparu
     pub cmds: Vec<Cmd>,
     pub drops: Vec<PathBuf>,
     pub drag_over: bool,

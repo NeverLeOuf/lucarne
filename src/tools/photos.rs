@@ -4,20 +4,26 @@ use crate::{icons as ic, services::*, state::*, theme::*, ui::*};
 use egui::*;
 use std::path::{Path, PathBuf};
 
-pub struct Photos { s: S, img: Images, list: Vec<PathBuf>, cur: usize, zoom: f32, shown: f32, pan: Vec2 }
+pub struct Photos { s: S, img: Images, list: Vec<PathBuf>, around: Latest<(PathBuf, Vec<PathBuf>)>, cur: usize, zoom: f32, shown: f32, pan: Vec2 }
 fn ok(p: &Path) -> bool { p.extension().and_then(|e| e.to_str()).is_some_and(|e| ["png", "jpg", "jpeg", "webp", "gif", "bmp", "svg"].contains(&e.to_lowercase().as_str())) }
 impl Photos {
     pub fn new(ctx: &Context, s: &S, arg: &str) -> Photos {
         let p = if arg.is_empty() { dirs::picture_dir().or_else(dirs::home_dir).unwrap_or_default() } else { std::path::absolute(arg).unwrap_or(arg.into()) };
-        let mut f = Photos { s: s.clone(), img: Images::new(ctx), list: vec![], cur: 0, zoom: 1.0, shown: 1.0, pan: Vec2::ZERO };
+        let mut f = Photos { s: s.clone(), img: Images::new(ctx), list: vec![], around: Latest::new(ctx), cur: 0, zoom: 1.0, shown: 1.0, pan: Vec2::ZERO };
         f.open(&p);
         f
     }
     fn open(&mut self, p: &Path) {
-        let d = if p.is_dir() { p } else { p.parent().unwrap_or(p) };
-        self.list = std::fs::read_dir(d).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| ok(p)).collect();
-        self.list.sort_by_key(|p| p.file_name().map(|n| n.to_string_lossy().to_lowercase()));
-        self.cur = self.list.iter().position(|x| x == p).unwrap_or(0);
+        // L'image demandée s'affiche tout de suite ; ses voisines arrivent quand le dossier est lu.
+        self.list = if ok(p) { vec![p.into()] } else { vec![] };
+        let p = p.to_owned();
+        self.around.ask(move || {
+            let d = if p.is_dir() { &p } else { p.parent().unwrap_or(&p) };
+            let mut v: Vec<(String, PathBuf)> = std::fs::read_dir(d).into_iter().flatten().flatten().map(|e| (crate::index::fold(&e.file_name().to_string_lossy()), e.path())).filter(|x| ok(&x.1)).collect();
+            v.sort_by(|a, b| super::files::natural(&a.0, &b.0));
+            (p, v.into_iter().map(|x| x.1).collect())
+        });
+        self.cur = 0;
         self.reset();
     }
     fn reset(&mut self) { self.zoom = 1.0; self.shown = 1.0; self.pan = Vec2::ZERO }
@@ -28,6 +34,7 @@ impl Tool for Photos {
         let t = theme(&self.s);
         let c = ui.ctx().clone();
         self.img.poll(&c);
+        if let Some((p, v)) = self.around.take(std::time::Duration::ZERO) && !v.is_empty() { self.cur = v.iter().position(|x| *x == p).unwrap_or(0); self.list = v }
         if let Some(f) = c.input(|i| i.raw.dropped_files.first().map(|f| f.path().to_owned())) { self.open(&f) }
         let k = |k| c.input(|i| i.key_pressed(k));
         if k(Key::ArrowRight) || k(Key::Space) { self.step(1) }
@@ -36,6 +43,7 @@ impl Tool for Photos {
         CentralPanel::default().frame(Frame::NONE.fill(t.bg)).show(ui, |ui| {
             let r = ui.available_rect_before_wrap();
             let Some(p) = self.list.get(self.cur).cloned() else {
+                if self.around.pending() { return }
                 text(ui.painter(), r.center() - vec2(0.0, 26.0), Align2::CENTER_CENTER, ic::IMAGE, icon(44.0), t.line);
                 text(ui.painter(), r.center() + vec2(0.0, 16.0), Align2::CENTER_CENTER, "Aucune image ici. Dépose un fichier ou un dossier.", regular(13.0), t.dim);
                 return;

@@ -88,6 +88,7 @@ pub fn run(name: &str, arg: &str) -> Result<(), String> {
         let _ = look.wake.set(Box::new(move || ctx.request_repaint()));
         let l = look.clone();
         crate::services::spawn("look", move || crate::services::look(&l, false));
+        if matches!(&*name, "files" | "photos") { crate::services::spawn("vignettes", || crate::services::trim_thumbs(100 << 20)) }
         let t = theme(&look);
         t.apply(&cc.egui_ctx);
         let tool = make(&name, &arg, &cc.egui_ctx, &look).ok_or("outil inconnu")?;

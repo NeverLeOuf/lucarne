@@ -9,7 +9,7 @@ use crate::{icons as ic, services::*, state::*, theme::*, ui::*};
 pub(crate) use crate::{state::Event, theme::Theme};
 use chrono::{DateTime, Datelike, Local, NaiveDate, Timelike};
 use egui::*;
-use std::{collections::HashSet, sync::Arc, time::Instant};
+use std::{collections::HashSet, sync::Arc, time::{Duration, Instant}};
 
 pub const HEIGHT: f32 = 720.0;
 pub const BAR: f32 = 48.0;
@@ -80,7 +80,8 @@ pub(crate) struct View {
 
 pub struct Shell {
     pub(crate) s: S,
-    pub(crate) img: Images,
+    pub(crate) hunt: Latest<Vec<crate::index::Hit>>, // recherche de fichiers, à part
+    img: Images,
     pub(crate) t: Theme,
     from: Theme,
     to: Theme,
@@ -169,7 +170,7 @@ impl Shell {
         t.apply(ctx);
         let z = SpringRect::new(Rect::from_center_size(pos2(0.0, 0.0), vec2(1.0, 1.0)));
         Shell {
-            img: Images::new(ctx), s, t, from: t, to: t, fade: 1.0, v: View::default(), open: Open::None, shown: [Open::None; 5], rects: [z; 5], prog: [0.0; 5],
+            img: Images::new(ctx), hunt: Latest::new(ctx), s, t, from: t, to: t, fade: 1.0, v: View::default(), open: Open::None, shown: [Open::None; 5], rects: [z; 5], prog: [0.0; 5],
             first: true, hover_since: None, leave_since: None, pill: Default::default(), search: Default::default(), cal: Default::default(), todo_input: String::new(),
             id: 0, screen: String::new(), lead: true, super_held: false, held_open: false, held_until: 0.0, active: None, focus_seen: false, quit: false, prefs: None, vis: Default::default(), app_key: String::new(), vol_ring: None, outs: false,
             anim: Default::default(), gen_: 0, glide: None, peek: Default::default(), now: 0.0, menu_id: String::new(), menu_app: None, front: String::new(), menu_path: vec![], shown_w: vec![], sound_sel: 0, hub_tab: 0, back: Open::None, trail: vec![], guide_sel: 0, tour: 0.0, trying: false, squeezed: vec![], lost: vec![], wave: -9.0, wave_from: Vec2::ZERO, day_sel: None, ticked: None, recents: Default::default(), drag_app: None, spin: 0.0, width: 1280.0, want: 0, panes: vec![], glass: Default::default(), full: None, lift: [[Spring::new(0.0); 2]; 5], tray_max: 10, sides: [false; 5], by_key: false, dial: 0.0, lyric_at: None,
@@ -306,10 +307,12 @@ impl Shell {
                     { let mut d = self.s.get(); d.store.opens = d.store.opens.wrapping_add(1); }
                     let s = self.s.clone();
                     spawn("index", move || reindex(&s));
+                    let s = self.s.clone();
+                    spawn("fichiers", move || peek(&s));
                 }
             }
             Open::Calendar => { self.cal = Default::default(); crate::agendas::look(&self.s) }
-            Open::Hub => { self.day_sel = None; crate::agendas::look(&self.s) }
+            Open::Hub => { self.day_sel = None; crate::agendas::look(&self.s); let s = self.s.clone(); spawn("fichiers", move || peek(&s)) }
             Open::App => {
                 // Lus à part : un gros historique ou un disque réseau muet ne figent rien. Un nouveau panneau, un nouveau casier.
                 self.recents = Default::default();
