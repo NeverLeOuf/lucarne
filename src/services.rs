@@ -3,12 +3,18 @@ use crate::{index::Index, state::*, sys, theme::Seed};
 use std::{
     collections::{HashMap, HashSet},
     path::{Path, PathBuf},
-    sync::{Arc, Condvar, Mutex, atomic::{AtomicUsize, Ordering::Relaxed}},
+    sync::{
+        Arc, Condvar, Mutex,
+        atomic::{AtomicUsize, Ordering::Relaxed},
+    },
     time::{Duration, Instant},
 };
 
 pub fn spawn(name: &str, f: impl FnOnce() + Send + 'static) {
-    let _ = std::thread::Builder::new().name(name.into()).stack_size(1 << 20).spawn(f);
+    let _ = std::thread::Builder::new()
+        .name(name.into())
+        .stack_size(1 << 20)
+        .spawn(f);
 }
 
 /// Coller sans jamais attendre : le texte est lu à part. L'application qui l'a copié peut être figée ; passé ce délai, on renonce.
@@ -16,48 +22,97 @@ pub const PASTE: Duration = Duration::from_millis(800);
 #[derive(Default, Clone)]
 pub struct Paste(Arc<(Mutex<Vec<String>>, AtomicUsize)>);
 impl Paste {
-    pub fn ask(&self, wake: impl FnOnce() + Send + 'static) { self.with(|| sys::paste(PASTE), wake) }
-    fn with(&self, read: impl FnOnce() -> Option<String> + Send + 'static, wake: impl FnOnce() + Send + 'static) {
+    pub fn ask(&self, wake: impl FnOnce() + Send + 'static) {
+        self.with(|| sys::paste(PASTE), wake)
+    }
+    fn with(
+        &self,
+        read: impl FnOnce() -> Option<String> + Send + 'static,
+        wake: impl FnOnce() + Send + 'static,
+    ) {
         // Ctrl+V martelé devant une application figée ne doit pas empiler les threads.
-        if self.0.1.fetch_add(1, Relaxed) >= 4 { self.0.1.fetch_sub(1, Relaxed); return }
+        if self.0.1.fetch_add(1, Relaxed) >= 4 {
+            self.0.1.fetch_sub(1, Relaxed);
+            return;
+        }
         let (me, at) = (self.0.clone(), Instant::now());
         spawn("coller", move || {
             let t = read();
             me.1.fetch_sub(1, Relaxed);
             // Trop tard, le curseur a pu changer de champ.
-            let Some(t) = t.filter(|t| !t.is_empty() && at.elapsed() < PASTE * 2) else { return };
-            me.0.lock().unwrap_or_else(|e| e.into_inner()).push(t.replace("\r\n", "\n"));
+            let Some(t) = t.filter(|t| !t.is_empty() && at.elapsed() < PASTE * 2) else {
+                return;
+            };
+            me.0.lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .push(t.replace("\r\n", "\n"));
             wake();
         });
     }
-    pub fn take(&self) -> Vec<String> { std::mem::take(&mut *self.0.0.lock().unwrap_or_else(|e| e.into_inner())) }
+    pub fn take(&self) -> Vec<String> {
+        std::mem::take(&mut *self.0.0.lock().unwrap_or_else(|e| e.into_inner()))
+    }
     /// Avant chaque image d'une fenêtre : Ctrl+C, X et V deviennent copier, couper et coller.
     pub fn keys(&self, c: &egui::Context, raw: &mut egui::RawInput) {
         use egui::{Event, Key};
         raw.events.retain_mut(|e| {
-            let Event::Key { key, pressed: true, modifiers: m, .. } = e else { return true };
+            let Event::Key {
+                key,
+                pressed: true,
+                modifiers: m,
+                ..
+            } = e
+            else {
+                return true;
+            };
             let ctrl = m.command && !m.alt && !m.shift;
             match key {
                 Key::C | Key::Insert if ctrl => *e = Event::Copy,
                 Key::X if ctrl => *e = Event::Cut,
                 Key::Copy => *e = Event::Copy,
                 Key::Cut => *e = Event::Cut,
-                Key::Delete if m.shift && !m.command && !m.alt && c.text_edit_focused() => *e = Event::Cut,
-                Key::V if ctrl => { self.ask_for(c); return false }
-                Key::Paste => { self.ask_for(c); return false }
-                Key::Insert if m.shift => { self.ask_for(c); return false }
+                Key::Delete if m.shift && !m.command && !m.alt && c.text_edit_focused() => {
+                    *e = Event::Cut
+                }
+                Key::V if ctrl => {
+                    self.ask_for(c);
+                    return false;
+                }
+                Key::Paste => {
+                    self.ask_for(c);
+                    return false;
+                }
+                Key::Insert if m.shift => {
+                    self.ask_for(c);
+                    return false;
+                }
                 _ => {}
             }
             true
         });
         raw.events.extend(self.take().into_iter().map(Event::Paste));
     }
-    fn ask_for(&self, c: &egui::Context) { let c = c.clone(); self.ask(move || c.request_repaint()) }
+    fn ask_for(&self, c: &egui::Context) {
+        let c = c.clone();
+        self.ask(move || c.request_repaint())
+    }
 }
 /// Ce qui vient d'être copié dans une fenêtre part vers le bureau, pas seulement vers elle-même.
 pub fn copied(c: &egui::Context) {
-    let t = c.output(|o| o.commands.iter().rev().find_map(|x| if let egui::OutputCommand::CopyText(t) = x { Some(t.clone()) } else { None }));
-    if let Some(t) = t { spawn("copier", move || { let _ = sys::copy(&t); }) }
+    let t = c.output(|o| {
+        o.commands.iter().rev().find_map(|x| {
+            if let egui::OutputCommand::CopyText(t) = x {
+                Some(t.clone())
+            } else {
+                None
+            }
+        })
+    });
+    if let Some(t) = t {
+        spawn("copier", move || {
+            let _ = sys::copy(&t);
+        })
+    }
 }
 
 pub fn start(s: &S) {
@@ -68,26 +123,55 @@ pub fn start(s: &S) {
         let mut next: Option<Action> = None;
         while let Some(mut a) = next.take().or_else(|| rx.recv().ok()) {
             // Un curseur qu'on fait glisser n'envoie que sa dernière valeur.
-            while matches!(a, Action::Volume(_) | Action::Brightness(_) | Action::StreamVolume(..)) {
+            while matches!(
+                a,
+                Action::Volume(_) | Action::Brightness(_) | Action::StreamVolume(..)
+            ) {
                 match rx.try_recv() {
-                    Ok(b) if std::mem::discriminant(&a) == std::mem::discriminant(&b) && !matches!((&a, &b), (Action::StreamVolume(x, _), Action::StreamVolume(y, _)) if x != y) => a = b,
-                    Ok(b) => { next = Some(b); break }
+                    Ok(b)
+                        if std::mem::discriminant(&a) == std::mem::discriminant(&b)
+                            && !matches!((&a, &b), (Action::StreamVolume(x, _), Action::StreamVolume(y, _)) if x != y) =>
+                    {
+                        a = b
+                    }
+                    Ok(b) => {
+                        next = Some(b);
+                        break;
+                    }
                     Err(_) => break,
                 }
             }
-            if crate::guard::catch(|| run(&s2, a)).is_none() { s2.toast("Cette action a eu un souci") }
+            if crate::guard::catch(|| run(&s2, a)).is_none() {
+                s2.toast("Cette action a eu un souci")
+            }
         }
     });
     let s2 = s.clone();
-    crate::guard::service("apps", move || loop {
-        let seen = sys::apps_stamp();
-        let apps = sys::apps();
-        s2.update(|d| { let ch = *d.apps != apps; if ch { d.apps = Arc::new(apps) } ch });
-        // Une application installée ou retirée se voit en quelques secondes ; relecture complète de temps en temps.
-        for _ in 0..24 { std::thread::sleep(Duration::from_secs(5)); if sys::apps_stamp() != seen { break } }
+    crate::guard::service("apps", move || {
+        loop {
+            let seen = sys::apps_stamp();
+            let apps = sys::apps();
+            s2.update(|d| {
+                let ch = *d.apps != apps;
+                if ch {
+                    d.apps = Arc::new(apps)
+                }
+                ch
+            });
+            // Une application installée ou retirée se voit en quelques secondes ; relecture complète de temps en temps.
+            for _ in 0..24 {
+                std::thread::sleep(Duration::from_secs(5));
+                if sys::apps_stamp() != seen {
+                    break;
+                }
+            }
+        }
     });
     let s2 = s.clone();
-    crate::guard::service("index", move || { peek(&s2); follow(&s2) });
+    crate::guard::service("index", move || {
+        peek(&s2);
+        follow(&s2)
+    });
     let s2 = s.clone();
     crate::guard::service("stats", move || stats(&s2));
     let s2 = s.clone();
@@ -105,19 +189,46 @@ fn run(s: &S, a: Action) {
             s.get().own_copy = Some(t.clone());
             sys::copy(&t)
         }
-        Action::CopyFiles(v) => sys::copy_files(&v).map(|_| s.toast(if v.len() > 1 { "Fichiers copiés, prêts à coller" } else { "Fichier copié, prêt à coller" })),
+        Action::CopyFiles(v) => sys::copy_files(&v).map(|_| {
+            s.toast(if v.len() > 1 {
+                "Fichiers copiés, prêts à coller"
+            } else {
+                "Fichier copié, prêt à coller"
+            })
+        }),
         // Sans identifiant : une commande tapée, qu'on ne retient pas.
         Action::Launch(app) if app.id.is_empty() => sys::launch(&app),
-        Action::Launch(app) => { s.get().store.used(&app.id); s.save_store(); sys::launch(&app) }
-        Action::Open(p) => { s.get().store.used(&p.to_string_lossy()); s.save_store(); open(&p) }
-        Action::Url(u) if u.starts_with("https://") || u.starts_with("http://") => sys::open(Path::new(&u)),
+        Action::Launch(app) => {
+            s.get().store.used(&app.id);
+            s.save_store();
+            sys::launch(&app)
+        }
+        Action::Open(p) => {
+            s.get().store.used(&p.to_string_lossy());
+            s.save_store();
+            open(&p)
+        }
+        Action::Url(u) if u.starts_with("https://") || u.starts_with("http://") => {
+            sys::open(Path::new(&u))
+        }
         Action::Url(u) => Err(format!("Adresse refusée : {u}")),
-        Action::Trash(p) => trash::delete(&p).map(|_| s.toast("Mis à la corbeille")).map_err(|e| e.to_string()),
+        Action::Trash(p) => trash::delete(&p)
+            .map(|_| s.toast("Mis à la corbeille"))
+            .map_err(|e| e.to_string()),
         Action::Terminal(p) => sys::terminal(&p),
-        Action::Save => { s.save_store(); Ok(()) }
+        Action::Save => {
+            s.save_store();
+            Ok(())
+        }
         Action::Reveal(p) => tool(&["files".into(), p.to_string_lossy().into_owned()]),
         // Dans la barre, les réglages sont un panneau et non une fenêtre.
-        Action::Tool(v) if v.first().is_some_and(|x| x == "settings") => { s.update(|d| { d.cmds.push(Cmd::Prefs); true }); Ok(()) }
+        Action::Tool(v) if v.first().is_some_and(|x| x == "settings") => {
+            s.update(|d| {
+                d.cmds.push(Cmd::Prefs);
+                true
+            });
+            Ok(())
+        }
         Action::Tool(v) => tool(&v),
         a => sys::act(s, a),
     };
@@ -150,7 +261,9 @@ pub fn detach(mut c: std::process::Command) -> Result<(), String> {
         .stderr(std::process::Stdio::null())
         .spawn()
         .map_err(|e| format!("{} : {e}", c.get_program().to_string_lossy()))?;
-    spawn("wait", move || { let _ = ch.wait(); });
+    spawn("wait", move || {
+        let _ = ch.wait();
+    });
     Ok(())
 }
 
@@ -158,36 +271,64 @@ type Task<T> = Box<dyn FnOnce() -> T + Send>;
 /// La dernière réponse et son numéro ; vide si le travail a échoué.
 type Slot<T> = Arc<(Mutex<Option<(u64, Option<T>)>>, Condvar)>;
 /// Un travail à part dont seule la dernière demande compte : la frappe n'attend jamais une recherche dépassée.
-pub struct Latest<T> { tx: std::sync::mpsc::Sender<(u64, Task<T>)>, got: Slot<T>, asked: u64, had: u64 }
+pub struct Latest<T> {
+    tx: std::sync::mpsc::Sender<(u64, Task<T>)>,
+    got: Slot<T>,
+    asked: u64,
+    had: u64,
+}
 impl<T: Send + 'static> Latest<T> {
     pub fn new(ctx: &egui::Context) -> Self {
         let (tx, rx) = std::sync::mpsc::channel::<(u64, Task<T>)>();
         let got: Slot<T> = Default::default();
         let (out, c) = (got.clone(), ctx.clone());
-        spawn("recherche", move || while let Ok(mut x) = rx.recv() {
-            while let Ok(y) = rx.try_recv() { x = y }
-            let r = crate::guard::catch(x.1); // tombée : la réponse est « rien », la suivante aura sa chance
-            *out.0.lock().unwrap_or_else(|e| e.into_inner()) = Some((x.0, r));
-            out.1.notify_all();
-            c.request_repaint();
+        spawn("recherche", move || {
+            while let Ok(mut x) = rx.recv() {
+                while let Ok(y) = rx.try_recv() {
+                    x = y
+                }
+                let r = crate::guard::catch(x.1); // tombée : la réponse est « rien », la suivante aura sa chance
+                *out.0.lock().unwrap_or_else(|e| e.into_inner()) = Some((x.0, r));
+                out.1.notify_all();
+                c.request_repaint();
+            }
         });
-        Latest { tx, got, asked: 0, had: 0 }
+        Latest {
+            tx,
+            got,
+            asked: 0,
+            had: 0,
+        }
     }
     pub fn ask(&mut self, f: impl FnOnce() -> T + Send + 'static) {
         self.asked += 1;
         let _ = self.tx.send((self.asked, Box::new(f)));
     }
-    pub fn pending(&self) -> bool { self.had < self.asked }
+    pub fn pending(&self) -> bool {
+        self.had < self.asked
+    }
     /// La réponse à la dernière demande, attendue au plus `max`. Une seule fois par demande.
     pub fn take(&mut self, max: Duration) -> Option<T> {
-        if !self.pending() { return None }
+        if !self.pending() {
+            return None;
+        }
         let end = Instant::now() + max;
         let mut g = self.got.0.lock().unwrap_or_else(|e| e.into_inner());
         loop {
-            if g.as_ref().is_some_and(|x| x.0 == self.asked) { self.had = self.asked; return g.take().and_then(|x| x.1) }
+            if g.as_ref().is_some_and(|x| x.0 == self.asked) {
+                self.had = self.asked;
+                return g.take().and_then(|x| x.1);
+            }
             let left = end.saturating_duration_since(Instant::now());
-            if left.is_zero() { return None }
-            g = self.got.1.wait_timeout(g, left).unwrap_or_else(|e| e.into_inner()).0;
+            if left.is_zero() {
+                return None;
+            }
+            g = self
+                .got
+                .1
+                .wait_timeout(g, left)
+                .unwrap_or_else(|e| e.into_inner())
+                .0;
         }
     }
 }
@@ -196,7 +337,9 @@ impl<T: Send + 'static> Latest<T> {
 pub fn there(p: &Path) -> Option<bool> {
     let (tx, rx) = std::sync::mpsc::channel();
     let p = p.to_owned();
-    spawn("disque", move || { let _ = tx.send(p.is_dir()); });
+    spawn("disque", move || {
+        let _ = tx.send(p.is_dir());
+    });
     rx.recv_timeout(Duration::from_millis(150)).ok()
 }
 
@@ -204,24 +347,54 @@ pub fn there(p: &Path) -> Option<bool> {
 pub fn peek(s: &S) {
     static BUSY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
     use std::sync::atomic::Ordering::SeqCst;
-    if BUSY.swap(true, SeqCst) { return }
+    if BUSY.swap(true, SeqCst) {
+        return;
+    }
     let paths: Vec<PathBuf> = {
         let d = s.get();
         let st = &d.store;
-        let mut used: Vec<(&String, &u32)> = st.usage.iter().filter(|(k, _)| Path::new(k).is_absolute()).collect();
+        let mut used: Vec<(&String, &u32)> = st
+            .usage
+            .iter()
+            .filter(|(k, _)| Path::new(k).is_absolute())
+            .collect();
         used.sort_by(|a, b| b.1.cmp(a.1).then(a.0.cmp(b.0)));
-        let keyed = st.favs.iter().chain(st.aliases.values()).filter_map(|k| k.strip_prefix("file:"));
-        used.into_iter().take(40).map(|x| x.0.as_str()).chain(keyed).map(PathBuf::from).chain(st.stash.iter().cloned()).collect()
+        let keyed = st
+            .favs
+            .iter()
+            .chain(st.aliases.values())
+            .filter_map(|k| k.strip_prefix("file:"));
+        used.into_iter()
+            .take(40)
+            .map(|x| x.0.as_str())
+            .chain(keyed)
+            .map(PathBuf::from)
+            .chain(st.stash.iter().cloned())
+            .collect()
     };
-    let known: HashMap<PathBuf, Option<bool>> = paths.into_iter().map(|p| { let m = std::fs::metadata(&p).ok().map(|m| m.is_dir()); (p, m) }).collect();
-    s.update(|d| { let c = *d.known != known; if c { d.known = Arc::new(known) } c });
+    let known: HashMap<PathBuf, Option<bool>> = paths
+        .into_iter()
+        .map(|p| {
+            let m = std::fs::metadata(&p).ok().map(|m| m.is_dir());
+            (p, m)
+        })
+        .collect();
+    s.update(|d| {
+        let c = *d.known != known;
+        if c {
+            d.known = Arc::new(known)
+        }
+        c
+    });
     BUSY.store(false, SeqCst);
 }
 
 pub fn reindex(s: &S) {
     {
         let mut d = s.get();
-        if d.index_at.is_some_and(|t| t.elapsed() < Duration::from_secs(20)) {
+        if d.index_at
+            .is_some_and(|t| t.elapsed() < Duration::from_secs(20))
+        {
             return;
         }
         d.index_at = Some(Instant::now());
@@ -229,7 +402,13 @@ pub fn reindex(s: &S) {
     let roots = s.get().cfg.roots();
     renew(s, &roots, |old| {
         // Au lancement, celui de la dernière fois sert tout de suite ; il est mis à jour juste après.
-        let old = if old.covers(&roots) { old } else if let Some(i) = Index::load(&roots) { show(s, i) } else { return Some(Index::build(&roots)) };
+        let old = if old.covers(&roots) {
+            old
+        } else if let Some(i) = Index::load(&roots) {
+            show(s, i)
+        } else {
+            return Some(Index::build(&roots));
+        };
         let dirty = old.stale();
         (!dirty.is_empty()).then(|| old.refresh(&dirty))
     });
@@ -249,51 +428,82 @@ fn renew(s: &S, roots: &[PathBuf], f: impl FnOnce(Arc<Index>) -> Option<Index>) 
     let old = s.get().index.clone();
     if let Some(i) = f(old) {
         let i = show(s, i);
-        if saved.is_none_or(|t| t.elapsed() > Duration::from_secs(600)) { i.save(); *saved = Some(Instant::now()) }
+        if saved.is_none_or(|t| t.elapsed() > Duration::from_secs(600)) {
+            i.save();
+            *saved = Some(Instant::now())
+        }
     }
-    if let Some(Some(w)) = FOLLOW.get() { let i = s.get().index.clone(); w.cover(roots, i.folders()) }
+    if let Some(Some(w)) = FOLLOW.get() {
+        let i = s.get().index.clone();
+        w.cover(roots, i.folders())
+    }
     tidy();
 }
 /// Un fichier créé, renommé ou effacé se retrouve dans la recherche en une seconde environ.
 fn follow(s: &S) {
-    let Some(w) = FOLLOW.get_or_init(sys::Follow::new) else { return };
+    let Some(w) = FOLLOW.get_or_init(sys::Follow::new) else {
+        return;
+    };
     reindex(s);
     loop {
         let (dirs, t) = (w.wait(), Instant::now());
         let roots = s.get().cfg.roots();
         renew(s, &roots, |old| {
-            if !old.covers(&roots) { return None }
-            let dirty = match dirs { Some(v) => v.iter().filter_map(|d| old.locate(d)).collect(), None => old.stale() };
+            if !old.covers(&roots) {
+                return None;
+            }
+            let dirty = match dirs {
+                Some(v) => v.iter().filter_map(|d| old.locate(d)).collect(),
+                None => old.stale(),
+            };
             (!dirty.is_empty()).then(|| old.refresh(&dirty))
         });
         // Un dossier qui change sans arrêt ne prend jamais plus d'un vingtième d'un cœur.
-        std::thread::sleep((t.elapsed() * 20).clamp(Duration::from_secs(1), Duration::from_secs(60)));
+        std::thread::sleep(
+            (t.elapsed() * 20).clamp(Duration::from_secs(1), Duration::from_secs(60)),
+        );
     }
 }
 
 /// Rend au système la mémoire déjà libérée, que la bibliothèque C garderait sinon pour elle.
 pub fn tidy() {
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
-    unsafe { libc::malloc_trim(0); }
+    unsafe {
+        libc::malloc_trim(0);
+    }
 }
 
 /// Un souci qui dure : (quoi, valeur). Un seuil pour l'annoncer, un plus bas pour l'oublier.
 fn trouble(was: bool, ram: f32, temp: Option<f32>) -> Option<(&'static str, f32)> {
     let k = if was { 0.05 } else { 0.0 };
-    if ram > 0.93 - k { return Some(("Mémoire", ram * 100.0)) }
-    temp.filter(|t| *t > 92.0 - k * 100.0).map(|t| ("Processeur", t))
+    if ram > 0.93 - k {
+        return Some(("Mémoire", ram * 100.0));
+    }
+    temp.filter(|t| *t > 92.0 - k * 100.0)
+        .map(|t| ("Processeur", t))
 }
 
 fn stats(s: &S) {
     use sysinfo::*;
-    let (Ok(mut sy), Ok(mut nets), Ok(mut disks)) = (System::new(), Networks::new_with_refreshed_list(), Disks::new_with_refreshed_list()) else { return };
+    let (Ok(mut sy), Ok(mut nets), Ok(mut disks)) = (
+        System::new(),
+        Networks::new_with_refreshed_list(),
+        Disks::new_with_refreshed_list(),
+    ) else {
+        return;
+    };
     let mut comps = Components::new_with_refreshed_list().ok();
     const CPU: [&str; 4] = ["Tctl", "Package", "CPU", "Tdie"];
     let (mut last, mut disk_at, mut temp_at) = (Instant::now(), None::<Instant>, None::<Instant>);
     let (mut level, mut fresh, mut said, mut hot) = (1u8, true, String::new(), 0u8);
     loop {
         // Personne ne regarde : un coup d'œil toutes les dix secondes, juste pour les alertes.
-        let nap = match level { 2 if fresh => 400, 2 => 1500, 1 => 2000, _ => 10_000 };
+        let nap = match level {
+            2 if fresh => 400,
+            2 => 1500,
+            1 => 2000,
+            _ => 10_000,
+        };
         s.pause(Duration::from_millis(nap), |d| d.want != level);
         let want = s.get().want;
         fresh = want == 2 && level != 2;
@@ -301,10 +511,27 @@ fn stats(s: &S) {
         level = want;
         sy.refresh_cpu_usage();
         sy.refresh_memory();
-        let due = |t: &mut Option<Instant>, secs: u64| { let go = t.is_none_or(|t| t.elapsed() > Duration::from_secs(secs)); if go { *t = Some(Instant::now()) } go };
+        let due = |t: &mut Option<Instant>, secs: u64| {
+            let go = t.is_none_or(|t| t.elapsed() > Duration::from_secs(secs));
+            if go {
+                *t = Some(Instant::now())
+            }
+            go
+        };
         // Une seule sonde : relire toutes celles de la machine réveillerait aussi les disques.
-        if due(&mut temp_at, if level == 2 { 2 } else { 9 }) && let Some(c) = comps.iter_mut().flat_map(|c| c.iter_mut()).find(|c| CPU.iter().any(|k| c.label().contains(k))) { c.refresh() }
-        let temp = comps.iter().flat_map(|c| c.iter()).find(|c| CPU.iter().any(|k| c.label().contains(k))).and_then(|c| c.temperature());
+        if due(&mut temp_at, if level == 2 { 2 } else { 9 })
+            && let Some(c) = comps
+                .iter_mut()
+                .flat_map(|c| c.iter_mut())
+                .find(|c| CPU.iter().any(|k| c.label().contains(k)))
+        {
+            c.refresh()
+        }
+        let temp = comps
+            .iter()
+            .flat_map(|c| c.iter())
+            .find(|c| CPU.iter().any(|k| c.label().contains(k)))
+            .and_then(|c| c.temperature());
         let ram = sy.used_memory() as f32 / sy.total_memory().max(1) as f32;
         let had = s.get().stats.alert.is_some();
         let bad = trouble(had, ram, temp);
@@ -319,20 +546,43 @@ fn stats(s: &S) {
                 st.alert = alert;
                 c
             });
-            if left { sy.refresh_processes_specifics(ProcessesToUpdate::Some(&[]), true, ProcessRefreshKind::nothing()); tidy() }
+            if left {
+                sy.refresh_processes_specifics(
+                    ProcessesToUpdate::Some(&[]),
+                    true,
+                    ProcessRefreshKind::nothing(),
+                );
+                tidy()
+            }
             continue;
         }
         nets.refresh(true);
-        if due(&mut disk_at, 30) { disks.refresh(true) }
+        if due(&mut disk_at, 30) {
+            disks.refresh(true)
+        }
         let dt = last.elapsed().as_secs_f32().max(0.1);
         last = Instant::now();
-        let (rx, tx) = nets.iter().filter(|(k, _)| !k.to_string_lossy().starts_with("lo")).fold((0, 0), |a, (_, d)| (a.0 + d.received(), a.1 + d.transmitted()));
+        let (rx, tx) = nets
+            .iter()
+            .filter(|(k, _)| !k.to_string_lossy().starts_with("lo"))
+            .fold((0, 0), |a, (_, d)| {
+                (a.0 + d.received(), a.1 + d.transmitted())
+            });
         let mut list: Vec<(String, f32, u64)> = vec![];
         if level == 2 {
-            sy.refresh_processes_specifics(ProcessesToUpdate::All, true, ProcessRefreshKind::nothing().with_cpu().with_memory().without_tasks());
+            sy.refresh_processes_specifics(
+                ProcessesToUpdate::All,
+                true,
+                ProcessRefreshKind::nothing()
+                    .with_cpu()
+                    .with_memory()
+                    .without_tasks(),
+            );
             let mut procs: HashMap<String, (f32, u64)> = HashMap::new();
             for p in sy.processes().values() {
-                let e = procs.entry(p.name().to_string_lossy().into_owned()).or_default();
+                let e = procs
+                    .entry(p.name().to_string_lossy().into_owned())
+                    .or_default();
                 e.0 += p.cpu_usage() / sy.cpus().len().max(1) as f32;
                 e.1 += p.memory();
             }
@@ -342,32 +592,68 @@ fn stats(s: &S) {
         }
         s.update(|d| {
             let st = &mut d.stats;
-            for (q, v) in [(&mut st.cpu, sy.global_cpu_usage() / 100.0), (&mut st.ram, ram), (&mut st.down, rx as f32 / dt), (&mut st.up, tx as f32 / dt)] {
+            for (q, v) in [
+                (&mut st.cpu, sy.global_cpu_usage() / 100.0),
+                (&mut st.ram, ram),
+                (&mut st.down, rx as f32 / dt),
+                (&mut st.up, tx as f32 / dt),
+            ] {
                 q.push_back(v);
-                if q.len() > 60 { q.pop_front(); }
+                if q.len() > 60 {
+                    q.pop_front();
+                }
             }
             st.cores = sy.cpus().iter().map(|c| c.usage() / 100.0).collect();
             (st.ram_used, st.ram_total, st.temp) = (sy.used_memory(), sy.total_memory(), temp);
             st.uptime = System::uptime().unwrap_or(0);
             let mut seen = HashSet::new();
-            st.disks = disks.iter().filter(|x| x.total_space() > 2_000_000_000 && seen.insert(x.name().to_owned())).map(|x| (x.mount_point().to_string_lossy().into_owned(), x.total_space() - x.available_space(), x.total_space())).collect();
+            st.disks = disks
+                .iter()
+                .filter(|x| x.total_space() > 2_000_000_000 && seen.insert(x.name().to_owned()))
+                .map(|x| {
+                    (
+                        x.mount_point().to_string_lossy().into_owned(),
+                        x.total_space() - x.available_space(),
+                        x.total_space(),
+                    )
+                })
+                .collect();
             // La toute première mesure par programme n'a pas encore de durée : elle vaudrait zéro.
-            if level == 2 && !fresh { st.top = list }
+            if level == 2 && !fresh {
+                st.top = list
+            }
             let new_alert = st.alert != alert;
             st.alert = alert;
             // Dans la barre, on ne redessine que si un chiffre affiché change.
-            let on = |k: Meter, f: &dyn Fn() -> String| if d.cfg.widgets.contains(&k) { f() } else { String::new() };
+            let on = |k: Meter, f: &dyn Fn() -> String| {
+                if d.cfg.widgets.contains(&k) {
+                    f()
+                } else {
+                    String::new()
+                }
+            };
             let pct = |v: f32| format!("{:.0}", v * 100.0);
             let now = [
-                on(Meter::Cpu, &|| pct(sy.global_cpu_usage() / 100.0)), on(Meter::Ram, &|| pct(ram)), on(Meter::Temp, &|| format!("{:.0}", temp.unwrap_or(0.0))),
-                on(Meter::Net, &|| crate::ui::human((rx as f32 / dt) as u64)), on(Meter::Up, &|| crate::ui::human((tx as f32 / dt) as u64)), on(Meter::Uptime, &|| (st.uptime / 60).to_string()),
-                on(Meter::Disk, &|| st.disks.first().map_or(String::new(), |x| crate::ui::human(x.2 - x.1))),
-            ].join(" ");
+                on(Meter::Cpu, &|| pct(sy.global_cpu_usage() / 100.0)),
+                on(Meter::Ram, &|| pct(ram)),
+                on(Meter::Temp, &|| format!("{:.0}", temp.unwrap_or(0.0))),
+                on(Meter::Net, &|| crate::ui::human((rx as f32 / dt) as u64)),
+                on(Meter::Up, &|| crate::ui::human((tx as f32 / dt) as u64)),
+                on(Meter::Uptime, &|| (st.uptime / 60).to_string()),
+                on(Meter::Disk, &|| {
+                    st.disks
+                        .first()
+                        .map_or(String::new(), |x| crate::ui::human(x.2 - x.1))
+                }),
+            ]
+            .join(" ");
             let c = now != said;
             said = now;
             c || new_alert || level == 2
         });
-        if left { tidy() }
+        if left {
+            tidy()
+        }
     }
 }
 
@@ -380,24 +666,47 @@ pub fn look(s: &S, bar: bool) {
     let mut watch = sys::Watch::new();
     loop {
         let w = sys::wallpaper();
-        let m = w.as_ref().and_then(|w| std::fs::metadata(w).ok()).and_then(|m| m.modified().ok());
-        if (w != wall || m != stamp) && let Some(p) = &w && let Some(seed) = Seed::from_image(p) {
-            s.update(|d| { d.seed = seed; true });
+        let m = w
+            .as_ref()
+            .and_then(|w| std::fs::metadata(w).ok())
+            .and_then(|m| m.modified().ok());
+        if (w != wall || m != stamp)
+            && let Some(p) = &w
+            && let Some(seed) = Seed::from_image(p)
+        {
+            s.update(|d| {
+                d.seed = seed;
+                true
+            });
         }
         if bar {
             // L'image n'est lue que si elle sert, et rendue dès qu'elle ne sert plus.
-            let on = { let d = s.get(); d.cfg.frost && d.cfg.liquid };
+            let on = {
+                let d = s.get();
+                d.cfg.frost && d.cfg.liquid
+            };
             let key = on.then(|| (w.clone(), m, sys::wall_stamp()));
             if key != kept {
-                let new = w.as_ref().filter(|_| on && sys::plain_wall()).and_then(|p| crate::glass::Wall::load(p));
+                let new = w
+                    .as_ref()
+                    .filter(|_| on && sys::plain_wall())
+                    .and_then(|p| crate::glass::Wall::load(p));
                 kept = key;
-                s.update(|d| { let c = d.wall.is_some() || new.is_some(); d.wall = new; c });
+                s.update(|d| {
+                    let c = d.wall.is_some() || new.is_some();
+                    d.wall = new;
+                    c
+                });
             }
         }
         (wall, stamp) = (w, m);
         let dark = sys::prefers_dark();
         let still = sys::still();
-        s.update(|d| { let c = (d.prefers_dark, d.still) != (dark, still); (d.prefers_dark, d.still) = (dark, still); c });
+        s.update(|d| {
+            let c = (d.prefers_dark, d.still) != (dark, still);
+            (d.prefers_dark, d.still) = (dark, still);
+            c
+        });
         let t = s.config_mtime();
         if t != cfg_t {
             cfg_t = t;
@@ -409,7 +718,11 @@ pub fn look(s: &S, bar: bool) {
 }
 
 fn agent() -> ureq::Agent {
-    ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(12))).user_agent(concat!("lucarne/", env!("CARGO_PKG_VERSION"))).build().into()
+    ureq::Agent::config_builder()
+        .timeout_global(Some(Duration::from_secs(12)))
+        .user_agent(concat!("lucarne/", env!("CARGO_PKG_VERSION")))
+        .build()
+        .into()
 }
 
 /// Météo et paroles, désactivées par défaut. Les autres lectures en ligne : agendas (agendas.rs) et, sous Windows, `update`.
@@ -417,43 +730,118 @@ fn web(s: &S) {
     let ag = agent();
     let (mut song, mut wkey, mut wat) = (String::new(), String::new(), None::<Instant>);
     loop {
-        let town = |d: &Data| if d.cfg.weather { d.cfg.city.clone() } else { String::new() };
+        let town = |d: &Data| {
+            if d.cfg.weather {
+                d.cfg.city.clone()
+            } else {
+                String::new()
+            }
+        };
         // Une ville qu'on est en train de taper : on attend la fin du mot avant de la demander.
         let typed = town(&s.get());
         if typed != wkey && !typed.is_empty() {
             s.pause(Duration::from_millis(1200), |d| town(d) != typed);
-            if town(&s.get()) != typed { continue }
+            if town(&s.get()) != typed {
+                continue;
+            }
         }
-        let (city, lyr, media) = { let d = s.get(); (if d.cfg.weather { d.cfg.city.clone() } else { String::new() }, d.cfg.lyrics, d.media.clone()) };
-        if city != wkey || (!city.is_empty() && wat.is_none_or(|t| t.elapsed() > Duration::from_secs(1800))) {
-            let r = if city.is_empty() { Ok(None) } else { weather(&ag, &city).map(Some) };
+        let (city, lyr, media) = {
+            let d = s.get();
+            (
+                if d.cfg.weather {
+                    d.cfg.city.clone()
+                } else {
+                    String::new()
+                },
+                d.cfg.lyrics,
+                d.media.clone(),
+            )
+        };
+        if city != wkey
+            || (!city.is_empty() && wat.is_none_or(|t| t.elapsed() > Duration::from_secs(1800)))
+        {
+            let r = if city.is_empty() {
+                Ok(None)
+            } else {
+                weather(&ag, &city).map(Some)
+            };
             // En cas d'échec, nouvel essai dans une minute.
-            wat = Some(Instant::now() - if r.is_err() { Duration::from_secs(1740) } else { Duration::ZERO });
+            wat = Some(
+                Instant::now()
+                    - if r.is_err() {
+                        Duration::from_secs(1740)
+                    } else {
+                        Duration::ZERO
+                    },
+            );
             wkey = city;
-            s.update(|d| { match r { Ok(w) => { d.weather = w; d.weather_err = None } Err(e) => d.weather_err = Some(e) } true });
+            s.update(|d| {
+                match r {
+                    Ok(w) => {
+                        d.weather = w;
+                        d.weather_err = None
+                    }
+                    Err(e) => d.weather_err = Some(e),
+                }
+                true
+            });
         }
-        let key = media.as_ref().filter(|_| lyr).map(|m| format!("{}\n{}", m.artist, m.title)).unwrap_or_default();
+        let key = media
+            .as_ref()
+            .filter(|_| lyr)
+            .map(|m| format!("{}\n{}", m.artist, m.title))
+            .unwrap_or_default();
         if key != song {
             song = key;
-            { let mut d = s.get(); d.lyrics = Default::default(); d.lyric_state = 0; }
+            {
+                let mut d = s.get();
+                d.lyrics = Default::default();
+                d.lyric_state = 0;
+            }
             if let Some(m) = media.filter(|m| lyr && !m.title.is_empty()) {
-                s.update(|d| { d.lyric_state = 1; true });
+                s.update(|d| {
+                    d.lyric_state = 1;
+                    true
+                });
                 let r = lyrics(&ag, &m);
-                s.update(|d| { d.lyric_state = match &r { Ok(l) if l.is_empty() => 2, Ok(_) => 0, Err(_) => 3 }; d.lyrics = Arc::new(r.unwrap_or_default()); true });
+                s.update(|d| {
+                    d.lyric_state = match &r {
+                        Ok(l) if l.is_empty() => 2,
+                        Ok(_) => 0,
+                        Err(_) => 3,
+                    };
+                    d.lyrics = Arc::new(r.unwrap_or_default());
+                    true
+                });
             }
         }
         // Rien à demander tant que ni le morceau ni la ville ne changent.
         s.pause(Duration::from_secs(60), |d| {
-            let key = d.media.as_ref().filter(|_| d.cfg.lyrics).map(|m| format!("{}\n{}", m.artist, m.title)).unwrap_or_default();
-            key != song || wkey != if d.cfg.weather { d.cfg.city.as_str() } else { "" }
+            let key = d
+                .media
+                .as_ref()
+                .filter(|_| d.cfg.lyrics)
+                .map(|m| format!("{}\n{}", m.artist, m.title))
+                .unwrap_or_default();
+            key != song
+                || wkey
+                    != if d.cfg.weather {
+                        d.cfg.city.as_str()
+                    } else {
+                        ""
+                    }
         });
     }
 }
 
 fn get(ag: &ureq::Agent, url: &str, q: &[(&str, &str)]) -> Result<serde_json::Value, String> {
     let mut r = ag.get(url);
-    for (k, v) in q { r = r.query(*k, *v) }
-    r.call().and_then(|mut r| r.body_mut().read_json()).map_err(|e| e.to_string())
+    for (k, v) in q {
+        r = r.query(*k, *v)
+    }
+    r.call()
+        .and_then(|mut r| r.body_mut().read_json())
+        .map_err(|e| e.to_string())
 }
 /// Les cours du jour (Banque centrale européenne), demandés quand on convertit une somme. Seule la table entière est lue :
 /// ni la somme ni les monnaies ne partent.
@@ -461,85 +849,227 @@ pub fn rates(s: &S) {
     {
         let mut d = s.get();
         let again = if d.rates.bad { 5 } else { 6 * 3600 };
-        if cfg!(test) || d.rates.asked.is_some_and(|t| t.elapsed() < Duration::from_secs(again)) { return }
+        if cfg!(test)
+            || d.rates
+                .asked
+                .is_some_and(|t| t.elapsed() < Duration::from_secs(again))
+        {
+            return;
+        }
         d.rates.asked = Some(Instant::now());
     }
     let s = s.clone();
     spawn("cours", move || {
         let p = data_dir().join("cours.json");
         // Ceux d'hier d'abord : une réponse tout de suite, même sans connexion.
-        if s.get().rates.per.is_empty() { let old: Rates = load(&p); if !old.per.is_empty() { s.update(|d| { (d.rates.day, d.rates.per) = (old.day, old.per); d.rates.rev += 1; true }) } }
-        let new = get(&agent(), "https://api.frankfurter.dev/v1/latest", &[]).ok().and_then(|v| {
-            let per: HashMap<String, f64> = v["rates"].as_object()?.iter().filter_map(|(k, v)| Some((k.clone(), v.as_f64()?))).collect();
-            (v["base"] == "EUR" && !per.is_empty()).then(|| Rates { day: v["date"].as_str().unwrap_or("").into(), per, ..Default::default() })
+        if s.get().rates.per.is_empty() {
+            let old: Rates = load(&p);
+            if !old.per.is_empty() {
+                s.update(|d| {
+                    (d.rates.day, d.rates.per) = (old.day, old.per);
+                    d.rates.rev += 1;
+                    true
+                })
+            }
+        }
+        let new = get(&agent(), "https://api.frankfurter.dev/v1/latest", &[])
+            .ok()
+            .and_then(|v| {
+                let per: HashMap<String, f64> = v["rates"]
+                    .as_object()?
+                    .iter()
+                    .filter_map(|(k, v)| Some((k.clone(), v.as_f64()?)))
+                    .collect();
+                (v["base"] == "EUR" && !per.is_empty()).then(|| Rates {
+                    day: v["date"].as_str().unwrap_or("").into(),
+                    per,
+                    ..Default::default()
+                })
+            });
+        if let Some(r) = &new {
+            save(&p, r);
+        }
+        s.update(|d| {
+            d.rates.bad = new.is_none();
+            if let Some(r) = new {
+                (d.rates.day, d.rates.per) = (r.day, r.per)
+            }
+            d.rates.rev += 1;
+            true
         });
-        if let Some(r) = &new { save(&p, r); }
-        s.update(|d| { d.rates.bad = new.is_none(); if let Some(r) = new { (d.rates.day, d.rates.per) = (r.day, r.per) } d.rates.rev += 1; true });
     });
 }
 fn weather(ag: &ureq::Agent, city: &str) -> Result<Weather, String> {
-    let g = get(ag, "https://geocoding-api.open-meteo.com/v1/search", &[("name", city), ("count", "1"), ("language", "fr")])?;
-    let p = g["results"].get(0).ok_or_else(|| format!("Ville introuvable : {city}"))?;
+    let g = get(
+        ag,
+        "https://geocoding-api.open-meteo.com/v1/search",
+        &[("name", city), ("count", "1"), ("language", "fr")],
+    )?;
+    let p = g["results"]
+        .get(0)
+        .ok_or_else(|| format!("Ville introuvable : {city}"))?;
     let (la, lo) = (p["latitude"].to_string(), p["longitude"].to_string());
-    let f = get(ag, "https://api.open-meteo.com/v1/forecast", &[("latitude", &la), ("longitude", &lo), ("current", "temperature_2m,weather_code,is_day"), ("daily", "weather_code,temperature_2m_max,temperature_2m_min"), ("timezone", "auto"), ("forecast_days", "5")])?;
+    let f = get(
+        ag,
+        "https://api.open-meteo.com/v1/forecast",
+        &[
+            ("latitude", &la),
+            ("longitude", &lo),
+            ("current", "temperature_2m,weather_code,is_day"),
+            (
+                "daily",
+                "weather_code,temperature_2m_max,temperature_2m_min",
+            ),
+            ("timezone", "auto"),
+            ("forecast_days", "5"),
+        ],
+    )?;
     let n = |v: &serde_json::Value| v.as_f64().unwrap_or(0.0) as f32;
     let (c, dd) = (&f["current"], &f["daily"]);
-    let days = dd["time"].as_array().ok_or("réponse météo inattendue")?.iter().enumerate().map(|(i, t)| {
-        let d = chrono::NaiveDate::parse_from_str(t.as_str().unwrap_or(""), "%Y-%m-%d").unwrap_or_default();
-        (day_short(chrono::Datelike::weekday(&d)).into(), n(&dd["weather_code"][i]) as u32, n(&dd["temperature_2m_min"][i]), n(&dd["temperature_2m_max"][i]))
-    }).collect();
-    Ok(Weather { place: p["name"].as_str().unwrap_or(city).into(), temp: n(&c["temperature_2m"]), code: n(&c["weather_code"]) as u32, day: n(&c["is_day"]) > 0.0, days })
+    let days = dd["time"]
+        .as_array()
+        .ok_or("réponse météo inattendue")?
+        .iter()
+        .enumerate()
+        .map(|(i, t)| {
+            let d = chrono::NaiveDate::parse_from_str(t.as_str().unwrap_or(""), "%Y-%m-%d")
+                .unwrap_or_default();
+            (
+                day_short(chrono::Datelike::weekday(&d)).into(),
+                n(&dd["weather_code"][i]) as u32,
+                n(&dd["temperature_2m_min"][i]),
+                n(&dd["temperature_2m_max"][i]),
+            )
+        })
+        .collect();
+    Ok(Weather {
+        place: p["name"].as_str().unwrap_or(city).into(),
+        temp: n(&c["temperature_2m"]),
+        code: n(&c["weather_code"]) as u32,
+        day: n(&c["is_day"]) > 0.0,
+        days,
+    })
 }
 /// D'abord le titre exact, puis une recherche sur un titre nettoyé (« Artiste - Titre (Official Video) »).
 fn lyrics(ag: &ureq::Agent, m: &Media) -> Result<Vec<(f64, String)>, String> {
     let (artist, title) = clean_song(&m.artist, &m.title);
-    if !artist.is_empty() && let Ok(v) = get(ag, "https://lrclib.net/api/get", &[("track_name", &title), ("artist_name", &artist)]) && let Some(l) = v["syncedLyrics"].as_str() && (m.len <= 0.0 || (v["duration"].as_f64().unwrap_or(m.len) - m.len).abs() < 6.0) { return Ok(parse_lrc(l)) }
-    let v = get(ag, "https://lrclib.net/api/search", &[("q", format!("{artist} {title}").trim())])?;
+    if !artist.is_empty()
+        && let Ok(v) = get(
+            ag,
+            "https://lrclib.net/api/get",
+            &[("track_name", &title), ("artist_name", &artist)],
+        )
+        && let Some(l) = v["syncedLyrics"].as_str()
+        && (m.len <= 0.0 || (v["duration"].as_f64().unwrap_or(m.len) - m.len).abs() < 6.0)
+    {
+        return Ok(parse_lrc(l));
+    }
+    let v = get(
+        ag,
+        "https://lrclib.net/api/search",
+        &[("q", format!("{artist} {title}").trim())],
+    )?;
     let fold = crate::index::fold;
     let (ft, fa) = (fold(&title), fold(&artist));
     // Même titre, artiste compatible, durée la plus proche : sinon mieux vaut rien que les mauvaises paroles.
-    let best = v.as_array().into_iter().flatten().filter_map(|x| {
-        let l = x["syncedLyrics"].as_str()?;
-        let (t, a) = (fold(x["trackName"].as_str()?), fold(x["artistName"].as_str().unwrap_or("")));
-        if !(t.contains(&ft) || ft.contains(&t)) || !(fa.is_empty() || a.contains(&fa) || fa.contains(&a)) { return None }
-        let d = if m.len > 0.0 { (x["duration"].as_f64()? - m.len).abs() } else { 0.0 };
-        (d < 12.0).then_some((d, l))
-    }).min_by(|a, b| a.0.total_cmp(&b.0));
+    let best = v
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|x| {
+            let l = x["syncedLyrics"].as_str()?;
+            let (t, a) = (
+                fold(x["trackName"].as_str()?),
+                fold(x["artistName"].as_str().unwrap_or("")),
+            );
+            if !(t.contains(&ft) || ft.contains(&t))
+                || !(fa.is_empty() || a.contains(&fa) || fa.contains(&a))
+            {
+                return None;
+            }
+            let d = if m.len > 0.0 {
+                (x["duration"].as_f64()? - m.len).abs()
+            } else {
+                0.0
+            };
+            (d < 12.0).then_some((d, l))
+        })
+        .min_by(|a, b| a.0.total_cmp(&b.0));
     Ok(best.map(|b| parse_lrc(b.1)).unwrap_or_default())
 }
 pub fn clean_song(artist: &str, title: &str) -> (String, String) {
-    const NOISE: [&str; 15] = ["official", "officiel", "video", "vidéo", "clip", "audio", "lyric", "paroles", "remaster", "visualizer", "feat", "ft.", " hd", "4k", "prod"];
+    const NOISE: [&str; 15] = [
+        "official",
+        "officiel",
+        "video",
+        "vidéo",
+        "clip",
+        "audio",
+        "lyric",
+        "paroles",
+        "remaster",
+        "visualizer",
+        "feat",
+        "ft.",
+        " hd",
+        "4k",
+        "prod",
+    ];
     let mut t = String::new();
     let mut rest = title;
     while let Some(i) = rest.find(['(', '[']) {
         let close = if rest[i..].starts_with('(') { ')' } else { ']' };
-        let Some(j) = rest[i..].find(close) else { break };
+        let Some(j) = rest[i..].find(close) else {
+            break;
+        };
         let part = rest[i..=i + j].to_lowercase();
         t += &rest[..i];
-        if !NOISE.iter().any(|n| part.contains(n)) { t += &rest[i..=i + j] }
+        if !NOISE.iter().any(|n| part.contains(n)) {
+            t += &rest[i..=i + j]
+        }
         rest = &rest[i + j + 1..];
     }
     t += rest;
     // Invités en fin de titre, hors parenthèses.
     let low = t.to_lowercase();
-    if low.len() == t.len() && let Some(i) = [" ft. ", " feat. ", " feat "].iter().filter_map(|n| low.find(n)).min() { t.truncate(i) }
+    if low.len() == t.len()
+        && let Some(i) = [" ft. ", " feat. ", " feat "]
+            .iter()
+            .filter_map(|n| low.find(n))
+            .min()
+    {
+        t.truncate(i)
+    }
     let mut a = artist.trim().trim_end_matches(" - Topic").to_owned();
-    for s in ["VEVO", "Vevo"] { a = a.trim_end_matches(s).trim().to_owned() }
+    for s in ["VEVO", "Vevo"] {
+        a = a.trim_end_matches(s).trim().to_owned()
+    }
     for sep in [" - ", " – ", " — "] {
         if let Some((x, y)) = t.split_once(sep) {
             // « Titre - Remastered 2011 » : la suite n'est pas le titre.
-            if NOISE.iter().any(|n| y.to_lowercase().contains(n)) { t = x.to_owned() } else { a = x.trim().to_owned(); t = y.to_owned() }
+            if NOISE.iter().any(|n| y.to_lowercase().contains(n)) {
+                t = x.to_owned()
+            } else {
+                a = x.trim().to_owned();
+                t = y.to_owned()
+            }
             break;
         }
     }
     (a, t.split_whitespace().collect::<Vec<_>>().join(" "))
 }
 pub fn parse_lrc(s: &str) -> Vec<(f64, String)> {
-    let mut v: Vec<_> = s.lines().filter_map(|l| {
-        let (t, x) = l.strip_prefix('[')?.split_once(']')?;
-        let (m, sec) = t.split_once(':')?;
-        Some((m.parse::<f64>().ok()? * 60.0 + sec.parse::<f64>().ok()?, x.trim().to_string()))
-    }).collect();
+    let mut v: Vec<_> = s
+        .lines()
+        .filter_map(|l| {
+            let (t, x) = l.strip_prefix('[')?.split_once(']')?;
+            let (m, sec) = t.split_once(':')?;
+            Some((
+                m.parse::<f64>().ok()? * 60.0 + sec.parse::<f64>().ok()?,
+                x.trim().to_string(),
+            ))
+        })
+        .collect();
     v.sort_by(|a, b| a.0.total_cmp(&b.0));
     v
 }
@@ -547,22 +1077,56 @@ pub fn parse_lrc(s: &str) -> Vec<(f64, String)> {
 pub fn day_short(d: chrono::Weekday) -> &'static str {
     ["lun.", "mar.", "mer.", "jeu.", "ven.", "sam.", "dim."][d.num_days_from_monday() as usize]
 }
-pub const DAYS: [&str; 7] = ["lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi", "dimanche"];
-pub const MONTHS: [&str; 12] = ["janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août", "septembre", "octobre", "novembre", "décembre"];
+pub const DAYS: [&str; 7] = [
+    "lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi", "dimanche",
+];
+pub const MONTHS: [&str; 12] = [
+    "janvier",
+    "février",
+    "mars",
+    "avril",
+    "mai",
+    "juin",
+    "juillet",
+    "août",
+    "septembre",
+    "octobre",
+    "novembre",
+    "décembre",
+];
 
 // ---------- images (icônes, pochettes, vignettes) ----------
 #[derive(Default)]
-struct Wanted { v: Vec<(String, u32)>, shut: bool }
+struct Wanted {
+    v: Vec<(String, u32)>,
+    shut: bool,
+}
 impl Wanted {
     /// Une grande image est celle qu'on regarde : elle passe avant les vignettes. Sinon la dernière demandée, la plus visible.
     fn next(&mut self) -> Option<(String, u32)> {
-        let i = self.v.iter().rposition(|x| x.1 > 1000).or(self.v.len().checked_sub(1))?;
+        let i = self
+            .v
+            .iter()
+            .rposition(|x| x.1 > 1000)
+            .or(self.v.len().checked_sub(1))?;
         Some(self.v.remove(i))
     }
 }
 type Queue = (Mutex<Wanted>, Condvar);
-enum Tex { Pending, None, Ready(egui::TextureHandle) }
-impl Tex { fn bytes(&self) -> usize { if let Tex::Ready(t) = self { t.byte_size() } else { 0 } } }
+enum Tex {
+    Pending,
+    None,
+    Ready(egui::TextureHandle),
+}
+impl Tex {
+    fn bytes(&self) -> usize {
+        if let Tex::Ready(t) = self {
+            t.byte_size()
+        } else {
+            0
+        }
+    }
+}
 /// Au-delà, les images les plus anciennes sont rendues. Celles qu'on voit restent, quel que soit leur poids.
 const ROOM: usize = 128 << 20;
 /// Cache de textures chargées par un petit groupe de threads.
@@ -581,89 +1145,176 @@ impl Images {
         let (tx, rx) = std::sync::mpsc::channel();
         for _ in 0..3 {
             let (q, tx, ctx) = (q.clone(), tx.clone(), ctx.clone());
-            spawn("images", move || loop {
-                let (k, px) = {
-                    let mut g = q.0.lock().unwrap_or_else(|e| e.into_inner());
-                    loop {
-                        if g.shut { return }
-                        if let Some(x) = g.next() { break x }
-                        g = q.1.wait(g).unwrap_or_else(|e| e.into_inner());
+            spawn("images", move || {
+                loop {
+                    let (k, px) = {
+                        let mut g = q.0.lock().unwrap_or_else(|e| e.into_inner());
+                        loop {
+                            if g.shut {
+                                return;
+                            }
+                            if let Some(x) = g.next() {
+                                break x;
+                            }
+                            g = q.1.wait(g).unwrap_or_else(|e| e.into_inner());
+                        }
+                    };
+                    let img = crate::guard::catch(|| load_image(&k, px)).flatten();
+                    if tx.send((k, img)).is_err() {
+                        return;
                     }
-                };
-                let img = crate::guard::catch(|| load_image(&k, px)).flatten();
-                if tx.send((k, img)).is_err() { return }
-                ctx.request_repaint();
+                    ctx.request_repaint();
+                }
             });
         }
-        Images { q, rx, map: HashMap::new(), frame: 0, mono: HashSet::new(), tint: HashMap::new(), lost: HashMap::new() }
+        Images {
+            q,
+            rx,
+            map: HashMap::new(),
+            frame: 0,
+            mono: HashSet::new(),
+            tint: HashMap::new(),
+            lost: HashMap::new(),
+        }
     }
     /// À appeler une fois par image : reçoit les textures et libère les moins utilisées.
     pub fn poll(&mut self, ctx: &egui::Context) {
         self.frame += 1;
         while let Ok((k, i)) = self.rx.try_recv() {
-            if k.starts_with("tray:") && i.as_ref().is_some_and(|i| i.pixels().iter().all(|p| p.r() == p.a() && p.g() == p.a() && p.b() == p.a())) { self.mono.insert(k.clone()); }
-            if k.starts_with("http") || k.starts_with("file://") { if self.tint.len() > 50 { self.tint.clear() }
-                if let Some(c) = i.as_ref().and_then(tint_of) { self.tint.insert(k.clone(), c); } }
+            if k.starts_with("tray:")
+                && i.as_ref().is_some_and(|i| {
+                    i.pixels()
+                        .iter()
+                        .all(|p| p.r() == p.a() && p.g() == p.a() && p.b() == p.a())
+                })
+            {
+                self.mono.insert(k.clone());
+            }
+            if k.starts_with("http") || k.starts_with("file://") {
+                if self.tint.len() > 50 {
+                    self.tint.clear()
+                }
+                if let Some(c) = i.as_ref().and_then(tint_of) {
+                    self.tint.insert(k.clone(), c);
+                }
+            }
             // Un jeu pose son logo un moment après sa fenêtre, et une application s'installe pendant que la barre tourne.
-            if i.is_some() { self.lost.remove(&k); } else if k.starts_with("fen:") || k.starts_with("icon:") {
-                if self.lost.len() > 200 { self.lost.clear() }
+            if i.is_some() {
+                self.lost.remove(&k);
+            } else if k.starts_with("fen:") || k.starts_with("icon:") {
+                if self.lost.len() > 200 {
+                    self.lost.clear()
+                }
                 let x = self.lost.entry(k.clone()).or_insert((0, Instant::now()));
                 let wait = Duration::from_secs(2 << x.0.min(7));
                 *x = (x.0 + 1, Instant::now() + wait);
-                if x.0 <= 5 && k.starts_with("fen:") { ctx.request_repaint_after(wait) }
+                if x.0 <= 5 && k.starts_with("fen:") {
+                    ctx.request_repaint_after(wait)
+                }
             }
-            let t = i.map_or(Tex::None, |i| Tex::Ready(ctx.load_texture(&k, i, egui::TextureOptions::LINEAR)));
+            let t = i.map_or(Tex::None, |i| {
+                Tex::Ready(ctx.load_texture(&k, i, egui::TextureOptions::LINEAR))
+            });
             self.map.insert(k, (t, self.frame));
         }
         // Un dossier traversé en vitesse : ce qui n'est déjà plus à l'écran n'est pas décodé pour rien.
         {
-            let (mut g, now) = (self.q.0.lock().unwrap_or_else(|e| e.into_inner()), self.frame);
+            let (mut g, now) = (
+                self.q.0.lock().unwrap_or_else(|e| e.into_inner()),
+                self.frame,
+            );
             if g.v.len() > 8 {
                 let map = &mut self.map;
                 g.v.retain(|(k, _)| {
                     let keep = map.get(k).is_some_and(|m| m.1 + 2 >= now);
-                    if !keep && matches!(map.get(k), Some((Tex::Pending, _))) { map.remove(k); }
+                    if !keep && matches!(map.get(k), Some((Tex::Pending, _))) {
+                        map.remove(k);
+                    }
                     keep
                 });
             }
         }
         let mut size: usize = self.map.values().map(|v| v.0.bytes()).sum();
         if size > ROOM || self.map.len() > 400 {
-            let mut old: Vec<(u64, String, usize)> = self.map.iter().filter(|(_, v)| v.1 + 2 < self.frame && !matches!(v.0, Tex::Pending)).map(|(k, v)| (v.1, k.clone(), v.0.bytes())).collect();
+            let mut old: Vec<(u64, String, usize)> = self
+                .map
+                .iter()
+                .filter(|(_, v)| v.1 + 2 < self.frame && !matches!(v.0, Tex::Pending))
+                .map(|(k, v)| (v.1, k.clone(), v.0.bytes()))
+                .collect();
             old.sort_unstable();
             // Un peu plus que nécessaire, pour ne pas recommencer à chaque image.
-            for (_, k, n) in old { if size <= ROOM / 4 * 3 && self.map.len() <= 300 { break } size -= n; self.map.remove(&k); }
+            for (_, k, n) in old {
+                if size <= ROOM / 4 * 3 && self.map.len() <= 300 {
+                    break;
+                }
+                size -= n;
+                self.map.remove(&k);
+            }
         }
     }
     /// Couleur dominante d'une pochette.
-    pub fn tint(&self, key: &str) -> Option<egui::Color32> { self.tint.get(key).copied() }
+    pub fn tint(&self, key: &str) -> Option<egui::Color32> {
+        self.tint.get(key).copied()
+    }
     /// Vrai pour une icône d'une seule teinte, à colorer selon le thème.
-    pub fn mono(&self, key: &str) -> bool { self.mono.contains(key) }
+    pub fn mono(&self, key: &str) -> bool {
+        self.mono.contains(key)
+    }
     /// `key` : « icon:nom », « file:chemin » ou une URL http(s)/file. Après « icon:nom », `Win::icon_key` ajoute la fenêtre à interroger si le thème n'a rien.
     pub fn get(&mut self, key: &str, px: u32) -> Option<egui::TextureHandle> {
-        if key.is_empty() { return None }
-        if key.starts_with("icon:") && let Some((name, win)) = key.split_once('\u{1f}') {
-            return self.get(name, px).or_else(|| if matches!(self.map.get(name), Some((Tex::None, _))) { self.get(&format!("fen:{win}"), px) } else { None });
+        if key.is_empty() {
+            return None;
+        }
+        if key.starts_with("icon:")
+            && let Some((name, win)) = key.split_once('\u{1f}')
+        {
+            return self.get(name, px).or_else(|| {
+                if matches!(self.map.get(name), Some((Tex::None, _))) {
+                    self.get(&format!("fen:{win}"), px)
+                } else {
+                    None
+                }
+            });
         }
         // L'ancienne réponse reste en place pendant le nouvel essai : rien ne clignote.
         if let Some(x) = self.lost.get_mut(key).filter(|x| x.1 <= Instant::now()) {
             x.1 = Instant::now() + Duration::from_secs(600);
-            self.q.0.lock().unwrap_or_else(|e| e.into_inner()).v.push((key.into(), px));
+            self.q
+                .0
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .v
+                .push((key.into(), px));
             self.q.1.notify_one();
         }
         if let Some((t, used)) = self.map.get_mut(key) {
             *used = self.frame;
-            return if let Tex::Ready(t) = t { Some(t.clone()) } else { None };
+            return if let Tex::Ready(t) = t {
+                Some(t.clone())
+            } else {
+                None
+            };
         }
         self.map.insert(key.into(), (Tex::Pending, self.frame));
-        self.q.0.lock().unwrap_or_else(|e| e.into_inner()).v.push((key.into(), px));
+        self.q
+            .0
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .v
+            .push((key.into(), px));
         self.q.1.notify_one();
         None
     }
 }
 impl Drop for Images {
     /// Un volet fermé rend ses threads.
-    fn drop(&mut self) { if let Ok(mut g) = self.q.0.lock() { g.shut = true } self.q.1.notify_all(); }
+    fn drop(&mut self) {
+        if let Ok(mut g) = self.q.0.lock() {
+            g.shut = true
+        }
+        self.q.1.notify_all();
+    }
 }
 
 /// Moyenne des pixels, les plus colorés pesant davantage. Rien pour une image grise.
@@ -673,107 +1324,245 @@ fn tint_of(i: &egui::ColorImage) -> Option<egui::Color32> {
         let c = [p.r(), p.g(), p.b()].map(|x| x as f32);
         let (hi, lo) = (c[0].max(c[1]).max(c[2]), c[0].min(c[1]).min(c[2]));
         let k = ((hi - lo) / 255.0).powi(2) * hi / 255.0;
-        for j in 0..3 { a[j] += c[j] * k }
+        for j in 0..3 {
+            a[j] += c[j] * k
+        }
         w += k;
     }
-    (w > 4.0).then(|| { let [r, g, b] = a.map(|x| (x / w) as u8); egui::Color32::from_rgb(r, g, b) })
+    (w > 4.0).then(|| {
+        let [r, g, b] = a.map(|x| (x / w) as u8);
+        egui::Color32::from_rgb(r, g, b)
+    })
 }
 fn load_image(key: &str, px: u32) -> Option<egui::ColorImage> {
     #[cfg(target_os = "linux")]
-    if let Some(n) = key.strip_prefix("tray:") { return sys::tray_icon(n, px) }
-    if let Some(c) = key.strip_prefix("emoji:") { return emoji(c, px) }
-    if let Some(p) = key.strip_prefix("grand:") { return load_file(Path::new(p), px) } // même fichier, autre taille
-    if let Some(n) = key.strip_prefix("icon:") { return sys::icon(n, px) }
+    if let Some(n) = key.strip_prefix("tray:") {
+        return sys::tray_icon(n, px);
+    }
+    if let Some(c) = key.strip_prefix("emoji:") {
+        return emoji(c, px);
+    }
+    if let Some(p) = key.strip_prefix("grand:") {
+        return load_file(Path::new(p), px);
+    } // même fichier, autre taille
+    if let Some(n) = key.strip_prefix("icon:") {
+        return sys::icon(n, px);
+    }
     if let Some(w) = key.strip_prefix("fen:") {
         #[cfg(target_os = "linux")]
-        { let mut v = w.splitn(3, '\u{1f}'); return sys::window_icon(v.next()?, v.next()?.parse().ok()?, v.next()?, px) }
+        {
+            let mut v = w.splitn(3, '\u{1f}');
+            return sys::window_icon(v.next()?, v.next()?.parse().ok()?, v.next()?, px);
+        }
         #[cfg(windows)]
-        { let _ = w; return None }
+        {
+            let _ = w;
+            return None;
+        }
     }
     if key.starts_with("https://") || key.starts_with("http://") {
-        let b = agent().get(key).call().ok()?.body_mut().with_config().limit(8 << 20).read_to_vec().ok()?;
+        let b = agent()
+            .get(key)
+            .call()
+            .ok()?
+            .body_mut()
+            .with_config()
+            .limit(8 << 20)
+            .read_to_vec()
+            .ok()?;
         return Some(to_color(image::load_from_memory(&b).ok()?, px));
     }
-    let p = key.strip_prefix("file://").map(|u| PathBuf::from(unescape(u))).unwrap_or_else(|| key.strip_prefix("file:").unwrap_or(key).into());
+    let p = key
+        .strip_prefix("file://")
+        .map(|u| PathBuf::from(unescape(u)))
+        .unwrap_or_else(|| key.strip_prefix("file:").unwrap_or(key).into());
     load_file(&p, px)
 }
 pub fn to_color(i: image::DynamicImage, px: u32) -> egui::ColorImage {
-    let i = if i.width() > px || i.height() > px { i.thumbnail(px, px) } else { i }.into_rgba8();
+    let i = if i.width() > px || i.height() > px {
+        i.thumbnail(px, px)
+    } else {
+        i
+    }
+    .into_rgba8();
     egui::ColorImage::from_rgba_unmultiplied([i.width() as usize, i.height() as usize], &i)
 }
 /// Vignettes déjà faites : rouvrir un dossier de photos ne les décode pas toutes de nouveau.
-pub fn thumbs() -> PathBuf { if cfg!(test) { return std::env::temp_dir().join(format!("lucarne-vignettes-{}", std::process::id())) } dirs::cache_dir().unwrap_or_else(std::env::temp_dir).join("lucarne/vignettes") }
+pub fn thumbs() -> PathBuf {
+    if cfg!(test) {
+        return std::env::temp_dir().join(format!("lucarne-vignettes-{}", std::process::id()));
+    }
+    dirs::cache_dir()
+        .unwrap_or_else(std::env::temp_dir)
+        .join("lucarne/vignettes")
+}
 /// Au-delà de 100 Mo, les plus anciennes s'en vont.
 pub fn trim_thumbs(max: u64) {
-    let mut v: Vec<(std::time::SystemTime, u64, PathBuf)> = std::fs::read_dir(thumbs()).into_iter().flatten().flatten().filter_map(|e| { let m = e.metadata().ok()?; Some((m.modified().ok()?, m.len(), e.path())) }).collect();
+    let mut v: Vec<(std::time::SystemTime, u64, PathBuf)> = std::fs::read_dir(thumbs())
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| {
+            let m = e.metadata().ok()?;
+            Some((m.modified().ok()?, m.len(), e.path()))
+        })
+        .collect();
     let mut n: u64 = v.iter().map(|x| x.1).sum();
-    if n <= max { return }
+    if n <= max {
+        return;
+    }
     v.sort();
-    for (_, l, p) in v { if n <= max / 2 { break } n -= l; let _ = std::fs::remove_file(p); }
+    for (_, l, p) in v {
+        if n <= max / 2 {
+            break;
+        }
+        n -= l;
+        let _ = std::fs::remove_file(p);
+    }
 }
 pub fn load_file(p: &Path, px: u32) -> Option<egui::ColorImage> {
-    let m = std::fs::metadata(p).ok().filter(|m| px <= 256 && m.len() > 200_000);
+    let m = std::fs::metadata(p)
+        .ok()
+        .filter(|m| px <= 256 && m.len() > 200_000);
     let Some(m) = m else { return decode(p, px) };
-    let id = std::hash::BuildHasher::hash_one(&std::hash::BuildHasherDefault::<std::hash::DefaultHasher>::default(), (p, m.len(), m.modified().ok(), px));
+    let id = std::hash::BuildHasher::hash_one(
+        &std::hash::BuildHasherDefault::<std::hash::DefaultHasher>::default(),
+        (p, m.len(), m.modified().ok(), px),
+    );
     let f = thumbs().join(format!("{id:016x}.png"));
-    if let Some(i) = image::ImageReader::open(&f).ok().and_then(|r| r.with_guessed_format().ok()?.decode().ok()) { return Some(to_color(i, px)) }
+    if let Some(i) = image::ImageReader::open(&f)
+        .ok()
+        .and_then(|r| r.with_guessed_format().ok()?.decode().ok())
+    {
+        return Some(to_color(i, px));
+    }
     let i = decode(p, px)?;
     // À côté puis renommée : une autre fenêtre ne lit jamais une vignette à moitié écrite.
-    let tmp = f.with_extension(format!("tmp{:?}", std::thread::current().id()).replace(['(', ')'], "") + &std::process::id().to_string());
-    let b: Vec<u8> = i.pixels().iter().flat_map(|p| p.to_srgba_unmultiplied()).collect();
+    let tmp = f.with_extension(
+        format!("tmp{:?}", std::thread::current().id()).replace(['(', ')'], "")
+            + &std::process::id().to_string(),
+    );
+    let b: Vec<u8> = i
+        .pixels()
+        .iter()
+        .flat_map(|p| p.to_srgba_unmultiplied())
+        .collect();
     let _ = std::fs::create_dir_all(thumbs());
-    if image::save_buffer_with_format(&tmp, &b, i.width() as u32, i.height() as u32, image::ColorType::Rgba8, image::ImageFormat::Png).is_err() || std::fs::rename(&tmp, &f).is_err() { let _ = std::fs::remove_file(&tmp); }
+    if image::save_buffer_with_format(
+        &tmp,
+        &b,
+        i.width() as u32,
+        i.height() as u32,
+        image::ColorType::Rgba8,
+        image::ImageFormat::Png,
+    )
+    .is_err()
+        || std::fs::rename(&tmp, &f).is_err()
+    {
+        let _ = std::fs::remove_file(&tmp);
+    }
     Some(i)
 }
 fn decode(p: &Path, px: u32) -> Option<egui::ColorImage> {
-    if p.extension().is_some_and(|e| e.eq_ignore_ascii_case("svg") || e.eq_ignore_ascii_case("svgz")) {
+    if p.extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("svg") || e.eq_ignore_ascii_case("svgz"))
+    {
         return svg(&std::fs::read(p).ok()?, px);
     }
-    let mut r = image::ImageReader::open(p).ok()?.with_guessed_format().ok()?;
+    let mut r = image::ImageReader::open(p)
+        .ok()?
+        .with_guessed_format()
+        .ok()?;
     let mut l = image::Limits::default();
     l.max_alloc = Some(1 << 30);
     r.limits(l);
     // Un téléphone tenu debout enregistre une photo couchée, et note de quel côté la tourner.
     let mut d = r.into_decoder().ok()?;
-    let side = image::ImageDecoder::orientation(&mut d).unwrap_or(image::metadata::Orientation::NoTransforms);
+    let side = image::ImageDecoder::orientation(&mut d)
+        .unwrap_or(image::metadata::Orientation::NoTransforms);
     let i = image::DynamicImage::from_decoder(d).ok()?;
-    let mut i = if i.width() > px || i.height() > px { i.thumbnail(px, px) } else { i };
+    let mut i = if i.width() > px || i.height() > px {
+        i.thumbnail(px, px)
+    } else {
+        i
+    };
     i.apply_orientation(side);
     Some(to_color(i, px))
 }
 pub fn svg(b: &[u8], px: u32) -> Option<egui::ColorImage> {
     use resvg::{tiny_skia, usvg};
-    let t = usvg::Tree::from_data(b, &usvg::Options::default(), &usvg::Resolvers::default()).ok()?;
+    let t =
+        usvg::Tree::from_data(b, &usvg::Options::default(), &usvg::Resolvers::default()).ok()?;
     let s = t.size();
     let k = px as f32 / s.width().max(s.height());
-    let (w, h) = ((s.width() * k).ceil().max(1.0) as u32, (s.height() * k).ceil().max(1.0) as u32);
+    let (w, h) = (
+        (s.width() * k).ceil().max(1.0) as u32,
+        (s.height() * k).ceil().max(1.0) as u32,
+    );
     let mut pm = tiny_skia::Pixmap::new(w, h)?;
     resvg::render(&t, tiny_skia::Transform::from_scale(k, k), &mut pm.as_mut());
-    Some(egui::ColorImage::from_rgba_premultiplied([w as usize, h as usize], pm.data()))
+    Some(egui::ColorImage::from_rgba_premultiplied(
+        [w as usize, h as usize],
+        pm.data(),
+    ))
 }
 /// Dessine un émoji avec la police en couleur du système. Rien si elle manque ou ne le connaît pas.
 fn emoji(c: &str, px: u32) -> Option<egui::ColorImage> {
-    use resvg::{tiny_skia, usvg::{self, fontdb::Database}};
-    static FONT: std::sync::LazyLock<Option<(Arc<Database>, String)>> = std::sync::LazyLock::new(|| {
-        let f = ["/usr/share/fonts/noto/NotoColorEmoji.ttf", "/usr/share/fonts/truetype/noto/NotoColorEmoji.ttf", "/usr/share/fonts/google-noto-color-emoji-fonts/NotoColorEmoji.ttf", "/usr/share/fonts/noto-emoji/NotoColorEmoji.ttf", "C:\\Windows\\Fonts\\seguiemj.ttf"].into_iter().find(|f| Path::new(f).is_file())?;
-        let mut db = Database::new();
-        db.load_font_file(f).ok()?;
-        let name = db.faces().next()?.families.first()?.0.clone();
-        Some((Arc::new(db), name))
-    });
+    use resvg::{
+        tiny_skia,
+        usvg::{self, fontdb::Database},
+    };
+    static FONT: std::sync::LazyLock<Option<(Arc<Database>, String)>> =
+        std::sync::LazyLock::new(|| {
+            let f = [
+                "/usr/share/fonts/noto/NotoColorEmoji.ttf",
+                "/usr/share/fonts/truetype/noto/NotoColorEmoji.ttf",
+                "/usr/share/fonts/google-noto-color-emoji-fonts/NotoColorEmoji.ttf",
+                "/usr/share/fonts/noto-emoji/NotoColorEmoji.ttf",
+                "C:\\Windows\\Fonts\\seguiemj.ttf",
+            ]
+            .into_iter()
+            .find(|f| Path::new(f).is_file())?;
+            let mut db = Database::new();
+            db.load_font_file(f).ok()?;
+            let name = db.faces().next()?.families.first()?.0.clone();
+            Some((Arc::new(db), name))
+        });
     let (db, name) = FONT.as_ref()?;
-    let s = format!("<svg xmlns='http://www.w3.org/2000/svg' width='120' height='120'><text x='60' y='93' font-size='90' text-anchor='middle' font-family='{name}'>{c}</text></svg>");
+    let s = format!(
+        "<svg xmlns='http://www.w3.org/2000/svg' width='120' height='120'><text x='60' y='93' font-size='90' text-anchor='middle' font-family='{name}'>{c}</text></svg>"
+    );
     let db = db.clone();
     let font = usvg::FontdbResolver::new(move || db);
-    let t = usvg::Tree::from_str(&s, &usvg::Options::default(), &usvg::Resolvers { font: &font, ..Default::default() }).ok()?;
+    let t = usvg::Tree::from_str(
+        &s,
+        &usvg::Options::default(),
+        &usvg::Resolvers {
+            font: &font,
+            ..Default::default()
+        },
+    )
+    .ok()?;
     let mut pm = tiny_skia::Pixmap::new(px, px)?;
-    resvg::render(&t, tiny_skia::Transform::from_scale(px as f32 / 120.0, px as f32 / 120.0), &mut pm.as_mut());
-    pm.data().iter().any(|b| *b != 0).then(|| egui::ColorImage::from_rgba_premultiplied([px as usize, px as usize], pm.data()))
+    resvg::render(
+        &t,
+        tiny_skia::Transform::from_scale(px as f32 / 120.0, px as f32 / 120.0),
+        &mut pm.as_mut(),
+    );
+    pm.data()
+        .iter()
+        .any(|b| *b != 0)
+        .then(|| egui::ColorImage::from_rgba_premultiplied([px as usize, px as usize], pm.data()))
 }
 pub fn unescape(s: &str) -> String {
     let (b, mut o, mut i) = (s.as_bytes(), vec![], 0);
     while i < b.len() {
-        if b[i] == b'%' && let Some(h) = b.get(i + 1..i + 3).and_then(|h| std::str::from_utf8(h).ok()).and_then(|h| u8::from_str_radix(h, 16).ok()) {
+        if b[i] == b'%'
+            && let Some(h) = b
+                .get(i + 1..i + 3)
+                .and_then(|h| std::str::from_utf8(h).ok())
+                .and_then(|h| u8::from_str_radix(h, 16).ok())
+        {
             o.push(h);
             i += 3;
         } else {
@@ -792,28 +1581,66 @@ mod tests {
         let c = egui::Context::default();
         let mut l = Latest::new(&c);
         assert!(!l.pending() && l.take(Duration::ZERO).is_none());
-        for i in 0..50 { l.ask(move || { std::thread::sleep(Duration::from_millis(5)); i }) }
+        for i in 0..50 {
+            l.ask(move || {
+                std::thread::sleep(Duration::from_millis(5));
+                i
+            })
+        }
         // Les demandes dépassées sont sautées, pas calculées une à une.
         let t = Instant::now();
         assert_eq!(l.take(Duration::from_secs(5)), Some(49));
-        assert!(t.elapsed() < Duration::from_millis(150) && !l.pending() && l.take(Duration::ZERO).is_none());
+        assert!(
+            t.elapsed() < Duration::from_millis(150)
+                && !l.pending()
+                && l.take(Duration::ZERO).is_none()
+        );
     }
     #[test]
     fn coller_n_attend_personne() {
         let (p, c) = (Paste::default(), egui::Context::default());
         // Une application figée : la demande rend la main aussitôt, et n'en empile pas plus de quatre.
         let t = Instant::now();
-        for _ in 0..20 { p.with(|| { std::thread::sleep(Duration::from_millis(200)); None }, || {}) }
-        assert!(t.elapsed() < Duration::from_millis(100) && p.0.1.load(Relaxed) == 4 && p.take().is_empty());
+        for _ in 0..20 {
+            p.with(
+                || {
+                    std::thread::sleep(Duration::from_millis(200));
+                    None
+                },
+                || {},
+            )
+        }
+        assert!(
+            t.elapsed() < Duration::from_millis(100)
+                && p.0.1.load(Relaxed) == 4
+                && p.take().is_empty()
+        );
         std::thread::sleep(Duration::from_millis(400));
         let (tx, rx) = std::sync::mpsc::channel();
-        p.with(|| Some("un\r\ndeux".into()), move || { let _ = tx.send(()); });
+        p.with(
+            || Some("un\r\ndeux".into()),
+            move || {
+                let _ = tx.send(());
+            },
+        );
         rx.recv_timeout(Duration::from_secs(5)).unwrap();
         // Le texte arrive avant l'image suivante, et Ctrl+C devient « copier ».
-        let key = egui::Event::Key { key: egui::Key::C, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::COMMAND };
-        let mut raw = egui::RawInput { events: vec![key], ..Default::default() };
+        let key = egui::Event::Key {
+            key: egui::Key::C,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::COMMAND,
+        };
+        let mut raw = egui::RawInput {
+            events: vec![key],
+            ..Default::default()
+        };
         p.keys(&c, &mut raw);
-        assert_eq!(raw.events, [egui::Event::Copy, egui::Event::Paste("un\ndeux".into())]);
+        assert_eq!(
+            raw.events,
+            [egui::Event::Copy, egui::Event::Paste("un\ndeux".into())]
+        );
     }
     #[cfg(target_os = "linux")]
     #[test]
@@ -827,13 +1654,24 @@ mod tests {
         let (r, mut w) = std::io::pipe().unwrap();
         w.write_all("été".as_bytes()).unwrap();
         drop(w);
-        assert_eq!(sys::read_by(r, 100, Duration::from_secs(5)).unwrap(), "été".as_bytes());
+        assert_eq!(
+            sys::read_by(r, 100, Duration::from_secs(5)).unwrap(),
+            "été".as_bytes()
+        );
     }
     #[test]
     fn grande_image_avant_les_vignettes() {
-        let mut w = Wanted { v: [("a", 192), ("photo", 4096), ("b", 192), ("c", 192)].map(|x| (x.0.to_owned(), x.1)).to_vec(), shut: false };
+        let mut w = Wanted {
+            v: [("a", 192), ("photo", 4096), ("b", 192), ("c", 192)]
+                .map(|x| (x.0.to_owned(), x.1))
+                .to_vec(),
+            shut: false,
+        };
         let mut next = || w.next().map(|x| x.0).unwrap_or_default();
-        assert_eq!([next(), next(), next(), next(), next()], ["photo", "c", "b", "a", ""]);
+        assert_eq!(
+            [next(), next(), next(), next(), next()],
+            ["photo", "c", "b", "a", ""]
+        );
     }
     #[test]
     fn photo_debout_et_vignette_gardee() {
@@ -843,20 +1681,37 @@ mod tests {
         let f = d.join("a.jpg");
         // Une image couchée, bruitée pour peser son poids, que son étiquette demande de tourner d'un quart.
         let mut x = 1u32;
-        let px: Vec<u8> = (0..800 * 600 * 3).map(|_| { x ^= x << 13; x ^= x >> 17; x ^= x << 5; x as u8 }).collect();
+        let px: Vec<u8> = (0..800 * 600 * 3)
+            .map(|_| {
+                x ^= x << 13;
+                x ^= x >> 17;
+                x ^= x << 5;
+                x as u8
+            })
+            .collect();
         let mut b = vec![];
         let mut e = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut b, 95);
-        e.set_exif_metadata(vec![b'M', b'M', 0, 42, 0, 0, 0, 8, 0, 1, 1, 0x12, 0, 3, 0, 0, 0, 1, 0, 6, 0, 0, 0, 0, 0, 0]).unwrap();
-        e.write_image(&px, 800, 600, image::ExtendedColorType::Rgb8).unwrap();
+        e.set_exif_metadata(vec![
+            b'M', b'M', 0, 42, 0, 0, 0, 8, 0, 1, 1, 0x12, 0, 3, 0, 0, 0, 1, 0, 6, 0, 0, 0, 0, 0, 0,
+        ])
+        .unwrap();
+        e.write_image(&px, 800, 600, image::ExtendedColorType::Rgb8)
+            .unwrap();
         std::fs::write(&f, &b).unwrap();
         assert_eq!(load_file(&f, 4096).unwrap().resolution(), [600, 800]);
         let a = load_file(&f, 192).unwrap();
         assert_eq!(a.resolution(), [144, 192]);
         assert_eq!(std::fs::read_dir(thumbs()).unwrap().count(), 1);
-        assert!(load_file(&f, 192).unwrap() == a, "la vignette relue est la même");
+        assert!(
+            load_file(&f, 192).unwrap() == a,
+            "la vignette relue est la même"
+        );
         trim_thumbs(0);
         assert_eq!(std::fs::read_dir(thumbs()).unwrap().count(), 0);
-        let _ = (std::fs::remove_dir_all(&d), std::fs::remove_dir_all(thumbs()));
+        let _ = (
+            std::fs::remove_dir_all(&d),
+            std::fs::remove_dir_all(thumbs()),
+        );
     }
     /// Un long parcours de photos ne garde en mémoire que ce qu'on voit, plus un peu.
     #[test]
@@ -864,26 +1719,58 @@ mod tests {
         let c = egui::Context::default();
         let mut i = Images::new(&c);
         for n in 0..40 {
-            let t = c.load_texture("x", egui::ColorImage::filled([2048, 1024], egui::Color32::RED), Default::default());
+            let t = c.load_texture(
+                "x",
+                egui::ColorImage::filled([2048, 1024], egui::Color32::RED),
+                Default::default(),
+            );
             i.map.insert(format!("p{n}"), (Tex::Ready(t), i.frame));
             i.poll(&c);
             i.get("p0", 96); // toujours à l'écran
         }
         let size: usize = i.map.values().map(|v| v.0.bytes()).sum();
-        assert!(size <= ROOM && i.map.contains_key("p0") && i.map.contains_key("p39") && !i.map.contains_key("p5"), "{} Mo", size >> 20);
+        assert!(
+            size <= ROOM
+                && i.map.contains_key("p0")
+                && i.map.contains_key("p39")
+                && !i.map.contains_key("p5"),
+            "{} Mo",
+            size >> 20
+        );
     }
     #[test]
     fn titres_de_chansons() {
-        let f = |a: &str, t: &str| { let (a, t) = clean_song(a, t); format!("{a}|{t}") };
-        assert_eq!(f("DaftPunkVEVO", "Daft Punk - Get Lucky (Official Video) ft. Pharrell"), "Daft Punk|Get Lucky");
-        assert_eq!(f("RickAstleyVEVO", "Rick Astley - Never Gonna Give You Up (Official Music Video)"), "Rick Astley|Never Gonna Give You Up");
-        assert_eq!(f("Queen", "Bohemian Rhapsody - Remastered 2011"), "Queen|Bohemian Rhapsody");
+        let f = |a: &str, t: &str| {
+            let (a, t) = clean_song(a, t);
+            format!("{a}|{t}")
+        };
+        assert_eq!(
+            f(
+                "DaftPunkVEVO",
+                "Daft Punk - Get Lucky (Official Video) ft. Pharrell"
+            ),
+            "Daft Punk|Get Lucky"
+        );
+        assert_eq!(
+            f(
+                "RickAstleyVEVO",
+                "Rick Astley - Never Gonna Give You Up (Official Music Video)"
+            ),
+            "Rick Astley|Never Gonna Give You Up"
+        );
+        assert_eq!(
+            f("Queen", "Bohemian Rhapsody - Remastered 2011"),
+            "Queen|Bohemian Rhapsody"
+        );
         assert_eq!(f("Stromae - Topic", "Papaoutai"), "Stromae|Papaoutai");
         assert_eq!(f("A", "Titre (Partie 2)"), "A|Titre (Partie 2)");
     }
     #[test]
     fn lrc() {
-        assert_eq!(parse_lrc("[ar:x]\n[00:12.50] Salut\n[01:02.00]Toi"), vec![(12.5, "Salut".into()), (62.0, "Toi".into())]);
+        assert_eq!(
+            parse_lrc("[ar:x]\n[00:12.50] Salut\n[01:02.00]Toi"),
+            vec![(12.5, "Salut".into()), (62.0, "Toi".into())]
+        );
     }
     #[test]
     fn uri() {

@@ -2,10 +2,16 @@
 use super::*;
 
 #[derive(Default)]
-pub(super) struct Prefs { pub page: Option<crate::tools::Prefs> }
+pub(super) struct Prefs {
+    pub page: Option<crate::tools::Prefs>,
+}
 impl Panel for Prefs {
-    fn size(&self, cx: &Look) -> Vec2 { vec2(560.0, 640.0f32.min(cx.high - 2.0 * (cx.band + 8.0) - BACK)) }
-    fn open(&mut self, cx: &mut Cx) { self.page = Some(crate::tools::Prefs::new(cx.s)) }
+    fn size(&self, cx: &Look) -> Vec2 {
+        vec2(560.0, 640.0f32.min(cx.high - 2.0 * (cx.band + 8.0) - BACK))
+    }
+    fn open(&mut self, cx: &mut Cx) {
+        self.page = Some(crate::tools::Prefs::new(cx.s))
+    }
     fn draw(&mut self, ui: &mut Ui, r: Rect, _: &mut Cx) {
         let Some(p) = &mut self.page else { return };
         let clip = ui.clip_rect();
