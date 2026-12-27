@@ -95,6 +95,8 @@ pub(super) fn tiles(ui: &mut Ui, at: Pos2, w: f32, cols: usize, th: f32, cx: &mu
             "Éveillé",
             if cx.v.awake {
                 "Ni veille ni verrou"
+            } else if cx.v.agents.awake {
+                "Un agent IA travaille"
             } else {
                 "Veille normale"
             }

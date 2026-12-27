@@ -580,6 +580,16 @@ pub fn all(c: &Config) -> Vec<Knob> {
         true,
         Flip,
         U,
+        "agents_awake",
+        "PC éveillé tant qu'un agent IA travaille",
+        "claude codex antigravity veille",
+        ic::COFFEE,
+        flip(|c| &mut c.agents_awake),
+    );
+    add(
+        true,
+        Flip,
+        U,
         "vault",
         "Code proposé à la connexion",
         "2fa double authentification coffre otp totp",

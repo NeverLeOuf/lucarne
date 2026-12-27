@@ -111,6 +111,8 @@ pub(super) fn live_modes(w: Module, cx: &Look) -> (&'static str, String, String,
                     a.say(),
                     a.what.private(),
                 )
+            } else if let Some((g, full, detail, warn)) = agents::brief(cx.v, cx.clock) {
+                (g, clean_cut(&full, 16), "IA".into(), detail, warn)
             } else if cx.v.cfg.mcp {
                 let n = cx.v.mcp.log.len();
                 let allowed = cx.v.cfg.mcp_allow.len();

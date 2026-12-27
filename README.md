@@ -402,6 +402,29 @@ suivant ou précédent. Clic du milieu : pause. Clic : la musique et ses paroles
 « Titres des fenêtres » dans les réglages donne un bouton par fenêtre, jamais regroupé.
 Le clic sur le haut-parleur ouvre le son par application et, sous Linux, le choix de la sortie audio.
 
+## Agents IA
+
+L'encoche suit les agents qui travaillent sur le PC : Claude Code, Codex et Antigravity. Un point bat doucement pendant le travail ; elle s'ouvre quand un agent
+t'attend ou a fini. Un clic mène droit à son terminal. Le PC ne se met pas en veille tant qu'un agent travaille (l'écran, si), et quinze minutes au plus quand il t'attend.
+
+Pour les brancher : Réglages, Avancé, Données, « Agents IA ». Lucarne ajoute quelques lignes aux réglages de l'agent et les retire quand tu coupes ; une copie d'avant
+reste à côté (`settings.json.avant-lucarne`). Les sessions déjà ouvertes sont à relancer.
+
+**Quotas.** Ce qui reste de chaque période, l'heure où elle se renouvelle et, à ce rythme, celle où elle sera épuisée : dans le panneau (`Alt+Espace`, « Agents IA ») et le
+module « Activité IA » du Widget Studio. L'encoche n'en montre les anneaux qu'à partir de 80 %, seulement pendant qu'un agent est actif et si ce module n'est pas déjà affiché.
+
+**GitHub.** Ajoute un dépôt sur la même page : le panneau montre ses pull requests ouvertes et leurs builds, l'encoche annonce un build qui finit ou échoue.
+
+Un autre outil peut se signaler lui-même :
+
+```sh
+lucarne agent start "Mon script" "compile"   # au travail
+lucarne agent wait "Mon script" "ton avis ?" # t'attend
+lucarne agent done "Mon script"              # a fini
+lucarne agent end "Mon script"               # disparaît
+lucarne agent link claude                    # brancher sans passer par les réglages (codex, agy) ; unlink retire tout
+```
+
 ## Outils
 
 `lucarne files | tasks | notes | calc | photos | settings`
@@ -457,6 +480,10 @@ choisi peut garder ce texte un temps (30 jours avec Claude Opus 5.6, le modèle 
 `~/.config/lucarne/ia.json`, en clair mais lisible par toi seul sous Linux. Une image glissée depuis une page web peut être téléchargée depuis cette page.
 Une recherche web ouvre ton navigateur, rien ne part avant Entrée. Favoris, alias, textes gardés et choix appris restent
 dans `~/.local/share/lucarne/store.json` (en clair : n'y garde pas de mot de passe) ; « Oublier les choix appris » efface l'apprentissage.
+
+Agents IA : tout reste sur le PC. Lucarne garde le nom de l'agent, son dossier, son état et ses quotas, jamais ce que vous vous écrivez. Elle ne modifie les réglages d'un
+agent que si tu le branches. GitHub : rien ne part tant qu'aucun dépôt n'est ajouté ; ensuite Lucarne demande leur état à `api.github.com`, avec le compte de l'outil `gh`
+ou un jeton gardé en clair dans `~/.config/lucarne/github.json`, lisible par toi seul sous Linux.
 
 ## Limites connues
 
@@ -557,6 +584,12 @@ dans `~/.local/share/lucarne/store.json` (en clair : n'y garde pas de mot de pas
   pendant la musique les fait bouger aussi. Linux : essayé avec un vrai PipeWire sans carte son, changement de sortie compris, pas encore sur un vrai KDE ni installé.
   Windows : compilé et lancé sur le Windows de GitHub, jamais avec une vraie carte son. Un son en mode exclusif (WASAPI) n'y est pas mesurable. Sans mesure possible, les
   barres restent un dessin immobile.
+- Agents IA (0.15.0) : pas encore installés, ni essayés sur un vrai KDE ou un vrai Windows. Claude Code : essayé avec la vraie application (2.1.358) reliée à un faux serveur. Codex, Antigravity
+  et GitHub : écrits d'après leur documentation, vérifiés par tests seulement, comme le maintien d'éveil et l'onglet de Konsole.
+- Agents IA : après ton accord, « t'attend » reste affiché jusqu'à la fin de l'outil, sauf si tu as regardé son terminal. Antigravity ne dit pas quand il attend. Codex demande d'accepter
+  les lignes de Lucarne avec `/hooks`. Un agent dans tmux, SSH ou un conteneur est suivi au mieux, mais sa fenêtre peut rester introuvable. GitHub : seuls les builds
+  d'Actions comptent, relus chaque minute au plus vite, bien moins souvent sans compte.
+- Quotas IA : ceux de Claude Code et d'Antigravity passent par leur ligne d'état, à allumer à part, et ne bougent que pendant qu'ils servent.
 - KDE compte toute écoute comme un micro : son icône « Microphone », au nom de Lucarne, peut s'allumer dans sa propre barre tant que les barres de musique se voient.
   Lucarne retire cette icône de sa zone de notification quand elle est seule en cause, et la montre dès qu'une autre application ouvre le micro.
 - « Deux barres », les boutons au choix, l'onglet Contrôles, le verre, les nouvelles animations, le clic au bord et la musique
