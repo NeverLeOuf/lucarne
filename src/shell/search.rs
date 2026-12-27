@@ -3,6 +3,8 @@ use super::*;
 use crate::{knobs::{self, Mode}, index::{self, Kind}, launch::{self, Ask}, query::{self, Intent}};
 use std::path::PathBuf;
 
+const CHIPS: f32 = 42.0; // pilules de la recherche vide
+const TURN: f64 = 12.0; // secondes que reste chacune
 const ROW: f32 = 46.0;
 const HEAD: f32 = 58.0;
 const FOOT: f32 = 46.0; // pied : filet, touches, actions
@@ -59,12 +61,14 @@ impl Facts {
 #[derive(Default)]
 pub(crate) struct SearchState {
     q: String,
-    last: Option<(String, Kind, [usize; 3])>, // frappe, filtre, et ce qui a servi à répondre
+    last: Option<(String, Kind, [usize; 4])>, // frappe, filtre, et ce qui a servi à répondre
     hits: Vec<index::Hit>, // fichiers trouvés, ajoutés au reste dès qu'ils arrivent
     since: Option<Instant>,
     kind: Kind,
     items: Vec<Item>,
     sub: Option<Sub>,
+    chips: bool, // rien de tapé : les pilules sont là
+    spun: (f64, f64), // temps passé à les faire tourner, et dernière image
     tune: bool, // « / » : la liste des réglages de la barre
     to_end: bool, // la frappe a changé d'elle-même : le curseur va au bout
     asked: Option<usize>, // clic droit sur une ligne
@@ -79,7 +83,7 @@ pub(crate) struct SearchState {
 impl SearchState {
     pub fn reset(&mut self) { *self = Default::default() }
     pub fn step(&mut self, n: i32) { self.sel += n }
-    pub fn height(&self) -> f32 { HEAD + 36.0 + self.items.len().clamp(if self.side() { 7 } else { 1 }, self.rows()) as f32 * ROW + self.heads() as f32 * TITLE + FOOT }
+    pub fn height(&self) -> f32 { HEAD + 36.0 + if self.chips { CHIPS } else { 0.0 } + self.items.len().clamp(if self.side() { 7 } else { 1 }, self.rows()) as f32 * ROW + self.heads() as f32 * TITLE + FOOT }
     /// Titres visibles en même temps, au plus : la place à leur garder ne change pas en défilant.
     fn heads(&self) -> usize { let r = self.rows(); (0..=self.items.len().saturating_sub(r)).map(|i| self.items[i..].iter().take(r).filter(|i| !i.head.is_empty()).count()).max().unwrap_or(0) }
     /// Lignes visibles : les titres de l'accueil prennent la place de l'une d'elles.
@@ -107,12 +111,12 @@ impl SearchState {
         (self.q, self.sel, self.scroll, self.last, self.to_end) = (s.q, s.sel, s.scroll, None, true);
         true
     }
-    fn fill(&mut self, q: String) { self.sub = None; (self.q, self.sel, self.scroll, self.last, self.to_end) = (q, 0, 0, None, true) }
+    pub(super) fn fill(&mut self, q: String) { self.sub = None; (self.q, self.sel, self.scroll, self.last, self.to_end) = (q, 0, 0, None, true) }
 }
 
 pub(super) const TOOLS: [(&str, &str, &str, &str); 6] = [
     ("files", "Fichiers", "Explorateur à onglets", ic::FOLDER),
-    ("tasks", "Moniteur", "Processus et performances", ic::GAUGE),
+    ("tasks", "Moniteur", "Ce qui tourne et ce qui ralentit", ic::GAUGE),
     ("notes", "Notes", "Bloc-notes à onglets", ic::NOTE_PENCIL),
     ("calc", "Calculatrice", "Calculs et conversions", ic::CALCULATOR),
     ("photos", "Photos", "Visionneuse d'images", ic::IMAGE),
@@ -269,14 +273,14 @@ impl Shell {
     /// Refait la liste si la frappe a changé ou si des fichiers viennent d'arriver, attendus au plus `wait`.
     fn build_items(&mut self, now: DateTime<Local>, wait: Duration) {
         let landed = match self.hunt.take(wait) { Some(h) => { self.arrived(h); true } None => false };
-        let (ix, known) = { let d = self.s.get(); (d.index.clone(), Arc::as_ptr(&d.known) as usize) };
-        let key = (self.search.q.clone(), self.search.kind, [Arc::as_ptr(&ix) as usize, Arc::as_ptr(&self.v.apps) as usize, known]);
+        let (ix, known, rev) = { let d = self.s.get(); (d.index.clone(), Arc::as_ptr(&d.known) as usize, d.rates.rev) };
+        let key = (self.search.q.clone(), self.search.kind, [Arc::as_ptr(&ix) as usize, Arc::as_ptr(&self.v.apps) as usize, known, rev]);
         let same = self.search.last.as_ref() == Some(&key);
         if same && !landed { return }
         let typed = self.search.last.as_ref().is_some_and(|l| (&l.0, l.1) != (&key.0, key.1));
         self.search.last = Some(key);
         if typed { self.search.sel = 0; self.search.scroll = 0 }
-        self.search.tune = false;
+        (self.search.tune, self.search.chips) = (false, false);
         if self.search.sub.is_some() { self.search.items = self.sub_items(); return }
         let (store, clip) = { let d = self.s.get(); (d.store.clone(), d.clips.front().cloned()) };
         let q = self.search.q.trim().to_owned();
@@ -301,6 +305,7 @@ impl Shell {
             v.sort_by_cached_key(|i| { let k = i.key.as_deref().unwrap_or(""); std::cmp::Reverse(store.usage.get(k).copied().unwrap_or(0) as i32 + store.learned(&q, k)) });
             v.truncate(400);
         } else if all && q.is_empty() {
+            self.search.chips = !store.no_tips;
             v = self.home(&store, clip.as_deref(), now);
         } else {
             if all { self.named(&q, &store, &links, clip.as_deref(), now, &web, &mut v) }
@@ -328,7 +333,7 @@ impl Shell {
         }
         self.search.items = v;
     }
-    /// Sans frappe : ce qui sert le plus, ce qui se passe maintenant, et de quoi découvrir le reste.
+    /// Sans frappe : ce qui sert le plus, ce qui se passe maintenant, et les outils. Les pilules, au-dessus, font découvrir le reste.
     fn home(&self, store: &Store, clip: Option<&str>, now: DateTime<Local>) -> Vec<Item> {
         let favs: Vec<Item> = store.favs.iter().filter_map(|k| self.resolve(k, store)).map(|mut i| { i.tag = "Favori"; i }).collect();
         let n = |k: &str| store.usage.get(k).copied().unwrap_or(0);
@@ -348,13 +353,12 @@ impl Shell {
         let mut often = favs;
         often.extend(used.into_iter().map(|x| x.1).take(4usize.saturating_sub(often.len())));
         let left = (MAX - 1).saturating_sub(often.len() + live.len());
-        let tips: Vec<Item> = if store.no_tips { vec![] } else { launch::to_try(&store.known, store.opens.saturating_sub(1), left.min(if often.is_empty() { 5 } else { 3 })).into_iter().map(|s| Self::skill_row(s, 0)).collect() };
-        let tools: Vec<Item> = TOOLS.iter().map(|t| Self::tool_row(t, 0)).filter(|i| i.key.as_ref().is_none_or(|k| !store.favs.contains(k))).take(left - tips.len()).collect();
+        let tools: Vec<Item> = TOOLS.iter().map(|t| Self::tool_row(t, 0)).filter(|i| i.key.as_ref().is_none_or(|k| !store.favs.contains(k))).take(left).collect();
         let mut v = vec![];
-        let (live, tips) = (("En ce moment", live), ("À essayer", tips));
         // Entrée sans rien taper ne doit pas ouvrir un lien ou couper la musique par surprise.
-        let (a, b) = if often.is_empty() { (tips, live) } else { (live, tips) };
-        for (head, mut g) in [("Souvent", often), a, b, ("Outils de Lucarne", tools)] {
+        let (live, tools) = (("En ce moment", live), ("Outils de Lucarne", tools));
+        let (a, b) = if often.is_empty() { (tools, live) } else { (live, tools) };
+        for (head, mut g) in [("Souvent", often), a, b] {
             if let Some(i) = g.first_mut() { i.head = head }
             v.append(&mut g);
         }
@@ -365,7 +369,17 @@ impl Shell {
     fn named(&self, q: &str, store: &Store, links: &[launch::Link], clip: Option<&str>, now: DateTime<Local>, web: &dyn Fn(&launch::Link, &str, i32) -> Item, v: &mut Vec<Item>) {
         let boost = |k: &str| store.usage.get(k).map_or(0, |n| ((*n as f32 + 1.0).log2() * 14.0) as i32);
         let ask = launch::ask(q, links, clip);
-        if ask.is_none() && let Some(i) = query::parse(q, now) {
+        if ask.is_none() && let Some((n, from, to)) = query::money(q) {
+            crate::services::rates(&self.s);
+            let r = self.s.get().rates.clone();
+            let day = NaiveDate::parse_from_str(&r.day, "%Y-%m-%d").map_or(String::new(), |d| format!(", cours du {}", d.format("%d/%m")));
+            v.push(match r.convert(n, from, to) {
+                Some(x) => Item::new(ic::CURRENCY_EUR, query::cash(x, to), format!("{}{day}", query::cash(n, from)), "Copier", Do::Intent(Intent::Value(query::cash(x, to))), 10_000),
+                None if r.bad => Item::new(ic::CURRENCY_EUR, "Cours indisponibles", "Vérifie ta connexion, puis Entrée pour réessayer", "", Do::Fill(q.into()), 10_000),
+                None => Item::new(ic::CURRENCY_EUR, "Je cherche le cours du jour…", format!("{} en {to}", query::cash(n, from)), "", Do::Fill(q.into()), 10_000),
+            });
+        }
+        else if ask.is_none() && let Some(i) = query::parse(q, now) {
             let (glyph, title, sub, tag) = match &i {
                 Intent::Value(x) => (ic::EQUALS, x.clone(), q.to_owned(), "Copier"),
                 Intent::Timer { secs, focus } => (if *focus { ic::TARGET } else { ic::TIMER }, format!("{} de {}", if *focus { "Session de concentration" } else { "Minuteur" }, hms(*secs as i64)), format!("Se termine à {}", (now + chrono::Duration::seconds(*secs as i64)).format("%H:%M")), "Lancer"),
@@ -509,6 +523,7 @@ impl Shell {
         // L'aide et les symboles n'ont rien de plus à offrir.
         if matches!(it.run, Do::Fill(_) | Do::StopTimer) && it.key.is_none() { return }
         if !matches!(it.run, Do::Try(_)) && self.s.get().store.know("actions") { self.s.act(Action::Save) }
+        self.learn(Tip::Search);
         let v = self.actions(&it);
         self.search.enter(it.title, v, None);
     }
@@ -516,6 +531,7 @@ impl Shell {
     fn skill_of(run: &Do, key: Option<&str>) -> Option<&'static str> {
         Some(match run {
             Do::Try(s) => s.id,
+            Do::Intent(Intent::Value(v)) if v.ends_with(|c: char| c.is_ascii_uppercase()) && v.len() > 4 && v.as_bytes()[v.len() - 4] == b' ' => "money",
             Do::Knob(_) | Do::Way(..) => "tune",
             Do::Intent(Intent::Value(_)) => "calc",
             Do::Intent(Intent::Timer { focus, .. }) => if *focus { "focus" } else { "timer" },
@@ -541,7 +557,6 @@ impl Shell {
         if let (Do::Act(Action::Copy(_)), Some(k)) = (&run, &key) && k.starts_with("sign:") { s.get().store.used(k); s.act(Action::Save) }
         if let Some(id) = Self::skill_of(&run, key.as_deref()) && s.get().store.know(id) { s.act(Action::Save) }
         // Ce qui range la recherche elle-même la laisse ouverte.
-        if !matches!(&run, Do::Act(Action::Launch(a)) if !a.id.is_empty()) { self.learn(Tip::Search) }
         let msg = match &run {
             Do::Fill(q) => { self.search.fill(q.clone()); return }
             Do::Try(x) => { self.search.fill(x.ask.into()); return }
@@ -696,6 +711,14 @@ impl Shell {
             let m = if sub.as_ref().is_some_and(|s| s.1) { "Tape le mot, puis Entrée" } else if self.search.q.is_empty() { "Tape pour chercher partout" } else if self.hunt.pending() { "" } else { "Rien trouvé" };
             text(ui.painter(), list.center(), Align2::CENTER_CENTER, m, regular(13.0), t.dim);
         }
+        if self.search.chips {
+            let c = Rect::from_min_size(pos2(r.left() + 12.0, list.top()), vec2(r.width() - 24.0, 30.0));
+            list.min.y += CHIPS;
+            if let Some(x) = self.sparks_ui(ui, c) {
+                match x.id { "stash" => { self.hub_tab = 2; self.set_open(Open::Hub); self.by_key = true } "clip" => self.set_open(Open::Clip), _ => self.search.fill(x.ask.into()) }
+                return;
+            }
+        }
         let n = self.search.items.len();
         let mut run = None;
         if let Some(i) = self.list(ui, list, n) { run = Some((i, false)) }
@@ -785,6 +808,46 @@ impl Shell {
             };
             self.perform(run, it.key, now);
         }
+    }
+
+    /// Trois pilules côte à côte. Toutes les quelques secondes, l'une laisse sa place à la suivante ; la souris dessus les arrête.
+    fn sparks_ui(&mut self, ui: &mut Ui, r: Rect) -> Option<&'static launch::Spark> {
+        let t = self.t;
+        let (all, from) = { let d = self.s.get(); (launch::sparks(&d.store.known), d.store.opens.saturating_sub(1) as usize) };
+        let still = pace().kind == Motion::Off || ui.input(|i| i.pointer.hover_pos().is_some_and(|m| r.contains(m)));
+        let (sum, last) = &mut self.search.spun;
+        if !still && *last > 0.0 { *sum += self.now - *last }
+        *last = self.now;
+        let sum = *sum;
+        let (w, base) = ((r.width() - 12.0) / 3.0, ui.opacity());
+        let (mut hit, mut wait) = (None, TURN);
+        for i in 0..3 {
+            // Chacune à son tour : jamais deux en même temps.
+            let at = sum / TURN + i as f64 / 3.0;
+            let (n, k) = (at as usize, (at.fract() * TURN / 0.4) as f32);
+            let x = all[(from + i + 3 * n) % all.len()];
+            wait = wait.min((1.0 - at.fract()) * TURN);
+            let e = if n == 0 { 1.0 } else { 1.0 - (1.0 - k.min(1.0)).powi(3) };
+            if e < 1.0 { wait = 0.0 }
+            let mut c = Rect::from_min_size(pos2(r.left() + i as f32 * (w + 6.0), r.top()), vec2(w, r.height()));
+            let (resp, h) = tap(ui, &mut c, ("pilule", i));
+            rr(ui.painter(), c, 15.0, t.raised.gamma_multiply(0.45 + 0.55 * h));
+            ui.set_opacity(base * e);
+            let p = ui.painter().with_clip_rect(c.intersect(ui.clip_rect()));
+            let c = c.translate(vec2(0.0, 8.0 * (1.0 - e)));
+            text(&p, pos2(c.left() + 15.0, c.center().y), Align2::CENTER_CENTER, x.glyph, icon(14.0), t.accent);
+            let mut job = text::LayoutJob::default();
+            for (s, f, col) in [(x.before, regular(12.0), t.dim.lerp_to_gamma(t.text, h)), (x.ask, semi(12.0), t.text), (x.after, regular(12.0), t.dim.lerp_to_gamma(t.text, h))] {
+                if !s.is_empty() { job.append(s, if job.text.is_empty() { 0.0 } else { 4.0 }, TextFormat::simple(f, col)) }
+            }
+            job.wrap = text::TextWrapping { max_width: w - 32.0, max_rows: 1, break_anywhere: true, overflow_character: Some('…') };
+            let g = p.layout_job(job);
+            p.galley(pos2(c.left() + 26.0, c.center().y - g.size().y / 2.0), g, t.text);
+            ui.set_opacity(base);
+            if resp.clicked() { hit = Some(x) }
+        }
+        if !still { ui.ctx().request_repaint_after_secs(wait as f32 + 0.01) }
+        hit
     }
 
     /// Aperçu du fichier choisi : image ou début du texte, taille et date.
@@ -1058,18 +1121,40 @@ mod tests {
     fn accueil_qui_apprend() {
         let mut b = Bench::new();
         let titles = |b: &Bench| b.sh.search.items.iter().map(|i| i.title.clone()).collect::<Vec<_>>();
-        // Rien d'utilisé : l'essentiel de la place va aux propositions.
-        let v = titles(&b);
-        assert!(v.len() <= MAX - 1 && v[0] == "Chercher sur le web d'ici", "{v:?}");
-        b.enter();
-        assert_eq!((b.sh.search.q.as_str(), b.first().as_str()), ("google météo demain", "Chercher « météo demain »"));
+        // Rien d'utilisé : les outils, et trois pilules à essayer au-dessus.
+        assert!(titles(&b).len() < MAX && titles(&b)[0] == "Fichiers" && b.sh.search.chips);
+        let clic = |b: &mut Bench, i: f32| {
+            let r = b.sh.seen(Slot::Pill);
+            let m = pos2(r.left() + 60.0 + i * 220.0, r.top() + HEAD + 51.0);
+            for pressed in [true, false] { b.frame(vec![egui::Event::PointerMoved(m), egui::Event::PointerButton { pos: m, button: PointerButton::Primary, pressed, modifiers: Default::default() }]) }
+            b.frame(vec![]);
+        };
+        clic(&mut b, 0.0);
+        assert_eq!((b.sh.search.q.as_str(), b.first().as_str(), b.sh.search.chips), ("= 245 * 19%", "46,55", false));
         assert!(b.asked().is_empty(), "essayer montre, sans rien lancer");
+        b.enter();
+        assert!(b.sh.s.get().store.known.iter().any(|k| k == "calc"));
+        // Chacune passe à son tour, sauf sous la souris ou une fois masquées.
         b.sh.set_open(Open::None);
         b.open();
-        assert!(!titles(&b).iter().any(|t| t == "Chercher sur le web d'ici"));
+        for _ in 0..(TURN * 60.0) as usize { b.frame(vec![egui::Event::PointerMoved(pos2(5.0, 890.0))]) }
+        assert!(b.sh.search.spun.0 > TURN * 0.9);
+        let r = b.sh.seen(Slot::Pill);
+        b.frame(vec![egui::Event::PointerMoved(pos2(r.center().x, r.top() + HEAD + 51.0))]);
+        let was = b.sh.search.spun.0;
+        for _ in 0..60 { b.frame(vec![]) }
+        assert!(b.sh.search.spun.0 - was < 0.05);
         b.sh.s.get().apps = Arc::new(vec![App { name: "Google Chrome".into(), ..b.sh.v.apps[0].clone() }]);
         b.write("google chrome");
         assert_eq!((b.first(), b.sh.search.items[1].tag), ("Google Chrome".into(), "Web"));
+        // Le cours connu répond ; sans lui, la recherche le dit.
+        b.sh.set_open(Open::None);
+        b.open();
+        b.write("50 € en USD");
+        assert_eq!(b.first(), "Je cherche le cours du jour…");
+        { let mut d = b.sh.s.get(); d.rates.per.insert("USD".into(), 1.07); d.rates.rev += 1; }
+        b.frame(vec![]);
+        assert_eq!(b.first(), "53,50 USD");
         b.sh.set_open(Open::None);
         b.open();
         // Un mot de tous les jours mène à la possibilité.
@@ -1082,7 +1167,7 @@ mod tests {
         assert!(b.sh.s.get().store.no_tips);
         b.sh.set_open(Open::None);
         b.open();
-        assert!(b.sh.search.items.iter().all(|i| i.head != "À essayer"));
+        assert!(!b.sh.search.chips);
         b.write("montrer les prop");
         b.enter();
         assert!(!b.sh.s.get().store.no_tips);

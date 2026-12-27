@@ -56,7 +56,7 @@ const PAGES: [&str; 4] = ["Barre", "Apparence", "Comportement", "Données"];
 #[derive(Clone, Copy)]
 enum Bit { Notch, Apps, Titles, Words, Menus, Buttons }
 /// Fond d'écran miniature.
-pub fn backdrop(p: &Painter, s: Rect, t: &Theme) {
+fn backdrop(p: &Painter, s: Rect, t: &Theme) {
     let (a, b) = if t.dark { (t.fill.lerp_to_gamma(t.bg, 0.55), t.second.lerp_to_gamma(t.bg, 0.78)) } else { (t.fill.lerp_to_gamma(Color32::WHITE, 0.45), t.second.lerp_to_gamma(Color32::WHITE, 0.62)) };
     wash(p, s, 10.0, a, b);
 }
@@ -324,7 +324,7 @@ impl Settings {
     }
     fn welcome_line(&mut self, ui: &mut Ui, t: &Theme) {
         // La barre voit le réglage changer, même depuis une autre fenêtre, et rouvre l'accueil.
-        line(ui, t, "Revoir l'accueil", "Les styles et les trois gestes à connaître. Les astuces reviennent aussi.", |ui| if button(ui, "", "Revoir", false, t).clicked() { self.c.welcomed = false; self.c.learned.clear() });
+        line(ui, t, "Revoir l'accueil", "Les styles et la recherche, à essayer de nouveau. Les astuces reviennent aussi.", |ui| if button(ui, "", "Revoir", false, t).clicked() { self.c.welcomed = false; self.c.learned.clear() });
     }
     fn bar_page(&mut self, ui: &mut Ui, t: &Theme) {
         // Les libellés suivent la disposition : « En bas » n'a de sens que s'il y a deux bords.

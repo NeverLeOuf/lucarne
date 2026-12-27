@@ -86,6 +86,8 @@ pub enum Btn {
     #[serde(rename = "batterie")] Battery,
     #[serde(rename = "notifs")] Notifs,
     #[serde(rename = "guide")] Guide,
+    #[serde(rename = "fichiers")] Files,
+    #[serde(rename = "outils")] Tools,
     #[serde(rename = "reglages")] Prefs,
 }
 
@@ -271,7 +273,7 @@ impl Config {
         self.set_layout([1, 1, 3, 3][i]);
         (self.info, self.status) = (if i == MAC { Info::Pill } else { Info::Auto }, if i >= MAC { Place::Top } else { Place::Pill });
         (self.mode, self.pill_mode) = if i == BARE { (Show::Hidden, Show::Hidden) } else { (Show::Dodge, Show::Dodge) };
-        self.buttons = if i == PRO { vec![Btn::Net, Btn::Bluetooth, Btn::Sound, Btn::Battery, Btn::Notifs] } else { MINIMAL.to_vec() };
+        self.buttons = if i == PRO { vec![Btn::Files, Btn::Tools, Btn::Guide, Btn::Net, Btn::Bluetooth, Btn::Sound, Btn::Battery, Btn::Notifs] } else { MINIMAL.to_vec() };
         // La barre du système est rangée : ses applications en arrière-plan doivent se retrouver quelque part.
         (self.notch, self.solid, self.show_apps, self.pill_status, self.tray) = (true, false, true, true, true);
         // « Pro » se lit comme une barre des tâches : compacte, à gauche, une fenêtre par bouton.
@@ -349,10 +351,10 @@ impl Config {
 }
 /// Les barres toutes prêtes, dans l'ordre où elles sont proposées : numéro de `Config::preset`, nom, promesse, détail.
 pub const PRESETS: [(usize, &str, &str, &str); 4] = [
-    (FLUID, "Fluide", "Épurée et vivante", "Tes applications en bas, tout le reste dans l'encoche. Elle s'efface devant tes fenêtres."),
-    (PRO, "Pro", "Tout sous les yeux", "Un bouton titré par fenêtre, les mesures du PC, réseau, son et batterie en haut. Compacte et vive."),
+    (FLUID, "Signature Smooth", "Fluide et vivante", "Une encoche qui s'anime, tes applications en bas, des mouvements soignés. Tout s'efface devant tes fenêtres."),
+    (PRO, "Productivité Pro", "Tout à portée de clic", "Fichiers, outils et raccourcis en haut, un bouton titré par fenêtre en bas. Compacte et rapide."),
     (MAC, "Façon Mac", "Comme sur un MacBook", if cfg!(target_os = "linux") { "Nom et menus de l'application en haut à gauche, boutons à droite, dock en bas. Les menus quittent les fenêtres : relance les applications ouvertes." } else { "Nom de l'application en haut à gauche, boutons à droite, dock en bas." }),
-    (BARE, "Minimaliste", "L'écran rien qu'à toi", "Rien à l'écran. La souris au bord du bas fait venir la barre, au milieu du haut l'encoche."),
+    (BARE, "Minimaliste", "L'écran rien qu'à toi", "100 % de la place pour tes fenêtres. Pousse la souris tout en bas : la barre vient. Tout en haut : l'encoche."),
 ];
 pub const BARE: usize = 0;
 pub const FLUID: usize = 1;
@@ -366,7 +368,7 @@ const BAR: [&str; 25] = ["base", "own", "split", "bottom", "info", "status", "hi
 pub const WIDGETS: [(Meter, &str); 10] = [(Meter::Cpu, "Processeur"), (Meter::Ram, "Mémoire"), (Meter::Net, "Réception"), (Meter::Up, "Envoi"), (Meter::Temp, "Température"), (Meter::Disk, "Disque libre"), (Meter::Weather, "Météo"), (Meter::Todo, "À faire"), (Meter::Event, "Prochain rendez-vous"), (Meter::Uptime, "Durée d'allumage")];
 /// Boutons gardés par défaut, et tous ceux qu'on peut ajouter.
 pub const MINIMAL: [Btn; 4] = [Btn::Net, Btn::Sound, Btn::Battery, Btn::Notifs];
-pub const BUTTONS: [(Btn, &str); 7] = [(Btn::Net, "Réseau"), (Btn::Bluetooth, "Bluetooth"), (Btn::Sound, "Son"), (Btn::Battery, "Batterie"), (Btn::Notifs, "Notifications"), (Btn::Guide, "Guide"), (Btn::Prefs, "Réglages")];
+pub const BUTTONS: [(Btn, &str); 9] = [(Btn::Files, "Fichiers"), (Btn::Tools, "Outils"), (Btn::Net, "Réseau"), (Btn::Bluetooth, "Bluetooth"), (Btn::Sound, "Son"), (Btn::Battery, "Batterie"), (Btn::Notifs, "Notifications"), (Btn::Guide, "Guide"), (Btn::Prefs, "Réglages")];
 /// Au premier lancement, la plus belle, sans rien à régler.
 impl Default for Config {
     fn default() -> Self { let mut c = Self::plain(); c.preset(FLUID); c }
@@ -702,7 +704,7 @@ mod tests {
     #[test]
     fn mots_du_fichier() {
         let m = json(r#"{"theme":"sombre","palette":"nord","accent":"250","mode":"cachee","pill_mode":"fixe","info":"haut","status":"encoche","edge":"jamais","motion":"calmes","files_sort":"-date",
-            "buttons":["reseau","bluetooth","son","batterie","notifs","guide","reglages"],"widgets":["cpu","ram","net","up","temp","disk","weather","todo","event","uptime"]}"#);
+            "buttons":["fichiers","outils","reseau","bluetooth","son","batterie","notifs","guide","reglages"],"widgets":["cpu","ram","net","up","temp","disk","weather","todo","event","uptime"]}"#);
         let c = read(&m);
         assert!((c.theme, c.mode, c.pill_mode, c.info, c.status, c.edge, c.motion) == (Shade::Dark, Show::Hidden, Show::Fixed, Info::Top, Place::Pill, Edge::Never, Moves::Calm));
         assert!(c.accent == Accent::Hue(250) && c.palette.id() == "nord" && c.files_sort == SortBy { by: Sort::Date, desc: true });

@@ -452,6 +452,28 @@ fn get(ag: &ureq::Agent, url: &str, q: &[(&str, &str)]) -> Result<serde_json::Va
     for (k, v) in q { r = r.query(*k, *v) }
     r.call().and_then(|mut r| r.body_mut().read_json()).map_err(|e| e.to_string())
 }
+/// Les cours du jour (Banque centrale européenne), demandés quand on convertit une somme. Seule la table entière est lue :
+/// ni la somme ni les monnaies ne partent.
+pub fn rates(s: &S) {
+    {
+        let mut d = s.get();
+        let again = if d.rates.bad { 5 } else { 6 * 3600 };
+        if cfg!(test) || d.rates.asked.is_some_and(|t| t.elapsed() < Duration::from_secs(again)) { return }
+        d.rates.asked = Some(Instant::now());
+    }
+    let s = s.clone();
+    spawn("cours", move || {
+        let p = data_dir().join("cours.json");
+        // Ceux d'hier d'abord : une réponse tout de suite, même sans connexion.
+        if s.get().rates.per.is_empty() { let old: Rates = load(&p); if !old.per.is_empty() { s.update(|d| { (d.rates.day, d.rates.per) = (old.day, old.per); d.rates.rev += 1; true }) } }
+        let new = get(&agent(), "https://api.frankfurter.dev/v1/latest", &[]).ok().and_then(|v| {
+            let per: HashMap<String, f64> = v["rates"].as_object()?.iter().filter_map(|(k, v)| Some((k.clone(), v.as_f64()?))).collect();
+            (v["base"] == "EUR" && !per.is_empty()).then(|| Rates { day: v["date"].as_str().unwrap_or("").into(), per, ..Default::default() })
+        });
+        if let Some(r) = &new { save(&p, r); }
+        s.update(|d| { d.rates.bad = new.is_none(); if let Some(r) = new { (d.rates.day, d.rates.per) = (r.day, r.per) } d.rates.rev += 1; true });
+    });
+}
 fn weather(ag: &ureq::Agent, city: &str) -> Result<Weather, String> {
     let g = get(ag, "https://geocoding-api.open-meteo.com/v1/search", &[("name", city), ("count", "1"), ("language", "fr")])?;
     let p = g["results"].get(0).ok_or_else(|| format!("Ville introuvable : {city}"))?;

@@ -164,7 +164,7 @@ fn menu_of(v: &Value) -> Option<MenuItem> {
     Some(MenuItem { id: n_of(id)? as i32, label, on, enabled: get("enabled").is_none_or(b_of), sep: get("type").and_then(s_of).as_deref() == Some("separator"), more: get("children-display").and_then(s_of).as_deref() == Some("submenu"), sub: kids.iter().filter_map(menu_of).collect() })
 }
 pub fn tray_menu(s: &S, id: &str, path: &str) -> Result<(), String> {
-    let p = proxy(session().ok_or("D-Bus")?, split(id).0, path, MENU).ok_or("menu absent")?;
+    let p = proxy(session().ok_or("Le bureau ne répond pas")?, split(id).0, path, MENU).ok_or("menu absent")?;
     let _ = p.call_method("AboutToShow", &(0i32,));
     let mut v = layout(&p)?;
     // Beaucoup d'applications ne remplissent un sous-menu qu'au moment de l'ouvrir : on les prévient, puis on relit.
@@ -198,7 +198,7 @@ fn tidy(v: &mut Vec<MenuItem>) {
     for m in v { tidy(&mut m.sub) }
 }
 pub fn tray_pick(id: &str, path: &str, n: i32) -> Result<(), String> {
-    let p = proxy(session().ok_or("D-Bus")?, split(id).0, path, MENU).ok_or("menu absent")?;
+    let p = proxy(session().ok_or("Le bureau ne répond pas")?, split(id).0, path, MENU).ok_or("menu absent")?;
     p.call_method("Event", &(n, "clicked", Value::I32(0), 0u32)).map(|_| ()).map_err(e)
 }
 
@@ -235,17 +235,17 @@ fn desktops() -> Vec<(String, String, bool)> {
 }
 pub(super) fn desk_count() -> Option<u32> { vdm()?.get_property("count").ok() }
 pub fn add_desktop() -> Result<(), String> {
-    let p = vdm().ok_or("KWin ne répond pas")?;
+    let p = vdm().ok_or("Le bureau ne répond pas")?;
     let n: u32 = p.get_property("count").map_err(|e| e.to_string())?;
     if n >= 20 { return Err("20 bureaux au plus".into()) }
     p.call_method("createDesktop", &(n, format!("Bureau {}", n + 1))).map(|_| ()).map_err(|e| e.to_string())
 }
-pub fn set_desktop(id: &str) -> Result<(), String> { vdm().ok_or("KWin ne répond pas")?.set_property("current", id).map_err(|e| e.to_string()) }
+pub fn set_desktop(id: &str) -> Result<(), String> { vdm().ok_or("Le bureau ne répond pas")?.set_property("current", id).map_err(|e| e.to_string()) }
 
 // ---------- miniatures ----------
 /// KWin ne l'accorde qu'aux programmes dont le .desktop le demande (install.sh s'en charge).
 pub fn shot(id: &str) -> Result<egui::ColorImage, String> {
-    let p = proxy(session().ok_or("D-Bus")?, "org.kde.KWin", "/org/kde/KWin/ScreenShot2", "org.kde.KWin.ScreenShot2").ok_or("KWin")?;
+    let p = proxy(session().ok_or("Le bureau ne répond pas")?, "org.kde.KWin", "/org/kde/KWin/ScreenShot2", "org.kde.KWin.ScreenShot2").ok_or("Le bureau ne répond pas")?;
     let (mut rd, wr) = std::io::pipe().map_err(|e| e.to_string())?;
     let h = std::thread::spawn(move || { let mut b = vec![]; let _ = rd.read_to_end(&mut b); b });
     let opt: HashMap<&str, Value> = [("include-decoration", Value::Bool(false)), ("include-shadow", Value::Bool(false)), ("native-resolution", Value::Bool(false))].into();
@@ -279,7 +279,7 @@ fn shrink(px: &[u8], w: usize, h: usize, stride: usize, rgba: bool) -> Option<eg
 struct Saved { panels: Vec<(i64, String)>, #[serde(default)] shapes: Vec<(i64, String, String, i64, i64, i64)>, keys: Vec<(String, Vec<i32>)> }
 fn saved_path() -> PathBuf { data_dir().join("barre-kde.json") }
 pub(super) fn plasma(js: &str) -> Result<String, String> {
-    proxy(session().ok_or("D-Bus")?, "org.kde.plasmashell", "/PlasmaShell", "org.kde.PlasmaShell").ok_or("Plasma absent")?.call("evaluateScript", &(js,)).map_err(|_| "La barre de KDE ne répond pas".into())
+    proxy(session().ok_or("Le bureau ne répond pas")?, "org.kde.plasmashell", "/PlasmaShell", "org.kde.PlasmaShell").ok_or("La barre de KDE ne répond pas")?.call("evaluateScript", &(js,)).map_err(|_| "La barre de KDE ne répond pas".into())
 }
 const META_KEY: i32 = 16_777_250; // la touche Meta seule
 /// Raccourci de Plasma → action de Lucarne. Seules les touches Meta+chiffre et Meta seule changent de main.
@@ -292,7 +292,7 @@ fn moves() -> Vec<(String, String, String)> {
 /// est écrit avant tout changement : même après un arrêt brutal, le prochain lancement sait le rendre.
 pub fn replace_panel(on: bool) -> Result<(), String> {
     let f = saved_path();
-    let a = accel().ok_or("KGlobalAccel indisponible")?;
+    let a = accel().ok_or("Les raccourcis du bureau ne répondent pas")?;
     let keys = |id: &[&str; 4]| -> Vec<i32> { a.call::<_, _, Vec<i32>>("shortcut", &(&id[..],)).unwrap_or_default().into_iter().filter(|k| *k != 0).collect() };
     let set = |id: &[&str; 4], k: &[i32]| a.call_method("setForeignShortcut", &(&id[..], k)).map(|_| ()).map_err(e);
     if on {

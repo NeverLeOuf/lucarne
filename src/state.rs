@@ -45,6 +45,23 @@ pub struct Timer {
     pub focus: bool,
 }
 
+/// Cours des monnaies, pour un euro. Lus seulement quand on convertit une somme.
+#[derive(Serialize, Deserialize, Default, Clone)]
+#[serde(default)]
+pub struct Rates {
+    pub day: String,
+    pub per: HashMap<String, f64>,
+    #[serde(skip)] pub rev: usize, // change à chaque réponse, bonne ou mauvaise
+    #[serde(skip)] pub bad: bool,
+    #[serde(skip)] pub asked: Option<Instant>,
+}
+impl Rates {
+    pub fn convert(&self, n: f64, from: &str, to: &str) -> Option<f64> {
+        let per = |c: &str| if c == "EUR" { Some(1.0) } else { self.per.get(c).copied().filter(|v| *v > 0.0) };
+        Some(n / per(from)? * per(to)?)
+    }
+}
+
 /// Données personnelles persistées (locales, jamais envoyées).
 #[derive(Serialize, Deserialize, Default, Clone)]
 #[serde(default)]
@@ -332,6 +349,7 @@ pub struct Data {
     pub want_net: bool, // panneau rapide ouvert
     pub weather: Option<Weather>,
     pub weather_err: Option<String>,
+    pub rates: Rates,
     pub notifs: Vec<Notif>,
     pub notif_seq: u64,
     pub clips: VecDeque<String>,
