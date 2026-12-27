@@ -379,7 +379,7 @@ impl Settings {
             if self.c.edge != "jamais" { line(ui, t, "Temps d'attente", &format!("{:.0} ms contre le bord. Plus long, elle vient moins souvent par erreur.", self.c.delay * 1000.0), |ui| { let (r, _) = ui.allocate_exact_size(vec2(170.0, 30.0), Sense::hover()); if let Some(v) = slider(ui, r, self.c.delay / 0.8, ic::HOURGLASS, t, "delai") { self.c.delay = (v * 16.0).round() / 16.0 * 0.8 } }) }
         }) }
         card(ui, t, "Avec le système", |ui| {
-            if cfg!(windows) { line(ui, t, "Masquer la barre des tâches", "Celle de Windows. Elle revient dès que Lucarne se ferme.", |ui| { toggle(ui, &mut self.c.hide_taskbar, t); }) }
+            if cfg!(windows) { line(ui, t, "Masquer la barre des tâches", "Celle de Windows. Ses petites icônes passent dans Lucarne, et elle revient dès que Lucarne se ferme.", |ui| { toggle(ui, &mut self.c.hide_taskbar, t); }) }
             if cfg!(target_os = "linux") {
                 line(ui, t, "Remplacer la barre de KDE", "Elle se range, et Lucarne reprend la touche Meta et Meta+1 à 9. Tout revient si tu coupes ce réglage ou fermes Lucarne.", |ui| { toggle(ui, &mut self.c.hide_taskbar, t); });
                 line(ui, t, "Une barre sur chaque écran", if self.c.screens { "Chacune s'efface selon les fenêtres de son écran." } else { "Une seule, sur l'écran actif au lancement." }, |ui| { toggle(ui, &mut self.c.screens, t); });
@@ -479,7 +479,7 @@ impl Settings {
         });
         card(ui, t, "Sur cet ordinateur seulement", |ui| {
             line(ui, t, "Historique du presse-papiers", "Retrouve tes dernières copies. Oublié à l'arrêt ; les gestionnaires de mots de passe sont ignorés.", |ui| { toggle(ui, &mut self.c.clipboard, t); });
-            if cfg!(target_os = "linux") { line(ui, t, "Notifications dans l'encoche", "Elles s'y affichent et s'y rangent. Un code de connexion se copie d'un clic.", |ui| { toggle(ui, &mut self.c.notifications, t); }) }
+            line(ui, t, "Notifications dans l'encoche", if cfg!(windows) { "Elles s'y affichent et s'y rangent, si Windows l'autorise (Confidentialité, Notifications)." } else { "Elles s'y affichent et s'y rangent. Un code de connexion se copie d'un clic." }, |ui| { toggle(ui, &mut self.c.notifications, t); });
         });
     }
 }

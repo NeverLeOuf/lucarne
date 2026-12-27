@@ -449,6 +449,7 @@ impl Cmd {
 
 /// Actions exécutées hors du thread d'interface.
 #[derive(Clone, Debug)]
+#[cfg_attr(windows, allow(dead_code))]
 pub enum Action {
     Volume(f32),
     Mute,

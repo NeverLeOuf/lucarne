@@ -92,7 +92,7 @@ fn load() -> bool {
 /// À l'arrêt : le script s'en va, et rien ne le recharge.
 pub(super) fn stop() { { let mut g = line(); let l = g.as_mut().unwrap(); (l.on, l.conf) = (false, Value::Null); } unload(); }
 fn unload() {
-    // Les deux derniers noms sont ceux d'avant la 0.5.0, encore chargés si elle remplace une barre en marche.
+    // Les deux derniers noms sont ceux d'avant la 0.4.3, encore chargés si elle remplace une barre en marche.
     for n in [NAME, "lucarne-watch", "lucarne-bureaux"] { let _ = session().map(|c| c.call_method(Some("org.kde.KWin"), "/Scripting", Some("org.kde.kwin.Scripting"), "unloadScript", &(n,))); }
 }
 

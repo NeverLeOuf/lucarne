@@ -466,18 +466,7 @@ fn notif_loop(s: &S) -> zbus::Result<()> {
         if m.header().member().is_none_or(|x| x.as_str() != "Notify") { continue }
         type N = (String, u32, String, String, String, Vec<String>, HashMap<String, OwnedValue>, i32);
         let Ok((app, _, _, title, body, ..)) = m.body().deserialize::<N>() else { continue };
-        let body = strip_tags(&body);
-        s.update(|d| {
-            if !d.cfg.notifications || title.is_empty() { return false }
-            let quiet = d.quiet;
-            let code = find_code(&format!("{title} {body}"));
-            let coded = code.is_some();
-            d.notifs.insert(0, Notif { app, title, body, at: chrono::Local::now(), code });
-            d.notifs.truncate(30);
-            // En silence, elle attend dans la liste ; un code demandé reste utile tout de suite.
-            if !quiet || coded { d.notif_seq += 1 }
-            true
-        });
+        super::notified(s, app, title, strip_tags(&body));
     }
     Ok(())
 }
