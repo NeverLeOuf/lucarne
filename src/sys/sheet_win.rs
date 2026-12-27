@@ -153,7 +153,7 @@ impl Page {
             }
             // La fenêtre d'egui s'efface : un deux cent cinquante-cinquième, assez pour recevoir la souris. winit peut retirer ce style.
             let ex = GetWindowLongPtrW(host, GWL_EXSTYLE);
-            if ex as u32 & WS_EX_LAYERED.0 == 0 {
+            if !host.is_invalid() && ex as u32 & WS_EX_LAYERED.0 == 0 {
                 SetWindowLongPtrW(host, GWL_EXSTYLE, ex | WS_EX_LAYERED.0 as isize);
                 SetLayeredWindowAttributes(host, COLORREF(0), 1, LWA_ALPHA).map_err(|e| e.message().to_string())?;
             }
@@ -166,6 +166,18 @@ unsafe extern "system" fn plain(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESUL
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// Un panneau ouvert sur un écran 4K, envoyé vingt fois à Windows.
+    #[test]
+    fn envoi_a_windows() {
+        let mut p = Page::new(None, [3841, 2160]).unwrap();
+        p.show(None).unwrap();
+        let t = std::time::Instant::now();
+        for i in 0..20 { unsafe { *p.bits.add(i * 4 + 3) = 200 } p.show(Some([1400, 0, 2500, 700])).unwrap() }
+        let one = t.elapsed() / 20;
+        println!("envoi d'un panneau : {one:?}");
+        assert!(one.as_millis() < 16, "{one:?}");
+        unsafe { let _ = DestroyWindow(p.leave()); }
+    }
     #[test]
     fn zones() {
         assert_eq!(clip(&[-5, -5, 20, 30], [10, 40]), Some([0, 0, 10, 30]));

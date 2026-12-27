@@ -227,7 +227,7 @@ impl Shell {
     }
     fn whole(&self, ctx: &Context) -> Rect { self.full.unwrap_or_else(|| ctx.viewport_rect()) }
     /// Sans flou du bureau, une fenêtre passée dessous se lirait à travers la teinte.
-    fn dense(&self, bg: Color32, clear: f32) -> Color32 { if self.v.blur { bg } else { bg.lerp_to_gamma(crate::tools::theme(&self.s).bg, 0.85 * (1.0 - clear)) } }
+    fn dense(&self, bg: Color32, clear: f32) -> Color32 { if self.v.blur { bg } else { bg.lerp_to_gamma(crate::tools::theme(&self.s).bg, 1.0 - clear) } }
     /// 1 : rien que le fond d'écran derrière `r`, que le verre peut dessiner ; 0 : une fenêtre, au bureau de la flouter.
     fn clear(&self, ctx: &Context, n: usize, r: Rect) -> f32 {
         if !self.glass.ready() { return 0.0 }

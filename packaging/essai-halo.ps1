@@ -1,4 +1,5 @@
 # Cherche du noir autour des îlots, avec un pilote qui sait rendre une fenêtre transparente, puis avec un qui ne sait pas.
+# Vérifie aussi que la barre reçoit la souris et le clavier. Le seul clic vise l'heure, qui ouvre la Journée.
 param([Parameter(Mandatory)][string]$Exe, [string]$Out = "$PWD")
 $ErrorActionPreference = 'Stop'
 $Exe = (Resolve-Path $Exe).Path
@@ -12,6 +13,9 @@ public static class Dwm {
     [DllImport("user32.dll")] static extern bool EnumWindows(Each f, IntPtr l);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
     [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+    [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
+    [DllImport("user32.dll")] static extern void mouse_event(uint f, int x, int y, uint d, IntPtr e);
+    public static void Click(int x, int y) { SetCursorPos(x, y); System.Threading.Thread.Sleep(600); mouse_event(2, 0, 0, 0, IntPtr.Zero); System.Threading.Thread.Sleep(60); mouse_event(4, 0, 0, 0, IntPtr.Zero); }
     // Retire la transparence à la fenêtre OpenGL, comme le font certains pilotes.
     public static int Opaque() {
         int n = 0;
@@ -21,10 +25,20 @@ public static class Dwm {
     }
 }
 '@
-$white = Start-Process pwsh -PassThru -WindowStyle Hidden -ArgumentList '-NoProfile', '-Command', 'Add-Type -AssemblyName System.Windows.Forms; $f = New-Object Windows.Forms.Form; $f.FormBorderStyle = "None"; $f.BackColor = "White"; $f.StartPosition = "Manual"; $f.Bounds = [Windows.Forms.Screen]::PrimaryScreen.Bounds; $f.Add_Shown({ $f.Activate() }); [void]$f.ShowDialog()'
+$white = Start-Process pwsh -PassThru -WindowStyle Hidden -ArgumentList '-NoProfile', '-Command', 'Add-Type -AssemblyName System.Windows.Forms; $f = New-Object Windows.Forms.Form; $f.FormBorderStyle = "None"; $f.BackColor = "White"; $f.StartPosition = "Manual"; $f.Bounds = [Windows.Forms.Screen]::PrimaryScreen.Bounds; $f.Show(); $f.Hide(); [void]$f.ShowDialog()'
 Start-Sleep 5
 $dir = "$env:APPDATA\lucarne"; $null = New-Item -ItemType Directory -Force $dir
 $bad = 0
+$r = [Windows.Forms.Screen]::PrimaryScreen.Bounds
+function Shot($name) {
+    $b = New-Object Drawing.Bitmap $r.Width, $r.Height
+    [Drawing.Graphics]::FromImage($b).CopyFromScreen(0, 0, 0, 0, $b.Size)
+    $b.Save("$Out\halo-$name.png")
+    $b
+}
+# Points qui diffèrent entre deux images, dans une bande.
+function Diff($a, $b, $top, $low) { $n = 0; for ($y = $top; $y -lt $low; $y += 4) { for ($x = 0; $x -lt $r.Width; $x += 4) { if ($a.GetPixel($x, $y) -ne $b.GetPixel($x, $y)) { $n++ } } }; $n }
+function Say($ok, $what) { Write-Host ("{0} : {1}" -f $(if ($ok) { 'OK' } else { 'RATÉ' }), $what); if (-not $ok) { $script:bad++ } }
 foreach ($split in 'false', 'true') {
     # Fixe, pour rester devant la fenêtre blanche ; thème clair, pour qu'aucun îlot ne soit noir.
     "{`"guide_seen`":true,`"layout_seen`":true,`"split`":$split,`"mode`":`"fixe`",`"pill_mode`":`"fixe`",`"theme`":`"clair`"}" | Set-Content "$dir\config.json"
@@ -32,18 +46,23 @@ foreach ($split in 'false', 'true') {
     Start-Sleep 7
     foreach ($driver in 'sain', 'opaque') {
         if ($driver -eq 'opaque') { Write-Host "fenêtres rendues opaques : $([Dwm]::Opaque())"; & $Exe hub; Start-Sleep 2 }
-        $r = [Windows.Forms.Screen]::PrimaryScreen.Bounds
-        $b = New-Object Drawing.Bitmap $r.Width, $r.Height
-        [Drawing.Graphics]::FromImage($b).CopyFromScreen(0, 0, 0, 0, $b.Size)
-        $b.Save("$Out\halo-$split-$driver.png")
+        $b = Shot "$split-$driver"
         $black = 0
         for ($y = 0; $y -lt $r.Height; $y += 2) { for ($x = 0; $x -lt $r.Width; $x += 2) { $c = $b.GetPixel($x, $y); if ($c.R + $c.G + $c.B -lt 24) { $black++ } } }
-        $ok = $black -lt 400
-        Write-Host ("{0} : deux barres {1}, pilote {2}, {3} points noirs" -f $(if ($ok) { 'OK' } else { 'HALO' }), $split, $driver, $black)
-        if (-not $ok) { $bad++ }
+        Say ($black -lt 400) "deux barres $split, pilote $driver, $black points noirs"
+        if ($driver -eq 'sain') { $rest = $b }
     }
+    & $Exe close; Start-Sleep 2
+    [Dwm]::Click($r.Width / 2, 24); Start-Sleep 2
+    $n = Diff $rest (Shot "$split-souris") 120 340
+    Say ($n -gt 3000) "un clic sur l'heure ouvre la Journée ($n points changés)"
+    & $Exe close; Start-Sleep 1; & $Exe search; Start-Sleep 2
+    $empty = Shot "$split-recherche"
+    [Windows.Forms.SendKeys]::SendWait('12*12'); Start-Sleep 2
+    $n = Diff $empty (Shot "$split-clavier") 0 $r.Height
+    Say ($n -gt 300) "la recherche reçoit le clavier ($n points changés)"
     & $Exe quit; Start-Sleep 2
     if (-not $p.HasExited) { $p.Kill() }
 }
 $white.Kill()
-if ($bad) { throw "Raté : du noir autour des îlots dans $bad cas" }
+if ($bad) { throw "Raté : $bad essais" }

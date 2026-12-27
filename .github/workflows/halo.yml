@@ -22,6 +22,8 @@ jobs:
           Invoke-WebRequest 'https://github.com/pal1000/mesa-dist-win/releases/download/26.3.3/mesa3d-26.3.3-release-msvc.7z' -OutFile mesa.7z
           if ((Get-FileHash mesa.7z).Hash -ne '13e1eac06eae95235d9fc539479e76249aae620073db2a9f3724c25a4d92f48c') { exit 1 }
           7z e mesa.7z -opose -y x64\opengl32.dll x64\libgallium_wgl.dll | Out-Null
+      - if: github.job == 'apres'
+        run: cargo test --profile rapide --target x86_64-pc-windows-msvc sheet:: -- --nocapture
       - run: ./packaging/essai-halo.ps1 pose\lucarne.exe
         env: { GALLIUM_DRIVER: llvmpipe }
         timeout-minutes: 5
