@@ -41,7 +41,7 @@ impl eframe::App for Host {
         let (low, split) = { let g = self.s.get(); (g.cfg.low_main(), g.cfg.split) };
         let (tall, bottom) = (self.shell.expanded(), (low, split));
         // Deux bords à la fois : toute la hauteur, découpée au contour des îlots.
-        let h = if split { self.screen.y } else if tall { HEIGHT.min(self.screen.y) } else { BAR };
+        let h = if split { self.screen.y } else if tall { HEIGHT.min(self.screen.y) } else if cfg!(windows) { BAR + 24.0 } else { BAR }; // sous Windows, de la place pour l'ombre
         // Exactement à la taille de l'écran, certains pilotes passent en plein écran et noircissent tout : un pixel de plus l'évite.
         let more = if cfg!(windows) && split { 1.0 / ctx.pixels_per_point() } else { 0.0 };
         let want = Rect::from_min_size(pos2(0.0, if low { self.screen.y - h } else { 0.0 }), vec2(self.screen.x + more, h));
