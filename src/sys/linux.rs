@@ -998,6 +998,67 @@ impl Watch {
 }
 impl Drop for Watch { fn drop(&mut self) { if self.fd >= 0 { unsafe { libc::close(self.fd); } } } }
 
+/// Suit les dossiers de l'index : le noyau dit où un nom apparaît ou disparaît, rien ne tourne entre-temps.
+pub struct Follow { fd: i32, at: std::sync::Mutex<Eyes> }
+#[derive(Default)]
+struct Eyes { on: HashMap<i32, PathBuf>, seen: HashSet<PathBuf> }
+impl Follow {
+    pub fn new() -> Option<Follow> { let fd = unsafe { libc::inotify_init1(libc::IN_CLOEXEC | libc::IN_NONBLOCK) }; (fd >= 0).then(|| Follow { fd, at: Default::default() }) }
+    /// Suit ces dossiers, les plus hauts d'abord. Le noyau en accorde un nombre limité à toutes les applications : on n'en
+    /// prend qu'une part, et la date des autres est revue à l'ouverture de la recherche.
+    pub fn cover(&self, _: &[PathBuf], dirs: impl Iterator<Item = PathBuf>) {
+        use std::os::unix::ffi::OsStrExt;
+        let max = std::fs::read_to_string("/proc/sys/fs/inotify/max_user_watches").ok().and_then(|t| t.trim().parse::<usize>().ok()).unwrap_or(8192) / 4;
+        for d in dirs.take(max.min(16384)) {
+            let mut g = self.at.lock().unwrap();
+            if g.seen.contains(&d) { continue }
+            let Ok(c) = std::ffi::CString::new(d.as_os_str().as_bytes()) else { continue };
+            let w = unsafe { libc::inotify_add_watch(self.fd, c.as_ptr(), libc::IN_CREATE | libc::IN_DELETE | libc::IN_MOVE | libc::IN_ONLYDIR | libc::IN_EXCL_UNLINK) };
+            if w < 0 { if std::io::Error::last_os_error().raw_os_error() == Some(libc::ENOSPC) { return } continue }
+            // Un dossier déplacé garde son numéro : son ancien chemin ne vaut plus rien.
+            if let Some(o) = g.on.insert(w, d.clone()) { g.seen.remove(&o); }
+            g.seen.insert(d);
+        }
+    }
+    /// Dort jusqu'au prochain changement, et rend les dossiers touchés. None : trop de changements d'un coup, il faut tout revoir.
+    pub fn wait(&self) -> Option<HashSet<PathBuf>> {
+        loop {
+            let mut p = libc::pollfd { fd: self.fd, events: libc::POLLIN, revents: 0 };
+            unsafe { libc::poll(&mut p, 1, -1) };
+            // Une archive qui se déplie ne compte que pour une fois.
+            std::thread::sleep(Duration::from_millis(700));
+            let v = self.drain();
+            if v.as_ref().is_none_or(|v| !v.is_empty()) { return v }
+        }
+    }
+    fn drain(&self) -> Option<HashSet<PathBuf>> {
+        const HEAD: usize = std::mem::size_of::<libc::inotify_event>();
+        let (mut buf, mut out, mut lost) = ([0u8; 16384], HashSet::new(), false);
+        loop {
+            let n = unsafe { libc::read(self.fd, buf.as_mut_ptr().cast(), buf.len()) };
+            if n <= 0 { return (!lost).then_some(out) }
+            let (mut i, n) = (0, n as usize);
+            while i + HEAD <= n {
+                let int = |k: usize| u32::from_ne_bytes(buf[i + k..i + k + 4].try_into().unwrap());
+                let (w, mask, len) = (int(0) as i32, int(4), int(12) as usize);
+                let name = String::from_utf8_lossy(buf[i + HEAD..(i + HEAD + len).min(n)].split(|b| *b == 0).next().unwrap_or_default()).into_owned();
+                i += HEAD + len;
+                let mut g = self.at.lock().unwrap();
+                if mask & libc::IN_Q_OVERFLOW != 0 { lost = true; continue }
+                if mask & libc::IN_IGNORED != 0 { if let Some(d) = g.on.remove(&w) { g.seen.remove(&d); } continue }
+                let Some(d) = g.on.get(&w).cloned().filter(|_| !crate::index::skipped(&name)) else { continue };
+                if mask & libc::IN_ISDIR != 0 && mask & (libc::IN_MOVED_FROM | libc::IN_DELETE) != 0 {
+                    let gone = d.join(&name);
+                    let old: Vec<i32> = g.on.iter().filter(|x| x.1.starts_with(&gone)).map(|x| *x.0).collect();
+                    for w in old { unsafe { libc::inotify_rm_watch(self.fd, w); } if let Some(p) = g.on.remove(&w) { g.seen.remove(&p); } }
+                }
+                out.insert(d);
+            }
+        }
+    }
+}
+impl Drop for Follow { fn drop(&mut self) { unsafe { libc::close(self.fd); } } }
+
 pub fn have(cmd: &str) -> bool {
     std::env::var_os("PATH").is_some_and(|p| std::env::split_paths(&p).any(|d| d.join(cmd).is_file()))
 }

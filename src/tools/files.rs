@@ -27,7 +27,8 @@ impl Common {
     fn index(&self, roots: &[PathBuf]) -> Arc<Index> {
         let mut g = self.index.lock().unwrap();
         if let Some((i, at)) = &*g && at.elapsed().as_secs() < 120 { return i.clone() }
-        let i = Arc::new(Index::build(roots));
+        // Celui que la barre garde sur disque, remis à jour, plutôt qu'une lecture complète.
+        let i = Arc::new(Index::fresh(g.as_ref().map(|x| &*x.0), roots));
         *g = Some((i.clone(), Instant::now()));
         i
     }

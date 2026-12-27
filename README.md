@@ -320,6 +320,8 @@ Les adresses d'agenda valent un mot de passe : elles restent dans `~/.config/luc
 des rendez-vous (`~/.local/share/lucarne/agendas-lus.json`). Lucarne ne parle qu'au serveur de l'agenda, toujours en https.
 L'historique du presse-papiers reste en mémoire vive.
 Les vignettes des photos sont gardées dans `~/.cache/lucarne/vignettes` (100 Mo au plus) et partent avec `lucarne remove`.
+La liste des noms de tes fichiers, sans leur contenu, est gardée dans `~/.cache/lucarne/index.bin` (`%LOCALAPPDATA%\lucarne` sous Windows), lisible par toi seul
+sous Linux : la recherche est prête dès le lancement. Elle ne quitte pas le PC.
 Une recherche web ouvre ton navigateur, rien ne part avant Entrée. Favoris, alias, textes gardés et choix appris restent
 dans `~/.local/share/lucarne/store.json` (en clair : n'y garde pas de mot de passe) ; « Oublier les choix appris » efface l'apprentissage.
 
@@ -345,6 +347,9 @@ dans `~/.local/share/lucarne/store.json` (en clair : n'y garde pas de mot de pas
   encore installé. Un bureau qui ne donne pas l'échelle exacte garde l'ancien rendu, un peu flou.
 - Coller : si l'application qui a copié ne répond pas en 0,8 s, rien n'est collé. Sous Linux, le clic du milieu dans un outil n'a pas ce délai.
 - Windows, 0.4.1 : la barre est prévenue des changements de fenêtre au lieu de les relire sans cesse. Compilé, jamais essayé sur un vrai PC.
+- Recherche de fichiers (0.4.2) : un fichier créé, renommé ou effacé s'y voit en deux secondes environ. Sous Linux, les 16 000 dossiers les plus hauts
+  au plus sont suivis ainsi, moins si le système en accorde peu ; les autres sont revus à l'ouverture de la recherche. Sous Windows, les disques fixes
+  seulement, et jamais essayé sur un vrai PC. Pas encore installé.
 - Fluidité (0.4.1) : mesurée dans le cloud, sans carte graphique, avec 400 000 fichiers ; pas encore installée ni ressentie sur un vrai PC.
 - Devant une application en plein écran, le curseur au bord ne fait pas venir la barre ; le raccourci de recherche, si.
 - Recherche : les textes gardés se copient, à toi de coller ; pas de remplacement automatique dans les autres applications.

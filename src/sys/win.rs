@@ -1,7 +1,7 @@
 //! Couche système Windows : fenêtres, raccourcis, audio, médias, radios, barre des tâches.
 use super::{AGAIN, again, next_try, note_crash};
 use crate::{services::{detach, spawn}, state::*, theme::Seed};
-use std::{collections::HashMap, os::windows::ffi::OsStrExt, path::{Path, PathBuf}, process::Command, sync::{Condvar, Mutex, OnceLock, atomic::{AtomicBool, AtomicIsize, Ordering::Relaxed}}, time::{Duration, Instant}};
+use std::{collections::{HashMap, HashSet}, os::windows::ffi::OsStrExt, path::{Path, PathBuf}, process::Command, sync::{Arc, Condvar, Mutex, OnceLock, atomic::{AtomicBool, AtomicIsize, Ordering::Relaxed}}, time::{Duration, Instant}};
 use windows::{
     Devices::Radios::{Radio, RadioKind, RadioState},
     Media::Control::{GlobalSystemMediaTransportControlsSessionManager as Manager, GlobalSystemMediaTransportControlsSessionPlaybackStatus as Playback},
@@ -9,6 +9,7 @@ use windows::{
     Storage::Streams::DataReader,
     Win32::{
         Foundation::*,
+        Storage::FileSystem::*,
         Graphics::{Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute}, Gdi::*},
         Media::Audio::{AudioSessionStateActive, AudioSessionStateExpired, Endpoints::IAudioEndpointVolume, IAudioSessionControl2, IAudioSessionManager2, IMMDeviceEnumerator, ISimpleAudioVolume, MMDeviceEnumerator, eCapture, eConsole, eRender},
         System::{Com::*, DataExchange::*, Diagnostics::Debug::MessageBeep, LibraryLoader::{GetModuleHandleW, GetProcAddress}, Power::*, Registry::*, Shutdown::LockWorkStation, Threading::*},
@@ -421,6 +422,51 @@ fn clip_loop(s: &S) {
     }
 }
 /// Rien à surveiller sans détour ici : on repasse toutes les trois secondes.
+/// Suit les disques de l'index : Windows dit où un nom apparaît ou disparaît, rien ne tourne entre-temps.
+pub struct Follow { tx: std::sync::mpsc::Sender<Option<PathBuf>>, rx: Mutex<std::sync::mpsc::Receiver<Option<PathBuf>>>, on: Arc<Mutex<HashSet<PathBuf>>> }
+impl Follow {
+    pub fn new() -> Option<Follow> { let (tx, rx) = std::sync::mpsc::channel(); Some(Follow { tx, rx: Mutex::new(rx), on: Default::default() }) }
+    /// Les disques fixes seulement : suivre une clé USB empêcherait de l'éjecter.
+    pub fn cover(&self, roots: &[PathBuf], _: impl Iterator<Item = PathBuf>) {
+        for r in roots {
+            let disk: PathBuf = r.components().take(1).map(|c| c.as_os_str().to_owned()).collect::<PathBuf>().join("\\");
+            if unsafe { GetDriveTypeW(&HSTRING::from(disk.as_path())) } != 3 || !self.on.lock().unwrap().insert(r.clone()) { continue }
+            let (r, tx, on) = (r.clone(), self.tx.clone(), self.on.clone());
+            spawn("veille", move || { follow(&r, &tx); on.lock().unwrap().remove(&r); });
+        }
+    }
+    /// Dort jusqu'au prochain changement, et rend les dossiers touchés. None : trop de changements d'un coup, il faut tout revoir.
+    pub fn wait(&self) -> Option<HashSet<PathBuf>> {
+        let rx = self.rx.lock().unwrap();
+        let first = rx.recv().ok()?;
+        // Une archive qui se déplie ne compte que pour une fois.
+        std::thread::sleep(Duration::from_millis(700));
+        std::iter::once(first).chain(rx.try_iter()).collect()
+    }
+}
+fn follow(root: &Path, tx: &std::sync::mpsc::Sender<Option<PathBuf>>) {
+    unsafe {
+        let Ok(h) = CreateFileW(&HSTRING::from(root), FILE_LIST_DIRECTORY.0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, None, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, None) else { return };
+        let mut buf = vec![0u32; 16384];
+        loop {
+            let mut n = 0;
+            if ReadDirectoryChangesW(h, buf.as_mut_ptr().cast(), (buf.len() * 4) as u32, true, FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_DIR_NAME, Some(&mut n), None, None).is_err() { break }
+            if n == 0 { if tx.send(None).is_err() { break } continue }
+            let b = std::slice::from_raw_parts(buf.as_ptr().cast::<u8>(), n as usize);
+            let mut at = 0;
+            while let Some(e) = b.get(at..at + 12) {
+                let int = |k: usize| u32::from_le_bytes([e[k], e[k + 1], e[k + 2], e[k + 3]]) as usize;
+                let name: Vec<u16> = b[at + 12..(at + 12 + int(8)).min(b.len())].as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes(*c)).collect();
+                let name = String::from_utf16_lossy(&name);
+                if !name.split('\\').any(crate::index::skipped) && let Some(d) = root.join(&name).parent() { let _ = tx.send(Some(d.to_owned())); }
+                if int(0) == 0 { break }
+                at += int(0);
+            }
+        }
+        let _ = CloseHandle(h);
+    }
+}
+
 pub struct Watch;
 impl Watch {
     pub fn new() -> Watch { Watch }
