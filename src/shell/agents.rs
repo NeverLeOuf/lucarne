@@ -213,10 +213,10 @@ fn ago(now: DateTime<Local>, at: DateTime<Local>) -> String {
         _ => format!("depuis {} h {:02}", m / 60, m % 60),
     }
 }
-/// « à 16:20 », ou « mardi à 9:00 » si c'est plus tard dans la semaine.
+/// « à 16:20 », même passé minuit, ou « mar. 29 à 09:00 » si c'est dans plus d'une demi-journée.
 fn when(now: DateTime<Local>, at: DateTime<Local>) -> String {
     let h = at.format("à %H:%M");
-    if at.date_naive() == now.date_naive() {
+    if at - now < chrono::Duration::hours(12) {
         h.to_string()
     } else {
         format!("{} {} {h}", day_short(at.weekday()), at.day())
