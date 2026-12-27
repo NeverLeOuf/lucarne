@@ -539,7 +539,7 @@ ou un jeton gardé en clair dans `~/.config/lucarne/github.json`, lisible par to
 - Capture volante et glisser hors de l'encoche (0.15.1) : pas encore installés ni essayés sur un vrai PC. Essayés sous KWin 6.8.4 et 6.3 sans écran, vers une application Wayland et,
   sous 6.3, vers une application X11 ; Spectacle lui-même n'a pas été lancé, ni Discord, ni une application Flatpak. Sous Linux, une capture est reconnue si elle vient de
   Spectacle, du bouton de Lucarne, ou d'un fichier rangé dans le dossier des captures ; un autre outil qui ne fait que copier passe inaperçu. Sans layer-shell (GNOME), ce qu'on
-  tire est copié, à coller. Sous Windows, Lucarne ne redessine pas pendant qu'on tire.
+  tire est copié, à coller. Sous Windows, le glisser vers une application est essayé sur le Windows de GitHub, pas l'arrivée d'une vraie capture ; Lucarne ne redessine pas pendant qu'on tire.
 - Partage avec le téléphone (0.14.0) : pas encore installé. Essayé dans le cloud avec le vrai programme LocalSend dans les deux sens, et avec un faux KDE Connect ;
   jamais avec un vrai téléphone, un vrai KDE ni un vrai Windows. Un appareil dont LocalSend a le chiffrement coupé n'est pas proposé. Si LocalSend tourne aussi sur ce PC,
   lance-le avant Lucarne : les deux veulent la même porte, et Lucarne sait en prendre une autre. Un pare-feu Linux (ufw ou firewalld) peut cacher le PC ; le panneau propose
