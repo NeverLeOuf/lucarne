@@ -47,7 +47,7 @@ pub fn icon() -> egui::IconData {
     egui::IconData { width: i.resolution()[0] as u32, height: i.resolution()[1] as u32, rgba: i.pixels().iter().flat_map(|p| p.to_srgba_unmultiplied()).collect() }
 }
 
-struct Win { tool: Box<dyn Tool>, s: S, t: Theme, z: f32, paste: crate::services::Paste }
+struct Win { tool: Box<dyn Tool>, remake: Box<dyn Fn() -> Option<Box<dyn Tool>>>, falls: crate::guard::Retry, s: S, t: Theme, z: f32, paste: crate::services::Paste }
 impl eframe::App for Win {
     fn ui(&mut self, ui: &mut egui::Ui, _: &mut eframe::Frame) {
         let t = theme(&self.s);
@@ -56,7 +56,7 @@ impl eframe::App for Win {
         let z = self.s.get().cfg.zoom();
         if z != self.z { self.z = z; ui.ctx().set_zoom_factor(z) }
         { let d = self.s.get(); crate::ui::set_pace(d.cfg.pace(d.still)) }
-        self.tool.ui(ui);
+        if crate::guard::catch(|| self.tool.ui(ui)).is_none() { self.fell(ui.ctx()) }
         crate::services::copied(ui.ctx());
         crate::ui::draw_glow(ui, &self.t);
     }
@@ -64,10 +64,21 @@ impl eframe::App for Win {
     fn raw_input_hook(&mut self, c: &egui::Context, i: &mut egui::RawInput) { self.tool.input(c, i); self.paste.keys(c, i) }
     fn on_exit(&mut self, _: Option<&eframe::glow::Context>) { self.tool.close(); self.s.flush() }
 }
+impl Win {
+    /// L'outil est tombé : il garde ce qu'il peut (notes, onglets), puis repart à neuf dans la même fenêtre. Trop de fois de suite, elle se ferme.
+    fn fell(&mut self, c: &egui::Context) {
+        crate::guard::catch(|| self.tool.close());
+        self.falls.fell();
+        let new = (self.falls.fails() < 4).then(|| crate::guard::catch(&self.remake).flatten()).flatten();
+        match new { Some(t) => self.tool = t, None => { self.s.flush(); std::process::exit(1) } }
+        c.request_repaint();
+    }
+}
 
 pub fn run(name: &str, arg: &str) -> Result<(), String> {
     let title = TITLES.iter().find(|t| t.0 == name).ok_or(format!("commande inconnue : {name}"))?.1;
     let size = match name { "files" => [1080.0, 700.0], "tasks" => [980.0, 700.0], "notes" => [900.0, 640.0], "calc" => [380.0, 600.0], "photos" => [1100.0, 760.0], _ => [720.0, 720.0] };
+    crate::guard::install(|| {});
     let s = Shared::new();
     let z = s.get().cfg.zoom();
     let size = [(size[0] * z).min(1500.0), (size[1] * z).min(920.0)];
@@ -88,12 +99,14 @@ pub fn run(name: &str, arg: &str) -> Result<(), String> {
         let ctx = cc.egui_ctx.clone();
         let _ = look.wake.set(Box::new(move || ctx.request_repaint()));
         let l = look.clone();
-        crate::services::spawn("look", move || crate::services::look(&l, false));
+        crate::guard::service("look", move || crate::services::look(&l, false));
         if matches!(&*name, "files" | "photos") { crate::services::spawn("vignettes", || crate::services::trim_thumbs(100 << 20)) }
         let t = theme(&look);
         t.apply(&cc.egui_ctx);
-        let tool = make(&name, &arg, &cc.egui_ctx, &look).ok_or("outil inconnu")?;
-        Ok(Box::new(Win { tool, s: look, t, z: 0.0, paste: Default::default() }))
+        let (c, l) = (cc.egui_ctx.clone(), look.clone());
+        let remake = Box::new(move || make(&name, &arg, &c, &l));
+        let tool = remake().ok_or("outil inconnu")?;
+        Ok(Box::new(Win { tool, remake, falls: crate::guard::Retry::new(), s: look, t, z: 0.0, paste: Default::default() }))
     })).map_err(|e| e.to_string())
 }
 

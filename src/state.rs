@@ -403,7 +403,7 @@ impl Shared {
         }
     }
     pub fn act(&self, a: Action) {
-        if let Some(tx) = self.tx.lock().unwrap().as_ref() {
+        if let Some(tx) = self.tx.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
             let _ = tx.send(a);
         }
     }

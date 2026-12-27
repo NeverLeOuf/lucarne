@@ -18,12 +18,12 @@ fn open(win: u32) -> Option<Link> {
 pub fn attach(f: &eframe::Frame) {
     use raw_window_handle::{HasWindowHandle, RawWindowHandle as R};
     let win = match f.window_handle().map(|h| h.as_raw()) { Ok(R::Xlib(h)) => h.window as u32, Ok(R::Xcb(h)) => h.window.get(), _ => return };
-    let mut l = LINK.lock().unwrap();
+    let mut l = LINK.lock().unwrap_or_else(|e| e.into_inner());
     if l.as_ref().is_none_or(|l| l.win != win) { *l = open(win) }
 }
 /// `islands` : ce qui se voit ; `mouse` : ce qui reçoit la souris.
 pub fn shape(islands: &[(Rect, f32)], mouse: &[Rect], ppp: f32) {
-    let mut g = LINK.lock().unwrap();
+    let mut g = LINK.lock().unwrap_or_else(|e| e.into_inner());
     let Some(l) = g.as_mut() else { return };
     // Sans compositeur, rien n'est transparent : le hors-îlot serait un grand rectangle noir.
     let glass = l.conn.get_selection_owner(l.cm).ok().and_then(|c| c.reply().ok()).is_some_and(|r| r.owner != 0);
@@ -42,7 +42,7 @@ pub fn shape(islands: &[(Rect, f32)], mouse: &[Rect], ppp: f32) {
 }
 /// Prend le clavier pour un panneau, puis le rend à la fenêtre qui l'avait.
 pub fn focus(on: bool) {
-    let mut g = LINK.lock().unwrap();
+    let mut g = LINK.lock().unwrap_or_else(|e| e.into_inner());
     let Some(l) = g.as_mut() else { return };
     let now = l.conn.get_property(false, l.root, l.active, AtomEnum::WINDOW, 0, 1).ok().and_then(|c| c.reply().ok()).and_then(|r| r.value32()?.next()).unwrap_or(0);
     let to = if on { if now != l.win { l.prev = now } l.win } else if now == l.win { l.prev } else { 0 };

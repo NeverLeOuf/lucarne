@@ -26,11 +26,11 @@ impl Paste {
             me.1.fetch_sub(1, Relaxed);
             // Trop tard, le curseur a pu changer de champ.
             let Some(t) = t.filter(|t| !t.is_empty() && at.elapsed() < PASTE * 2) else { return };
-            me.0.lock().unwrap().push(t.replace("\r\n", "\n"));
+            me.0.lock().unwrap_or_else(|e| e.into_inner()).push(t.replace("\r\n", "\n"));
             wake();
         });
     }
-    pub fn take(&self) -> Vec<String> { std::mem::take(&mut *self.0.0.lock().unwrap()) }
+    pub fn take(&self) -> Vec<String> { std::mem::take(&mut *self.0.0.lock().unwrap_or_else(|e| e.into_inner())) }
     /// Avant chaque image d'une fenêtre : Ctrl+C, X et V deviennent copier, couper et coller.
     pub fn keys(&self, c: &egui::Context, raw: &mut egui::RawInput) {
         use egui::{Event, Key};
@@ -62,7 +62,7 @@ pub fn copied(c: &egui::Context) {
 
 pub fn start(s: &S) {
     let (tx, rx) = std::sync::mpsc::channel::<Action>();
-    *s.tx.lock().unwrap() = Some(tx);
+    *s.tx.lock().unwrap_or_else(|e| e.into_inner()) = Some(tx);
     let s2 = s.clone();
     spawn("actions", move || {
         let mut next: Option<Action> = None;
@@ -75,11 +75,11 @@ pub fn start(s: &S) {
                     Err(_) => break,
                 }
             }
-            run(&s2, a);
+            if crate::guard::catch(|| run(&s2, a)).is_none() { s2.toast("Cette action a eu un souci") }
         }
     });
     let s2 = s.clone();
-    spawn("apps", move || loop {
+    crate::guard::service("apps", move || loop {
         let seen = sys::apps_stamp();
         let apps = sys::apps();
         s2.update(|d| { let ch = *d.apps != apps; if ch { d.apps = Arc::new(apps) } ch });
@@ -87,15 +87,15 @@ pub fn start(s: &S) {
         for _ in 0..24 { std::thread::sleep(Duration::from_secs(5)); if sys::apps_stamp() != seen { break } }
     });
     let s2 = s.clone();
-    spawn("index", move || { peek(&s2); follow(&s2) });
+    crate::guard::service("index", move || { peek(&s2); follow(&s2) });
     let s2 = s.clone();
-    spawn("stats", move || stats(&s2));
+    crate::guard::service("stats", move || stats(&s2));
     let s2 = s.clone();
-    spawn("web", move || web(&s2));
+    crate::guard::service("web", move || web(&s2));
     let s2 = s.clone();
-    spawn("look", move || look(&s2, true));
+    crate::guard::service("look", move || look(&s2, true));
     let s2 = s.clone();
-    spawn("agendas", move || crate::agendas::run(&s2));
+    crate::guard::service("agendas", move || crate::agendas::run(&s2));
     sys::start(s);
 }
 
@@ -155,16 +155,16 @@ pub fn detach(mut c: std::process::Command) -> Result<(), String> {
 
 type Task<T> = Box<dyn FnOnce() -> T + Send>;
 /// Un travail à part dont seule la dernière demande compte : la frappe n'attend jamais une recherche dépassée.
-pub struct Latest<T> { tx: std::sync::mpsc::Sender<(u64, Task<T>)>, got: Arc<(Mutex<Option<(u64, T)>>, Condvar)>, asked: u64, had: u64 }
+pub struct Latest<T> { tx: std::sync::mpsc::Sender<(u64, Task<T>)>, got: Arc<(Mutex<Option<(u64, Option<T>)>>, Condvar)>, asked: u64, had: u64 }
 impl<T: Send + 'static> Latest<T> {
     pub fn new(ctx: &egui::Context) -> Self {
         let (tx, rx) = std::sync::mpsc::channel::<(u64, Task<T>)>();
-        let got: Arc<(Mutex<Option<(u64, T)>>, Condvar)> = Default::default();
+        let got: Arc<(Mutex<Option<(u64, Option<T>)>>, Condvar)> = Default::default();
         let (out, c) = (got.clone(), ctx.clone());
         spawn("recherche", move || while let Ok(mut x) = rx.recv() {
             while let Ok(y) = rx.try_recv() { x = y }
-            let r = (x.1)();
-            *out.0.lock().unwrap() = Some((x.0, r));
+            let r = crate::guard::catch(x.1); // tombée : la réponse est « rien », la suivante aura sa chance
+            *out.0.lock().unwrap_or_else(|e| e.into_inner()) = Some((x.0, r));
             out.1.notify_all();
             c.request_repaint();
         });
@@ -179,12 +179,12 @@ impl<T: Send + 'static> Latest<T> {
     pub fn take(&mut self, max: Duration) -> Option<T> {
         if !self.pending() { return None }
         let end = Instant::now() + max;
-        let mut g = self.got.0.lock().unwrap();
+        let mut g = self.got.0.lock().unwrap_or_else(|e| e.into_inner());
         loop {
-            if g.as_ref().is_some_and(|x| x.0 == self.asked) { self.had = self.asked; return g.take().map(|x| x.1) }
+            if g.as_ref().is_some_and(|x| x.0 == self.asked) { self.had = self.asked; return g.take().and_then(|x| x.1) }
             let left = end.saturating_duration_since(Instant::now());
             if left.is_zero() { return None }
-            g = self.got.1.wait_timeout(g, left).unwrap().0;
+            g = self.got.1.wait_timeout(g, left).unwrap_or_else(|e| e.into_inner()).0;
         }
     }
 }
@@ -242,7 +242,7 @@ static FOLLOW: std::sync::OnceLock<Option<sys::Follow>> = std::sync::OnceLock::n
 /// Remplace l'index, un changement à la fois, et le garde sur disque : au plus toutes les dix minutes, les dates rattrapent le reste.
 fn renew(s: &S, roots: &[PathBuf], f: impl FnOnce(Arc<Index>) -> Option<Index>) {
     static ONE: Mutex<Option<Instant>> = Mutex::new(None);
-    let mut saved = ONE.lock().unwrap();
+    let mut saved = ONE.lock().unwrap_or_else(|e| e.into_inner());
     let old = s.get().index.clone();
     if let Some(i) = f(old) {
         let i = show(s, i);
@@ -558,14 +558,14 @@ impl Images {
             let (q, tx, ctx) = (q.clone(), tx.clone(), ctx.clone());
             spawn("images", move || loop {
                 let (k, px) = {
-                    let mut g = q.0.lock().unwrap();
+                    let mut g = q.0.lock().unwrap_or_else(|e| e.into_inner());
                     loop {
                         if g.shut { return }
                         if let Some(x) = g.next() { break x }
-                        g = q.1.wait(g).unwrap();
+                        g = q.1.wait(g).unwrap_or_else(|e| e.into_inner());
                     }
                 };
-                let img = load_image(&k, px);
+                let img = crate::guard::catch(|| load_image(&k, px)).flatten();
                 if tx.send((k, img)).is_err() { return }
                 ctx.request_repaint();
             });
@@ -591,7 +591,7 @@ impl Images {
         }
         // Un dossier traversé en vitesse : ce qui n'est déjà plus à l'écran n'est pas décodé pour rien.
         {
-            let (mut g, now) = (self.q.0.lock().unwrap(), self.frame);
+            let (mut g, now) = (self.q.0.lock().unwrap_or_else(|e| e.into_inner()), self.frame);
             if g.v.len() > 8 {
                 let map = &mut self.map;
                 g.v.retain(|(k, _)| {
@@ -622,7 +622,7 @@ impl Images {
         // L'ancienne réponse reste en place pendant le nouvel essai : rien ne clignote.
         if let Some(x) = self.lost.get_mut(key).filter(|x| x.1 <= Instant::now()) {
             x.1 = Instant::now() + Duration::from_secs(600);
-            self.q.0.lock().unwrap().v.push((key.into(), px));
+            self.q.0.lock().unwrap_or_else(|e| e.into_inner()).v.push((key.into(), px));
             self.q.1.notify_one();
         }
         if let Some((t, used)) = self.map.get_mut(key) {
@@ -630,7 +630,7 @@ impl Images {
             return if let Tex::Ready(t) = t { Some(t.clone()) } else { None };
         }
         self.map.insert(key.into(), (Tex::Pending, self.frame));
-        self.q.0.lock().unwrap().v.push((key.into(), px));
+        self.q.0.lock().unwrap_or_else(|e| e.into_inner()).v.push((key.into(), px));
         self.q.1.notify_one();
         None
     }

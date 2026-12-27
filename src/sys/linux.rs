@@ -1,5 +1,5 @@
 //! Couche système Linux : D-Bus (MPRIS, NetworkManager, BlueZ, KWin…), .desktop, icônes.
-use super::{AGAIN, again, next_try, note_crash};
+use super::{AGAIN, again, next_try};
 use crate::{services::{detach, spawn}, state::*};
 use std::{
     collections::{HashMap, HashSet},
@@ -129,17 +129,9 @@ fn relaunch() {
 static BORN: OnceLock<(u32, Instant)> = OnceLock::new();
 /// Une erreur dans le programme ne laisse pas sans barre : elle est notée, puis Lucarne repart à la même place.
 pub fn revive(s: &S) {
-    let once = std::sync::atomic::AtomicBool::new(false);
     let _ = BORN.set((again(), Instant::now()));
     if again() > 0 { s.toast("Lucarne est repartie après une erreur") }
-    let old = std::panic::take_hook();
-    std::panic::set_hook(Box::new(move |i| {
-        // Une seule reprise, même si deux fils tombent ensemble : l'autre attend d'être remplacé.
-        if once.swap(true, std::sync::atomic::Ordering::SeqCst) { loop { std::thread::park() } }
-        old(i);
-        note_crash(i);
-        relaunch();
-    }));
+    crate::guard::install(relaunch);
 }
 /// Le bureau a coupé la liaison : s'il revient (KWin redémarré), Lucarne aussi. Sinon la session se ferme.
 pub(super) fn rejoin(why: &str) -> ! {
@@ -151,13 +143,13 @@ pub(super) fn rejoin(why: &str) -> ! {
 
 pub fn start(s: &S) {
     let c = s.clone();
-    spawn("status", move || status_loop(&c));
+    crate::guard::service("status", move || status_loop(&c));
     let c = s.clone();
-    spawn("audio", move || super::sound::follow(&c));
+    crate::guard::service("audio", move || super::sound::follow(&c));
     let c = s.clone();
-    spawn("camera", move || camera_loop(&c));
+    crate::guard::service("camera", move || camera_loop(&c));
     let c = s.clone();
-    spawn("mpris", move || media_loop(&c));
+    crate::guard::service("mpris", move || media_loop(&c));
     let c = s.clone();
     spawn("notifs", move || { let _ = notif_loop(&c); });
     let c = s.clone();
@@ -683,7 +675,7 @@ impl Follow {
         use std::os::unix::ffi::OsStrExt;
         let max = std::fs::read_to_string("/proc/sys/fs/inotify/max_user_watches").ok().and_then(|t| t.trim().parse::<usize>().ok()).unwrap_or(8192) / 4;
         for d in dirs.take(max.min(16384)) {
-            let mut g = self.at.lock().unwrap();
+            let mut g = self.at.lock().unwrap_or_else(|e| e.into_inner());
             if g.seen.contains(&d) { continue }
             let Ok(c) = std::ffi::CString::new(d.as_os_str().as_bytes()) else { continue };
             let w = unsafe { libc::inotify_add_watch(self.fd, c.as_ptr(), libc::IN_CREATE | libc::IN_DELETE | libc::IN_MOVE | libc::IN_ONLYDIR | libc::IN_EXCL_UNLINK) };
@@ -716,7 +708,7 @@ impl Follow {
                 let (w, mask, len) = (int(0) as i32, int(4), int(12) as usize);
                 let name = String::from_utf8_lossy(buf[i + HEAD..(i + HEAD + len).min(n)].split(|b| *b == 0).next().unwrap_or_default()).into_owned();
                 i += HEAD + len;
-                let mut g = self.at.lock().unwrap();
+                let mut g = self.at.lock().unwrap_or_else(|e| e.into_inner());
                 if mask & libc::IN_Q_OVERFLOW != 0 { lost = true; continue }
                 if mask & libc::IN_IGNORED != 0 { if let Some(d) = g.on.remove(&w) { g.seen.remove(&d); } continue }
                 let Some(d) = g.on.get(&w).cloned().filter(|_| !crate::index::skipped(&name)) else { continue };
@@ -743,7 +735,7 @@ pub fn copy(t: &str) -> Result<(), String> {
 /// Sous X11, ou quand le bureau ne partage pas son presse-papiers Wayland. Gardé ouvert : le fermer viderait ce qu'on vient d'y poser.
 fn x_clip<T>(f: impl FnOnce(&mut arboard::Clipboard) -> Result<T, arboard::Error>) -> Result<T, String> {
     static C: std::sync::Mutex<Option<arboard::Clipboard>> = std::sync::Mutex::new(None);
-    let mut c = C.lock().unwrap();
+    let mut c = C.lock().unwrap_or_else(|e| e.into_inner());
     if c.is_none() { *c = Some(arboard::Clipboard::new().map_err(|e| e.to_string())?) }
     f(c.as_mut().unwrap()).map_err(|e| e.to_string())
 }

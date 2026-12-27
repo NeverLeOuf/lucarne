@@ -7,7 +7,7 @@ mod pill;
 mod place;
 pub(crate) mod search;
 mod welcome;
-use crate::{icons as ic, services::*, state::*, theme::*, ui::*};
+use crate::{guard::{self, Retry}, icons as ic, services::*, state::*, theme::*, ui::*};
 pub(crate) use crate::{state::Event, theme::Theme};
 use chrono::{DateTime, Datelike, Local, NaiveDate, Timelike};
 use egui::*;
@@ -42,9 +42,11 @@ struct Body {
     due: f64,          // instant où il part à son tour
     near: Option<f32>, // arrivée en cours : 1 sous la souris, 0 au loin
     lift: [Spring; 2], // élan vers la souris
+    falls: Retry,      // erreurs de suite en dessinant son contenu
+    back: f64,         // après une erreur, instant où il se montre de nouveau
 }
 impl Body {
-    fn new() -> Body { Body { rect: SpringRect::new(Rect::from_center_size(Pos2::ZERO, vec2(1.0, 1.0))), shown: Open::None, prog: 0.0, low: false, gone: false, due: 0.0, near: None, lift: [Spring::new(0.0); 2] } }
+    fn new() -> Body { Body { rect: SpringRect::new(Rect::from_center_size(Pos2::ZERO, vec2(1.0, 1.0))), shown: Open::None, prog: 0.0, low: false, gone: false, due: 0.0, near: None, lift: [Spring::new(0.0); 2], falls: Retry::new(), back: 0.0 } }
 }
 
 /// Présence d'un bord : caché, appelé, et depuis quand.
@@ -186,6 +188,7 @@ pub struct Shell {
     dial: f32,
     lyric_at: Option<Spring>,
     was: (Open, usize), // panneau et onglet de l'image précédente
+    fallen: Open,       // panneau tombé sur une erreur : il se referme sans être redessiné
     gauged: Vec<Meter>, // mesures qui ont la place pour leur courbe ou leur anneau
 }
 
@@ -203,7 +206,7 @@ impl Shell {
             first: true, hover_since: None, leave_since: None, pill: Default::default(), search: Default::default(), cal: Default::default(), todo_input: String::new(),
             id: 0, screen: String::new(), lead: true, super_held: false, held_open: false, held_until: 0.0, active: None, focus_seen: false, quit: false, prefs: None, vis: Default::default(), app_key: String::new(), vol_ring: None, outs: false,
             anim: Default::default(), gen_: 0, hub_light: None, glide: None, peek: Default::default(), hello: Default::default(), now: 0.0, menu_id: String::new(), menu_app: None, front: String::new(), menu_path: vec![], shown_w: vec![], sound_sel: 0, hub_tab: 0, back: Open::None, trail: vec![], guide_sel: 0, tour: 0.0, trying: false, squeezed: vec![], lost: vec![], wave: -9.0, wave_from: Vec2::ZERO, day_sel: None, ticked: None, recents: Default::default(), drag_app: None, spin: 0.0, width: 1280.0, want: 0, panes: vec![], glass: Default::default(), full: None, tray_max: 10, by_key: false, dial: 0.0, lyric_at: None,
-            was: (Open::None, 0), gauged: vec![],
+            was: (Open::None, 0), fallen: Open::None, gauged: vec![],
         }
     }
     pub(crate) fn target(s: &S) -> Theme {
@@ -320,6 +323,7 @@ impl Shell {
         }
         if o == Open::Guide || (o == Open::None && self.open == Open::Guide && !self.trying) { self.tour = 0.0 }
         self.open = o;
+        if o != Open::None { self.fallen = Open::None }
         self.by_key = false;
         self.focus_seen = false;
         self.leave_since = None;
@@ -731,6 +735,8 @@ impl Shell {
 
     fn draw_island(&mut self, root: &mut Ui, i: Slot, target: Rect, dock: &[DockItem], now: DateTime<Local>) {
         let ctx = root.ctx().clone();
+        // Tombé sur une erreur : il laisse sa place vide un moment. Un panneau peut encore en sortir.
+        if self.body[i].prog == 0.0 && self.now < self.body[i].back { return }
         let (r, k) = (self.seen(i), self.body[i].prog);
         let r = r.translate(self.lean(&ctx, i, r) * (1.0 - k));
         let radius = lerp(24.0..=R_PANEL, k);
@@ -781,17 +787,18 @@ impl Shell {
             let mut u = root.new_child(UiBuilder::new().max_rect(r).id_salt(("ilot", i)));
             u.set_clip_rect(self.reach(clip, i));
             u.set_opacity(a);
-            match i {
+            let drawn = guard::catch(|| { #[cfg(test)] guard::trap::here(&format!("{i:?}")); match i {
                 Slot::Dock => self.draw_dock(&mut u, r, dock),
                 Slot::Meters => self.draw_widgets(&mut u, r),
                 Slot::Status => self.draw_status(&mut u, r),
                 Slot::Bubble => {}
                 Slot::Pill => self.draw_pill(&mut u, r, now),
-            }
+            } });
+            if drawn.is_none() { self.island_fell(&ctx, i) }
         }
         // Panneau : posé à sa taille finale, révélé par la découpe de l'îlot.
         let b = ((k - 0.25) / 0.6).clamp(0.0, 1.0);
-        if b > 0.0 && self.body[i].shown != Open::None {
+        if b > 0.0 && self.body[i].shown != Open::None && self.body[i].shown != self.fallen {
             let what = self.body[i].shown;
             let mut full = if self.open == what { target } else { Rect::from_min_size(self.body[i].rect.rect().min, self.panel_size(what)) };
             if self.open != what { full = Rect::from_center_size(pos2(self.body[i].rect.rect().center().x, full.center().y), full.size()) }
@@ -809,7 +816,7 @@ impl Shell {
                 full.max.y -= welcome::TIP;
                 self.tip_ui(&u, Rect::from_min_max(full.left_bottom(), full.max + vec2(0.0, welcome::TIP)));
             }
-            match what {
+            let drawn = guard::catch(|| { #[cfg(test)] guard::trap::here(&format!("{what:?}")); match what {
                 Open::Search => self.search_ui(&mut u, full, now),
                 Open::Switch => self.switch_ui(&mut u, full),
                 Open::Clip => self.clip_ui(&mut u, full),
@@ -831,8 +838,22 @@ impl Shell {
                 Open::Layout => self.layout_ui(&mut u, full),
                 Open::Welcome => self.welcome_ui(&mut u, full),
                 Open::None => {}
-            }
+            } });
+            if drawn.is_none() { self.panel_fell(what) }
         }
+    }
+    /// Trois erreurs de suite : l'îlot reste éteint jusqu'au prochain lancement, les autres continuent.
+    fn island_fell(&mut self, ctx: &Context, i: Slot) {
+        let (now, b) = (self.now, &mut self.body[i]);
+        let wait = b.falls.fell();
+        b.back = if b.falls.fails() < 3 { now + wait.as_secs_f64() } else { f64::INFINITY };
+        ctx.request_repaint_after(wait);
+    }
+    /// Le panneau se referme ; rouvert, il repart à neuf.
+    fn panel_fell(&mut self, what: Open) {
+        if self.open == what { self.set_open(Open::None) }
+        self.fallen = what;
+        self.s.toast("Ce panneau a eu un souci, il s'est refermé");
     }
 
     fn panel_size(&self, o: Open) -> Vec2 { self.inner_size(o) + vec2(0.0, if self.has_back(o) { BACK } else { 0.0 } + self.tip_h(o)) }
@@ -1875,6 +1896,37 @@ mod essais {
         b.shell.set_open(Open::None);
         b.images(200, vec![]);
         assert!(!b.shell.touring() && b.shell.body[Slot::Pill].rect.rect().bottom() < 1.0);
+    }
+    /// Un panneau ou un îlot en faute ne fait tomber ni la barre ni ses voisins.
+    #[test]
+    fn une_panne_reste_chez_elle() {
+        use guard::trap::ON;
+        let mut b = Banc::new();
+        ON.set("Sound");
+        b.shell.set_open(Open::Sound);
+        b.images(60, vec![]);
+        assert!(b.shell.open == Open::None && b.shell.body[Slot::Bubble].prog == 0.0, "le panneau se referme");
+        assert!(b.s.get().toast.as_ref().is_some_and(|t| t.0.contains("souci")));
+        b.shell.set_open(Open::Quick);
+        b.images(60, vec![]);
+        assert!(b.shell.open == Open::Quick && b.shell.body[Slot::Bubble].prog == 1.0, "les autres s'ouvrent toujours");
+        ON.set("");
+        b.shell.set_open(Open::Sound);
+        b.images(60, vec![]);
+        assert!(b.shell.open == Open::Sound && b.shell.body[Slot::Bubble].prog == 1.0, "réparé, il revient");
+        b.shell.set_open(Open::None);
+        b.images(60, vec![]);
+        // Un îlot s'efface, revient deux secondes plus tard, et reste éteint à la troisième erreur de suite.
+        ON.set("Status");
+        b.image(vec![]);
+        assert!(b.shell.body[Slot::Status].back > b.shell.now && b.shell.body[Slot::Dock].back == 0.0);
+        ON.set("");
+        b.images(130, vec![]);
+        assert!(b.shell.body[Slot::Status].back < b.shell.now && b.shell.body[Slot::Status].falls.fails() == 1);
+        ON.set("Status");
+        for _ in 0..2 { b.shell.body[Slot::Status].back = 0.0; b.image(vec![]); }
+        assert_eq!(b.shell.body[Slot::Status].back, f64::INFINITY);
+        ON.set("");
     }
     /// Un réglage allumé qui n'a pas trouvé sa place est signalé, et seulement lui.
     #[test]
