@@ -1,17 +1,32 @@
 //! Historique du presse-papiers Wayland, piloté par événements (ext-data-control, ou wlr-data-control à défaut).
 //! Conservé en mémoire uniquement ; ce que marquent les gestionnaires de mots de passe est ignoré.
 use crate::{services::spawn, state::*};
-use smithay_client_toolkit::reexports::client::{Connection, Dispatch, Proxy, QueueHandle, event_created_child, globals::{GlobalListContents, registry_queue_init}, protocol::{wl_registry::WlRegistry, wl_seat::WlSeat}};
-use std::{collections::HashMap, os::fd::AsFd};
 use smithay_client_toolkit::reexports::client::backend::ObjectId;
+use smithay_client_toolkit::reexports::client::{
+    Connection, Dispatch, Proxy, QueueHandle, event_created_child,
+    globals::{GlobalListContents, registry_queue_init},
+    protocol::{wl_registry::WlRegistry, wl_seat::WlSeat},
+};
+use std::{collections::HashMap, os::fd::AsFd};
 
 pub fn start(s: &S) {
     let s = s.clone();
-    spawn("clipboard", move || { if ext::run(s.clone()).is_none() && wlr::run(s).is_none() { eprintln!("lucarne : historique du presse-papiers indisponible sur ce bureau") } });
+    spawn("clipboard", move || {
+        if ext::run(s.clone()).is_none() && wlr::run(s).is_none() {
+            eprintln!("lucarne : historique du presse-papiers indisponible sur ce bureau")
+        }
+    });
 }
 fn push(s: &S, t: String) {
-    if t.trim().is_empty() { return }
-    s.update(|d| { d.clips.retain(|c| *c != t); d.clips.push_front(t); d.clips.truncate(60); true });
+    if t.trim().is_empty() {
+        return;
+    }
+    s.update(|d| {
+        d.clips.retain(|c| *c != t);
+        d.clips.push_front(t);
+        d.clips.truncate(60);
+        true
+    });
 }
 macro_rules! quiet { ($st:ty; $($t:ty, $u:ty);*) => { $(impl Dispatch<$t, $u> for $st { fn event(_: &mut Self, _: &$t, _: <$t as Proxy>::Event, _: &$u, _: &Connection, _: &QueueHandle<Self>) {} })* } }
 use quiet;
@@ -64,13 +79,17 @@ macro_rules! protocol { ($m:ident, $v:literal, { $($u:tt)* }) => { mod $m {
     }
     super::quiet!(St; WlRegistry, GlobalListContents; WlSeat, (); Man, ());
 } } }
-protocol!(ext, 1, { use wayland_protocols::ext::data_control::v1::client::{
-    ext_data_control_device_v1::{self as dev, ExtDataControlDeviceV1 as Dev},
-    ext_data_control_manager_v1::ExtDataControlManagerV1 as Man,
-    ext_data_control_offer_v1::{self as off, ExtDataControlOfferV1 as Offer},
-}; });
-protocol!(wlr, 2, { use wayland_protocols_wlr::data_control::v1::client::{
-    zwlr_data_control_device_v1::{self as dev, ZwlrDataControlDeviceV1 as Dev},
-    zwlr_data_control_manager_v1::ZwlrDataControlManagerV1 as Man,
-    zwlr_data_control_offer_v1::{self as off, ZwlrDataControlOfferV1 as Offer},
-}; });
+protocol!(ext, 1, {
+    use wayland_protocols::ext::data_control::v1::client::{
+        ext_data_control_device_v1::{self as dev, ExtDataControlDeviceV1 as Dev},
+        ext_data_control_manager_v1::ExtDataControlManagerV1 as Man,
+        ext_data_control_offer_v1::{self as off, ExtDataControlOfferV1 as Offer},
+    };
+});
+protocol!(wlr, 2, {
+    use wayland_protocols_wlr::data_control::v1::client::{
+        zwlr_data_control_device_v1::{self as dev, ZwlrDataControlDeviceV1 as Dev},
+        zwlr_data_control_manager_v1::ZwlrDataControlManagerV1 as Man,
+        zwlr_data_control_offer_v1::{self as off, ZwlrDataControlOfferV1 as Offer},
+    };
+});

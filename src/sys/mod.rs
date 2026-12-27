@@ -1,27 +1,27 @@
 #[cfg(target_os = "linux")]
-mod linux;
-#[cfg(target_os = "linux")]
 pub mod appimage;
-#[cfg(target_os = "linux")]
-#[path = "probe_linux.rs"]
-pub mod probe;
-#[cfg(target_os = "linux")]
-#[path = "desk_linux.rs"]
-pub mod desk;
 #[cfg(target_os = "linux")]
 mod clip_wl;
 #[cfg(target_os = "linux")]
 pub mod damage;
 #[cfg(target_os = "linux")]
+#[path = "desk_linux.rs"]
+pub mod desk;
+#[cfg(target_os = "linux")]
 pub mod layer;
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(target_os = "linux")]
+#[path = "probe_linux.rs"]
+pub mod probe;
 #[cfg(target_os = "linux")]
 pub mod x11;
 #[cfg(target_os = "linux")]
 pub use linux::*;
 #[cfg(target_os = "linux")]
-pub mod cycle;
-#[cfg(target_os = "linux")]
 pub mod appmenu;
+#[cfg(target_os = "linux")]
+pub mod cycle;
 #[cfg(target_os = "linux")]
 mod icons;
 #[cfg(target_os = "linux")]
@@ -35,22 +35,22 @@ mod tray;
 #[cfg(target_os = "linux")]
 pub use tray::{replace_panel, tray_icon};
 #[cfg(windows)]
-mod win;
-#[cfg(windows)]
-mod sound_win;
+#[path = "desk_win.rs"]
+pub mod desk;
 #[cfg(windows)]
 mod notif_win;
-#[cfg(windows)]
-mod tray_win;
-#[cfg(windows)]
-#[path = "sheet_win.rs"]
-pub mod sheet;
 #[cfg(windows)]
 #[path = "probe_win.rs"]
 pub mod probe;
 #[cfg(windows)]
-#[path = "desk_win.rs"]
-pub mod desk;
+#[path = "sheet_win.rs"]
+pub mod sheet;
+#[cfg(windows)]
+mod sound_win;
+#[cfg(windows)]
+mod tray_win;
+#[cfg(windows)]
+mod win;
 #[cfg(windows)]
 pub use win::*;
 
@@ -58,11 +58,24 @@ pub use win::*;
 /// Une notification vient d'arriver sur cet ordinateur.
 fn notified(s: &crate::state::S, app: String, title: String, body: String) {
     s.update(|d| {
-        if !d.cfg.notifications || title.is_empty() { return false }
+        if !d.cfg.notifications || title.is_empty() {
+            return false;
+        }
         let code = crate::state::find_code(&format!("{title} {body}"));
         // En silence, elle attend dans la liste ; un code demandé reste utile tout de suite.
-        if !d.quiet || code.is_some() { d.notif_seq += 1 }
-        d.notifs.insert(0, crate::state::Notif { app, title, body, at: chrono::Local::now(), code });
+        if !d.quiet || code.is_some() {
+            d.notif_seq += 1
+        }
+        d.notifs.insert(
+            0,
+            crate::state::Notif {
+                app,
+                title,
+                body,
+                at: chrono::Local::now(),
+                code,
+            },
+        );
         d.notifs.truncate(30);
         true
     });
@@ -70,8 +83,17 @@ fn notified(s: &crate::state::S, app: String, title: String, body: String) {
 
 // ---------- repartir après une erreur ----------
 const AGAIN: &str = "LUCARNE_REPRISE";
-fn again() -> u32 { std::env::var(AGAIN).ok().and_then(|v| v.parse().ok()).unwrap_or(0) }
+fn again() -> u32 {
+    std::env::var(AGAIN)
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(0)
+}
 /// Combien de reprises de suite, ou None s'il vaut mieux s'arrêter : une erreur dès le départ se répéterait sans fin.
 fn next_try(done: u32, up: std::time::Duration) -> Option<u32> {
-    if up.as_secs() > 60 { Some(1) } else { (done < 3).then_some(done + 1) }
+    if up.as_secs() > 60 {
+        Some(1)
+    } else {
+        (done < 3).then_some(done + 1)
+    }
 }

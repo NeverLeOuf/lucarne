@@ -19,13 +19,22 @@ pub fn parse(q: &str, now: DateTime<Local>) -> Option<Intent> {
         }
     }
     for (p, focus) in [("minuteur", false), ("timer", false), ("focus", true)] {
-        if let Some(rest) = low.strip_prefix(p) && (rest.is_empty() || rest.starts_with(' ')) {
-            let secs = if rest.trim().is_empty() { focus.then_some(25 * 60)? } else { duration(rest)? };
+        if let Some(rest) = low.strip_prefix(p)
+            && (rest.is_empty() || rest.starts_with(' '))
+        {
+            let secs = if rest.trim().is_empty() {
+                focus.then_some(25 * 60)?
+            } else {
+                duration(rest)?
+            };
             return Some(Intent::Timer { secs, focus });
         }
     }
     let low = low.trim_start_matches(['=', ' ']).to_owned();
-    if let Some(v) = convert(&low).or_else(|| calc_line(&low)).or_else(|| dates(&low, now.date_naive())) {
+    if let Some(v) = convert(&low)
+        .or_else(|| calc_line(&low))
+        .or_else(|| dates(&low, now.date_naive()))
+    {
         return Some(Intent::Value(v));
     }
     event(q, now)
@@ -54,33 +63,66 @@ pub fn duration(s: &str) -> Option<u64> {
     };
     for c in s.chars() {
         if c.is_ascii_digit() || c == ',' || c == '.' {
-            if !unit.is_empty() { flush(&mut num, &mut unit)? }
+            if !unit.is_empty() {
+                flush(&mut num, &mut unit)?
+            }
             num.push(c);
         } else {
             unit.push(c);
         }
     }
     flush(&mut num, &mut unit)?;
-    (1.0..=86400.0 * 2.0).contains(&total).then_some(total as u64)
+    (1.0..=86400.0 * 2.0)
+        .contains(&total)
+        .then_some(total as u64)
 }
 
 // ---------- calcul ----------
-struct P<'a> { s: &'a [u8], i: usize, depth: u32 }
+struct P<'a> {
+    s: &'a [u8],
+    i: usize,
+    depth: u32,
+}
 impl P<'_> {
-    fn ws(&mut self) { while self.s.get(self.i) == Some(&b' ') { self.i += 1 } }
-    fn eat(&mut self, c: u8) -> bool { self.ws(); let k = self.s.get(self.i) == Some(&c); if k { self.i += 1 } k }
+    fn ws(&mut self) {
+        while self.s.get(self.i) == Some(&b' ') {
+            self.i += 1
+        }
+    }
+    fn eat(&mut self, c: u8) -> bool {
+        self.ws();
+        let k = self.s.get(self.i) == Some(&c);
+        if k {
+            self.i += 1
+        }
+        k
+    }
     fn word(&mut self, w: &str) -> bool {
         self.ws();
-        let k = self.s[self.i..].starts_with(w.as_bytes()) && !self.s.get(self.i + w.len()).is_some_and(|c| c.is_ascii_alphabetic());
-        if k { self.i += w.len() }
+        let k = self.s[self.i..].starts_with(w.as_bytes())
+            && !self
+                .s
+                .get(self.i + w.len())
+                .is_some_and(|c| c.is_ascii_alphabetic());
+        if k {
+            self.i += w.len()
+        }
         k
     }
     fn sum(&mut self) -> Option<f64> {
         self.depth += 1;
-        if self.depth > 64 { return None }
+        if self.depth > 64 {
+            return None;
+        }
         let (mut a, _) = self.prod()?;
         loop {
-            let sg = if self.eat(b'+') { 1.0 } else if self.eat(b'-') { -1.0 } else { break };
+            let sg = if self.eat(b'+') {
+                1.0
+            } else if self.eat(b'-') {
+                -1.0
+            } else {
+                break;
+            };
             let (b, pct) = self.prod()?;
             // « 240 + 18% » ajoute 18 % de 240, comme sur une calculatrice.
             a += sg * if pct { a * b } else { b };
@@ -91,26 +133,42 @@ impl P<'_> {
     fn prod(&mut self) -> Option<(f64, bool)> {
         let (mut a, mut pct) = self.unary()?;
         loop {
-            if self.eat(b'*') || (pct && (self.word("de") || self.word("of"))) { a *= self.unary()?.0 }
-            else if self.eat(b'/') { a /= self.unary()?.0 }
-            else if self.word("mod") { a %= self.unary()?.0 }
-            else { break }
+            if self.eat(b'*') || (pct && (self.word("de") || self.word("of"))) {
+                a *= self.unary()?.0
+            } else if self.eat(b'/') {
+                a /= self.unary()?.0
+            } else if self.word("mod") {
+                a %= self.unary()?.0
+            } else {
+                break;
+            }
             pct = false;
         }
         Some((a, pct))
     }
     fn unary(&mut self) -> Option<(f64, bool)> {
         self.depth += 1;
-        if self.depth > 64 { return None }
-        let r = if self.eat(b'-') { let (a, p) = self.unary()?; (-a, p) } else { self.pow()? };
+        if self.depth > 64 {
+            return None;
+        }
+        let r = if self.eat(b'-') {
+            let (a, p) = self.unary()?;
+            (-a, p)
+        } else {
+            self.pow()?
+        };
         self.depth -= 1;
         Some(r)
     }
     fn pow(&mut self) -> Option<(f64, bool)> {
         let mut a = self.atom()?;
-        if self.eat(b'^') { a = a.powf(self.unary()?.0) }
+        if self.eat(b'^') {
+            a = a.powf(self.unary()?.0)
+        }
         while self.eat(b'!') {
-            if a < 0.0 || a > 170.0 || a.fract() != 0.0 { return None }
+            if a < 0.0 || a > 170.0 || a.fract() != 0.0 {
+                return None;
+            }
             a = (1..=a as u32).map(f64::from).product();
         }
         let pct = self.eat(b'%');
@@ -118,14 +176,29 @@ impl P<'_> {
     }
     fn atom(&mut self) -> Option<f64> {
         self.ws();
-        if self.eat(b'(') { let v = self.sum()?; return self.eat(b')').then_some(v) }
+        if self.eat(b'(') {
+            let v = self.sum()?;
+            return self.eat(b')').then_some(v);
+        }
         let st = self.i;
-        while self.s.get(self.i).is_some_and(|c| c.is_ascii_digit() || *c == b'.') { self.i += 1 }
-        if self.i > st { return std::str::from_utf8(&self.s[st..self.i]).ok()?.parse().ok() }
-        while self.s.get(self.i).is_some_and(|c| c.is_ascii_alphabetic()) { self.i += 1 }
+        while self
+            .s
+            .get(self.i)
+            .is_some_and(|c| c.is_ascii_digit() || *c == b'.')
+        {
+            self.i += 1
+        }
+        if self.i > st {
+            return std::str::from_utf8(&self.s[st..self.i]).ok()?.parse().ok();
+        }
+        while self.s.get(self.i).is_some_and(|c| c.is_ascii_alphabetic()) {
+            self.i += 1
+        }
         // « sin sin sin… » collé par mégarde : la pile aussi a une fin.
         self.depth += 1;
-        if self.depth > 64 { return None }
+        if self.depth > 64 {
+            return None;
+        }
         let v = match &self.s[st..self.i] {
             b"pi" => std::f64::consts::PI,
             b"e" => std::f64::consts::E,
@@ -145,8 +218,21 @@ impl P<'_> {
 }
 
 pub fn calc(s: &str) -> Option<f64> {
-    let s = s.to_lowercase().replace(['×', '·'], "*").replace(['÷', ':'], "/").replace('−', "-").replace("**", "^").replace(',', ".").replace('√', "sqrt ").replace('π', "pi").replace(['\u{a0}', '\u{202f}'], "");
-    let mut p = P { s: s.as_bytes(), i: 0, depth: 0 };
+    let s = s
+        .to_lowercase()
+        .replace(['×', '·'], "*")
+        .replace(['÷', ':'], "/")
+        .replace('−', "-")
+        .replace("**", "^")
+        .replace(',', ".")
+        .replace('√', "sqrt ")
+        .replace('π', "pi")
+        .replace(['\u{a0}', '\u{202f}'], "");
+    let mut p = P {
+        s: s.as_bytes(),
+        i: 0,
+        depth: 0,
+    };
     let v = p.sum()?;
     p.ws();
     (p.i == p.s.len() && v.is_finite()).then_some(v)
@@ -155,77 +241,172 @@ fn calc_line(s: &str) -> Option<String> {
     let s = s.trim_end_matches([' ', '=']);
     // Un nombre seul n'est pas un calcul.
     let has_op = s.chars().skip(1).any(|c| "+-*/^%×÷!(√:".contains(c)) || s.contains("mod");
-    if !has_op || !s.chars().any(|c| c.is_ascii_digit()) { return None }
+    if !has_op || !s.chars().any(|c| c.is_ascii_digit()) {
+        return None;
+    }
     calc(s).map(fmt)
 }
 
 /// Format français : espace fine pour les milliers, virgule décimale.
 pub fn fmt(v: f64) -> String {
-    if v != 0.0 && (v.abs() >= 1e15 || v.abs() < 1e-6) { return format!("{v:.6e}").replace('.', ",") }
+    if v != 0.0 && (v.abs() >= 1e15 || v.abs() < 1e-6) {
+        return format!("{v:.6e}").replace('.', ",");
+    }
     let s = format!("{:.8}", v);
     let s = s.trim_end_matches('0').trim_end_matches('.');
     let (int, dec) = s.split_once('.').unwrap_or((s, ""));
     let (neg, int) = int.strip_prefix('-').map_or(("", int), |i| ("-", i));
     let mut o = String::new();
     for (i, c) in int.chars().enumerate() {
-        if i > 0 && (int.len() - i) % 3 == 0 { o.push('\u{202f}') }
+        if i > 0 && (int.len() - i) % 3 == 0 {
+            o.push('\u{202f}')
+        }
         o.push(c);
     }
-    let r = if dec.is_empty() { format!("{neg}{o}") } else { format!("{neg}{o},{dec}") };
+    let r = if dec.is_empty() {
+        format!("{neg}{o}")
+    } else {
+        format!("{neg}{o},{dec}")
+    };
     if r == "-0" { "0".into() } else { r }
 }
 
 // ---------- conversions ----------
 fn unit(u: &str) -> Option<(u8, f64)> {
     Some(match u {
-        "mm" => (0, 0.001), "cm" => (0, 0.01), "m" => (0, 1.0), "km" => (0, 1000.0),
-        "in" | "po" | "pouce" | "pouces" | "inch" => (0, 0.0254), "ft" | "pied" | "pieds" => (0, 0.3048), "yd" => (0, 0.9144), "mi" | "mile" | "miles" => (0, 1609.344),
-        "mg" => (1, 1e-6), "g" => (1, 0.001), "kg" => (1, 1.0), "t" | "tonne" | "tonnes" => (1, 1000.0), "lb" | "lbs" | "livre" | "livres" => (1, 0.453_592_37), "oz" => (1, 0.028_349_523_125),
-        "ml" => (2, 0.001), "cl" => (2, 0.01), "l" | "litre" | "litres" => (2, 1.0), "gal" | "gallon" | "gallons" => (2, 3.785_411_784),
-        "o" | "octets" => (3, 1.0), "ko" | "kb" => (3, 1e3), "mo" | "mb" => (3, 1e6), "go" | "gb" => (3, 1e9), "to" | "tb" => (3, 1e12), "kio" | "kib" => (3, 1024.0), "mio" | "mib" => (3, 1048576.0), "gio" | "gib" => (3, 1073741824.0), "tio" | "tib" => (3, 1099511627776.0),
-        "km/h" | "kmh" => (4, 1.0 / 3.6), "m/s" => (4, 1.0), "mph" => (4, 0.44704), "kn" | "noeuds" | "nœuds" => (4, 0.514_444_444),
-        "s" | "sec" => (5, 1.0), "min" => (5, 60.0), "h" | "heures" => (5, 3600.0), "j" | "jours" => (5, 86400.0), "semaines" => (5, 604800.0),
+        "mm" => (0, 0.001),
+        "cm" => (0, 0.01),
+        "m" => (0, 1.0),
+        "km" => (0, 1000.0),
+        "in" | "po" | "pouce" | "pouces" | "inch" => (0, 0.0254),
+        "ft" | "pied" | "pieds" => (0, 0.3048),
+        "yd" => (0, 0.9144),
+        "mi" | "mile" | "miles" => (0, 1609.344),
+        "mg" => (1, 1e-6),
+        "g" => (1, 0.001),
+        "kg" => (1, 1.0),
+        "t" | "tonne" | "tonnes" => (1, 1000.0),
+        "lb" | "lbs" | "livre" | "livres" => (1, 0.453_592_37),
+        "oz" => (1, 0.028_349_523_125),
+        "ml" => (2, 0.001),
+        "cl" => (2, 0.01),
+        "l" | "litre" | "litres" => (2, 1.0),
+        "gal" | "gallon" | "gallons" => (2, 3.785_411_784),
+        "o" | "octets" => (3, 1.0),
+        "ko" | "kb" => (3, 1e3),
+        "mo" | "mb" => (3, 1e6),
+        "go" | "gb" => (3, 1e9),
+        "to" | "tb" => (3, 1e12),
+        "kio" | "kib" => (3, 1024.0),
+        "mio" | "mib" => (3, 1048576.0),
+        "gio" | "gib" => (3, 1073741824.0),
+        "tio" | "tib" => (3, 1099511627776.0),
+        "km/h" | "kmh" => (4, 1.0 / 3.6),
+        "m/s" => (4, 1.0),
+        "mph" => (4, 0.44704),
+        "kn" | "noeuds" | "nœuds" => (4, 0.514_444_444),
+        "s" | "sec" => (5, 1.0),
+        "min" => (5, 60.0),
+        "h" | "heures" => (5, 3600.0),
+        "j" | "jours" => (5, 86400.0),
+        "semaines" => (5, 604800.0),
         _ => return None,
     })
 }
 pub fn convert(q: &str) -> Option<String> {
     let w = q.replace('°', "");
-    let (left, to) = [" en ", " to ", " vers ", " -> "].iter().find_map(|s| w.split_once(s))?;
+    let (left, to) = [" en ", " to ", " vers ", " -> "]
+        .iter()
+        .find_map(|s| w.split_once(s))?;
     let to = to.trim();
     let left = left.trim();
     let cut = left.find(|c: char| c.is_alphabetic())?;
     let (n, from) = (left[..cut].trim(), left[cut..].trim());
     let n = if n.is_empty() { 1.0 } else { calc(n)? };
-    let temp = |u: &str| match u { "c" | "celsius" => Some(0), "f" | "fahrenheit" => Some(1), "k" | "kelvin" => Some(2), _ => None };
+    let temp = |u: &str| match u {
+        "c" | "celsius" => Some(0),
+        "f" | "fahrenheit" => Some(1),
+        "k" | "kelvin" => Some(2),
+        _ => None,
+    };
     if let (Some(a), Some(b)) = (temp(from), temp(to)) {
-        let c = match a { 0 => n, 1 => (n - 32.0) / 1.8, _ => n - 273.15 };
-        let r = match b { 0 => c, 1 => c * 1.8 + 32.0, _ => c + 273.15 };
-        return Some(format!("{} {}", fmt((r * 100.0).round() / 100.0), ["°C", "°F", "K"][b]));
+        let c = match a {
+            0 => n,
+            1 => (n - 32.0) / 1.8,
+            _ => n - 273.15,
+        };
+        let r = match b {
+            0 => c,
+            1 => c * 1.8 + 32.0,
+            _ => c + 273.15,
+        };
+        return Some(format!(
+            "{} {}",
+            fmt((r * 100.0).round() / 100.0),
+            ["°C", "°F", "K"][b]
+        ));
     }
     let ((ka, a), (kb, b)) = (unit(from)?, unit(to)?);
-    if ka != kb { return None }
+    if ka != kb {
+        return None;
+    }
     let v = n * a / b;
-    let v = if v.abs() >= 1.0 { (v * 1e4).round() / 1e4 } else { v };
+    let v = if v.abs() >= 1.0 {
+        (v * 1e4).round() / 1e4
+    } else {
+        v
+    };
     Some(format!("{} {to}", fmt(v)))
 }
 
 // ---------- monnaies ----------
 /// Code, puis tout ce qu'on écrit à sa place.
 const MONEY: [(&str, &[&str]); 21] = [
-    ("EUR", &["€", "euro", "euros"]), ("USD", &["$", "dollar", "dollars"]), ("GBP", &["£", "livre sterling", "livres sterling"]), ("CHF", &["franc suisse", "francs suisses"]),
-    ("JPY", &["¥", "yen", "yens"]), ("CAD", &["dollar canadien", "dollars canadiens"]), ("AUD", &["dollar australien", "dollars australiens"]), ("CNY", &["yuan", "yuans"]),
-    ("SEK", &[]), ("NOK", &[]), ("DKK", &[]), ("PLN", &["zloty", "zlotys"]), ("CZK", &[]), ("HUF", &[]), ("RON", &[]), ("TRY", &[]), ("BRL", &[]), ("INR", &["roupie", "roupies"]), ("KRW", &[]), ("MXN", &[]), ("THB", &["baht", "bahts"]),
+    ("EUR", &["€", "euro", "euros"]),
+    ("USD", &["$", "dollar", "dollars"]),
+    ("GBP", &["£", "livre sterling", "livres sterling"]),
+    ("CHF", &["franc suisse", "francs suisses"]),
+    ("JPY", &["¥", "yen", "yens"]),
+    ("CAD", &["dollar canadien", "dollars canadiens"]),
+    ("AUD", &["dollar australien", "dollars australiens"]),
+    ("CNY", &["yuan", "yuans"]),
+    ("SEK", &[]),
+    ("NOK", &[]),
+    ("DKK", &[]),
+    ("PLN", &["zloty", "zlotys"]),
+    ("CZK", &[]),
+    ("HUF", &[]),
+    ("RON", &[]),
+    ("TRY", &[]),
+    ("BRL", &[]),
+    ("INR", &["roupie", "roupies"]),
+    ("KRW", &[]),
+    ("MXN", &[]),
+    ("THB", &["baht", "bahts"]),
 ];
 /// « 50 € en USD », « $20 to eur » : la somme, d'où, vers où. Le cours, lui, se lit ailleurs.
 pub fn money(q: &str) -> Option<(f64, &'static str, &'static str)> {
     let low = q.to_lowercase();
-    let (left, to) = [" en ", " to ", " vers ", " -> "].iter().find_map(|s| low.split_once(s))?;
-    let code = |w: &str| MONEY.iter().find(|m| m.0.eq_ignore_ascii_case(w) || m.1.contains(&w)).map(|m| m.0);
+    let (left, to) = [" en ", " to ", " vers ", " -> "]
+        .iter()
+        .find_map(|s| low.split_once(s))?;
+    let code = |w: &str| {
+        MONEY
+            .iter()
+            .find(|m| m.0.eq_ignore_ascii_case(w) || m.1.contains(&w))
+            .map(|m| m.0)
+    };
     let (left, to) = (left.trim(), code(to.trim())?);
     let digit = |c: char| c.is_ascii_digit();
     // La monnaie s'écrit avant ou après la somme.
     let (n, from) = match (left.find(digit), left.rfind(digit)) {
-        (Some(a), Some(b)) => if a > 0 { (&left[a..], &left[..a]) } else { left.split_at(b + 1) },
+        (Some(a), Some(b)) => {
+            if a > 0 {
+                (&left[a..], &left[..a])
+            } else {
+                left.split_at(b + 1)
+            }
+        }
         _ => ("1", left),
     };
     let from = code(from.trim())?;
@@ -235,41 +416,92 @@ pub fn money(q: &str) -> Option<(f64, &'static str, &'static str)> {
 /// Une somme, à deux décimales : « 53,50 USD ».
 pub fn cash(v: f64, code: &str) -> String {
     let s = fmt((v * 100.0).round() / 100.0);
-    format!("{s}{} {code}", if s.split_once(',').is_some_and(|x| x.1.len() == 1) { "0" } else { "" })
+    format!(
+        "{s}{} {code}",
+        if s.split_once(',').is_some_and(|x| x.1.len() == 1) {
+            "0"
+        } else {
+            ""
+        }
+    )
 }
 
 // ---------- dates ----------
 /// « dans 45 jours », « il y a 3 semaines », « jours avant 14/07 ».
 fn dates(q: &str, today: NaiveDate) -> Option<String> {
     use crate::services::{DAYS, MONTHS};
-    let (rest, sign) = if let Some(r) = q.strip_prefix("dans ") { (r, 1) } else if let Some(r) = q.strip_prefix("il y a ") { (r, -1) } else {
-        let r = ["jours avant ", "jours jusqu'au ", "jours jusqu’au ", "jours depuis "].iter().find_map(|p| q.strip_prefix(p))?;
+    let (rest, sign) = if let Some(r) = q.strip_prefix("dans ") {
+        (r, 1)
+    } else if let Some(r) = q.strip_prefix("il y a ") {
+        (r, -1)
+    } else {
+        let r = [
+            "jours avant ",
+            "jours jusqu'au ",
+            "jours jusqu’au ",
+            "jours depuis ",
+        ]
+        .iter()
+        .find_map(|p| q.strip_prefix(p))?;
         let r = r.trim().trim_start_matches("le ");
         let mut d = day(r, today)?;
         // « depuis 14/07 » vise la dernière fois, pas la prochaine.
-        if q.starts_with("jours depuis") && d > today && r.split('/').count() == 2 { d = d.with_year(d.year() - 1)? }
+        if q.starts_with("jours depuis") && d > today && r.split('/').count() == 2 {
+            d = d.with_year(d.year() - 1)?
+        }
         let n = (d - today).num_days().abs();
-        return Some(format!("{} jour{}", fmt(n as f64), if n > 1 { "s" } else { "" }));
+        return Some(format!(
+            "{} jour{}",
+            fmt(n as f64),
+            if n > 1 { "s" } else { "" }
+        ));
     };
     let (n, unit) = rest.trim().split_once(' ')?;
     let n: i64 = n.parse().ok().filter(|n| (0..=40_000).contains(n))?;
     let d = match unit.trim() {
         "jour" | "jours" | "j" => today + Duration::days(sign * n),
         "semaine" | "semaines" => today + Duration::weeks(sign * n),
-        u @ ("mois" | "an" | "ans") => { let m = chrono::Months::new(n as u32 * if u == "mois" { 1 } else { 12 }); if sign > 0 { today.checked_add_months(m)? } else { today.checked_sub_months(m)? } }
+        u @ ("mois" | "an" | "ans") => {
+            let m = chrono::Months::new(n as u32 * if u == "mois" { 1 } else { 12 });
+            if sign > 0 {
+                today.checked_add_months(m)?
+            } else {
+                today.checked_sub_months(m)?
+            }
+        }
         _ => return None,
     };
-    Some(format!("{} {} {} {}", DAYS[d.weekday().num_days_from_monday() as usize], d.day(), MONTHS[d.month0() as usize], d.year()))
+    Some(format!(
+        "{} {} {} {}",
+        DAYS[d.weekday().num_days_from_monday() as usize],
+        d.day(),
+        MONTHS[d.month0() as usize],
+        d.year()
+    ))
 }
 
 // ---------- rendez-vous ----------
 fn time(w: &str) -> Option<NaiveTime> {
-    let (w, pm) = if let Some(x) = w.strip_suffix("pm") { (x, Some(true)) } else if let Some(x) = w.strip_suffix("am") { (x, Some(false)) } else { (w, None) };
-    let (h, m) = if let Some(x) = w.split_once('h').or_else(|| w.split_once(':')) { x } else if pm.is_some() { (w, "") } else { return None };
+    let (w, pm) = if let Some(x) = w.strip_suffix("pm") {
+        (x, Some(true))
+    } else if let Some(x) = w.strip_suffix("am") {
+        (x, Some(false))
+    } else {
+        (w, None)
+    };
+    let (h, m) = if let Some(x) = w.split_once('h').or_else(|| w.split_once(':')) {
+        x
+    } else if pm.is_some() {
+        (w, "")
+    } else {
+        return None;
+    };
     let mut h: u32 = h.parse().ok()?;
     let m: u32 = if m.is_empty() { 0 } else { m.parse().ok()? };
     if let Some(pm) = pm {
-        if !(1..=12).contains(&h) { return None }
+        if !(1..=12).contains(&h) {
+            return None;
+        }
         h = h % 12 + if pm { 12 } else { 0 };
     }
     NaiveTime::from_hms_opt(h, m, 0)
@@ -282,8 +514,13 @@ fn day(w: &str, today: NaiveDate) -> Option<NaiveDate> {
         _ => {}
     }
     const D: [&[&str]; 7] = [
-        &["lun", "lundi", "mon", "monday"], &["mar", "mardi", "tue", "tuesday"], &["mer", "mercredi", "wed", "wednesday"],
-        &["jeu", "jeudi", "thu", "thursday"], &["ven", "vendredi", "fri", "friday"], &["sam", "samedi", "sat", "saturday"], &["dim", "dimanche", "sun", "sunday"],
+        &["lun", "lundi", "mon", "monday"],
+        &["mar", "mardi", "tue", "tuesday"],
+        &["mer", "mercredi", "wed", "wednesday"],
+        &["jeu", "jeudi", "thu", "thursday"],
+        &["ven", "vendredi", "fri", "friday"],
+        &["sam", "samedi", "sat", "saturday"],
+        &["dim", "dimanche", "sun", "sunday"],
     ];
     if let Some(i) = D.iter().position(|d| d.contains(&w.trim_end_matches('.'))) {
         let delta = (i as i64 - today.weekday().num_days_from_monday() as i64).rem_euclid(7);
@@ -296,51 +533,134 @@ fn day(w: &str, today: NaiveDate) -> Option<NaiveDate> {
         return NaiveDate::from_ymd_opt(if y < 100 { 2000 + y } else { y }, m, d);
     }
     let x = NaiveDate::from_ymd_opt(today.year(), m, d)?;
-    if x < today { NaiveDate::from_ymd_opt(today.year() + 1, m, d) } else { Some(x) }
+    if x < today {
+        NaiveDate::from_ymd_opt(today.year() + 1, m, d)
+    } else {
+        Some(x)
+    }
 }
 fn event(q: &str, now: DateTime<Local>) -> Option<Intent> {
     let (mut t, mut d, mut title) = (None, None, vec![]);
     for w in q.split_whitespace() {
         let l = w.to_lowercase().replace('’', "'");
-        if t.is_none() && let Some(x) = time(&l) { t = Some(x) }
-        else if d.is_none() && let Some(x) = day(&l, now.date_naive()) { d = Some(x) }
-        else { title.push(w) }
+        if t.is_none()
+            && let Some(x) = time(&l)
+        {
+            t = Some(x)
+        } else if d.is_none()
+            && let Some(x) = day(&l, now.date_naive())
+        {
+            d = Some(x)
+        } else {
+            title.push(w)
+        }
     }
     let t = t?;
     title.retain(|w| !["à", "a", "at", "le"].contains(&w.to_lowercase().as_str()));
-    if title.is_empty() { return None }
+    if title.is_empty() {
+        return None;
+    }
     let mut date = d.unwrap_or(now.date_naive());
-    if date.and_time(t) <= now.naive_local() { date += Duration::days(if d.is_some() && date == now.date_naive() { 7 } else { 1 }) }
-    Some(Intent::Event { title: title.join(" "), at: Local.from_local_datetime(&date.and_time(t)).earliest()? })
+    if date.and_time(t) <= now.naive_local() {
+        date += Duration::days(if d.is_some() && date == now.date_naive() {
+            7
+        } else {
+            1
+        })
+    }
+    Some(Intent::Event {
+        title: title.join(" "),
+        at: Local.from_local_datetime(&date.and_time(t)).earliest()?,
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    fn now() -> DateTime<Local> { Local.with_ymd_and_hms(2026, 12, 24, 10, 0, 0).unwrap() } // un jeudi
-    fn val(s: &str) -> Option<String> { match parse(s, now()) { Some(Intent::Value(v)) => Some(v), _ => None } }
+    fn now() -> DateTime<Local> {
+        Local.with_ymd_and_hms(2026, 12, 24, 10, 0, 0).unwrap()
+    } // un jeudi
+    fn val(s: &str) -> Option<String> {
+        match parse(s, now()) {
+            Some(Intent::Value(v)) => Some(v),
+            _ => None,
+        }
+    }
     #[test]
     fn monnaies() {
         assert_eq!(money("50 € en USD"), Some((50.0, "EUR", "USD")));
         assert_eq!(money("$1 250,5 to eur"), Some((1250.5, "USD", "EUR")));
-        assert_eq!(money("12,5€ en livres sterling"), Some((12.5, "EUR", "GBP")));
+        assert_eq!(
+            money("12,5€ en livres sterling"),
+            Some((12.5, "EUR", "GBP"))
+        );
         assert_eq!(money("dollar en euros"), Some((1.0, "USD", "EUR")));
-        for q in ["50 € en €", "10 km en miles", "50 € en route", "€ 5 5 $ en usd", "en usd", ""] { assert_eq!(money(q), None, "{q}") }
-        assert_eq!((cash(53.475, "USD"), cash(1069.5, "USD"), cash(50.0, "USD")), ("53,48 USD".into(), "1\u{202f}069,50 USD".into(), "50 USD".into()));
+        for q in [
+            "50 € en €",
+            "10 km en miles",
+            "50 € en route",
+            "€ 5 5 $ en usd",
+            "en usd",
+            "",
+        ] {
+            assert_eq!(money(q), None, "{q}")
+        }
+        assert_eq!(
+            (cash(53.475, "USD"), cash(1069.5, "USD"), cash(50.0, "USD")),
+            (
+                "53,48 USD".into(),
+                "1\u{202f}069,50 USD".into(),
+                "50 USD".into()
+            )
+        );
     }
     #[test]
     fn signe_egal() {
-        assert!(matches!(parse("= 245 * 19%", Local::now()), Some(Intent::Value(v)) if v == "46,55"));
-        assert!(matches!(parse("timer 10m", Local::now()), Some(Intent::Timer { secs: 600, focus: false })));
+        assert!(
+            matches!(parse("= 245 * 19%", Local::now()), Some(Intent::Value(v)) if v == "46,55")
+        );
+        assert!(matches!(
+            parse("timer 10m", Local::now()),
+            Some(Intent::Timer {
+                secs: 600,
+                focus: false
+            })
+        ));
     }
     #[test]
-    fn texte_enorme_sans_plantage() { for w in ["sin ", "(", "-", "2^", "abs(", "é"] { assert_eq!(calc(&w.repeat(100_000)), None) } }
+    fn texte_enorme_sans_plantage() {
+        for w in ["sin ", "(", "-", "2^", "abs(", "é"] {
+            assert_eq!(calc(&w.repeat(100_000)), None)
+        }
+    }
     #[test]
     fn calculs() {
-        for (q, r) in [("18% de 240", "43,2"), ("18% of 240", "43,2"), ("240 + 10%", "264"), ("2+3*4", "14"), ("-2^2", "-4"), ("2^3^2", "512"), ("(1,5+1)*2", "5"), ("1000000/2", "500\u{202f}000"), ("5!", "120"), ("sqrt(16)+1", "5"), ("0,1+0,2", "0,3")] {
+        for (q, r) in [
+            ("18% de 240", "43,2"),
+            ("18% of 240", "43,2"),
+            ("240 + 10%", "264"),
+            ("2+3*4", "14"),
+            ("-2^2", "-4"),
+            ("2^3^2", "512"),
+            ("(1,5+1)*2", "5"),
+            ("1000000/2", "500\u{202f}000"),
+            ("5!", "120"),
+            ("sqrt(16)+1", "5"),
+            ("0,1+0,2", "0,3"),
+        ] {
             assert_eq!(val(q).as_deref(), Some(r), "{q}");
         }
-        for q in ["firefox", "2024", "1/0", "c++", "a-b", "(((", "rapport-2024"] { assert_eq!(val(q), None, "{q}") }
+        for q in [
+            "firefox",
+            "2024",
+            "1/0",
+            "c++",
+            "a-b",
+            "(((",
+            "rapport-2024",
+        ] {
+            assert_eq!(val(q), None, "{q}")
+        }
         assert_eq!(calc(&"(".repeat(5000)), None);
     }
     #[test]
@@ -351,12 +671,23 @@ mod tests {
     }
     #[test]
     fn calcul_de_dates() {
-        assert_eq!(val("dans 45 jours").as_deref(), Some("dimanche 7 février 2027"));
-        assert_eq!(val("dans 1 mois").as_deref(), Some("dimanche 24 janvier 2027"));
-        assert_eq!(val("il y a 2 semaines").as_deref(), Some("jeudi 10 décembre 2026"));
+        assert_eq!(
+            val("dans 45 jours").as_deref(),
+            Some("dimanche 7 février 2027")
+        );
+        assert_eq!(
+            val("dans 1 mois").as_deref(),
+            Some("dimanche 24 janvier 2027")
+        );
+        assert_eq!(
+            val("il y a 2 semaines").as_deref(),
+            Some("jeudi 10 décembre 2026")
+        );
         assert_eq!(val("jours avant 31/12").as_deref(), Some("7 jours"));
         assert_eq!(val("jours depuis 23/12").as_deref(), Some("1 jour"));
-        for q in ["dans 3", "dans la rue", "dans 99999999 ans", "jours avant"] { assert_eq!(val(q), None, "{q}") }
+        for q in ["dans 3", "dans la rue", "dans 99999999 ans", "jours avant"] {
+            assert_eq!(val(q), None, "{q}")
+        }
     }
     #[test]
     fn minuteurs() {
@@ -370,7 +701,10 @@ mod tests {
     }
     #[test]
     fn agenda() {
-        let e = |q: &str| match parse(q, now()) { Some(Intent::Event { title, at }) => format!("{title}|{}", at.format("%m-%d %H:%M")), x => format!("{x:?}") };
+        let e = |q: &str| match parse(q, now()) {
+            Some(Intent::Event { title, at }) => format!("{title}|{}", at.format("%m-%d %H:%M")),
+            x => format!("{x:?}"),
+        };
         assert_eq!(e("Gym Fri 7am"), "Gym|12-25 07:00");
         assert_eq!(e("Gym ven 7h"), "Gym|12-25 07:00");
         assert_eq!(e("Dentiste 12/01 à 14h30"), "Dentiste|01-12 14:30");
@@ -380,5 +714,10 @@ mod tests {
         assert_eq!(parse("rapport", now()), None);
     }
     #[test]
-    fn taches() { assert_eq!(parse("todo Acheter du pain", now()), Some(Intent::Todo("Acheter du pain".into()))); }
+    fn taches() {
+        assert_eq!(
+            parse("todo Acheter du pain", now()),
+            Some(Intent::Todo("Acheter du pain".into()))
+        );
+    }
 }
