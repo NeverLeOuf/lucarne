@@ -9,7 +9,18 @@ using System; using System.Runtime.InteropServices;
 public static class Souris {
     [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
     [DllImport("user32.dll")] static extern void mouse_event(uint f, int x, int y, uint d, IntPtr e);
+    [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(long p);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr h, System.Text.StringBuilder s, int n);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr FindWindow(string c, string t);
+    [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+    [DllImport("user32.dll")] static extern short GetAsyncKeyState(int k);
     static int X, Y;
+    /// Ce que Windows voit à cet instant : la fenêtre sous la souris, le bouton, la petite image du glisser.
+    public static string Vu() {
+        var s = new System.Text.StringBuilder(99); GetClassName(WindowFromPoint(((long)Y << 32) | (uint)X), s, 99);
+        var d = FindWindow("SysDragImage", null);
+        return "sous la souris " + s + ", bouton " + (GetAsyncKeyState(1) < 0) + ", image " + (d != IntPtr.Zero) + " " + IsWindowVisible(d);
+    }
     public static void To(int x, int y) {
         for (int i = 1; i <= 25; i++) { SetCursorPos(X + (x - X) * i / 25, Y + (y - Y) * i / 25); mouse_event(1, 0, 0, 0, IntPtr.Zero); System.Threading.Thread.Sleep(16); }
         X = x; Y = y;
@@ -22,22 +33,34 @@ $dir = "$env:APPDATA\lucarne"; $null = New-Item -ItemType Directory -Force $dir
 '{"welcomed":true,"hints":false,"split":false,"mode":"fixe","theme":"clair","hub_hover":false}' | Set-Content "$dir\config.json"
 $image = Join-Path ([IO.Path]::GetTempPath()) 'photo.png'
 Copy-Item assets\essai-lecture.png $image -Force
+$log = Join-Path ([IO.Path]::GetTempPath()) 'source.txt'
+Remove-Item $log -ErrorAction SilentlyContinue
 # La source : le bouton gauche enfoncé donne le fichier à gauche, du texte à droite.
 $form = @'
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+function Note($t) { Add-Content 'JOURNAL' "$(Get-Date -Format ss.fff) $t" }
 $f = New-Object Windows.Forms.Form; $f.StartPosition = 'Manual'; $f.Bounds = '100,400,600,300'; $f.Text = 'Source'; $f.TopMost = $true; $f.BackColor = 'Orange'
 $f.Add_Shown({ $f.Activate() })
 $f.Add_MouseDown({
+    Note "enfoncé $($_.X)"
+    try {
     $d = New-Object Windows.Forms.DataObject
     if ($_.X -lt 300) { $l = New-Object Collections.Specialized.StringCollection; [void]$l.Add('IMAGE'); $d.SetFileDropList($l) } else { $d.SetText('Un texte glissé') }
     $b = New-Object Drawing.Bitmap 48, 48
-    [void]$f.DoDragDrop($d, 'Copy', $b, (New-Object Drawing.Point 8, 8), $true)
+    Note "fini $($f.DoDragDrop($d, 'Copy', $b, (New-Object Drawing.Point 8, 8), $true))"
+    } catch { Note "erreur $_" }
 })
 [void]$f.ShowDialog()
-'@.Replace('IMAGE', $image)
+'@.Replace('IMAGE', $image).Replace('JOURNAL', $log)
 # Pas de « -WindowStyle Hidden » : Windows cacherait aussi la fenêtre d'essai, et la souris ne tiendrait rien.
 $source = Start-Process pwsh -PassThru -NoNewWindow -ArgumentList '-NoProfile', '-STA', '-EncodedCommand', ([Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($form)))
-$p = Start-Process $Exe -PassThru
+Start-Sleep 5
+# D'abord sans Lucarne : si rien n'est tenu ici, c'est l'essai qui est faux, pas la barre.
+[Souris]::To(250, 560); [Souris]::Down(); [Souris]::Up(); Start-Sleep 2
+[Souris]::Down(); Start-Sleep 1; [Souris]::To(300, 620); Start-Sleep 1
+Write-Host "Sans Lucarne : $([Souris]::Vu())"
+[Souris]::Up(); Start-Sleep 1
+$p = Start-Process $Exe -PassThru -RedirectStandardError "$Out\depot-erreurs.txt"
 Start-Sleep 8
 $r = [Windows.Forms.Screen]::PrimaryScreen.Bounds
 $mid = [int]($r.Width / 2)
@@ -57,11 +80,13 @@ function Moved($a, $b) { $n = 0; for ($y = 70; $y -lt 130; $y += 2) { for ($x = 
 $rest = Shot 'repos'
 $c = $rest.GetPixel(400, 600); Say ($c.R -gt 200 -and $c.B -lt 60) "la fenêtre d'essai se voit ($($c.Name))"
 [Souris]::Down(); [Souris]::To(300, 620); Start-Sleep 2
+Write-Host "Avec Lucarne : $([Souris]::Vu())"
 $n = Moved $rest (Shot 'commence'); Say ($n -gt 1500) "un glisser commence loin d'elle, l'encoche s'ouvre ($n points)"
 [Souris]::Up(); Start-Sleep 3
 $n = Moved $rest (Shot 'annule'); Say ($n -lt 100) "lâché ailleurs, elle s'efface ($n points)"
 [Souris]::To(250, 560); [Souris]::Down(); [Souris]::To($mid, 90); Start-Sleep 1
 $null = Shot 'dessus'
+Write-Host "Sur l'encoche : $([Souris]::Vu())"
 [Souris]::Up(); Start-Sleep 3
 $null = Shot 'image'
 $store = Get-ChildItem $env:APPDATA, $env:LOCALAPPDATA -Recurse -Filter '*.json' -ErrorAction SilentlyContinue | Where-Object { $_.FullName -match 'lucarne' -and (Select-String -Path $_ -SimpleMatch 'photo.png' -Quiet) }
@@ -72,4 +97,5 @@ $n = Moved $rest (Shot 'texte'); Say ($n -gt 1500) "le texte lâché reste dans 
 [Souris]::To(650, 700)
 & $Exe quit; Start-Sleep 2
 foreach ($x in $p, $source) { if (-not $x.HasExited) { $x.Kill() } }
+if ($bad) { Get-Content $log, "$Out\depot-erreurs.txt" -ErrorAction SilentlyContinue | Write-Host }
 if ($bad) { throw "Raté : $bad essais" }
