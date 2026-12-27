@@ -244,7 +244,10 @@ fn cut(t: &str) -> String {
 fn clip(s: &S) -> Result<String, String> {
     let (on, t) = {
         let d = s.get();
-        (d.cfg.clipboard, d.clips.front().cloned())
+        (
+            d.cfg.clipboard,
+            d.clips.front().and_then(|c| c.as_text()).map(str::to_owned),
+        )
     };
     if !on {
         return Err("L'historique du presse-papiers est coupé dans les réglages.".into());

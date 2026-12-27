@@ -90,7 +90,7 @@ impl Island for Meters {
                     }
                     if b.secondary_clicked() {
                         cx.peek.dismiss();
-                        cx.toggle(Open::Studio);
+                        cx.ask(Ask::BarMenu(Slot::Meters));
                     }
                     x += w;
                     continue;
@@ -126,7 +126,7 @@ impl Island for Meters {
                         cx.peek.hover = Some((
                             format!("widget {wid:?}"),
                             format!(
-                                "{} — {detail}\nClic : ouvrir · Clic droit : Studio",
+                                "{} — {detail}\nClic : ouvrir · Clic droit : menu",
                                 wid.title()
                             ),
                             q.center().x,
@@ -146,7 +146,7 @@ impl Island for Meters {
                     }
                     if b.secondary_clicked() {
                         cx.peek.dismiss();
-                        cx.toggle(Open::Studio);
+                        cx.ask(Ask::BarMenu(Slot::Meters));
                     }
                     x += w;
                     continue;
@@ -223,7 +223,7 @@ impl Island for Meters {
         }
         if resp.secondary_clicked() {
             cx.peek.dismiss();
-            cx.toggle(Open::Studio)
+            cx.ask(Ask::BarMenu(Slot::Meters))
         }
     }
 }

@@ -13,6 +13,7 @@ mod status;
 // Les panneaux.
 mod app;
 mod arrange;
+mod bar_menu;
 mod bluetooth;
 mod calendar;
 mod clip;
@@ -583,10 +584,18 @@ impl Shell {
             || self.pieces.pill.tall
             || self.peek.visible()
     }
+    /// Une fenêtre plein écran (jeu ou vidéo) couvre cet écran : même en mode Toujours visible, la barre s'efface.
+    fn fullscreen_here(&self) -> bool {
+        !self.v.desktop && self.v.windows.iter().any(|w| self.here(w) && w.fullscreen)
+    }
+    /// Barre fixe active : réserve sa place sauf quand un jeu ou une vidéo plein écran est affiché.
+    pub fn fixed_active(&self) -> bool {
+        self.v.cfg.mode == Show::Fixed && !self.fullscreen_here()
+    }
     /// Barre toujours visible : elle réserve sa place, les fenêtres s'arrêtent dessous.
     #[cfg(windows)]
     pub fn fixed(&self) -> bool {
-        self.v.cfg.mode == Show::Fixed
+        self.fixed_active()
     }
     /// La pilule prend la forme d'une encoche soudée au bord.
     pub fn notched(&self) -> bool {
@@ -751,10 +760,15 @@ impl Shell {
         match a {
             Ask::Open(o) => self.set_open(o),
             Ask::Toggle(o) => self.toggle(o),
-            Ask::Hub(tab) => self.hub_at(tab),
-            Ask::Page(tab) => {
-                self.pieces.hub.tab = tab;
-                self.set_open(Open::Hub)
+            Ask::Hub(tab) | Ask::Page(tab) => self.hub_at(tab),
+            Ask::BarMenu(slot) => {
+                if self.open == Open::BarMenu && self.pieces.bar_menu.anchor == slot {
+                    self.set_open(Open::None);
+                } else {
+                    self.set_open(Open::None);
+                    self.pieces.bar_menu.anchor = slot;
+                    self.set_open(Open::BarMenu);
+                }
             }
             Ask::Day(d) => {
                 self.set_open(Open::Calendar);
@@ -1396,7 +1410,7 @@ impl Shell {
                 } else {
                     self.v.cfg.mode
                 } {
-                    Show::Fixed => false,
+                    Show::Fixed => self.fullscreen_here(),
                     Show::Hidden => true,
                     Show::Dodge => {
                         !self.v.desktop
@@ -1511,9 +1525,10 @@ impl Shell {
 
     fn hover_logic(&mut self, ctx: &Context, _now: DateTime<Local>) {
         let t = ctx.input(|i| i.time);
+        let margin = if self.open == Open::Hub { 12.0 } else { 4.0 };
         let over = ctx.input(|i| i.pointer.hover_pos()).is_some_and(|m| {
             self.see()
-                .reach(self.seen(Slot::Pill).expand(4.0), Slot::Pill)
+                .reach(self.seen(Slot::Pill).expand(margin), Slot::Pill)
                 .contains(m)
         });
         if over {
@@ -1523,22 +1538,23 @@ impl Shell {
             Open::None | Open::Welcome
                 if self.v.cfg.hub_hover
                     && over
+                    && !ctx.input(|i| i.pointer.any_down())
                     && !self.v.drag.over
                     && self.pieces.pill.hoverable()
                     && self.pieces.pill.cell != Some(pill::Cell::Guide) =>
             {
                 let st = *self.hover_since.get_or_insert(t);
-                if t - st > 0.32 {
+                if t - st > 0.34 {
                     if let Some(c) = self.pieces.pill.cell {
                         self.pieces.hub.tab = c.tab()
                     }
                     self.set_open(Open::Hub);
                     ctx.request_repaint()
                 } else {
-                    ctx.request_repaint_after_secs((0.33 - (t - st) as f32).max(0.0))
+                    ctx.request_repaint_after_secs((0.35 - (t - st) as f32).max(0.0))
                 }
             }
-            // Un texte commencé retient le panneau ; un champ vide ne le retient qu'un moment.
+            // Un texte commencé retient le panneau ; un champ vide ou une lecture au survol garde une marge confortable.
             Open::Hub
                 if !over
                     && !self.by_key
@@ -1546,7 +1562,7 @@ impl Shell {
                     && !ctx.input(|i| i.pointer.any_down()) =>
             {
                 let st = *self.leave_since.get_or_insert(t);
-                let wait = if self.typing { 3.0 } else { 0.35 };
+                let wait = if self.typing { 3.0 } else { 0.55 };
                 if t - st > wait {
                     self.set_open(Open::None);
                     ctx.request_repaint()
@@ -2646,8 +2662,8 @@ mod essais {
         };
         let r = b.shell.seen(Slot::Bubble);
         assert!((r.center() - pos2(800.0, 450.0)).length() < 1.0);
-        // La deuxième carte : l'effet est immédiat, l'accueil reste.
-        clic(&mut b, pos2(r.center().x, r.top() + 150.0));
+        // La deuxième carte (PRO) : l'effet est immédiat, l'accueil reste.
+        clic(&mut b, pos2(r.left() + r.width() * 0.37, r.top() + 150.0));
         b.images(30, vec![]);
         assert!(b.s.get().cfg.is_preset(crate::config::PRO) && b.shell.open == Open::Welcome);
         let suite = |b: &mut Banc| {
@@ -2965,19 +2981,27 @@ mod essais {
     #[test]
     fn copies_tres_longues() {
         let mut b = Banc::new();
-        b.s.get().clips = ["Été", "deux"].map(String::from).into();
+        b.s.get().clips = ["Été", "deux"].map(ClipEntry::from).into();
         let a = b.shell.pieces.clip.copies("", &b.s);
         assert!(a.len() == 2 && Arc::ptr_eq(&a, &b.shell.pieces.clip.copies("", &b.s)));
-        assert_eq!(*b.shell.pieces.clip.copies("ete", &b.s), ["Été"]);
-        b.s.get().clips.push_front("ete\n".repeat(200_000));
+        assert_eq!(
+            *b.shell.pieces.clip.copies("ete", &b.s),
+            [ClipEntry::from("Été")]
+        );
+        b.s.get()
+            .clips
+            .push_front(ClipEntry::from("ete\n".repeat(200_000)));
         assert_eq!(b.shell.pieces.clip.copies("ete", &b.s).len(), 2);
         // Au plafond, une copie de plus ne change pas le nombre.
         {
             let mut d = b.s.get();
-            d.clips.push_front("neuf".into());
+            d.clips.push_front(ClipEntry::from("neuf"));
             d.clips.truncate(3)
         }
-        assert_eq!(b.shell.pieces.clip.copies("", &b.s)[0], "neuf");
+        assert_eq!(
+            b.shell.pieces.clip.copies("", &b.s)[0],
+            ClipEntry::from("neuf")
+        );
         b.s.get().clips.clear();
         assert!(b.shell.pieces.clip.copies("", &b.s).is_empty());
         let ctx = Context::default();
@@ -3606,6 +3630,7 @@ mod essais {
         let mut b = Banc::new();
         {
             let mut d = b.s.get();
+            d.cfg.mode = Show::Dodge;
             (d.windows[0].top, d.windows[0].low) = (true, true);
         }
         b.images(10, vec![]);
@@ -3628,6 +3653,7 @@ mod essais {
         // Une fenêtre de l'autre écran ne cache pas cette barre, une d'ici si.
         {
             let mut d = b.s.get();
+            d.cfg.mode = Show::Dodge;
             (d.windows[0].top, d.windows[0].low, d.windows[0].out) = (true, true, "HDMI-1".into());
         }
         b.images(10, vec![]);
@@ -3731,6 +3757,7 @@ mod essais {
         {
             let mut d = b.s.get();
             d.cfg.set_layout(1);
+            d.cfg.mode = Show::Dodge;
             d.cfg.edge = Edge::Wide;
             for w in &mut d.windows {
                 w.low = true
@@ -3847,7 +3874,7 @@ mod essais {
         ask(&b, "notes");
         b.images(60, vec![]);
         assert!((w(&b) - rest).abs() < 1.0);
-        b.s.get().clips = ["bonjour"].map(String::from).into();
+        b.s.get().clips = ["bonjour"].map(ClipEntry::from).into();
         ask(&b, "presse_papiers");
         b.images(60, vec![]);
         assert!(w(&b) > rest + 100.0 && b.shell.pieces.pill.alert());
@@ -3968,5 +3995,50 @@ mod essais {
         assert!(left.width() > 40.0);
         assert!(!left.shrink(0.5).intersects(pill.shrink(0.5)));
         assert!(!pill.shrink(0.5).intersects(right.shrink(0.5)));
+    }
+    /// Par défaut la barre est toujours visible, et ne s'efface que devant un plein écran (jeu ou vidéo).
+    #[test]
+    fn toujours_visible_sauf_plein_ecran() {
+        let mut b = Banc::new();
+        b.s.get().cfg.welcomed = true;
+        assert_eq!(b.s.get().cfg.mode, Show::Fixed);
+        // Une fenêtre normale qui touche les bords ne cache pas la barre par défaut.
+        b.s.get().windows = vec![Win {
+            id: "1".into(),
+            title: "Navigateur".into(),
+            top: true,
+            low: true,
+            fullscreen: false,
+            ..Default::default()
+        }];
+        b.images(30, vec![]);
+        assert!(!b.shell.vis_of(Slot::Dock).hidden && !b.shell.vis_of(Slot::Pill).hidden);
+        assert!(b.shell.fixed_active());
+        // En plein écran, la barre et l'encoche s'effacent et rendent toute la place.
+        b.s.get().windows[0].fullscreen = true;
+        b.images(30, vec![]);
+        assert!(b.shell.vis_of(Slot::Dock).hidden && b.shell.vis_of(Slot::Pill).hidden);
+        assert!(!b.shell.fixed_active());
+    }
+    /// Menu clic droit (BarMenu) et entrées riches (images/fichiers) du presse-papiers.
+    #[test]
+    fn menu_clic_droit_et_presse_papiers_riche() {
+        let mut b = Banc::new();
+        b.s.get().cfg.welcomed = true;
+        b.shell.obey(Ask::BarMenu(Slot::Pill));
+        b.images(20, vec![]);
+        assert_eq!(b.shell.open, Open::BarMenu);
+        let img = ClipEntry::Image {
+            path: std::path::PathBuf::from("/tmp/capture.png"),
+            w: 1920,
+            h: 1080,
+        };
+        let files = ClipEntry::Files(vec![std::path::PathBuf::from("/tmp/photo.webp")]);
+        assert!(img.thumb_path().is_some() && files.thumb_path().is_some());
+        b.s.get().clips = [img, files, ClipEntry::from("#3b82f6")].into();
+        b.shell.set_open(Open::Clip);
+        b.images(20, vec![]);
+        assert_eq!(b.shell.pieces.clip.copies("webp", &b.s).len(), 1);
+        assert_eq!(b.shell.pieces.clip.copies("1920", &b.s).len(), 1);
     }
 }

@@ -9,9 +9,16 @@ use std::{
     collections::HashMap,
     io::Read,
     path::{Path, PathBuf},
-    sync::mpsc,
+    sync::{
+        Mutex,
+        atomic::{AtomicBool, Ordering::Relaxed},
+        mpsc,
+    },
     time::Duration,
 };
+
+static PANEL_LOCK: Mutex<()> = Mutex::new(());
+static STOPPING: AtomicBool = AtomicBool::new(false);
 use zbus::{
     blocking::MessageIterator,
     zvariant::{Fd, OwnedValue, Value},
@@ -117,6 +124,9 @@ pub fn start(s: &S) {
             key(&g, z, &on)
         });
         loop {
+            if STOPPING.load(Relaxed) {
+                return;
+            }
             let (g, zen, bars) = look();
             let k = key(&g, zen, &bars);
             if k != last {
@@ -128,14 +138,15 @@ pub fn start(s: &S) {
                 super::kwin::auto_desks(auto)
             }
             let on = c.get().cfg.hide_taskbar;
-            if on != was || (!on && saved_path().exists()) {
+            if !STOPPING.load(Relaxed) && (on != was || (!on && saved_path().exists())) {
                 if let Err(m) = replace_panel(on) {
                     c.toast(m)
                 }
                 was = on;
             }
             c.pause(Duration::from_secs(5), |d| {
-                d.cfg.hide_taskbar != was
+                STOPPING.load(Relaxed)
+                    || d.cfg.hide_taskbar != was
                     || d.cfg.desks_auto != auto
                     || key(&d.cfg, d.zen, &d.screens) != last
             });
@@ -695,31 +706,40 @@ fn moves() -> Vec<(String, String, String)> {
     ));
     v
 }
+/// Appelé à la fermeture de Lucarne : empêche tout masquage ultérieur et restaure la barre KDE.
+pub(super) fn restore_on_stop() {
+    STOPPING.store(true, Relaxed);
+    let _ = replace_panel(false);
+}
 /// Range le panneau du bas (il reste joignable au bord de l'écran) et reprend ses touches. L'état d'origine
 /// est écrit avant tout changement : même après un arrêt brutal, le prochain lancement sait le rendre.
 pub fn replace_panel(on: bool) -> Result<(), String> {
+    let _guard = PANEL_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    if on && STOPPING.load(Relaxed) {
+        return Ok(());
+    }
     let f = saved_path();
-    let a = accel().ok_or("Les raccourcis du bureau ne répondent pas")?;
-    let keys = |id: &[&str; 4]| -> Vec<i32> {
+    let keys = |a: &zbus::blocking::Proxy<'static>, id: &[&str; 4]| -> Vec<i32> {
         a.call::<_, _, Vec<i32>>("shortcut", &(&id[..],))
             .unwrap_or_default()
             .into_iter()
             .filter(|k| *k != 0)
             .collect()
     };
-    let set = |id: &[&str; 4], k: &[i32]| {
+    let set = |a: &zbus::blocking::Proxy<'static>, id: &[&str; 4], k: &[i32]| {
         a.call_method("setForeignShortcut", &(&id[..], k))
             .map(|_| ())
             .map_err(e)
     };
     if on {
+        let a = accel().ok_or("Les raccourcis du bureau ne répondent pas")?;
         if !f.exists() {
             let mut sv = Saved { panels: serde_json::from_str(&plasma("print(JSON.stringify(panels().filter(p => p.location == 'bottom').map(p => [p.id, p.hiding])))")?).map_err(|e| e.to_string())?,
                 shapes: serde_json::from_str(&plasma("print(JSON.stringify(panels().filter(p => p.location == 'bottom').map(p => [p.id, String(p.lengthMode), String(p.alignment), p.offset, p.minimumLength, p.maximumLength])))")?).unwrap_or_default(), keys: vec![] };
             for (from, _, _) in moves() {
                 sv.keys.push((
                     from.clone(),
-                    keys(&["plasmashell", &from, "plasmashell", &from]),
+                    keys(&a, &["plasmashell", &from, "plasmashell", &from]),
                 ))
             }
             let _ = std::fs::create_dir_all(data_dir());
@@ -734,18 +754,18 @@ pub fn replace_panel(on: bool) -> Result<(), String> {
                 ["plasmashell", &from, "plasmashell", &from],
                 ["lucarne", &to, "Lucarne", &label],
             );
-            let have = keys(&src);
+            let have = keys(&a, &src);
             let (take, stay): (Vec<i32>, Vec<i32>) = have
                 .into_iter()
                 .partition(|k| to != "search" || *k == META_KEY);
             if take.is_empty() {
                 continue;
             }
-            set(&src, &stay)?;
-            let mut mine = keys(&dst);
+            set(&a, &src, &stay)?;
+            let mut mine = keys(&a, &dst);
             mine.extend(take);
             mine.dedup();
-            set(&dst, &mine)?;
+            set(&a, &dst, &mine)?;
         }
         return Ok(());
     }
@@ -768,20 +788,23 @@ pub fn replace_panel(on: bool) -> Result<(), String> {
                 &format!("(function(){{ const p = panelById({id}); if (p) p.hiding = '{h}'; }})();")
         }
     }
+    // Toujours restaurer la barre Plasma en premier, même si kglobalaccel est déjà coupé lors d'un arrêt système.
     plasma(&js)?;
-    for ((from, to, label), (_, old)) in moves().iter().zip(&sv.keys) {
-        let dst = ["lucarne", to, "Lucarne", label];
-        let mut mine: Vec<i32> = keys(&dst)
-            .into_iter()
-            .filter(|k| !old.contains(k))
-            .collect();
-        if mine.is_empty()
-            && let Some(n) = to.strip_prefix("app").and_then(|n| n.parse::<i32>().ok())
-        {
-            mine.push(app_fallback(n))
+    if let Some(a) = accel() {
+        for ((from, to, label), (_, old)) in moves().iter().zip(&sv.keys) {
+            let dst = ["lucarne", to, "Lucarne", label];
+            let mut mine: Vec<i32> = keys(&a, &dst)
+                .into_iter()
+                .filter(|k| !old.contains(k))
+                .collect();
+            if mine.is_empty()
+                && let Some(n) = to.strip_prefix("app").and_then(|n| n.parse::<i32>().ok())
+            {
+                mine.push(app_fallback(n))
+            }
+            let _ = set(&a, &dst, &mine);
+            let _ = set(&a, &["plasmashell", from, "plasmashell", from], old);
         }
-        set(&dst, &mine)?;
-        set(&["plasmashell", from, "plasmashell", from], old)?;
     }
     std::fs::remove_file(&f).map_err(|e| e.to_string())
 }
