@@ -176,6 +176,7 @@ pub(crate) struct View {
     stash: Vec<std::path::PathBuf>,
     timer: Option<Timer>,
     toast: Option<(String, Instant)>,
+    mcp: Arc<crate::mcp::Mcp>,
     drag: bool,
     drag_pos: Option<Pos2>,
     awake: bool,
@@ -845,6 +846,9 @@ impl Shell {
         v.stash = d.store.stash.clone();
         v.timer = d.store.timer.clone();
         v.toast = d.toast.clone();
+        if !Arc::ptr_eq(&v.mcp, &d.mcp) {
+            v.mcp = d.mcp.clone()
+        }
         (v.drag, v.drag_pos, v.awake, v.quiet) = (
             d.drag_over && self.lead,
             d.drag_pos.filter(|_| self.lead),
@@ -3665,6 +3669,31 @@ mod essais {
         b.s.get().status.cam_by = vec!["pipewire".into()];
         b.images(60, vec![]);
         assert!(w(&b) > rest + 60.0);
+    }
+    /// Un assistant lit : la pilule s'élargit pour le dire, puis reprend sa taille sans qu'on la réveille.
+    #[test]
+    fn lecture_d_un_assistant_dans_la_pilule() {
+        let mut b = Banc::new();
+        let w = |b: &Banc| b.shell.body[Slot::Pill].rect.rect().width();
+        let rest = w(&b);
+        (b.s.get().cfg.mcp, b.s.get().cfg.mcp_allow) = (true, vec![Reach::Files, Reach::Clip]);
+        let ask = |b: &Banc, tool: &str| {
+            crate::mcp::answer(
+                &b.s,
+                &format!(r#"{{"who":"claude-code","tool":"{tool}","args":{{}}}}"#),
+            )
+        };
+        // Refusé ou sans réponse : rien n'a été lu, rien ne se montre.
+        ask(&b, "notes");
+        b.images(60, vec![]);
+        assert!((w(&b) - rest).abs() < 1.0);
+        b.s.get().clips = ["bonjour"].map(String::from).into();
+        ask(&b, "presse_papiers");
+        b.images(60, vec![]);
+        assert!(w(&b) > rest + 100.0 && b.shell.pieces.pill.alert());
+        std::thread::sleep(std::time::Duration::from_millis(6100));
+        b.images(90, vec![]);
+        assert!((w(&b) - rest).abs() < 1.0 && !b.shell.pieces.pill.alert());
     }
     #[test]
     fn jeu_steam_sous_son_lanceur() {

@@ -449,6 +449,8 @@ pub fn start(s: &S) {
         }
     });
     spawn("keys", keys);
+    let c = s.clone();
+    spawn("demandes", move || super::ask_win::listen(&c));
     for (n, f) in [
         ("windows", win_loop as fn(&S)),
         ("status", super::sound_win::status_loop),

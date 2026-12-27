@@ -38,6 +38,10 @@ mod tray;
 #[cfg(target_os = "linux")]
 pub use tray::{replace_panel, tray_icon};
 #[cfg(windows)]
+mod ask_win;
+#[cfg(windows)]
+pub use ask_win::ask;
+#[cfg(windows)]
 #[path = "desk_win.rs"]
 pub mod desk;
 #[cfg(windows)]

@@ -1860,8 +1860,93 @@ impl Settings {
             }
         });
     }
+    /// Ce que les assistants IA de l'ordinateur peuvent demander, comment les brancher, et ce qu'ils ont demandé.
+    fn ai_card(&mut self, ui: &mut Ui, t: &Theme) {
+        card(ui, t, "Assistants IA", |ui| {
+            line(
+                ui,
+                t,
+                "Ouvrir Lucarne aux assistants",
+                "Claude Code, Antigravity et d'autres peuvent demander ce que tu coches, rien de plus. Lucarne n'envoie rien, mais un assistant transmet ce qu'il lit à son propre service.",
+                |ui| {
+                    toggle(ui, &mut self.c.mcp, t);
+                },
+            );
+            if !self.c.mcp {
+                return;
+            }
+            ui.horizontal_wrapped(|ui| {
+                for r in Reach::ALL {
+                    let on = self.c.mcp_allow.contains(&r);
+                    if pick(ui, "", r.label(), on, t).clicked() {
+                        if on {
+                            self.c.mcp_allow.retain(|x| *x != r)
+                        } else {
+                            self.c.mcp_allow.push(r)
+                        }
+                    }
+                }
+            });
+            if self.c.mcp_allow.iter().any(|r| r.private()) {
+                ui.label(
+                    RichText::new("Copies et notes peuvent contenir un mot de passe. Lucarne retient ceux qu'elle reconnaît, pas tous.")
+                        .font(regular(12.0))
+                        .color(t.warn),
+                );
+            }
+            let mut copy = |text: String, say: &str| {
+                self.msg = Some((say.into(), false));
+                crate::services::spawn("copier", move || {
+                    let _ = crate::sys::copy(&text);
+                })
+            };
+            line(
+                ui,
+                t,
+                "Brancher Claude Code",
+                "Copie une commande, à coller une seule fois dans un terminal.",
+                |ui| {
+                    if button(ui, "", "Copier la commande", false, t).clicked() {
+                        copy(crate::mcp::claude_command(), "Commande copiée")
+                    }
+                },
+            );
+            line(
+                ui,
+                t,
+                "Brancher un autre assistant",
+                "Copie un bloc JSON pour son fichier de serveurs MCP. Antigravity : ~/.gemini/config/mcp_config.json.",
+                |ui| {
+                    if button(ui, "", "Copier le bloc", false, t).clicked() {
+                        copy(crate::mcp::json_config(), "Bloc copié")
+                    }
+                },
+            );
+            let m = self.s.get().mcp.clone();
+            if !m.log.is_empty() {
+                ui.label(RichText::new("Dernières demandes").font(semi(13.0)));
+                ui.scope(|ui| {
+                    ui.spacing_mut().item_spacing.y = 4.0;
+                    for a in m.log.iter().take(5) {
+                        ui.label(
+                            RichText::new(format!(
+                                "{}   {} : {}{}",
+                                a.at.format("%H:%M"),
+                                a.who,
+                                a.what.label(),
+                                if a.ok { "" } else { ", sans réponse" }
+                            ))
+                            .font(regular(12.0))
+                            .color(t.dim),
+                        );
+                    }
+                });
+            }
+        });
+    }
     fn data_page(&mut self, ui: &mut Ui, t: &Theme) {
         self.agendas_card(ui, t);
+        self.ai_card(ui, t);
         card(ui, t, "Recherche", |ui| {
             let told = self
                 .wait

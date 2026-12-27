@@ -23,6 +23,7 @@ pub(crate) enum Cell {
     Alert,
     Controls,
     Live,
+    Mcp,
     Guide,
 }
 impl Cell {
@@ -33,7 +34,7 @@ impl Cell {
             Cell::Media => 1,
             Cell::Timer => 2,
             Cell::Alert => 3,
-            Cell::Controls | Cell::Live | Cell::Guide => 5,
+            Cell::Controls | Cell::Live | Cell::Mcp | Cell::Guide => 5,
         }
     }
 }
@@ -65,6 +66,7 @@ pub(super) struct Pill {
     here: Vec<Cell>, // compartiments déjà montrés : un nouveau se glisse parmi eux
     pub tall: bool,
     pub hinge: Vec2, // l'heure dans la pilule, depuis le milieu de son bord
+    read: bool,      // un assistant vient de lire la dernière copie ou les notes
 }
 impl Default for Pill {
     fn default() -> Self {
@@ -90,16 +92,18 @@ impl Default for Pill {
             here: vec![],
             tall: false,
             hinge: vec2(0.0, H / 2.0),
+            read: false,
         }
     }
 }
 impl Pill {
     /// Mérite d'apparaître même quand la barre est cachée.
     pub fn alert(&self) -> bool {
-        matches!(
-            self.mode,
-            Mode::Notif | Mode::Done(_) | Mode::Drop | Mode::Toast(_) | Mode::Headset(..)
-        )
+        self.read
+            || matches!(
+                self.mode,
+                Mode::Notif | Mode::Done(_) | Mode::Drop | Mode::Toast(_) | Mode::Headset(..)
+            )
     }
     /// L'heure est là, et rien ne la remplace.
     pub fn idle(&self) -> bool {
@@ -168,6 +172,7 @@ impl Pill {
             self.dev_at = Some((Instant::now(), n.clone(), *b))
         }
         self.dev = Some(dev);
+        self.read = v.mcp.now().is_some_and(|a| a.what.private());
         let code = v.notifs.first().is_some_and(|n| n.code.is_some());
         let soon = v.events.iter().filter(|e| !e.all_day).any(|e| {
             let m = (e.at - now).num_seconds();
@@ -235,6 +240,9 @@ impl Pill {
             _ => Some(0.25),
         };
         if let Some(n) = next {
+            ctx.request_repaint_after_secs(n)
+        }
+        if let Some(n) = v.mcp.left() {
             ctx.request_repaint_after_secs(n)
         }
     }
@@ -355,6 +363,8 @@ impl Island for Pill {
                     Some(Cell::Alert) => cx.ask(Ask::Page(3)),
                     Some(Cell::Timer) => cx.ask(Ask::Page(2)),
                     Some(Cell::Controls | Cell::Live) => cx.ask(Ask::Page(5)),
+                    // Là où l'on coupe, et où se lisent les dernières demandes.
+                    Some(Cell::Mcp) => cx.s.act(Action::Tool(vec!["settings".into()])),
                     _ => cx.go(Open::Calendar),
                 },
             }
@@ -688,6 +698,20 @@ impl Pill {
                         right - tx + 1.0,
                     );
                 }
+                Cell::Mcp => {
+                    let Some(a) = cx.v.mcp.now() else { continue };
+                    let c = if a.what.private() { t.warn } else { t.accent };
+                    text(&p, lead, Align2::CENTER_CENTER, ic::EYE, icon_fill(18.0), c);
+                    text_clip(
+                        &p,
+                        pos2(tx, y),
+                        Align2::LEFT_CENTER,
+                        &a.say(),
+                        semi(13.0),
+                        t.text,
+                        right - tx + 1.0,
+                    );
+                }
                 Cell::Alert => {
                     let Some(a) = cx.v.alert else { continue };
                     text(
@@ -879,6 +903,12 @@ fn cells(p: &Painter, cx: &Look) -> Vec<(Cell, f32)> {
         v.push((
             Cell::Live,
             12.0 + 18.0 + 8.0 + width(p, &s, semi(13.0)).min(130.0) + 16.0,
+        ))
+    }
+    if let Some(a) = cx.v.mcp.now() {
+        v.push((
+            Cell::Mcp,
+            12.0 + 18.0 + 8.0 + width(p, &a.say(), semi(13.0)).min(230.0) + 16.0,
         ))
     }
     // Réseau et son, sauf quand leurs boutons sont déjà juste à côté.

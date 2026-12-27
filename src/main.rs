@@ -10,6 +10,7 @@ mod ics;
 mod index;
 mod knobs;
 mod launch;
+mod mcp;
 mod query;
 mod services;
 mod shell;
@@ -32,6 +33,7 @@ lucarne notes [fichier]     bloc-notes
 lucarne calc                calculatrice
 lucarne photos [image]      visionneuse
 lucarne settings            réglages
+lucarne mcp                 répond aux assistants IA (à autoriser dans les réglages)
 lucarne hotkey [restore]    donne Alt+Espace à Lucarne, ou le rend
 lucarne remove              retire ce que l'AppImage a posé, garde notes et réglages
 lucarne --version           version
@@ -64,6 +66,7 @@ fn main() {
         Some("files") if a.get(1).is_some_and(|x| x == "--rendre") => {
             sys::desk::manager(Some(false)).map(|_| ())
         }
+        Some("mcp") => mcp::serve(),
         Some("settings") if sys::send("prefs") => Ok(()),
         Some(t @ ("files" | "tasks" | "notes" | "calc" | "photos" | "settings")) => {
             tools::run(t, a.get(1).map_or("", String::as_str))

@@ -95,6 +95,34 @@ impl Bus {
             });
         }
     }
+    /// Une demande qui attend une réponse. Faite à part : le disque peut tarder, et KWin parle par la même porte.
+    async fn ask(&self, line: String) -> String {
+        type Slot = std::sync::Arc<std::sync::Mutex<(Option<String>, Option<std::task::Waker>)>>;
+        let (slot, s) = (Slot::default(), self.0.clone());
+        let out = slot.clone();
+        spawn("demande", move || {
+            let r = crate::mcp::answer(&s, &line);
+            let w = {
+                let mut g = out.lock().unwrap_or_else(|e| e.into_inner());
+                g.0 = Some(r);
+                g.1.take()
+            };
+            if let Some(w) = w {
+                w.wake()
+            }
+        });
+        std::future::poll_fn(move |c| {
+            let mut g = slot.lock().unwrap_or_else(|e| e.into_inner());
+            match g.0.take() {
+                Some(r) => std::task::Poll::Ready(r),
+                None => {
+                    g.1 = Some(c.waker().clone());
+                    std::task::Poll::Pending
+                }
+            }
+        })
+        .await
+    }
     /// Appelé par notre script KWin à chaque changement de fenêtre.
     fn windows(&self, json: &str) {
         super::kwin::windows(&self.0, json)
@@ -140,6 +168,16 @@ pub fn send(cmd: &str) -> bool {
         gone(c)
     }
     true
+}
+
+/// Pose une question à l'instance en cours. Rien si aucune ne tourne, ou si elle ne connaît pas encore les questions.
+pub fn ask(line: &str) -> Option<String> {
+    session()?
+        .call_method(Some(NAME), "/", Some(NAME), "Ask", &(line,))
+        .ok()?
+        .body()
+        .deserialize()
+        .ok()
 }
 
 /// Attend l'arrêt réel : relancée aussitôt, Lucarne se croirait sinon déjà ouverte. Figée, elle est arrêtée de force.

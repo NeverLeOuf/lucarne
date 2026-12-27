@@ -600,6 +600,38 @@ pub fn all(c: &Config) -> Vec<Knob> {
         true,
         Flip,
         U,
+        "mcp",
+        "Ouvrir Lucarne aux assistants IA",
+        "mcp claude antigravity agent intelligence artificielle",
+        ic::EYE,
+        flip(|c| &mut c.mcp),
+    );
+    add(
+        c.mcp,
+        Many,
+        U,
+        "mcp_allow",
+        "Ce que les assistants IA peuvent demander",
+        "mcp claude presse-papiers notes agenda fichiers minuteur",
+        ic::EYE,
+        Reach::ALL
+            .iter()
+            .map(|&r| {
+                let on = c.mcp_allow.contains(&r);
+                way(r.label(), on, &|c| {
+                    if on {
+                        c.mcp_allow.retain(|x| *x != r)
+                    } else {
+                        c.mcp_allow.push(r)
+                    }
+                })
+            })
+            .collect(),
+    );
+    add(
+        true,
+        Flip,
+        U,
         "expert",
         "Tous les réglages",
         "avancé expert essentiel simple options",
