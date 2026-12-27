@@ -150,7 +150,7 @@ pub struct Shell {
     outs: bool,
     anim: std::collections::HashMap<String, extras::Anim>,
     gen_: u64,
-    glide: Option<SpringRect>,
+    hub_light: Option<Spring>, glide: Option<SpringRect>,
     pub(crate) peek: extras::Peek,
     now: f64,
     menu_id: String,
@@ -200,21 +200,18 @@ impl Shell {
             img: Images::new(ctx), hunt: Latest::new(ctx), s, t, from: t, to: t, fade: 1.0, v: View::default(), open: Open::None, body: Slots(std::array::from_fn(|_| Body::new())),
             first: true, hover_since: None, leave_since: None, pill: Default::default(), search: Default::default(), cal: Default::default(), todo_input: String::new(),
             id: 0, screen: String::new(), lead: true, super_held: false, held_open: false, held_until: 0.0, active: None, focus_seen: false, quit: false, prefs: None, vis: Default::default(), app_key: String::new(), vol_ring: None, outs: false,
-            anim: Default::default(), gen_: 0, glide: None, peek: Default::default(), now: 0.0, menu_id: String::new(), menu_app: None, front: String::new(), menu_path: vec![], shown_w: vec![], sound_sel: 0, hub_tab: 0, back: Open::None, trail: vec![], guide_sel: 0, tour: 0.0, trying: false, squeezed: vec![], lost: vec![], wave: -9.0, wave_from: Vec2::ZERO, day_sel: None, ticked: None, recents: Default::default(), drag_app: None, spin: 0.0, width: 1280.0, want: 0, panes: vec![], glass: Default::default(), full: None, tray_max: 10, by_key: false, dial: 0.0, lyric_at: None,
+            anim: Default::default(), gen_: 0, hub_light: None, glide: None, peek: Default::default(), now: 0.0, menu_id: String::new(), menu_app: None, front: String::new(), menu_path: vec![], shown_w: vec![], sound_sel: 0, hub_tab: 0, back: Open::None, trail: vec![], guide_sel: 0, tour: 0.0, trying: false, squeezed: vec![], lost: vec![], wave: -9.0, wave_from: Vec2::ZERO, day_sel: None, ticked: None, recents: Default::default(), drag_app: None, spin: 0.0, width: 1280.0, want: 0, panes: vec![], glass: Default::default(), full: None, tray_max: 10, by_key: false, dial: 0.0, lyric_at: None,
             was: (Open::None, 0), gauged: vec![],
         }
     }
-    fn target(s: &S) -> Theme {
+    pub(crate) fn target(s: &S) -> Theme {
         let t = crate::tools::theme(s);
         let d = s.get();
         if !d.cfg.frost { return t }
         // Le verre liquide apporte lui-même son fond : sans flou du bureau aussi, il peut rester clair.
-        let mut k = Self::density(&d.cfg, d.blur || d.wall.is_some(), t.dark);
-        // Un fond d'écran à contre-emploi, clair sous un thème sombre ou l'inverse, demande plus de teinte pour rester lisible.
-        if let Some(w) = &d.wall { k = (k + Self::against(w.luma, t.dark)).min(0.95) }
-        t.frost(k)
+        let k = Self::density(&d.cfg, d.blur || d.wall.is_some(), t.dark);
+        t.frost_over(k, d.wall.as_ref().map_or(0.5, |w| w.luma))
     }
-    fn against(luma: f32, dark: bool) -> f32 { if dark { (luma - 0.35).max(0.0) * 0.35 } else { (0.5 - luma).max(0.0) * 0.3 } }
     /// Toujours assez dense pour lire dessus ; sans flou derrière, le fond devient presque plein.
     fn density(c: &Config, blur: bool, dark: bool) -> f32 { let k = if dark { 0.45 } else { 0.54 } + if dark { 0.47 } else { 0.38 } * c.tint.clamp(0.0, 1.0); if blur { k } else { k.max(0.95) } }
     /// Fond d'un îlot ou d'un panneau, dans la matière choisie.
@@ -846,7 +843,7 @@ impl Shell {
             Open::Music => self.music_size(),
             Open::Guide => self.guide_size(),
             Open::Layout => vec2(800.0, 314.0),
-            Open::Quick => vec2(372.0, 362.0 + self.mixer_height() + if self.v.st.brightness.is_some() { 52.0 } else { 0.0 } + if self.v.st.battery.is_some() { 26.0 } else { 0.0 }),
+            Open::Quick => vec2(372.0, 326.0 + self.mixer_height() + if self.v.st.brightness.is_some() { 52.0 } else { 0.0 } + if self.v.st.battery.is_some() { 26.0 } else { 0.0 }),
             Open::Calendar => vec2(344.0, 486.0),
             Open::Prefs => vec2(560.0, 640.0f32.min(self.pill.screen_h - 2.0 * (self.band(true).max(self.band(false)) + 8.0) - BACK)),
             Open::Monitor => vec2(440.0, 520.0),
@@ -975,7 +972,7 @@ impl Shell {
             let q = s.rect();
             let cell = Rect::from_min_size(pos2(r.left() + q.left(), r.top()), vec2(q.width(), r.height()));
             rr(ui.painter(), cell.shrink2(vec2(2.0, 3.0)), 10.0, self.t.raised.gamma_multiply(0.8 * k));
-            rr(ui.painter(), Rect::from_center_size(pos2(cell.left() + u / 2.0, r.bottom() - 4.0), vec2(13.0, 3.0)), 2.0, self.t.fill.gamma_multiply(k));
+            gleam(ui.painter(), pos2(cell.left() + u / 2.0, r.bottom() - 3.5), 14.0, 18.0, &self.t, k);
         }
         for (n, it) in dock.iter().enumerate() {
             let (x, w, grow, near, dy, squash) = place[n];
@@ -1177,7 +1174,7 @@ impl Shell {
         if self.v.outputs.len() > 1 {
             let q = Rect::from_min_size(pos2(l, y - 4.0), vec2(w, 32.0)).translate(vec2(0.0, 4.0));
             let (resp, h) = hot(ui, q, "sortie");
-            rr(&p, q, 10.0, t.surface.lerp_to_gamma(t.raised, h));
+            rr(&p, q, 10.0, t.raised.gamma_multiply(0.45 + 0.45 * h));
             text(&p, pos2(q.left() + 18.0, q.center().y), Align2::CENTER_CENTER, ic::HEADPHONES, icon(14.0), t.accent);
             let cur = self.v.outputs.iter().find(|o| o.2).map_or("Choisir une sortie", |o| o.1.as_str());
             text_clip(&p, pos2(q.left() + 36.0, q.center().y), Align2::LEFT_CENTER, cur, semi(12.0), t.text, w - 70.0);
@@ -1595,22 +1592,58 @@ mod essais {
         b.images(20, vec![]);
         assert!(sous(&b));
     }
+    /// Alt+Espace puis « / » : la barre se règle au clavier, sous les yeux, sans que la recherche se ferme.
+    #[test]
+    fn regler_au_clavier() {
+        let mut b = Banc::new();
+        let tape = |b: &mut Banc, s: &str| b.images(4, vec![egui::Event::Text(s.into())]);
+        let touche = |b: &mut Banc, key: Key| b.images(4, vec![egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() }]);
+        b.s.get().cmds.push(Cmd::Search);
+        b.images(40, vec![]);
+        let date = b.s.get().cfg.show_date;
+        tape(&mut b, "/date");
+        touche(&mut b, Key::Enter);
+        assert!(b.s.get().cfg.show_date != date && b.shell.open == Open::Search, "un interrupteur bascule et la liste reste");
+        touche(&mut b, Key::Enter);
+        assert_eq!(b.s.get().cfg.show_date, date, "Entrée encore : retour en arrière");
+        // Un choix : on entre, on essaie, Échap ramène à la liste puis ferme.
+        b.shell.set_open(Open::None);
+        b.images(30, vec![]);
+        b.s.get().cmds.push(Cmd::Search);
+        b.images(40, vec![]);
+        tape(&mut b, "/disposition");
+        touche(&mut b, Key::Enter);
+        for want in [1, 3, 2] { touche(&mut b, Key::ArrowDown); touche(&mut b, Key::Enter); assert!(b.s.get().cfg.layout() == want && b.shell.open == Open::Search) }
+        touche(&mut b, Key::Escape);
+        assert!(b.shell.open == Open::Search, "Échap revient d'abord à la liste");
+        touche(&mut b, Key::Escape);
+        assert!(b.shell.open == Open::None);
+        // En toutes lettres, sans « / ».
+        b.images(30, vec![]);
+        b.s.get().cmds.push(Cmd::Search);
+        b.images(40, vec![]);
+        tape(&mut b, "animations calmes");
+        touche(&mut b, Key::Enter);
+        assert!(b.s.get().cfg.motion == crate::config::Moves::Calm);
+    }
     /// Les mots se lisent à travers le verre, dans chaque thème, sur un fond d'écran tout noir comme tout blanc.
     #[test]
     fn verre_lisible() {
         use crate::theme::{PALETTES, ratio};
-        let c = Config::default();
-        let mut worst = (99.0f32, String::new());
-        for p in &PALETTES { for dark in [true, false] { for grey in [0u8, 60, 128, 190, 255] {
-            let g = Theme::from_palette(p, dark).frost((Shell::density(&c, true, dark) + Shell::against(grey as f32 / 255.0, dark)).min(0.95));
+        let mut worst = std::collections::BTreeMap::<String, (f32, String)>::new();
+        for tint in [0.0f32, 0.2, 0.45, 0.8, 1.0] { for p in &PALETTES { for dark in [true, false] { for grey in [0u8, 30, 60, 90, 128, 160, 190, 225, 255] {
+            let c = Config { tint, ..Default::default() };
+            let g = Theme::from_palette(p, dark).frost_over(Shell::density(&c, true, dark), grey as f32 / 255.0);
             // Le haut de l'îlot, là où la teinte est la plus légère sous les mots.
-            let bg = Color32::from_gray(grey).blend(g.bg.gamma_multiply(0.94));
-            for (what, v, min) in [("texte", ratio(g.text, bg), 4.5), ("second", ratio(g.dim, bg), 3.0)] {
-                if v / min < worst.0 { worst = (v / min, format!("{what} {} sombre={dark} fond={grey} : {v:.2}", p.name)) }
+            let over = |grey: u8| Color32::from_gray(grey).blend(g.bg.gamma_multiply(0.94));
+            let bg = over(grey);
+            for (what, v, min) in [("texte au pire endroit", ratio(g.text, over(if dark { 255 } else { 0 })), 4.5), ("texte", ratio(g.text, bg), 4.5), ("second", ratio(g.dim, bg), 4.5), ("signe", ratio(g.accent, bg), 3.0)] {
+                let w = worst.entry(format!("{what} {tint}")).or_insert((99.0, String::new()));
+                if v / min < w.0 { *w = (v / min, format!("{} sombre={dark} fond={grey} : {v:.2}", p.name)) }
             }
-        } } }
-        assert!(worst.0 >= 1.0, "{}", worst.1);
-        println!("{worst:?}");
+        } } } }
+        for (k, v) in &worst { println!("{k} {v:?}") }
+        assert!(worst.values().all(|w| w.0 >= 1.0), "{worst:#?}");
     }
     /// L'îlot se penche vers la souris, puis revient et se rendort.
     #[test]

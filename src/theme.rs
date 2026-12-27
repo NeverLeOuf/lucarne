@@ -204,6 +204,22 @@ impl Theme {
         self
     }
 
+    /// Le verre posé sur un fond de clarté `luma` (0 noir, 1 blanc). La teinte demandée est un souhait : elle monte
+    /// jusqu'à ce que les mots se lisent, y compris sur la partie du fond la plus défavorable, puis les mots seconds
+    /// et les petits signes se rapprochent du texte juste assez.
+    pub fn frost_over(self, density: f32, luma: f32) -> Theme {
+        // Le haut d'un îlot, là où la teinte est la plus légère sous les mots.
+        let under = |g: &Theme, luma: f32| Color32::from_gray((luma.clamp(0.0, 1.0) * 255.0) as u8).blend(g.bg.gamma_multiply(0.94));
+        let foe = if self.dark { 1.0 } else { 0.0 };
+        let mut k = density;
+        let mut g = self.frost(k);
+        while k < 0.95 && (ratio(g.text, under(&g, luma)) < 6.5 || ratio(g.text, under(&g, foe)) < 4.5) { k = (k + 0.02).min(0.95); g = self.frost(k) }
+        let on = under(&g, luma);
+        let near = |c: Color32, min: f32| (0..=20).map(|i| c.lerp_to_gamma(g.text, i as f32 / 20.0)).find(|c| ratio(*c, on) >= min).unwrap_or(g.text);
+        (g.dim, g.accent) = (near(g.dim, 4.5), near(g.accent, 3.0));
+        g
+    }
+
     /// Case choisie d'une piste : plus claire que tout ce qui l'entoure, sans couleur.
     pub fn thumb(&self) -> Color32 { if self.dark { Color32::from_white_alpha(34) } else { Color32::from_white_alpha(240) } }
 
@@ -265,9 +281,9 @@ impl Theme {
             s.spacing.item_spacing = egui::vec2(8.0, 6.0);
             s.spacing.scroll = egui::style::ScrollStyle::floating();
             s.interaction.selectable_labels = false;
-            s.text_styles.insert(egui::TextStyle::Body, FontId::proportional(13.5));
-            s.text_styles.insert(egui::TextStyle::Button, FontId::proportional(13.5));
-            s.text_styles.insert(egui::TextStyle::Small, FontId::proportional(11.5));
+            s.text_styles.insert(egui::TextStyle::Body, regular(13.0));
+            s.text_styles.insert(egui::TextStyle::Button, regular(13.0));
+            s.text_styles.insert(egui::TextStyle::Small, regular(12.0));
         });
     }
 }

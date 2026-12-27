@@ -1,6 +1,6 @@
 //! Recherche (Alt+Espace), changement de fenêtre et presse-papiers.
 use super::*;
-use crate::{index::{self, Kind}, launch::{self, Ask}, query::{self, Intent}};
+use crate::{knobs::{self, Mode}, index::{self, Kind}, launch::{self, Ask}, query::{self, Intent}};
 use std::path::PathBuf;
 
 const ROW: f32 = 46.0;
@@ -21,19 +21,20 @@ enum Do {
     NewLink(launch::Link), NewText(launch::Snip),
     Fav(String), AskAlias(String, String), Alias(String, String), Pin(String), Stash(std::path::PathBuf), Engine(String),
     DropLink(String), DropText(String), Forget,
+    Knob(&'static str), Way(&'static str, usize), // un réglage de la barre, et une de ses valeurs
     Try(&'static launch::Skill), Known(&'static str), Tips(bool), StopTimer,
 }
 /// `key` désigne l'élément pour les favoris, les alias et la mémoire des choix.
 #[derive(Clone)]
-struct Item { glyph: &'static str, tex: String, title: String, sub: String, tag: &'static str, run: Do, reveal: Option<PathBuf>, score: i32, pin: Option<String>, key: Option<String>, win: Option<String>, head: &'static str }
+struct Item { glyph: &'static str, tex: String, title: String, sub: String, tag: &'static str, run: Do, reveal: Option<PathBuf>, score: i32, pin: Option<String>, key: Option<String>, win: Option<String>, head: &'static str, on: Option<(Mode, bool)> }
 impl Item {
     fn new(glyph: &'static str, title: impl Into<String>, sub: impl Into<String>, tag: &'static str, run: Do, score: i32) -> Item {
-        Item { glyph, tex: String::new(), title: title.into(), sub: sub.into(), tag, run, reveal: None, score, pin: None, key: None, win: None, head: "" }
+        Item { glyph, tex: String::new(), title: title.into(), sub: sub.into(), tag, run, reveal: None, score, pin: None, key: None, win: None, head: "", on: None }
     }
     fn key(mut self, k: impl Into<String>) -> Item { self.key = Some(k.into()); self }
 }
 /// Second niveau : les actions d'un résultat, ou le choix de son alias. La frappe d'avant attend.
-struct Sub { title: String, list: Vec<Item>, alias: Option<String>, q: String, sel: i32, scroll: usize }
+struct Sub { title: String, list: Vec<Item>, alias: Option<String>, knob: Option<&'static str>, q: String, sel: i32, scroll: usize }
 
 /// Ce que l'aperçu dit d'un fichier, lu à part pour ne jamais retenir la frappe.
 struct Facts { about: String, head: String }
@@ -64,6 +65,7 @@ pub(crate) struct SearchState {
     kind: Kind,
     items: Vec<Item>,
     sub: Option<Sub>,
+    tune: bool, // « / » : la liste des réglages de la barre
     to_end: bool, // la frappe a changé d'elle-même : le curseur va au bout
     asked: Option<usize>, // clic droit sur une ligne
     pub sel: i32,
@@ -78,9 +80,10 @@ impl SearchState {
     pub fn reset(&mut self) { *self = Default::default() }
     pub fn step(&mut self, n: i32) { self.sel += n }
     pub fn height(&self) -> f32 { HEAD + 36.0 + self.items.len().clamp(if self.side() { 7 } else { 1 }, self.rows()) as f32 * ROW + self.heads() as f32 * TITLE + FOOT }
-    fn heads(&self) -> usize { self.items.iter().filter(|i| !i.head.is_empty()).count() }
+    /// Titres visibles en même temps, au plus : la place à leur garder ne change pas en défilant.
+    fn heads(&self) -> usize { let r = self.rows(); (0..=self.items.len().saturating_sub(r)).map(|i| self.items[i..].iter().take(r).filter(|i| !i.head.is_empty()).count()).max().unwrap_or(0) }
     /// Lignes visibles : les titres de l'accueil prennent la place de l'une d'elles.
-    fn rows(&self) -> usize { if self.heads() > 0 { MAX - 1 } else { MAX } }
+    fn rows(&self) -> usize { if self.items.iter().any(|i| !i.head.is_empty()) { MAX - 1 } else { MAX } }
     /// Haut de la n-ième ligne visible, titres compris.
     fn y(&self, row: usize) -> f32 { row as f32 * ROW + self.items.iter().skip(self.scroll).take(row + 1).filter(|i| !i.head.is_empty()).count() as f32 * TITLE }
     /// Un filtre de fichiers est choisi : la liste partage la place avec un aperçu.
@@ -94,7 +97,7 @@ impl SearchState {
     fn enter(&mut self, title: String, list: Vec<Item>, alias: Option<String>) {
         // D'un second niveau à l'autre, on garde la toute première frappe.
         let (q, sel, scroll) = match self.sub.take() { Some(s) => (s.q, s.sel, s.scroll), None => (std::mem::take(&mut self.q), self.sel, self.scroll) };
-        self.sub = Some(Sub { title, list, alias, q, sel, scroll });
+        self.sub = Some(Sub { title, list, alias, knob: None, q, sel, scroll });
         self.q.clear();
         (self.sel, self.scroll, self.last) = (0, 0, None);
     }
@@ -187,9 +190,70 @@ impl Shell {
             "text" => store.texts.iter().find(|x| x.key == id).map(|x| Self::text_row(x, 0)),
             "sign" => launch::sign_name(id).map(|_| Self::sign_row(id)),
             "tool" => TOOLS.iter().find(|t| t.0 == id).map(|t| Self::tool_row(t, 0)),
+            "knob" => { let c = self.s.get().cfg.clone(); knobs::all(&c).iter().find(|k| k.id == id).map(|k| Self::knob_row(k, 0)) }
             "cmd" => self.commands().into_iter().find(|c| c.0 == id).map(|c| Item::new(c.2, c.0, "", "Action", c.3, 0).key(key)),
             _ => None,
         }
+    }
+    fn knob_row(k: &knobs::Knob, score: i32) -> Item {
+        let mut i = Item::new(k.glyph, k.title, "", if k.sort == Mode::Flip { "" } else { k.now() }, Do::Knob(k.id), score).key(format!("knob:{}", k.id));
+        i.on = Some((k.sort, k.on()));
+        i
+    }
+    fn way_row(k: &knobs::Knob, n: usize, title: String, score: i32) -> Item {
+        let mut i = Item::new(k.glyph, title, "", "", Do::Way(k.id, n), score);
+        i.on = Some((Mode::Many, k.ways[n].on));
+        i
+    }
+    /// Les réglages qui répondent à une frappe : par leur nom, ou par une de leurs valeurs (« nord », « animations calmes »).
+    fn knob_rows(&self, q: &str) -> Vec<Item> {
+        let c = self.s.get().cfg.clone();
+        let mut v = vec![];
+        for k in &knobs::all(&c) {
+            if let Some(s) = launch::command(k.title, k.words, q) { v.push(Self::knob_row(k, s + 30)); continue }
+            if k.sort == Mode::Flip || q.chars().count() < 3 { continue }
+            for (n, w) in k.ways.iter().enumerate() {
+                let full = format!("{} : {}", k.title, w.name);
+                if let Some(s) = index::fuzzy(w.name, q).filter(|s| *s > 150).or_else(|| index::fuzzy(&format!("{} {}", k.title, w.name), q).filter(|s| *s > 100)) { v.push(Self::way_row(k, n, full, s + 20)) }
+            }
+        }
+        v
+    }
+    /// « / » : ce qu'on peut faire à l'application devant soi, puis tous les réglages, chacun avec sa valeur du moment.
+    fn tuning(&self, q: &str) -> Vec<Item> {
+        let head = |mut v: Vec<Item>, h: &'static str| { if let Some(i) = v.first_mut().filter(|_| q.is_empty()) { i.head = h } v };
+        let front = head(self.front_rows().into_iter().filter(|i| q.is_empty() || index::fuzzy(&i.title, q).is_some()).collect(), "L'application devant toi");
+        if !q.is_empty() {
+            let mut v = self.knob_rows(q);
+            v.extend(front);
+            v.sort_by_key(|i| std::cmp::Reverse(i.score));
+            return v;
+        }
+        let c = self.s.get().cfg.clone();
+        let mut v = front;
+        let mut last = "";
+        for k in knobs::all(&c) {
+            let mut i = Self::knob_row(&k, 0);
+            if k.group != last { (i.head, last) = (k.group, k.group) }
+            v.push(i);
+        }
+        v
+    }
+    fn front_rows(&self) -> Vec<Item> {
+        let Some(it) = self.dock(false).into_iter().find(|i| i.wins.iter().any(|w| w.id == self.front)) else { return vec![] };
+        let act = Do::Act;
+        let mut v = vec![];
+        let mut add = |g, title: String, run| v.push(Item::new(g, title, "", "", run, 100));
+        if let Some(a) = find_app(&self.v.apps, &it.wins[0].app) { let on = self.v.cfg.pinned.contains(&a.id); add(ic::PUSH_PIN, format!("{} {} la barre", if on { "Retirer" } else { "Épingler" }, if on { format!("{} de", a.name) } else { format!("{} à", a.name) }), Do::Pin(a.id.clone())) }
+        let v2 = self.sound(&it);
+        if !v2.is_empty() { let off = v2.iter().all(|s| s.muted); add(if off { ic::SPEAKER_HIGH } else { ic::SPEAKER_X }, format!("{} le son de {}", if off { "Remettre" } else { "Couper" }, it.name), act(Action::StreamMute(v2.iter().map(|s| s.id.clone()).collect(), !off))) }
+        if cfg!(target_os = "linux") {
+            add(ic::ARROW_LEFT, "Fenêtre à gauche".into(), act(Action::Kwin("Window Quick Tile Left")));
+            add(ic::ARROW_RIGHT, "Fenêtre à droite".into(), act(Action::Kwin("Window Quick Tile Right")));
+        }
+        add(ic::X, format!("Fermer {}", it.name), act(Action::CloseWin(self.front.clone())));
+        for i in &mut v { i.key = None }
+        v
     }
     fn tool_row(t: &(&'static str, &'static str, &'static str, &'static str), score: i32) -> Item {
         Item::new(t.3, t.1, t.2, "Outil", Do::Act(Action::Tool(vec![t.0.into()])), score).key(format!("tool:{}", t.0))
@@ -212,6 +276,7 @@ impl Shell {
         let typed = self.search.last.as_ref().is_some_and(|l| (&l.0, l.1) != (&key.0, key.1));
         self.search.last = Some(key);
         if typed { self.search.sel = 0; self.search.scroll = 0 }
+        self.search.tune = false;
         if self.search.sub.is_some() { self.search.items = self.sub_items(); return }
         let (store, clip) = { let d = self.s.get(); (d.store.clone(), d.clips.front().cloned()) };
         let q = self.search.q.trim().to_owned();
@@ -219,7 +284,12 @@ impl Shell {
         let mut v: Vec<Item> = vec![];
         let links = launch::links(&store.links);
         let web = |l: &launch::Link, q: &str, score| Item::new(ic::GLOBE, format!("Chercher « {q} »"), format!("{}, dans le navigateur", l.name), "Web", Do::Act(Action::Url(l.to(q))), score);
-        if all && let Some(f) = q.strip_prefix('?') {
+        // « / » pilote la barre. Un chemin de fichier commence pareil : sans réglage à montrer, on cherche comme d'habitude.
+        let tune = if all { q.strip_prefix('/').map(|f| self.tuning(f.trim())).unwrap_or_default() } else { vec![] };
+        if !tune.is_empty() {
+            self.search.tune = true;
+            v = tune;
+        } else if all && let Some(f) = q.strip_prefix('?') {
             // Le catalogue : ce qui se tape, puis tout ce qui se lance.
             let f = f.trim();
             v = launch::skills().filter(|s| launch::command(s.what, &format!("{} {} {}", s.group, s.more, s.ask), f).is_some()).map(|s| { let mut i = Self::skill_row(s, 0); i.tag = s.group; i }).collect();
@@ -333,6 +403,7 @@ impl Shell {
         for (name, more, glyph, run) in self.commands() {
             if let Some(s) = launch::command(name, more, q) { v.push(Item::new(glyph, name, "", "Action", run, s + 40).key(format!("cmd:{name}"))) }
         }
+        v.extend(self.knob_rows(q));
         // Un mot qui décrit une possibilité la fait découvrir, si elle ne répond pas déjà.
         if q.chars().count() > 2 && v.iter().all(|i| i.score < 9_000) {
             for s in launch::skills() { if let Some(n) = launch::command(s.what, s.more, q).filter(|n| *n > 100) { v.push(Self::skill_row(s, n + 20)) } }
@@ -360,7 +431,7 @@ impl Shell {
         let row = |g, title: &str, sub: &str, run| Item::new(g, title, sub, "", run, 0);
         let act = Do::Act;
         let mut first = it.clone();
-        (first.title, first.sub, first.tag) = (match it.tag { "Copier" | "Texte" | "Copie" => "Copier", "Basculer" => "Basculer dessus", "Action" | "Lancer" => "Lancer", "Garder" => "Garder", "Ajouter" => "Ajouter", "Régler" => "Régler", _ if matches!(it.run, Do::Fill(_)) => "Taper une recherche", _ => "Ouvrir" }.into(), it.title.clone(), "Entrée");
+        (first.title, first.sub, first.tag) = (match it.tag { "Copier" | "Texte" | "Copie" => "Copier", "Basculer" => "Basculer dessus", "Action" | "Lancer" => "Lancer", "Garder" => "Garder", "Ajouter" => "Ajouter", "Régler" => "Régler", _ if matches!(it.run, Do::Knob(_)) => "Changer", _ if matches!(it.run, Do::Fill(_)) => "Taper une recherche", _ => "Ouvrir" }.into(), it.title.clone(), "Entrée");
         let mut v = vec![first];
         if let Do::Try(s) = &it.run {
             v[0].title = "Essayer".into();
@@ -413,6 +484,10 @@ impl Shell {
     }
     fn sub_items(&self) -> Vec<Item> {
         let (Some(s), q) = (&self.search.sub, self.search.q.trim()) else { return vec![] };
+        if let Some(id) = s.knob {
+            let c = self.s.get().cfg.clone();
+            return knobs::all(&c).iter().filter(|k| k.id == id).flat_map(|k| (0..k.ways.len()).filter(|n| q.is_empty() || index::fuzzy(k.ways[*n].name, q).is_some()).map(|n| Self::way_row(k, n, k.ways[n].name.into(), 0)).collect::<Vec<_>>()).collect();
+        }
         let Some(key) = &s.alias else {
             return s.list.iter().filter(|i| q.is_empty() || index::fuzzy(&i.title, q).is_some()).cloned().collect();
         };
@@ -441,6 +516,7 @@ impl Shell {
     fn skill_of(run: &Do, key: Option<&str>) -> Option<&'static str> {
         Some(match run {
             Do::Try(s) => s.id,
+            Do::Knob(_) | Do::Way(..) => "tune",
             Do::Intent(Intent::Value(_)) => "calc",
             Do::Intent(Intent::Timer { focus, .. }) => if *focus { "focus" } else { "timer" },
             Do::Intent(Intent::Event { .. }) => "event",
@@ -468,6 +544,21 @@ impl Shell {
         let msg = match &run {
             Do::Fill(q) => { self.search.fill(q.clone()); return }
             Do::Try(x) => { self.search.fill(x.ask.into()); return }
+            // Le réglage prend effet sous les yeux et la liste reste : on enchaîne, ou on revient en arrière.
+            Do::Knob(id) => {
+                let k = { let c = s.get().cfg.clone(); knobs::all(&c).into_iter().find(|k| k.id == *id) };
+                match k {
+                    Some(k) if k.sort == Mode::Flip => { s.set(|c| knobs::apply(c, id, k.flipped())); self.search.last = None }
+                    Some(k) => {
+                        self.search.enter(k.title.into(), vec![], None);
+                        if let Some(x) = &mut self.search.sub { x.knob = Some(k.id) }
+                        self.search.sel = k.ways.iter().position(|w| w.on).filter(|_| k.sort == Mode::One).unwrap_or(0) as i32;
+                    }
+                    None => {}
+                }
+                return;
+            }
+            Do::Way(id, n) => { s.set(|c| knobs::apply(c, id, *n)); self.search.last = None; return }
             Do::Known(id) => { s.get().store.know(id); "Je ne la proposerai plus".into() }
             Do::Tips(on) => { s.get().store.no_tips = !on; if *on { "Propositions de retour" } else { "Propositions masquées" }.into() }
             Do::StopTimer => { s.get().store.timer = None; "Minuteur arrêté".into() }
@@ -580,9 +671,11 @@ impl Shell {
         // Filtres
         let mut x = r.left() + 16.0;
         if let Some((title, alias)) = &sub {
-            text_clip(ui.painter(), pos2(x + 6.0, r.top() + HEAD + 13.0), Align2::LEFT_CENTER, &format!("{} {title}", if *alias { "Un mot pour" } else { "Actions :" }), semi(13.0), t.dim, r.width() - 44.0);
+            text_clip(ui.painter(), pos2(x + 6.0, r.top() + HEAD + 13.0), Align2::LEFT_CENTER, &if *alias { format!("Un mot pour {title}") } else if self.search.sub.as_ref().is_some_and(|s| s.knob.is_some()) { format!("{title}. Entrée essaie, Échap revient.") } else { format!("Actions : {title}") }, semi(13.0), t.dim, r.width() - 44.0);
         }
-        for (k, name) in KINDS.into_iter().filter(|_| sub.is_none()) {
+        // Les réglages ne se filtrent pas comme des fichiers : cette ligne dit plutôt ce qui va se passer.
+        if self.search.tune { text(ui.painter(), pos2(x + 6.0, r.top() + HEAD + 13.0), Align2::LEFT_CENTER, "Régler Lucarne. Entrée change, et la barre suit sous tes yeux.", regular(13.0), t.dim); }
+        for (k, name) in KINDS.into_iter().filter(|_| sub.is_none() && !self.search.tune) {
             let w = width(ui.painter(), name, semi(12.0)) + 22.0;
             let c = Rect::from_min_size(pos2(x, r.top() + HEAD), vec2(w, 26.0));
             let (resp, h) = hot(ui, c, name);
@@ -637,6 +730,10 @@ impl Shell {
                 let k = Rect::from_center_size(pos2(q.right() - 24.0, q.center().y), vec2(24.0, 24.0));
                 rr(&p, k, 10.0, t.raised);
                 text(&p, k.center(), Align2::CENTER_CENTER, row + 1, semi(12.0), t.text);
+            } else if let Some((mode @ (Mode::Flip | Mode::Many), on)) = it.on {
+                let k = ui.ctx().animate_bool_with_time(ui.scope_id().with(("état", &it.title)), on, 0.16);
+                if mode == Mode::Flip { switch(&p, Rect::from_center_size(pos2(q.right() - 35.0, q.center().y), vec2(42.0, 24.0)), k, &t) }
+                else if k > 0.0 { text(&p, pos2(q.right() - 24.0, q.center().y), Align2::CENTER_CENTER, ic::CHECK, icon(18.0), t.accent.gamma_multiply(k)); }
             } else {
                 // Une même étiquette répétée à chaque ligne ne dit rien : à l'accueil, seule la ligne choisie la porte.
                 let me = i as i32 == self.search.sel;
@@ -648,10 +745,13 @@ impl Shell {
         let fy = r.bottom() - 20.0;
         ui.painter().hline(r.left() + 1.0..=r.right() - 1.0, r.bottom() - FOOT + 6.0, Stroke::new(1.0, t.line));
         let foot: &[(&str, &str)] = match self.search.items.get(self.search.sel as usize) {
+            Some(i) if matches!(i.run, Do::Way(..)) => if sub.is_some() { &[("Entrée", "Essayer"), ("Échap", "Revenir")] } else { &[("Entrée", "Essayer")] },
             _ if sub.is_some() => &[("Entrée", "Valider"), ("Échap", "Revenir")],
+            Some(i) if let Some((m, on)) = i.on => match m { Mode::Flip if on => &[("Entrée", "Couper")], Mode::Flip => &[("Entrée", "Activer")], _ => &[("Entrée", "Choisir")] },
             Some(i) if i.reveal.is_some() => &[("Entrée", "Ouvrir"), ("Ctrl Entrée", "Dossier"), ("Tab", "Filtrer")],
             Some(i) if i.pin.is_some() => &[("Entrée", "Ouvrir"), ("Ctrl Entrée", "Épingler"), ("Tab", "Filtrer")],
             Some(i) if matches!(i.run, Do::Try(_)) => &[("Entrée", "Essayer"), ("Tab", "Filtrer")],
+            _ if self.search.tune => &[("Entrée", "Valider")],
             _ if self.search.q.is_empty() => &[("Entrée", "Valider"), ("Tab", "Filtrer")],
             _ => &[("Entrée", "Valider"), ("Alt 1 à 9", "Choisir"), ("Tab", "Filtrer")],
         };
@@ -671,6 +771,7 @@ impl Shell {
             };
             if link(ui, "Actions", "Ctrl K", "actions") { self.open_actions(self.search.sel as usize); return }
             if self.search.q.is_empty() && self.search.kind == Kind::All && link(ui, "Tout ce que je sais faire", "?", "catalogue") { self.search.fill("?".into()); return }
+            if self.search.q.is_empty() && self.search.kind == Kind::All && link(ui, "Régler la barre", "/", "régler") { self.search.fill("/".into()); return }
         }
         if let Some(i) = self.search.asked.take() { self.open_actions(i); return }
         let ctrl = ui.input(|i| i.modifiers.ctrl);

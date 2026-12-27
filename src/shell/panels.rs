@@ -25,12 +25,17 @@ impl Shell {
         let t = self.t;
         let p = ui.painter().clone();
         let bar = Rect::from_min_size(r.min + vec2(14.0, 14.0), vec2(r.width() - 28.0, 36.0));
-        rr(&p, bar, 14.0, t.surface);
         let n = self.v.notifs.len();
         let names = ["Journée".to_owned(), "Musique".into(), "Outils".into(), "Système".into(), if n > 0 { format!("Notifications  {n}") } else { "Notifications".into() }, "Contrôles".into()];
         let cw = (bar.width() - 8.0) / 6.0;
-        let x = ui.ctx().animate_value_with_time(ui.scope_id().with("onglet"), self.hub_tab as f32, 0.16);
-        thumb(&p, Rect::from_min_size(pos2(bar.left() + 4.0 + x * cw, bar.top() + 4.0), vec2(cw, 28.0)), 10.0, &t);
+        // La lumière file d'un onglet à l'autre et s'étire en route ; tout le panneau repose sur ce filet.
+        let to = bar.left() + 4.0 + (self.hub_tab as f32 + 0.5) * cw;
+        let s = self.hub_light.get_or_insert_with(|| Spring::new(to));
+        s.to = to;
+        let x = s.step(ui.input(|i| i.stable_dt).min(0.05), 26.0, 0.82);
+        if !s.done() { ui.ctx().request_repaint() }
+        hrule(&p, bar.x_range(), bar.bottom(), &t);
+        gleam(&p, pos2(x, bar.bottom()), 34.0 + (to - x).abs().min(90.0) * 0.5, 26.0, &t, 1.0);
         for (i, s) in names.iter().enumerate() {
             let q = Rect::from_min_size(pos2(bar.left() + 4.0 + i as f32 * cw, bar.top()), vec2(cw, 36.0));
             let (resp, h) = hot(ui, q, ("onglet", i));
@@ -57,11 +62,11 @@ impl Shell {
         let (tx, bx) = (r.left() + 60.0, r.right() - 122.0);
         let mid = r.left() + r.width() * 0.44;
         let (resp, h) = hot(ui, r.with_max_x(mid), "morceau");
-        rr(&p, r, 14.0, t.surface.lerp_to_gamma(hue, 0.10 + 0.06 * h));
+        hrule(&p, r.x_range(), r.top() - 1.0, &t);
         let art = Rect::from_center_size(pos2(r.left() + 30.0, y), Vec2::splat(40.0));
         if let Some(x) = self.img.get(&m.art, 256) { cover(&p, art, 10.0, &x, 1.0) } else { rr(&p, art, 10.0, t.raised); text(&p, art.center(), Align2::CENTER_CENTER, ic::MUSIC_NOTES, icon_fill(22.0), hue); }
         let up = if m.artist.is_empty() { 0.0 } else { 9.0 };
-        text_clip(&p, pos2(tx, y - up), Align2::LEFT_CENTER, &m.title, semi(13.0), t.text, mid - tx - 14.0);
+        text_clip(&p, pos2(tx, y - up), Align2::LEFT_CENTER, &m.title, semi(13.0), t.text.lerp_to_gamma(t.accent, h), mid - tx - 14.0);
         text_clip(&p, pos2(tx, y + 9.0), Align2::LEFT_CENTER, &m.artist, regular(12.0), t.dim, mid - tx - 14.0);
         if resp.clicked() { self.set_open(Open::Music) }
         if m.len > 0.0 {
@@ -86,6 +91,7 @@ impl Shell {
             b.max.y -= STRIP;
             self.music_strip(ui, r);
         }
+        let p0 = ui.painter().clone();
         let today = now.date_naive();
         let sel = self.day_sel.unwrap_or(today);
         let dw = (b.width() - 6.0 * 10.0) / 7.0;
@@ -94,17 +100,20 @@ impl Shell {
             let (mut q, p) = self.rise(ui, base, Rect::from_min_size(pos2(b.left() + i as f32 * (dw + 10.0), b.top()), vec2(dw, 60.0)), i as usize);
             let (resp, h) = tap(ui, &mut q, ("jour", i));
             let on = d == sel;
-            rr(&p, q, 14.0, if on { t.fill } else { t.surface.lerp_to_gamma(t.raised, h) });
-            text(&p, q.center() - vec2(0.0, 12.0), Align2::CENTER_CENTER, day_short(d.weekday()), regular(12.0), if on { t.on_accent } else { t.dim });
-            text(&p, q.center() + vec2(0.0, 7.0), Align2::CENTER_CENTER, d.day(), semi(15.0), if on { t.on_accent } else if i == 0 { t.accent } else { t.text });
-            if self.v.busy_days.contains(&d) { p.circle_filled(q.center_bottom() - vec2(0.0, 7.0), 2.0, if on { t.on_accent } else { t.accent }); }
+            let k = ui.ctx().animate_bool_with_time(resp.id.with("on"), on, 0.16);
+            if k > 0.0 { thumb(&{ let mut p = p.clone(); p.multiply_opacity(k); p }, q, 14.0, &t) }
+            rr(&p, q, 14.0, t.raised.gamma_multiply(0.6 * h * (1.0 - k)));
+            text(&p, q.center() - vec2(0.0, 14.0), Align2::CENTER_CENTER, if i == 0 { "auj.".into() } else { day_short(d.weekday()).to_string() }, regular(12.0), t.dim);
+            text(&p, q.center() + vec2(0.0, 7.0), Align2::CENTER_CENTER, d.day(), display(20.0), if i == 0 { t.accent } else { t.text });
+            if self.v.busy_days.contains(&d) { p.circle_filled(q.center_bottom() - vec2(0.0, 6.0), 2.0, t.accent); }
             if resp.clicked() { if on { self.set_open(Open::Calendar); self.cal.day = Some(d) } else { self.day_sel = Some(d) } }
         }
         let cw = (b.width() - 20.0) / 3.0;
         let card = |i: f32| Rect::from_min_max(pos2(b.left() + i * (cw + 10.0), b.top() + 70.0), pos2(b.left() + i * (cw + 10.0) + cw, b.bottom()));
+        // Trois colonnes sur le même verre, qu'un filet suffit à séparer.
+        for i in [1.0, 2.0] { vrule(&p0, card(i).left() - 5.0, Rangef::new(b.top() + 82.0, b.bottom() - 6.0), &t) }
         // Rendez-vous
         let (c, p) = self.rise(ui, base, card(0.0), 5);
-        rr(&p, c, 14.0, t.surface);
         title(&p, c.min + vec2(14.0, 20.0), &if sel == today { "Rendez-vous".to_owned() } else { format!("{} {}", DAYS[sel.weekday().num_days_from_monday() as usize], sel.day()) }, &t);
         let mut ev: Vec<&Event> = self.v.events.iter().filter(|e| if sel == today { e.ahead(now) } else { e.on(sel) }).collect();
         // Aujourd'hui, ce qui a une heure passe avant ce qui dure toute la journée.
@@ -120,7 +129,6 @@ impl Shell {
         }
         // À faire
         let (c, p) = self.rise(ui, base, card(1.0), 6);
-        rr(&p, c, 14.0, t.surface);
         title(&p, c.min + vec2(14.0, 20.0), "À faire", &t);
         let todo: Vec<(usize, Todo)> = self.v.todos.iter().cloned().enumerate().filter(|t| !t.1.done).take(3).collect();
         for (n, (i, td)) in todo.iter().enumerate() {
@@ -153,7 +161,6 @@ impl Shell {
         }
         // Météo
         let (c, p) = self.rise(ui, base, card(2.0), 7);
-        rr(&p, c, 14.0, t.surface);
         title(&p, c.min + vec2(14.0, 20.0), "Météo", &t);
         if let Some(m) = &self.v.weather {
             text_clip(&p, pos2(c.right() - 14.0, c.top() + 20.0), Align2::RIGHT_CENTER, &m.place, regular(12.0), t.dim, cw - 80.0);
@@ -194,11 +201,12 @@ impl Shell {
         for (i, (n, v, sub, bar, bad)) in cards.into_iter().enumerate() {
             let (mut c, p) = self.rise(ui, base, Rect::from_min_size(pos2(b.left() + i as f32 * (cw + 10.0), b.top()), vec2(cw, 96.0)), i);
             let (resp, h) = tap(ui, &mut c, ("mesure", i));
-            rr(&p, c, 14.0, t.surface.lerp_to_gamma(t.raised, h));
+            rr(&p, c, 14.0, t.raised.gamma_multiply(0.7 * h));
+            if i > 0 { vrule(&p, c.left() - 5.0, Rangef::new(b.top() + 12.0, b.top() + 84.0), &t) }
             title(&p, c.min + vec2(14.0, 20.0), n, &t);
             let a = text(&p, c.min + vec2(14.0, 48.0), Align2::LEFT_CENTER, v, display(20.0), if bad { t.warn } else { t.text });
             text_clip(&p, pos2(c.right() - 14.0, c.top() + 50.0), Align2::RIGHT_CENTER, &sub, regular(12.0), t.dim, c.right() - 20.0 - a.right());
-            let q = Rect::from_min_size(pos2(c.left() + 14.0, c.bottom() - 20.0), vec2(cw - 28.0, 6.0));
+            let q = Rect::from_min_size(pos2(c.left() + 14.0, c.bottom() - 20.0), vec2(cw - 28.0, 4.0));
             match bar {
                 // La jauge glisse d'une mesure à l'autre au lieu de sauter.
                 Some(f) => {
@@ -214,8 +222,8 @@ impl Shell {
             }
         }
         let y = b.top() + 106.0;
+        hrule(ui.painter(), b.x_range(), y - 5.0, &t);
         let (c, p) = self.rise(ui, base, Rect::from_min_max(pos2(b.left(), y), pos2(b.left() + 2.0 * cw + 60.0, b.bottom())), 4);
-        rr(&p, c, 14.0, t.surface);
         title(&p, c.min + vec2(14.0, 20.0), "Ce qui travaille le plus", &t);
         if top.is_empty() { text(&p, c.min + vec2(14.0, 48.0), Align2::LEFT_CENTER, "Mesure en cours…", regular(13.0), t.dim); }
         for (i, (n, f, m)) in top.iter().take(3).enumerate() {
@@ -225,7 +233,7 @@ impl Shell {
             text(&p, pos2(c.right() - 14.0, y), Align2::RIGHT_CENTER, human(*m), regular(12.0), t.dim);
         }
         let (c, p) = self.rise(ui, base, Rect::from_min_max(pos2(c.right() + 10.0, y), b.max), 5);
-        rr(&p, c, 14.0, t.surface);
+        vrule(&p, c.left() - 5.0, Rangef::new(c.top() + 12.0, c.bottom() - 6.0), &t);
         let (g, say, col) = if ram > 0.9 { (ic::MEMORY, "Mémoire presque pleine", t.warn) } else if full > 0.92 { (ic::HARD_DRIVE, "Disque presque plein", t.warn) } else if hot { (ic::THERMOMETER, "Le processeur chauffe", t.warn) } else if cpu > 0.85 { (ic::CPU, "Ton PC travaille dur", t.accent) } else { (ic::CHECK_CIRCLE, "Tout va bien", t.accent) };
         text(&p, c.min + vec2(26.0, 28.0), Align2::CENTER_CENTER, g, icon_fill(22.0), col);
         text_clip(&p, c.min + vec2(46.0, 28.0), Align2::LEFT_CENTER, say, semi(15.0), t.text, c.width() - 58.0);
@@ -238,17 +246,15 @@ impl Shell {
         let base = ui.opacity();
         let (b, p) = self.rise(ui, base, b, 0);
         let Some(m) = self.v.media.clone() else {
-            rr(&p, b, 14.0, t.surface);
             text(&p, b.center() - vec2(0.0, 26.0), Align2::CENTER_CENTER, ic::MUSIC_NOTES, icon_fill(28.0), t.accent);
             text(&p, b.center() + vec2(0.0, 8.0), Align2::CENTER_CENTER, "Aucune musique en cours", semi(15.0), t.text);
             text(&p, b.center() + vec2(0.0, 30.0), Align2::CENTER_CENTER, "Lance un titre dans ton lecteur ou ton navigateur.", regular(13.0), t.dim);
             return;
         };
         let hue = self.img.tint(&m.art).map_or(t.fill, |c| pill::vivid(c, t.dark));
-        rr(&p, b, 14.0, t.surface.lerp_to_gamma(hue, 0.12));
-        let art = Rect::from_min_size(b.min + vec2(14.0, 14.0), Vec2::splat(b.height() - 28.0));
+        let art = Rect::from_min_size(b.min + vec2(0.0, 6.0), Vec2::splat(b.height() - 6.0));
         if let Some(x) = self.img.get(&m.art, 256) { cover(&p, art, 10.0, &x, 1.0) } else { rr(&p, art, 10.0, t.raised); text(&p, art.center(), Align2::CENTER_CENTER, ic::MUSIC_NOTES, icon_fill(56.0), hue); }
-        let (x, right) = (art.right() + 20.0, b.right() - 20.0);
+        let (x, right) = (art.right() + 24.0, b.right() - 6.0);
         let tw = right - x;
         if m.playing { pill::music_bars(&p, pos2(right - 9.0, art.top() + 18.0), 5, 18.0, self.now, hue); ui.ctx().request_repaint_after_secs(0.033) }
         text_clip(&p, pos2(x, art.top() + 18.0), Align2::LEFT_CENTER, &m.title, display(20.0), t.text, tw - 32.0);
@@ -278,7 +284,6 @@ impl Shell {
         let base = ui.opacity();
         let cw = (b.width() - 10.0) / 2.0;
         let (c, p) = self.rise(ui, base, Rect::from_min_size(b.min, vec2(cw, 148.0)), 0);
-        rr(&p, c, 14.0, t.surface);
         title(&p, c.min + vec2(14.0, 20.0), "Minuteur", &t);
         let bw = (cw - 38.0) / 2.0;
         let cell = |i: usize| Rect::from_min_size(c.min + vec2(14.0 + (i % 2) as f32 * (bw + 10.0), 38.0 + (i / 2) as f32 * 50.0), vec2(bw, 44.0));
@@ -300,7 +305,8 @@ impl Shell {
             }
         }
         let (c, p) = self.rise(ui, base, Rect::from_min_size(b.min + vec2(cw + 10.0, 0.0), vec2(cw, 148.0)), 2);
-        rr(&p, c, 14.0, t.surface);
+        vrule(&p, c.left() - 5.0, Rangef::new(c.top() + 12.0, c.bottom() - 4.0), &t);
+        hrule(&p, b.x_range(), b.top() + 153.0, &t);
         title(&p, c.min + vec2(14.0, 20.0), "Réserve de fichiers", &t);
         if self.v.stash.is_empty() {
             text(&p, c.center() - vec2(0.0, 4.0), Align2::CENTER_CENTER, ic::TRAY, icon(28.0), t.dim);
@@ -325,7 +331,7 @@ impl Shell {
         for (i, (g, name, k)) in tools.into_iter().enumerate() {
             let (mut q, p) = self.rise(ui, base, Rect::from_min_size(pos2(b.left() + i as f32 * (tw + 10.0), b.top() + 158.0), vec2(tw, 72.0)), 3 + i);
             let (resp, h) = tap(ui, &mut q, name);
-            rr(&p, q, 14.0, t.surface.lerp_to_gamma(t.raised, h));
+            rr(&p, q, 14.0, t.raised.gamma_multiply(0.7 * h));
             text(&p, q.center() - vec2(0.0, 10.0), Align2::CENTER_CENTER, g, icon(22.0), t.text.lerp_to_gamma(t.accent, h));
             text(&p, q.center() + vec2(0.0, 17.0), Align2::CENTER_CENTER, name, regular(12.0), t.dim);
             if resp.clicked() { self.guide_do(k) }
@@ -336,7 +342,6 @@ impl Shell {
         let t = self.t;
         let p = ui.painter().clone();
         if self.v.notifs.is_empty() {
-            rr(&p, b, 14.0, t.surface);
             text(&p, b.center() - vec2(0.0, 16.0), Align2::CENTER_CENTER, ic::BELL, icon(28.0), t.dim);
             text(&p, b.center() + vec2(0.0, 18.0), Align2::CENTER_CENTER, "Aucune notification", regular(13.0), t.dim);
             return;
@@ -345,7 +350,8 @@ impl Shell {
         for (i, n) in self.v.notifs.clone().iter().take(4).enumerate() {
             let (q, p) = self.rise(ui, base, Rect::from_min_size(b.min + vec2(0.0, i as f32 * 48.0), vec2(b.width(), 42.0)), i);
             let (resp, h) = hot(ui, q, ("notif", i));
-            rr(&p, q, 14.0, t.surface.lerp_to_gamma(t.raised, h * 0.6));
+            rr(&p, q, 14.0, t.raised.gamma_multiply(0.7 * h));
+            if i > 0 { hrule(&p, Rangef::new(q.left() + 42.0, q.right() - 14.0), q.top() - 3.0, &t) }
             text(&p, pos2(q.left() + 22.0, q.center().y), Align2::CENTER_CENTER, if n.code.is_some() { ic::KEY } else { ic::BELL }, icon(18.0), t.accent);
             let a = text_clip(&p, pos2(q.left() + 42.0, q.center().y), Align2::LEFT_CENTER, &n.title, semi(13.0), t.text, 220.0);
             text_clip(&p, pos2(a.right() + 10.0, q.center().y), Align2::LEFT_CENTER, &n.body, regular(13.0), t.dim, q.right() - 66.0 - a.right());
@@ -386,13 +392,13 @@ impl Shell {
             let (mut q, p) = self.rise(ui, base, Rect::from_min_size(at + vec2((i % cols) as f32 * (cw + 10.0), (i / cols) as f32 * (th + 10.0)), vec2(cw, th)), i);
             let (resp, h) = tap(ui, &mut q, name);
             let k = ui.ctx().animate_bool_with_time(resp.id.with("on"), on, 0.2);
-            // Allumé : la pastille prend la couleur d'accent, la tuile s'en teinte à peine.
-            rr(&p, q, 14.0, t.surface.lerp_to_gamma(t.raised, h * 0.7).lerp_to_gamma(t.fill, 0.13 * k));
-            let c = pos2(q.left() + 29.0, q.center().y);
+            // Posé à même le verre : seule la pastille s'allume, la zone n'apparaît qu'au survol.
+            rr(&p, q, 14.0, t.raised.gamma_multiply(0.7 * h));
+            let c = pos2(q.left() + 24.0, q.center().y);
             p.circle_filled(c, 18.0, t.raised.lerp_to_gamma(t.fill, k));
             text(&p, c, Align2::CENTER_CENTER, g, icon_fill(18.0), t.text.lerp_to_gamma(t.on_accent, k));
-            text(&p, pos2(q.left() + 56.0, q.center().y - 9.0), Align2::LEFT_CENTER, name, semi(13.0), t.text);
-            text_clip(&p, pos2(q.left() + 56.0, q.center().y + 9.0), Align2::LEFT_CENTER, &sub, regular(12.0), t.dim, cw - 64.0);
+            text(&p, pos2(q.left() + 52.0, q.center().y - 9.0), Align2::LEFT_CENTER, name, semi(13.0), t.text);
+            text_clip(&p, pos2(q.left() + 52.0, q.center().y + 9.0), Align2::LEFT_CENTER, &sub, regular(12.0), t.dim, cw - 58.0);
             if resp.clicked() && let Some(a) = act {
                 // Réponse immédiate ; le service corrigera si l'action échoue.
                 { let mut d = self.s.get(); match &a { Action::Wifi(b) => d.status.wifi = Some(*b), Action::Bluetooth(b) => d.status.bt = Some(*b), Action::MicMute => d.status.mic_muted ^= true, Action::Awake(b) => d.awake = *b, Action::Quiet(b) => d.quiet = *b, Action::NightLight => if let Some(n) = &mut d.status.night { if n.on { n.paused ^= true } else { n.on = true } }, _ => {} } }
@@ -447,9 +453,9 @@ impl Shell {
         let st = self.v.st.clone();
         let (l, w) = (r.left() + 14.0, r.width() - 28.0);
         let base = ui.opacity();
-        self.tiles(ui, r.min + vec2(14.0, 14.0), w, 2, 62.0);
+        self.tiles(ui, r.min + vec2(14.0, 14.0), w, 2, 50.0);
         ui.set_opacity(base);
-        let mut y = r.top() + 230.0;
+        let mut y = r.top() + 194.0;
         self.volume_row(ui, Rect::from_min_size(pos2(l, y), vec2(w, 42.0)));
         y += 52.0;
         if let Some(b) = st.brightness {
@@ -458,11 +464,12 @@ impl Shell {
         }
         self.mixer_ui(ui, l, w, y);
         y += self.mixer_height();
+        hrule(ui.painter(), Rangef::new(l + 6.0, l + w - 6.0), y - 3.0, &t);
         let bw = (w - 30.0) / 4.0;
         for (i, (g, name, a)) in [(ic::CAMERA, "Capture", Action::Screenshot), (ic::LOCK, "Verrouiller", Action::Lock), if cfg!(target_os = "linux") { (ic::POWER, "Éteindre…", Action::Power("promptAll")) } else { (ic::MOON, "Veille", Action::Suspend) }, (ic::GEAR_SIX, "Réglages", Action::Tool(vec!["settings".into()]))].into_iter().enumerate() {
             let (mut q, p) = self.rise(ui, base, Rect::from_min_size(pos2(l + i as f32 * (bw + 10.0), y), vec2(bw, 66.0)), 6 + i);
             let (resp, h) = tap(ui, &mut q, name);
-            rr(&p, q, 14.0, t.surface.lerp_to_gamma(t.raised, h));
+            rr(&p, q, 14.0, t.raised.gamma_multiply(0.7 * h));
             text(&p, q.center() - vec2(0.0, 9.0), Align2::CENTER_CENTER, g, icon(22.0), t.text);
             text(&p, q.center() + vec2(0.0, 17.0), Align2::CENTER_CENTER, name, regular(12.0), t.dim);
             if resp.clicked() { self.set_open(Open::None); self.s.act(a) }
@@ -518,7 +525,7 @@ impl Shell {
             if !ui.is_rect_visible(q) { continue }
             let p = ui.painter();
             let (r0, h) = hot(ui, q, ("ev", i));
-            rr(p, q, 10.0, t.surface);
+            rr(p, q, 10.0, t.raised.gamma_multiply(0.7 * h));
             rr(p, Rect::from_min_size(q.min + vec2(8.0, 8.0), vec2(3.0, 16.0)), 2.0, e.hue.map_or(t.accent, |h| feed_color(h, &t)));
             let a = text(p, pos2(q.left() + 20.0, q.center().y), Align2::LEFT_CENTER, e.hour(sel), semi(12.0), t.dim);
             let x0 = (a.right() + 10.0).max(q.left() + 64.0);
@@ -565,7 +572,8 @@ impl Shell {
         ];
         for (i, (n, v, sub, g)) in cards.into_iter().enumerate() {
             let q = Rect::from_min_size(pos2(l + (i % 2) as f32 * (cw + 10.0), r.top() + 14.0 + (i / 2) as f32 * 108.0), vec2(cw, 98.0));
-            rr(&p, q, 14.0, t.surface);
+            if i % 2 == 1 { vrule(&p, q.left() - 5.0, Rangef::new(q.top() + 10.0, q.bottom() - 10.0), &t) }
+            if i > 1 { hrule(&p, q.x_range(), q.top() - 5.0, &t) }
             title(&p, q.min + vec2(14.0, 18.0), n, &t);
             text(&p, q.min + vec2(14.0, 40.0), Align2::LEFT_CENTER, v, display(20.0), t.text);
             text(&p, pos2(q.right() - 14.0, q.top() + 18.0), Align2::RIGHT_CENTER, sub, regular(12.0), t.dim);

@@ -6,6 +6,7 @@ mod host;
 mod icons;
 mod ics;
 mod index;
+mod knobs;
 mod launch;
 mod query;
 mod services;

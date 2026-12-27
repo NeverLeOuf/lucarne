@@ -1080,7 +1080,7 @@ impl Files {
             ui.label(RichText::new(when(e.at)).font(regular(12.0)).color(t.dim));
             if !ready { return }
             ui.add_space(8.0);
-            if !self.look.text.is_empty() { ui.add(Label::new(RichText::new(&self.look.text).font(FontId::monospace(11.5)).color(t.text)).wrap().selectable(true)); }
+            if !self.look.text.is_empty() { ui.add(Label::new(RichText::new(&self.look.text).font(FontId::monospace(12.0)).color(t.text)).wrap().selectable(true)); }
             for (n, d) in &self.look.kids { ui.label(RichText::new(format!("{}  {n}", if *d { ic::FOLDER } else { ic::FILE })).font(regular(12.0)).color(if *d { t.text } else { t.dim })); }
         });
     }

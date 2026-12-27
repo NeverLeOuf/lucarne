@@ -25,9 +25,14 @@ impl Settings {
     pub fn at(s: &S, page: &str) -> Settings { let mut o = Settings::new(s); o.page = PAGES.iter().position(|p| p.to_lowercase() == page.to_lowercase()).unwrap_or(0); o }
 }
 fn card(ui: &mut Ui, t: &Theme, title: &str, f: impl FnOnce(&mut Ui)) {
-    ui.label(RichText::new(title).font(semi(12.0)).color(t.dim));
-    Frame::NONE.fill(t.surface).corner_radius(18).inner_margin(Margin::symmetric(18, 14)).show(ui, |ui| { ui.set_width(ui.available_width()); ui.spacing_mut().item_spacing.y = 12.0; f(ui) });
-    ui.add_space(12.0);
+    // Un titre, ses réglages, un filet : la page se lit d'un trait, sans boîtes empilées.
+    ui.label(RichText::new(title).font(semi(15.0)).color(t.text));
+    ui.add_space(6.0);
+    ui.scope(|ui| { ui.set_width(ui.available_width()); ui.spacing_mut().item_spacing.y = 14.0; f(ui) });
+    ui.add_space(14.0);
+    let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
+    hrule(ui.painter(), r.x_range(), r.center().y, t);
+    ui.add_space(14.0);
 }
 fn line(ui: &mut Ui, t: &Theme, title: &str, sub: &str, f: impl FnOnce(&mut Ui)) {
     ui.horizontal(|ui| {
@@ -113,7 +118,7 @@ fn preset_tiles(ui: &mut Ui, t: &Theme, c: &mut Config) {
         ("macOS", if cfg!(target_os = "linux") { "Nom et menus de l'application en haut à gauche, boutons à droite, dock en bas. Les menus quittent les fenêtres : relance les applications ouvertes." } else { "Nom de l'application en haut à gauche, boutons à droite, dock en bas." }),
         ("Complet", "Infos système en haut à gauche, boutons en haut à droite, applications en bas."),
     ];
-    let now = (0..4).find(|i| c.is_preset(*i));
+    let now = c.preset_now();
     let mut seen = now;
     let w = (ui.available_width() - 30.0) / 4.0;
     ui.horizontal(|ui| {
@@ -225,7 +230,7 @@ impl Settings {
     /// Contenu commun à la fenêtre et au panneau de la barre.
     pub fn body(&mut self, ui: &mut Ui, panel: bool) {
         let mut t = theme(&self.s);
-        if panel && self.s.get().cfg.frost { t = t.frost(1.0) }
+        if panel && self.s.get().cfg.frost { t = Theme { bg: t.bg, ..crate::shell::Shell::target(&self.s) } }
         // Repart toujours de l'état courant : la barre épingle aussi des applications.
         self.c = self.s.get().cfg.clone();
         let before = self.c.clone();
@@ -250,7 +255,9 @@ impl Settings {
             else { choice(ui, t, &[("Encoche", now == 0), ("Barre", now != 0)]).map(|i| [Place::Pill, Place::Bar][i]) };
         card(ui, t, "Tout prêt", |ui| {
             preset_tiles(ui, t, &mut self.c);
-            if self.c.mine.is_some() && (0..4).any(|i| self.c.is_preset(i)) { line(ui, t, "Ma barre", "La tienne, telle qu'elle était avant d'en essayer une autre.", |ui| if button(ui, "", "Reprendre", false, t).clicked() { self.c.back() }) }
+            let mine = self.c.touched();
+            if !mine.is_empty() { line(ui, t, &format!("Avec tes choix : {}", mine.join(", ")), "Ils te suivent d'une barre toute prête à l'autre.", |ui| if button(ui, "", "Remettre d'origine", false, t).clicked() { self.c.pristine() }) }
+            if self.c.mine.is_some() && self.c.preset_now().is_some() { line(ui, t, "Ma barre", "La tienne, telle qu'elle était avant d'en essayer une autre.", |ui| if button(ui, "", "Reprendre", false, t).clicked() { self.c.back() }) }
             line(ui, t, "Économe", "Coupe d'un geste la transparence, les animations et les miniatures. Pour un vieux PC ou la batterie.", |ui| { let mut on = self.c.frugal(); if toggle(ui, &mut on, t).changed() { self.c.set_frugal(on) } });
         });
         // Un réglage allumé qui ne change rien à l'écran laisse croire à un bug : on dit pourquoi, et quoi faire.
@@ -272,7 +279,7 @@ impl Settings {
             line(ui, t, "Fond", if self.c.solid { "Une barre d'un bord à l'autre de l'écran." } else { "Des îlots séparés : le fond d'écran reste visible entre eux." }, |ui| if let Some(i) = choice(ui, t, &[("Îlots", !self.c.solid), ("Barre pleine", self.c.solid)]) { self.c.solid = i == 1 });
             if self.c.split {
                 line(ui, t, "Place des applications", "Où elles se rangent dans la barre du bas.", |ui| if let Some(i) = choice(ui, t, &[("Au centre", self.c.center), ("À gauche", !self.c.center)]) { self.c.center = i == 0 });
-                line(ui, t, "Hauteur de la barre", if self.c.thick { "Grandes icônes, faciles à viser." } else { "Petites icônes, plus de place pour les fenêtres." }, |ui| if let Some(i) = choice(ui, t, &[("Fine", !self.c.thick), ("Confort", self.c.thick)]) { self.c.thick = i == 1 });
+                line(ui, t, "Densité", if self.c.thick { "Grandes icônes, faciles à viser." } else { "Petites icônes, plus de place pour les fenêtres." }, |ui| if let Some(i) = choice(ui, t, &[("Compacte", !self.c.thick), ("Confort", self.c.thick)]) { self.c.thick = i == 1 });
             }
         });
         card(ui, t, "Applications", |ui| {

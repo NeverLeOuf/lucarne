@@ -177,13 +177,14 @@ pub fn sign_name(c: &str) -> Option<&'static str> { SYMBOLS.iter().find(|s| s.0 
 pub struct Skill { pub id: &'static str, pub group: &'static str, pub what: &'static str, pub more: &'static str, pub ask: &'static str, pub glyph: &'static str, pub linux: bool }
 const fn skill(id: &'static str, group: &'static str, what: &'static str, more: &'static str, ask: &'static str, glyph: &'static str) -> Skill { Skill { id, group, what, more, ask, glyph, linux: false } }
 /// Dans l'ordre où on les propose : les plus utiles au quotidien d'abord.
-pub const SKILLS: [Skill; 19] = {
+pub const SKILLS: [Skill; 20] = {
     use crate::icons as ic;
     [
         skill("web", "Web", "Chercher sur le web d'ici", "google internet navigateur youtube wikipedia maps", "google météo demain", ic::GLOBE),
         skill("calc", "Calculer", "Calculer et convertir", "conversion pourcentage miles kilo unité", "18% de 240", ic::CALCULATOR),
         skill("clip", "Copier", "Retrouver ce que tu as copié", "presse-papiers historique coller", "Presse-papiers", ic::CLIPBOARD_TEXT),
         skill("timer", "Organiser", "Lancer un minuteur", "chrono alarme compte à rebours focus", "minuteur 10 min", ic::TIMER),
+        skill("tune", "Aller plus loin", "Régler la barre sans la souris", "réglages thème disposition densité animations commande palette piloter", "/", ic::SLIDERS_HORIZONTAL),
         Skill { linux: true, ..skill("win", "Fenêtres et son", "Ranger la fenêtre sans la souris", "moitié gauche droite écran tuile", "Fenêtre à gauche", ic::COLUMNS) },
         skill("event", "Organiser", "Noter un rendez-vous en une ligne", "agenda calendrier événement réunion", "Dentiste mardi 14h", ic::CALENDAR_PLUS),
         skill("emoji", "Copier", "Trouver un émoji ou un symbole", "smiley accent majuscule flèche caractère", ":coeur", ic::TEXT_AA),
@@ -291,7 +292,7 @@ mod tests {
         // Chaque exemple proposé doit vraiment donner quelque chose.
         let l = links(&[]);
         for s in &SKILLS {
-            let ok = ask(s.ask, &l, None).is_some() || crate::query::parse(s.ask, Local::now()).is_some() || s.ask.starts_with(':') || ["clip", "win", "actions", "sound"].contains(&s.id);
+            let ok = ask(s.ask, &l, None).is_some() || crate::query::parse(s.ask, Local::now()).is_some() || s.ask.starts_with(':') || ["clip", "win", "actions", "sound", "tune"].contains(&s.id);
             assert!(ok, "{}", s.ask);
         }
     }

@@ -178,14 +178,15 @@ impl Shell {
         let moved = ui.input(|i| i.pointer.delta() != Vec2::ZERO);
         let mut go = pressed(ui, Key::Enter).then(|| KEYS[self.guide_sel].0);
         let base = ui.opacity();
+        for i in 1..5 { vrule(&p, l + i as f32 * (cw + 8.0) - 4.0, Rangef::new(top - 20.0, top + 5.0 * (ch + 8.0) - 12.0), &t) }
         for (i, f) in FAMILIES.into_iter().enumerate() { text(&p, pos2(l + 4.0 + i as f32 * (cw + 8.0), top - 14.0), Align2::LEFT_CENTER, f, semi(12.0), t.dim); }
         for (i, (c, name, sub, g)) in KEYS.into_iter().enumerate() {
             let (mut q, p) = self.rise(ui, base, Rect::from_min_size(pos2(l + (i % 5) as f32 * (cw + 8.0), top + (i / 5) as f32 * (ch + 8.0)), vec2(cw, ch)), i % 5 + i / 5 * 2);
             let (resp, h) = tap(ui, &mut q, ("guide", c));
             if resp.hovered() && moved { self.guide_sel = i }
             let on = match c { 'Y' => self.v.awake, 'Z' => self.v.quiet, 'K' => self.v.timer.is_some(), _ => false };
-            rr(&p, q, 14.0, t.surface.lerp_to_gamma(t.raised, h * 0.7));
-            if i == self.guide_sel { p.rect_stroke(q, CornerRadius::same(14), Stroke::new(1.5, t.fill), StrokeKind::Inside); }
+            let me = ui.ctx().animate_bool_with_time(resp.id.with("on"), i == self.guide_sel, 0.12);
+            rr(&p, q, 14.0, t.raised.gamma_multiply(0.75 * me));
             keycap(&p, pos2(q.left() + 12.0, q.center().y - 1.0), &c.to_string(), 15.0, &t, h.max(on as u8 as f32));
             text(&p, pos2(q.right() - 18.0, q.top() + 18.0), Align2::CENTER_CENTER, g, icon(18.0), t.dim.lerp_to_gamma(t.accent, if i == self.guide_sel { 1.0 } else { h }));
             if self.v.cfg.tried.contains(c) { text(&p, pos2(q.right() - 18.0, q.bottom() - 16.0), Align2::CENTER_CENTER, ic::CHECK, icon(12.0), t.dim); }
@@ -198,7 +199,8 @@ impl Shell {
         let (c, name, _, g) = KEYS[self.guide_sel];
         let y = top + 5.0 * (ch + 8.0) + 4.0;
         let d = Rect::from_min_size(pos2(l, y), vec2(r.width() - 28.0, 90.0));
-        rr(&p, d, 14.0, t.surface);
+        hrule(&p, d.x_range(), d.top(), &t);
+        gleam(&p, pos2(d.left() + 32.0, d.top()), 26.0, 14.0, &t, 1.0);
         text(&p, pos2(d.left() + 32.0, d.center().y), Align2::CENTER_CENTER, g, icon(28.0), t.accent);
         let go_r = Rect::from_center_size(pos2(d.right() - 64.0, d.center().y), vec2(100.0, 36.0));
         if self.chip(ui, go_r, "Essayer", "essayer") { go = Some(c) }
@@ -257,8 +259,8 @@ impl Shell {
         let t = self.t;
         let base = ui.opacity();
         let (r, p) = self.rise(ui, base, r, ((r.top() - 60.0) / 76.0).max(0.0) as usize);
-        rr(&p, r, 14.0, t.surface);
-        if on { p.rect_stroke(r, CornerRadius::same(14), Stroke::new(2.0, t.fill), StrokeKind::Inside); }
+        let me = ui.ctx().animate_bool_with_time(ui.scope_id().with(("son", name)), on, 0.12);
+        rr(&p, r, 14.0, t.raised.gamma_multiply(0.55 * me));
         let i = Rect::from_center_size(pos2(r.left() + 28.0, r.center().y), Vec2::splat(30.0));
         match icon_key { Some(k) => app_icon(&p, i, &mut self.img, k, name, &t), None => { text(&p, i.center(), Align2::CENTER_CENTER, vol_icon(vol, muted), icon_fill(22.0), t.accent); } }
         let x = r.left() + 54.0;
@@ -389,7 +391,7 @@ impl Shell {
             let c = t.dim.gamma_multiply((1.0 - d.abs() * 0.17).clamp(0.12, 1.0)).lerp_to_gamma(t.text, near);
             let s = if line.is_empty() { "♪" } else { line };
             // Une ligne trop longue rétrécit avant d'être coupée.
-            let size = (16.0 + 3.0 * near).min((16.0 + 3.0 * near) * (b.width() - 36.0) / width(&q, s, semi(16.0 + 3.0 * near)).max(1.0)).max(12.5);
+            let size = (15.0 + 5.0 * near).min((15.0 + 5.0 * near) * (b.width() - 36.0) / width(&q, s, semi(15.0 + 5.0 * near)).max(1.0)).max(13.0);
             text_clip(&q, pos2(b.center().x, b.center().y + d * 40.0), Align2::CENTER_CENTER, s, semi(size), c, b.width() - 28.0);
         }
     }

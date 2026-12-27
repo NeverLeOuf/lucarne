@@ -203,6 +203,8 @@ pub struct Config {
     #[serde(deserialize_with = "known")]
     pub widgets: Vec<Meter>,
     pub mine: Option<Fields>, // la barre d'avant une barre toute prête
+    pub base: Option<usize>,  // la dernière barre toute prête choisie
+    pub own: Vec<String>,     // goûts réglés à la main, qui suivent d'une barre toute prête à l'autre
     pub pinned: Vec<String>,
     pub roots: Vec<PathBuf>,
 }
@@ -254,15 +256,40 @@ impl Config {
         (self.notch, self.center, self.solid, self.labels, self.show_apps, self.pill_status) = (true, true, false, false, true, true);
         (self.thick, self.tray, self.app_menu) = (i > 0, i != 1, i == 2);
     }
-    pub fn is_preset(&self, i: usize) -> bool { let mut c = self.clone(); c.preset(i); c == *self }
-    /// Choisit une barre toute prête. Celle que l'utilisateur s'était faite est gardée, pour y revenir.
+    fn pure(&self, i: usize) -> Config { let mut c = self.clone(); c.preset(i); c }
+    /// Une barre toute prête, c'est ce qu'on montre et où : densité, boutons ou forme restent des goûts, libres.
+    pub fn is_preset(&self, i: usize) -> bool {
+        let shape = |c: &Config| (c.layout(), c.info_in_pill(), c.info_top(), c.status, c.mode, c.pill_mode, c.app_menu);
+        shape(&self.pure(i)) == shape(self)
+    }
+    pub fn preset_now(&self) -> Option<usize> { (0..4).find(|i| self.is_preset(*i)) }
+    /// Goûts réglés à la main : ceux qu'on suit déjà, et ceux qui s'écartent de la barre toute prête d'où l'on vient.
+    fn tastes(&self) -> Vec<String> {
+        let from = self.preset_now().or(self.base).map_or_else(Config::default, |i| self.pure(i));
+        let (now, from) = (fields(self), fields(&from));
+        TASTES.iter().map(|t| t.0).filter(|k| self.own.iter().any(|o| o == k) || now.get(*k) != from.get(*k)).map(String::from).collect()
+    }
+    /// Ce que l'utilisateur a changé à la barre toute prête en place, en mots.
+    pub fn touched(&self) -> Vec<&'static str> {
+        let Some(i) = self.preset_now() else { return vec![] };
+        let (now, from) = (fields(self), fields(&self.pure(i)));
+        TASTES.iter().filter(|t| now.get(t.0) != from.get(t.0)).map(|t| t.1).collect()
+    }
+    /// La barre toute prête en place, telle qu'elle est livrée.
+    pub fn pristine(&mut self) { if let Some(i) = self.preset_now() { self.preset(i); (self.base, self.own) = (Some(i), vec![]) } }
+    /// Choisit une barre toute prête. Les goûts réglés à la main la suivent ; une barre composée soi-même est gardée,
+    /// pour y revenir.
     pub fn choose(&mut self, i: usize) {
-        if !(0..4).any(|i| self.is_preset(i)) {
+        if self.preset_now().is_none() {
             let mut m = fields(self);
             m.retain(|k, _| BAR.contains(&k.as_str()));
             self.mine = Some(m);
         }
-        self.preset(i);
+        self.own = self.tastes();
+        self.base = Some(i);
+        let mut all = fields(&self.pure(i));
+        all.extend(fields(self).into_iter().filter(|(k, _)| self.own.contains(k)));
+        *self = read(&all);
     }
     /// Reprend ce qui a changé de `old` à `new`, et rien d'autre.
     pub fn adopt(&mut self, old: &Config, new: &Config) {
@@ -283,8 +310,10 @@ impl Config {
     pub fn set_frugal(&mut self, on: bool) { (self.frost, self.motion, self.previews, self.gauges, self.files_sizes) = (!on, if on { Moves::Off } else { Moves::Auto }, !on, !on, !on) }
     pub fn zoom(&self) -> f32 { if self.zoom.is_finite() { self.zoom.clamp(0.8, 2.0) } else { 1.0 } }
 }
-/// Tout ce qu'une barre toute prête peut changer.
-const BAR: [&str; 18] = ["split", "bottom", "info", "status", "hide_taskbar", "auto_hide", "mode", "pill_mode", "buttons", "notch", "center", "solid", "labels", "show_apps", "pill_status", "thick", "tray", "app_menu"];
+/// Ce qui relève du goût, et son nom : une barre toute prête le propose, un choix fait à la main l'emporte.
+const TASTES: [(&str, &str); 9] = [("thick", "densité"), ("buttons", "boutons"), ("labels", "titres des fenêtres"), ("show_apps", "applications"), ("center", "place des applications"), ("solid", "fond"), ("notch", "forme de l'encoche"), ("pill_status", "réseau et son près de l'heure"), ("tray", "applications en arrière-plan")];
+/// Tout ce qu'une barre toute prête peut changer, gardé dans « Ma barre ».
+const BAR: [&str; 20] = ["base", "own", "split", "bottom", "info", "status", "hide_taskbar", "auto_hide", "mode", "pill_mode", "buttons", "notch", "center", "solid", "labels", "show_apps", "pill_status", "thick", "tray", "app_menu"];
 /// Mesures et rappels qu'une barre peut montrer.
 pub const WIDGETS: [(Meter, &str); 10] = [(Meter::Cpu, "Processeur"), (Meter::Ram, "Mémoire"), (Meter::Net, "Réception"), (Meter::Up, "Envoi"), (Meter::Temp, "Température"), (Meter::Disk, "Disque libre"), (Meter::Weather, "Météo"), (Meter::Todo, "À faire"), (Meter::Event, "Prochain rendez-vous"), (Meter::Uptime, "Durée d'allumage")];
 /// Boutons gardés par défaut, et tous ceux qu'on peut ajouter.
@@ -351,6 +380,8 @@ impl Default for Config {
             files_asked: false,
             widgets: vec![Meter::Cpu, Meter::Ram, Meter::Net],
             mine: None,
+            base: None,
+            own: vec![],
             pinned: vec![],
             roots: vec![],
         }
@@ -511,7 +542,8 @@ mod tests {
         let mut c = Config { pinned: vec!["a".into()], theme: Shade::Light, zoom: 1.4, city: "Lille".into(), ..Default::default() };
         c.widgets = vec![Meter::Temp];
         for i in [0, 2, 3, 1, 2, 0] {
-            c.preset(i);
+            c.choose(i);
+            assert!(c.own.is_empty() && c.touched().is_empty(), "sans réglage à la main, une barre toute prête arrive telle quelle");
             assert_eq!([0, 1, 2, 3].map(|j| c.is_preset(j)), [0, 1, 2, 3].map(|j| i == j));
             assert!(c.pinned == ["a"] && c.theme == Shade::Light && c.zoom == 1.4 && c.city == "Lille" && c.widgets == [Meter::Temp]);
         }
@@ -526,7 +558,8 @@ mod tests {
     fn retour_a_sa_barre() {
         let mut c = Config::default();
         c.choose(2);
-        (c.solid, c.thick, c.buttons) = (true, false, vec![Btn::Sound]);
+        // Une disposition à soi, pas seulement des goûts.
+        (c.solid, c.thick, c.buttons, c.status) = (true, false, vec![Btn::Sound], Place::Bar);
         let perso = c.clone();
         c.choose(0);
         c.choose(3);
@@ -539,6 +572,28 @@ mod tests {
         // Tout ce qu'une barre toute prête modifie est bien gardé.
         let (a, b) = (serde_json::to_value(&perso).unwrap(), |i| { let mut c = perso.clone(); c.preset(i); serde_json::to_value(&c).unwrap() });
         for i in 0..4 { for (k, v) in b(i).as_object().unwrap() { assert!(a[k] == *v || BAR.contains(&k.as_str()), "{k}") } }
+    }
+    /// Le cœur des barres toutes prêtes : on en change sans perdre ce qu'on aime.
+    #[test]
+    fn les_gouts_suivent() {
+        let mut c = Config::default();
+        c.choose(2);
+        c.mine = None; // celle du premier lancement
+        (c.thick, c.solid) = (false, true);
+        assert!(c.is_preset(2) && c.touched() == ["densité", "fond"]);
+        // « Minimaliste » est déjà compact : le choix y passe inaperçu, sans être oublié.
+        c.choose(0);
+        assert!(!c.thick && c.solid && c.touched() == ["fond"]);
+        c.choose(3);
+        assert!(!c.thick && c.solid && c.tray && c.buttons.contains(&Btn::Bluetooth) && c.mine.is_none());
+        c.pristine();
+        assert!(c.is_preset(3) && c.thick && !c.solid && c.touched().is_empty());
+        c.choose(1);
+        assert!(c.thick && !c.solid);
+        // Une configuration d'avant, sans mémoire de ses choix : ils se devinent.
+        c = Config { base: None, own: vec![], thick: false, ..c };
+        c.choose(2);
+        assert!(!c.thick && c.own == ["thick"]);
     }
     #[test]
     fn vieille_config_acceptee() {
