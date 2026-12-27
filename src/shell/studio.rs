@@ -89,6 +89,8 @@ pub(super) fn live(w: Module, cx: &Look) -> (&'static str, String, String, bool)
         Module::Ai => {
             if let Some(a) = cx.v.mcp.now() {
                 (ic::SPARKLE, a.who.clone(), a.say(), a.what.private())
+            } else if let Some(x) = agents::brief(cx.v, cx.clock) {
+                x
             } else if cx.v.cfg.mcp {
                 let n = cx.v.mcp.log.len();
                 let allowed = cx.v.cfg.mcp_allow.len();

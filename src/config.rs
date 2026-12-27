@@ -462,7 +462,9 @@ pub struct Config {
     pub own: Vec<String>, // goûts réglés à la main, qui suivent d'une barre toute prête à l'autre
     pub pinned: Vec<String>,
     pub roots: Vec<PathBuf>,
-    pub mcp: bool, // les assistants IA de cet ordinateur peuvent interroger la barre
+    pub agents_awake: bool,  // pas de veille tant qu'un agent IA travaille
+    pub github: Vec<String>, // dépôts dont on suit les pull requests et les builds
+    pub mcp: bool,           // les assistants IA de cet ordinateur peuvent interroger la barre
     #[serde(deserialize_with = "known")]
     pub mcp_allow: Vec<Reach>, // sur quoi
 }
@@ -978,6 +980,8 @@ impl Config {
             own: vec![],
             pinned: vec![],
             roots: vec![],
+            agents_awake: true,
+            github: vec![],
             mcp: false,
             mcp_allow: vec![Reach::Agenda, Reach::Files, Reach::Timer],
         }

@@ -139,6 +139,9 @@ impl Island for Meters {
                             Module::Media => cx.toggle(Open::Music),
                             Module::Perf => cx.toggle(Open::Monitor),
                             Module::Weather => cx.toggle(Open::Calendar),
+                            Module::Ai if agents::brief(cx.v, cx.clock).is_some() => {
+                                cx.toggle(Open::Agents)
+                            }
                             Module::Ai => cx.ask(Ask::Settings("Données")),
                             Module::ScreenTime => cx.ask(Ask::Hub(0)),
                             Module::Controls => cx.toggle(Open::Quick),
