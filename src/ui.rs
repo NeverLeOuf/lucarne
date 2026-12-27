@@ -601,7 +601,7 @@ mod tests {
                 if f.is_dir() { dirs.push(f); continue }
                 let s = std::fs::read_to_string(&f).unwrap();
                 for (names, ok) in [(&["semi(", "regular(", "display("][..], &[10.0, 12.0, 13.0, 15.0, 20.0, 28.0, 46.0][..]), (&["FontId::proportional(", "FontId::monospace("][..], &[12.0, 13.0, 14.0][..]), (&["icon(", "icon_fill("][..], &[12.0, 14.0, 18.0, 22.0, 28.0, 44.0, 56.0][..])] {
-                    for n in names { for x in s.split(n).skip(1) { if let Some(v) = x.split(')').next().and_then(|v| v.parse::<f32>().ok()) && !ok.contains(&v) { bad.push(format!("{} {n}{v})", f.display())) } } }
+                    for n in names { for x in s.split(n).skip(1) { if let Some(v) = x.split(')').next().and_then(|v| v.trim().trim_end_matches(',').parse::<f32>().ok()) && !ok.contains(&v) { bad.push(format!("{} {n}{v})", f.display())) } } }
                 }
             }
         }
@@ -630,23 +630,23 @@ mod tests {
             for f in std::fs::read_dir(d).unwrap().flatten().map(|f| f.path()) {
                 if f.is_dir() { dirs.push(f); continue }
                 let s = std::fs::read_to_string(&f).unwrap();
-                for (n, l) in s.lines().enumerate().take_while(|(_, l)| !l.contains("#[cfg(test)]")) {
-                    let mut no = |why: &str| bad.push(format!("{}:{} {why}", f.display(), n + 1));
+                // Le texte entier, sans les essais : un appel peut tenir sur plusieurs lignes.
+                let s = s.split("#[cfg(test)]\nmod ").next().unwrap();
+                let line = |rest: &str| s[..s.len() - rest.len()].lines().count();
+                let mut no = |rest: &str, why: &str| bad.push(format!("{}:{} {why}", f.display(), line(rest)));
+                // Ce qui suit chaque `mot`, jusqu'à la fin du fichier.
+                let after = |mot: &'static str| s.match_indices(mot).map(move |(i, m)| &s[i + m.len()..]);
+                for x in ["rr(", "cover(", "thumb("].into_iter().flat_map(after) {
+                    let a = args(x);
                     // Les vignettes de barres sont un dessin réduit, pas des contrôles.
-                    let sketch = f.ends_with("settings.rs") && (l.contains("* k") || l.contains("k.min") || l.contains("k, 5.0") || l.contains("win"));
-                    for call in ["rr(", "cover(", "thumb("] {
-                        for x in l.split(call).skip(1).filter(|_| !sketch) {
-                            if args(x).get(2).and_then(|r| r.parse::<f32>().ok()).is_some_and(|r| r != 0.0) { no("rayon hors de R_CTRL, R_CARD, R_PANEL, FULL") }
-                        }
-                    }
-                    for call in ["add_space(", "item_spacing.x = ", "item_spacing.y = "] {
-                        for x in l.split(call).skip(1) {
-                            let v = x.split([')', ';', ' ', ',']).next().and_then(|v| v.parse::<f32>().ok());
-                            if v.is_some_and(|v| ![0.0, 4.0, 8.0, 12.0, 16.0, 24.0, 32.0, 48.0].contains(&v)) { no("espacement hors échelle") }
-                        }
-                    }
-                    if l.contains(".animate_") { no("animation d'egui : prendre fade() ou glide(), qui suivent le réglage des animations") }
+                    let sketch = f.ends_with("settings.rs") && a.iter().any(|a| *a == "k" || ["* k", "k.min", "win"].iter().any(|w| a.contains(w)));
+                    if !sketch && a.get(2).and_then(|r| r.parse::<f32>().ok()).is_some_and(|r| r != 0.0) { no(x, "rayon hors de R_CTRL, R_CARD, R_PANEL, FULL") }
                 }
+                for x in ["add_space(", "item_spacing.x = ", "item_spacing.y = "].into_iter().flat_map(after) {
+                    let v = x.trim_start().split([')', ';', ' ', ',', '\n']).next().and_then(|v| v.parse::<f32>().ok());
+                    if v.is_some_and(|v| ![0.0, 4.0, 8.0, 12.0, 16.0, 24.0, 32.0, 48.0].contains(&v)) { no(x, "espacement hors échelle") }
+                }
+                for x in after(".animate_") { no(x, "animation d'egui : prendre fade() ou glide(), qui suivent le réglage des animations") }
             }
         }
         assert!(bad.is_empty(), "{bad:#?}");
