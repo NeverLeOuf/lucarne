@@ -180,6 +180,10 @@ Trois comportements devant une application :
 - **Cachée** : seulement au bord de l'écran.
 - **Toujours** : toujours visible, les fenêtres s'arrêtent dessous.
 
+Les réglages vivent dans `~/.config/lucarne/config.json` (`%APPDATA%\lucarne` sous Windows), modifiable à la main pendant que la barre
+tourne. Une valeur que Lucarne ne comprend pas ne fait perdre que ce réglage-là. La barre et les outils peuvent y écrire en même temps :
+chacun ne change que ce qu'il a touché. Quand une version change la forme du fichier, l'ancien reste à côté (`config.v0.json`).
+
 ### Matière
 
 Réglages, Apparence, trois matières :
@@ -402,6 +406,8 @@ dans `~/.local/share/lucarne/store.json` (en clair : n'y garde pas de mot de pas
   l'adresse secrète. Répétitions par numéro de semaine ou de jour dans l'année : seule la première date s'affiche. Période lue : deux mois
   en arrière, treize en avant. Essayé dans le cloud avec un agenda public de Google, pas encore avec un compte personnel ni sur un vrai PC ;
   cette version n'est pas encore installée.
+- Réglages typés, fichier partagé sans conflit et reprise des anciens réglages : vérifiés par tests et en lançant la barre dans un bureau sans écran, pas
+  encore installés. Sous Windows, vérifiés à la compilation seulement. Une version antérieure (0.4) relit ce fichier.
 
 ## Compiler
 

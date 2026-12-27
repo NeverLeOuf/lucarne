@@ -1,0 +1,639 @@
+//! Réglages : ce qu'ils peuvent valoir, et leur fichier, partagé par la barre et les outils.
+//! Dans config.json, chaque choix garde son mot (« esquive », « encoche »…). Un mot inconnu ne fait perdre que lui : le
+//! réglage reprend sa valeur d'origine, et le fichier n'y perd rien tant qu'on n'y touche pas.
+use crate::{theme::{PALETTES, Palette}, ui::{Motion, Pace}};
+use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error};
+use std::{path::{Path, PathBuf}, sync::{Arc, Condvar, Mutex, MutexGuard}, time::{Duration, Instant, SystemTime}};
+
+/// Clair ou sombre, pour Lucarne seulement.
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Shade {
+    #[default] #[serde(rename = "auto")] Auto,
+    #[serde(rename = "sombre")] Dark,
+    #[serde(rename = "clair")] Light,
+}
+/// Quand une barre se montre.
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Show {
+    /// S'efface devant une fenêtre.
+    #[default] #[serde(rename = "esquive")] Dodge,
+    /// Jamais, sauf si on l'appelle.
+    #[serde(rename = "cachee")] Hidden,
+    /// Toujours.
+    #[serde(rename = "fixe")] Fixed,
+}
+/// Où lire les mesures du PC.
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Info {
+    /// L'encoche, ou le haut avec deux barres.
+    #[default] #[serde(rename = "auto")] Auto,
+    #[serde(rename = "encoche")] Pill,
+    #[serde(rename = "barre")] Bar,
+    #[serde(rename = "haut")] Top,
+}
+/// Où vivent les boutons.
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Place {
+    #[default] #[serde(rename = "barre")] Bar,
+    #[serde(rename = "haut")] Top,
+    #[serde(rename = "encoche")] Pill,
+}
+/// Où le bord de l'écran appelle la barre.
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Edge {
+    /// Partout, sauf devant un navigateur : là, le milieu seulement.
+    #[default] #[serde(rename = "malin")] Smart,
+    #[serde(rename = "large")] Wide,
+    #[serde(rename = "jamais")] Never,
+}
+/// Animations. `Auto` suit le système.
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Moves {
+    #[default] #[serde(rename = "auto")] Auto,
+    #[serde(rename = "vives")] Lively,
+    #[serde(rename = "calmes")] Calm,
+    #[serde(rename = "aucune")] Off,
+}
+/// Une mesure ou un rappel de la barre.
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Hash, Debug)]
+#[serde(rename_all = "lowercase")]
+pub enum Meter { Cpu, Ram, Net, Up, Temp, Disk, Weather, Todo, Event, Uptime }
+/// Un bouton de l'îlot d'état.
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Btn {
+    #[serde(rename = "reseau")] Net,
+    #[serde(rename = "bluetooth")] Bluetooth,
+    #[serde(rename = "son")] Sound,
+    #[serde(rename = "batterie")] Battery,
+    #[serde(rename = "notifs")] Notifs,
+    #[serde(rename = "guide")] Guide,
+    #[serde(rename = "reglages")] Prefs,
+}
+
+/// Couleur des boutons : celle du thème, ou une teinte en degrés. Écrite « auto » ou « 250 ».
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Accent { #[default] Auto, Hue(u16) }
+impl Accent { pub fn hue(self) -> Option<f32> { match self { Accent::Auto => None, Accent::Hue(h) => Some(h as f32) } } }
+impl Serialize for Accent {
+    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> { match self { Accent::Auto => s.serialize_str("auto"), Accent::Hue(h) => s.collect_str(h) } }
+}
+impl<'de> Deserialize<'de> for Accent {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let s = String::deserialize(d)?;
+        if s == "auto" { return Ok(Accent::Auto) }
+        s.parse::<f32>().ok().filter(|h| h.is_finite()).map(|h| Accent::Hue(h.rem_euclid(360.0) as u16)).ok_or_else(|| D::Error::custom("teinte inconnue"))
+    }
+}
+/// Thème : les couleurs du fond d'écran, écrites « fond », ou un thème de `PALETTES`, par son nom.
+#[derive(Clone, Copy, Default)]
+pub enum Colors { #[default] Wall, Set(&'static Palette) }
+impl Colors {
+    pub fn id(self) -> &'static str { match self { Colors::Wall => "fond", Colors::Set(p) => p.id } }
+    pub fn palette(self) -> Option<&'static Palette> { match self { Colors::Wall => None, Colors::Set(p) => Some(p) } }
+}
+impl PartialEq for Colors { fn eq(&self, o: &Self) -> bool { self.id() == o.id() } }
+impl std::fmt::Debug for Colors { fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result { f.write_str(self.id()) } }
+impl Serialize for Colors { fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> { s.serialize_str(self.id()) } }
+impl<'de> Deserialize<'de> for Colors {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let s = String::deserialize(d)?;
+        if s == "fond" { return Ok(Colors::Wall) }
+        PALETTES.iter().find(|p| p.id == s).map(Colors::Set).ok_or_else(|| D::Error::custom("thème inconnu"))
+    }
+}
+/// Ordre des fichiers. Écrit « nom », « date » ou « taille », précédé de « - » à l'envers.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Sort { #[default] Name, Size, Date }
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct SortBy { pub by: Sort, pub desc: bool }
+impl Serialize for SortBy {
+    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> { s.collect_str(&format_args!("{}{}", if self.desc { "-" } else { "" }, match self.by { Sort::Name => "nom", Sort::Size => "taille", Sort::Date => "date" })) }
+}
+impl<'de> Deserialize<'de> for SortBy {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let s = String::deserialize(d)?;
+        let by = match s.trim_start_matches('-') { "nom" => Sort::Name, "taille" => Sort::Size, "date" => Sort::Date, _ => return Err(D::Error::custom("ordre inconnu")) };
+        Ok(SortBy { by, desc: s.starts_with('-') })
+    }
+}
+/// Une liste garde ce qu'elle reconnaît.
+fn known<'de, D: Deserializer<'de>, T: serde::de::DeserializeOwned>(d: D) -> Result<Vec<T>, D::Error> {
+    Ok(Vec::<Value>::deserialize(d)?.into_iter().filter_map(|v| serde_json::from_value(v).ok()).collect())
+}
+
+#[derive(Serialize, Deserialize, Clone, PartialEq)]
+#[serde(default)]
+pub struct Config {
+    pub theme: Shade,
+    pub palette: Colors,
+    pub accent: Accent,
+    pub opacity: f32,
+    pub bottom: bool,
+    pub mode: Show,
+    pub delay: f32,   // secondes au bord avant l'apparition
+    pub peek: bool,   // la pilule surgit pour une alerte quand la barre est cachée
+    pub show_apps: bool,
+    pub show_date: bool,
+    pub hub_hover: bool,
+    pub hide_taskbar: bool,
+    pub city: String,
+    pub weather: bool,
+    pub lyrics: bool,
+    pub updates: bool,      // cherche une nouvelle version une fois par jour (Windows)
+    pub clipboard: bool,
+    pub notifications: bool,
+    pub labels: bool,       // un bouton titré par fenêtre
+    pub split: bool,        // encoche en haut, barre des tâches en bas
+    pub pill_mode: Show,    // l'encoche, quand elle est séparée
+    pub info: Info,         // où lire processeur, mémoire, disque…
+    pub status: Place,      // où vivent réseau, son, notifications…
+    #[serde(deserialize_with = "known")]
+    pub buttons: Vec<Btn>,  // lesquels
+    pub pill_status: bool,  // réseau et son aussi dans l'encoche fermée
+    pub desks_auto: bool,   // un bureau vide toujours prêt, les vides de trop retirés
+    pub frost: bool,        // verre au lieu d'un fond uni
+    pub liquid: bool,       // verre liquide : le fond d'écran dévié sur les bords ; sinon, simplement dépoli
+    pub tint: f32,          // densité du verre, 0 à 1
+    pub solid: bool,        // barre pleine au lieu d'îlots
+    pub center: bool,       // icônes au centre (dispositions séparées)
+    pub thick: bool,        // grandes icônes en bas
+    pub layout_seen: bool,
+    pub auto_hide: bool,    // la barre du système a été rangée par le choix d'une disposition
+    pub edge: Edge,         // où le bord appelle la barre
+    pub zoom: f32,          // taille de toute l'interface
+    pub motion: Moves,
+    pub pace: f32,          // vitesse des animations
+    pub live: bool,         // micro et caméra en service signalés dans la pilule
+    pub gauges: bool,       // courbe et anneaux à côté des mesures
+    pub guide_seen: bool,
+    pub tried: String,      // lettres du guide déjà essayées
+    pub screens: bool,      // une barre sur chaque écran (Linux)
+    pub notch: bool,        // pilule en forme d'encoche
+    pub tray: bool,         // icônes de notification
+    pub app_menu: bool,     // nom et menus de l'application active dans la barre
+    pub previews: bool,     // miniatures au survol
+    pub middle_close: bool, // clic du milieu : ferme au lieu de rouvrir
+    pub files_preview: bool,
+    pub files_sizes: bool,
+    pub files_grid: bool,
+    pub files_hidden: bool,
+    pub files_sort: SortBy,
+    pub files_favs: Vec<PathBuf>,
+    pub files_default: bool, // Lucarne ouvre les dossiers à la place de l'explorateur du bureau (Linux)
+    pub files_asked: bool,   // la question a déjà été posée
+    #[serde(deserialize_with = "known")]
+    pub widgets: Vec<Meter>,
+    pub mine: Option<Fields>, // la barre d'avant une barre toute prête
+    pub pinned: Vec<String>,
+    pub roots: Vec<PathBuf>,
+}
+impl Config {
+    /// La barre des tâches est-elle en bas ? Et la pilule ?
+    pub fn low_main(&self) -> bool { self.bottom || self.split }
+    pub fn low_pill(&self) -> bool { self.bottom && !self.split }
+    /// Les boutons ont quitté la barre des tâches pour le coin haut droit.
+    pub fn status_top(&self) -> bool { self.split && self.status == Place::Top }
+    /// Aucun bouton sur les barres : ils ne vivent que dans l'encoche.
+    pub fn status_in_pill(&self) -> bool { self.status == Place::Pill }
+    /// Les mesures du PC vivent dans l'encoche : la barre ne garde que les applications et l'état.
+    pub fn info_in_pill(&self) -> bool { match self.info { Info::Pill => true, Info::Bar | Info::Top => false, Info::Auto => !self.status_top() } }
+    pub fn info_top(&self) -> bool { self.split && match self.info { Info::Top => true, Info::Auto => self.status_top(), _ => false } }
+    /// L'îlot de gauche est en haut : les mesures, ou seulement le nom de l'application, qui y va toujours comme sur Mac.
+    pub fn side_top(&self) -> bool { self.info_top() || (self.split && self.app_menu && self.info_in_pill()) }
+    /// La barre pleine passe sous l'encoche : celle-ci s'y fond au lieu d'y dessiner un deuxième fond.
+    pub fn fused(&self) -> bool { self.solid && (!self.split || self.status_top() || self.side_top()) }
+    /// Côté de chaque îlot : 0 applications, 1 mesures, 2 boutons, 4 pilule. Vrai : en bas.
+    pub fn low(&self, i: usize) -> bool { match i { 1 => self.low_main() && !self.side_top(), 2 => self.low_main() && !self.status_top(), 4 => self.low_pill(), _ => self.low_main() } }
+    /// Hauteur des îlots de la barre, et de la bande qu'elle occupe.
+    pub fn bar_h(&self) -> f32 { if self.split && self.thick { 48.0 } else { 36.0 } }
+    pub fn band(&self, low: bool) -> f32 { if low == self.low_main() { self.bar_h() + 12.0 } else { crate::shell::BAR } }
+    pub fn layout(&self) -> usize { if self.status_top() { 3 } else if self.split { 1 } else if self.bottom { 2 } else { 0 } }
+    /// 0 : tout en haut ; 1 : encoche et barre séparées ; 2 : tout en bas ; 3 : deux barres, l'état en haut et
+    /// les applications en bas. En bas, celle du système laisse la place.
+    pub fn set_layout(&mut self, i: usize) {
+        if i == self.layout() { return }
+        (self.split, self.bottom) = (i == 1 || i == 3, i == 2);
+        // Les mesures suivent la disposition choisie ; les boutons rangés dans l'encoche y restent, sauf en deux barres.
+        // Un choix fait à la main reste, tant qu'il a un sens dans la nouvelle disposition.
+        if i == 3 || (self.info == Info::Top && i != 1) { self.info = Info::Auto }
+        if i == 3 { self.status = Place::Top } else if self.status == Place::Top { self.status = Place::Bar }
+        if i > 0 && !self.hide_taskbar { (self.hide_taskbar, self.auto_hide) = (true, true) }
+        if i == 0 && self.auto_hide { (self.hide_taskbar, self.auto_hide) = (false, false) }
+    }
+    /// Allure des animations. `still` : le système demande de les couper.
+    pub fn pace(&self, still: bool) -> Pace {
+        let kind = match self.motion { Moves::Lively => Motion::Lively, Moves::Calm => Motion::Calm, Moves::Off => Motion::Off, Moves::Auto => if still { Motion::Off } else { Motion::Lively } };
+        Pace { kind, speed: if self.pace.is_finite() { self.pace.clamp(0.5, 2.0) } else { 1.0 } }
+    }
+    /// Barres toutes prêtes : 0 rien à l'écran, 1 l'essentiel, 2 à la façon du Mac, 3 tout sous les yeux. Goûts et données
+    /// (thème, taille, applications épinglées, mesures suivies…) n'y changent jamais.
+    pub fn preset(&mut self, i: usize) {
+        self.set_layout([1, 1, 3, 3][i]);
+        (self.info, self.status) = (if i == 2 { Info::Pill } else { Info::Auto }, [Place::Bar, Place::Pill, Place::Top, Place::Top][i]);
+        (self.mode, self.pill_mode) = if i == 0 { (Show::Hidden, Show::Hidden) } else { (Show::Dodge, Show::Dodge) };
+        self.buttons = match i { 0 => vec![Btn::Sound, Btn::Battery], 3 => vec![Btn::Net, Btn::Bluetooth, Btn::Sound, Btn::Battery, Btn::Notifs], _ => MINIMAL.to_vec() };
+        (self.notch, self.center, self.solid, self.labels, self.show_apps, self.pill_status) = (true, true, false, false, true, true);
+        (self.thick, self.tray, self.app_menu) = (i > 0, i != 1, i == 2);
+    }
+    pub fn is_preset(&self, i: usize) -> bool { let mut c = self.clone(); c.preset(i); c == *self }
+    /// Choisit une barre toute prête. Celle que l'utilisateur s'était faite est gardée, pour y revenir.
+    pub fn choose(&mut self, i: usize) {
+        if !(0..4).any(|i| self.is_preset(i)) {
+            let mut m = fields(self);
+            m.retain(|k, _| BAR.contains(&k.as_str()));
+            self.mine = Some(m);
+        }
+        self.preset(i);
+    }
+    /// Reprend ce qui a changé de `old` à `new`, et rien d'autre.
+    pub fn adopt(&mut self, old: &Config, new: &Config) {
+        if self == old { return *self = new.clone() }
+        let (old, mut all) = (fields(old), fields(self));
+        all.extend(fields(new).into_iter().filter(|(k, v)| old.get(k) != Some(v)));
+        *self = read(&all);
+    }
+    /// Revient à la barre que l'utilisateur s'était faite, sans toucher au reste.
+    pub fn back(&mut self) {
+        let Some(m) = self.mine.clone() else { return };
+        let mut all = fields(self);
+        all.extend(m);
+        *self = read(&all);
+    }
+    /// Le moins de travail possible pour l'ordinateur : ni flou, ni mouvement, ni miniature.
+    pub fn frugal(&self) -> bool { !self.frost && self.motion == Moves::Off && !self.previews && !self.gauges && !self.files_sizes }
+    pub fn set_frugal(&mut self, on: bool) { (self.frost, self.motion, self.previews, self.gauges, self.files_sizes) = (!on, if on { Moves::Off } else { Moves::Auto }, !on, !on, !on) }
+    pub fn zoom(&self) -> f32 { if self.zoom.is_finite() { self.zoom.clamp(0.8, 2.0) } else { 1.0 } }
+}
+/// Tout ce qu'une barre toute prête peut changer.
+const BAR: [&str; 18] = ["split", "bottom", "info", "status", "hide_taskbar", "auto_hide", "mode", "pill_mode", "buttons", "notch", "center", "solid", "labels", "show_apps", "pill_status", "thick", "tray", "app_menu"];
+/// Mesures et rappels qu'une barre peut montrer.
+pub const WIDGETS: [(Meter, &str); 10] = [(Meter::Cpu, "Processeur"), (Meter::Ram, "Mémoire"), (Meter::Net, "Réception"), (Meter::Up, "Envoi"), (Meter::Temp, "Température"), (Meter::Disk, "Disque libre"), (Meter::Weather, "Météo"), (Meter::Todo, "À faire"), (Meter::Event, "Prochain rendez-vous"), (Meter::Uptime, "Durée d'allumage")];
+/// Boutons gardés par défaut, et tous ceux qu'on peut ajouter.
+pub const MINIMAL: [Btn; 4] = [Btn::Net, Btn::Sound, Btn::Battery, Btn::Notifs];
+pub const BUTTONS: [(Btn, &str); 7] = [(Btn::Net, "Réseau"), (Btn::Bluetooth, "Bluetooth"), (Btn::Sound, "Son"), (Btn::Battery, "Batterie"), (Btn::Notifs, "Notifications"), (Btn::Guide, "Guide"), (Btn::Prefs, "Réglages")];
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            theme: Shade::Auto,
+            palette: Colors::Wall,
+            accent: Accent::Auto,
+            opacity: 1.0,
+            bottom: false,
+            mode: Show::Dodge,
+            delay: 0.12,
+            peek: true,
+            show_apps: true,
+            show_date: true,
+            hub_hover: true,
+            hide_taskbar: false,
+            city: String::new(),
+            weather: false,
+            lyrics: false,
+            updates: true,
+            clipboard: true,
+            notifications: true,
+            labels: false,
+            split: false,
+            pill_mode: Show::Dodge,
+            info: Info::Auto,
+            status: Place::Bar,
+            buttons: MINIMAL.to_vec(),
+            pill_status: true,
+            desks_auto: false,
+            frost: true,
+            liquid: true,
+            tint: 0.45,
+            solid: false,
+            center: true,
+            thick: true,
+            layout_seen: false,
+            auto_hide: false,
+            edge: Edge::Smart,
+            zoom: 1.2,
+            screens: true,
+            motion: Moves::Auto,
+            pace: 1.0,
+            live: true,
+            gauges: true,
+            guide_seen: false,
+            tried: String::new(),
+            notch: false,
+            tray: true,
+            app_menu: false,
+            previews: true,
+            middle_close: true,
+            files_preview: false,
+            files_sizes: true,
+            files_grid: false,
+            files_hidden: false,
+            files_sort: SortBy::default(),
+            files_favs: vec![],
+            files_default: false,
+            files_asked: false,
+            widgets: vec![Meter::Cpu, Meter::Ram, Meter::Net],
+            mine: None,
+            pinned: vec![],
+            roots: vec![],
+        }
+    }
+}
+impl Config {
+    pub fn roots(&self) -> Vec<PathBuf> {
+        if self.roots.is_empty() { dirs::home_dir().into_iter().collect() } else { self.roots.clone() }
+    }
+}
+
+// ---------- lecture et versions ----------
+use serde_json::Value;
+pub type Fields = serde_json::Map<String, Value>;
+/// Une étape par version du fichier ; en ajouter une suffit. Elles passent aussi sur « Ma barre », gardée dans `mine`.
+const STEPS: [fn(&mut Fields); 1] = [
+    // 0 → 1 : jusqu'à la 0.4, sans numéro. L'ancien verre a disparu, son réglage aussi.
+    |m| { m.remove("glass"); },
+];
+/// Version du fichier, écrite dans `version`.
+const VERSION: u64 = STEPS.len() as u64;
+fn version(m: &Fields) -> u64 { m.get("version").and_then(Value::as_u64).unwrap_or(0) }
+/// Amène le fichier à la version courante. Un fichier plus récent garde son numéro et ce que cette Lucarne ne connaît pas.
+fn migrate(m: &mut Fields) {
+    let v = version(m);
+    for step in STEPS.iter().skip(v as usize) {
+        step(m);
+        if let Some(Value::Object(x)) = m.get_mut("mine") { step(x) }
+    }
+    m.insert("version".into(), v.max(VERSION).into());
+}
+fn fields(c: &Config) -> Fields { match serde_json::to_value(c) { Ok(Value::Object(m)) => m, _ => Fields::new() } }
+/// Lit les réglages. Une valeur que Lucarne ne comprend pas ne coûte que ce réglage-là, pas tous les autres.
+fn read(m: &Fields) -> Config {
+    let mut m = m.clone();
+    migrate(&mut m);
+    let whole = |m: &Fields| serde_json::from_value(Value::Object(m.clone()));
+    if let Ok(c) = whole(&m) { return c }
+    m.retain(|k, v| {
+        let r = whole(&Fields::from_iter([(k.clone(), v.clone())]));
+        if let Err(e) = &r { eprintln!("lucarne : réglage « {k} » ignoré ({e})") }
+        r.is_ok()
+    });
+    whole(&m).unwrap_or_default()
+}
+
+// ---------- le fichier ----------
+/// Ce qu'on trouve à la place du fichier.
+enum Found { Good(Fields), None, Bad }
+fn look(p: &Path) -> Found {
+    match std::fs::read(p) {
+        Ok(b) => match serde_json::from_slice(&b) { Ok(Value::Object(m)) => Found::Good(m), _ => Found::Bad },
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Found::None,
+        Err(_) => Found::Bad,
+    }
+}
+/// config.json, que la barre et chaque outil ouvert peuvent changer. Chacun n'écrit que les réglages qu'il a touchés,
+/// l'un après l'autre, par-dessus ce que les autres ont laissé : personne n'efface le travail de personne.
+pub struct File { path: PathBuf, wait: Mutex<Wait>, cv: Condvar, writing: Mutex<()> }
+#[derive(Default)]
+struct Wait {
+    patch: Fields, // changés ici, pas encore écrits
+    turn: u64,     // avance à chaque écriture d'ici
+    good: Fields,  // dernier contenu lisible
+}
+impl File {
+    pub fn open(path: PathBuf) -> Arc<File> {
+        let f = Arc::new(File { path, wait: Default::default(), cv: Default::default(), writing: Default::default() });
+        let g = f.clone();
+        crate::services::spawn("réglages", move || loop {
+            drop(g.cv.wait_while(g.wait(), |w| w.patch.is_empty()).unwrap_or_else(|e| e.into_inner()));
+            // Un curseur qu'on glisse change à chaque image : une écriture suffit.
+            std::thread::sleep(Duration::from_millis(150));
+            if !g.write() { std::thread::sleep(Duration::from_secs(5)) }
+        });
+        f
+    }
+    fn wait(&self) -> MutexGuard<'_, Wait> { self.wait.lock().unwrap_or_else(|e| e.into_inner()) }
+    /// Au lancement. Illisible en entier, le fichier est gardé à côté avant de repartir à neuf.
+    pub fn first(&self) -> Config {
+        let m = match look(&self.path) {
+            Found::Good(m) => m,
+            Found::None => return Config::default(),
+            Found::Bad => { self.keep("json.bak"); return Config::default() }
+        };
+        let c = read(&m);
+        self.wait().good = m;
+        c
+    }
+    fn keep(&self, ext: &str) {
+        let to = self.path.with_extension(ext);
+        eprintln!("lucarne : {} gardé dans {}", self.path.display(), to.display());
+        let _ = std::fs::copy(&self.path, to);
+    }
+    /// Note ce qui change entre deux états, pour l'écrire bientôt.
+    pub fn push(&self, old: &Config, new: &Config) {
+        let old = fields(old);
+        let mut w = self.wait();
+        w.patch.extend(fields(new).into_iter().filter(|(k, v)| old.get(k) != Some(v)));
+        self.cv.notify_all();
+    }
+    /// Contenu du disque, à passer à `merge`. Rien : illisible, sans doute en cours de modification à la main.
+    pub fn read(&self) -> (u64, Option<Fields>) {
+        let turn = self.wait().turn;
+        (turn, match look(&self.path) { Found::Good(m) => Some(m), Found::None => Some(Fields::new()), Found::Bad => None })
+    }
+    /// Réglages lus, avec par-dessus ceux qui attendent ici. Rien si une écriture d'ici a rendu la lecture caduque.
+    pub fn merge(&self, turn: u64, new: Option<Fields>) -> Option<Config> {
+        let mut w = self.wait();
+        if w.turn != turn { return None }
+        if let Some(m) = new { w.good = m }
+        let mut m = w.good.clone();
+        migrate(&mut m);
+        m.extend(w.patch.clone());
+        drop(w);
+        Some(read(&m))
+    }
+    pub fn mtime(&self) -> Option<SystemTime> { std::fs::metadata(&self.path).ok()?.modified().ok() }
+    /// Écrit ce qui attend, sous verrou. Faux : à retenter.
+    pub fn write(&self) -> bool {
+        let _one = self.writing.lock().unwrap_or_else(|e| e.into_inner());
+        let (patch, good) = { let w = self.wait(); (w.patch.clone(), w.good.clone()) };
+        if patch.is_empty() { return true }
+        let _lock = self.lock();
+        let mut m = match look(&self.path) { Found::Good(m) => m, Found::None => Fields::new(), Found::Bad => { self.keep("json.bak"); good } };
+        // Avant de changer de version, l'ancien fichier reste à côté, pour qui voudrait revenir en arrière.
+        if !m.is_empty() && version(&m) < VERSION { self.keep(&format!("v{}.json", version(&m))) }
+        migrate(&mut m);
+        m.extend(patch.clone());
+        if !crate::state::save(&self.path, &m) { return false }
+        let mut w = self.wait();
+        w.patch.retain(|k, v| patch.get(k) != Some(v));
+        w.turn += 1;
+        w.good = m;
+        true
+    }
+    /// Verrou entre programmes, rendu à la fermeture même après un plantage. Un disque qui n'en offre pas, ou un voisin
+    /// figé, n'empêche pas d'écrire : le fichier est de toute façon remplacé d'un bloc.
+    fn lock(&self) -> Option<std::fs::File> {
+        let _ = self.path.parent().map(std::fs::create_dir_all);
+        let f = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(self.path.with_extension("lock")).ok()?;
+        let end = Instant::now() + Duration::from_secs(2);
+        loop {
+            match f.try_lock() {
+                Ok(()) => return Some(f),
+                Err(std::fs::TryLockError::WouldBlock) if Instant::now() < end => std::thread::sleep(Duration::from_millis(10)),
+                Err(_) => return None,
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn barres_toutes_pretes() {
+        let mut c = Config { pinned: vec!["a".into()], theme: Shade::Light, zoom: 1.4, city: "Lille".into(), ..Default::default() };
+        c.widgets = vec![Meter::Temp];
+        for i in [0, 2, 3, 1, 2, 0] {
+            c.preset(i);
+            assert_eq!([0, 1, 2, 3].map(|j| c.is_preset(j)), [0, 1, 2, 3].map(|j| i == j));
+            assert!(c.pinned == ["a"] && c.theme == Shade::Light && c.zoom == 1.4 && c.city == "Lille" && c.widgets == [Meter::Temp]);
+        }
+        let before = c.clone();
+        c.set_frugal(true);
+        assert!(c.frugal() && c.is_preset(0));
+        c.set_frugal(false);
+        assert!(c == before);
+    }
+    /// Un essai ne coûte rien : la barre qu'on s'était faite revient entière, les goûts changés entre-temps restent.
+    #[test]
+    fn retour_a_sa_barre() {
+        let mut c = Config::default();
+        c.choose(2);
+        (c.solid, c.thick, c.buttons) = (true, false, vec![Btn::Sound]);
+        let perso = c.clone();
+        c.choose(0);
+        c.choose(3);
+        c.theme = Shade::Light;
+        c = serde_json::from_str(&serde_json::to_string(&c).unwrap()).unwrap();
+        c.back();
+        assert!(c.solid && !c.thick && c.app_menu && c.buttons == [Btn::Sound] && c.theme == Shade::Light);
+        (c.theme, c.mine) = (perso.theme, perso.mine.clone());
+        assert!(c == perso);
+        // Tout ce qu'une barre toute prête modifie est bien gardé.
+        let (a, b) = (serde_json::to_value(&perso).unwrap(), |i| { let mut c = perso.clone(); c.preset(i); serde_json::to_value(&c).unwrap() });
+        for i in 0..4 { for (k, v) in b(i).as_object().unwrap() { assert!(a[k] == *v || BAR.contains(&k.as_str()), "{k}") } }
+    }
+    #[test]
+    fn vieille_config_acceptee() {
+        let c: Config = serde_json::from_str(r#"{"city":"Lille"}"#).unwrap();
+        assert!(c.city == "Lille" && !c.weather && c.theme == Shade::Auto);
+        // Le verre liquide n'existe plus : une configuration qui l'avait choisi revient au fond uni.
+        let c: Config = serde_json::from_str(r#"{"glass":true,"split":true}"#).unwrap();
+        assert!(c.frost && c.layout() == 1 && c.info_in_pill());
+    }
+    #[test]
+    fn dispositions() {
+        let mut c = Config::default();
+        for i in [3, 1, 3, 0, 2, 3, 2, 1, 0] {
+            c.set_layout(i);
+            assert_eq!(c.layout(), i);
+            // Applications, mesures, boutons, pilule : en bas ?
+            assert_eq!([0, 1, 2, 4].map(|n| c.low(n)), match i { 0 => [false; 4], 1 => [true, true, true, false], 2 => [true; 4], _ => [true, false, false, false] }, "disposition {i}");
+            assert_eq!(c.info_in_pill(), i != 3, "les chiffres ne s'affichent que là où on les demande");
+            assert_eq!(c.fused(), false);
+        }
+        // Un choix fait à la main survit au changement de disposition, sauf s'il n'y a plus de place pour lui.
+        c.set_layout(1);
+        for (info, after) in [(Info::Bar, [Info::Bar; 3]), (Info::Pill, [Info::Pill; 3]), (Info::Top, [Info::Auto, Info::Top, Info::Auto])] {
+            for (i, want) in after.into_iter().enumerate() { let mut c = Config { info, ..c.clone() }; c.set_layout(i); assert_eq!(c.info, want, "{info:?} vers {i}") }
+        }
+        // Barre du bas réduite à la recherche et aux applications.
+        c.set_layout(1);
+        c.status = Place::Pill;
+        assert!(c.layout() == 1 && c.status_in_pill() && c.info_in_pill());
+        c.set_layout(2);
+        assert!(c.status_in_pill());
+    }
+    fn dossier(n: &str) -> PathBuf { let d = std::env::temp_dir().join(format!("lucarne-reglages-{n}-{}", std::process::id())); let _ = std::fs::remove_dir_all(&d); std::fs::create_dir_all(&d).unwrap(); d.join("config.json") }
+    fn json(s: &str) -> Fields { serde_json::from_str(s).unwrap() }
+    fn disque(p: &Path) -> Fields { serde_json::from_slice(&std::fs::read(p).unwrap()).unwrap() }
+    /// Sans fil d'écriture : l'essai choisit quand le fichier est écrit.
+    fn seul(p: &Path) -> File { File { path: p.into(), wait: Default::default(), cv: Default::default(), writing: Default::default() } }
+
+    /// Le fichier de la 0.4, mot pour mot : chaque choix y garde son nom, à l'aller comme au retour.
+    #[test]
+    fn mots_du_fichier() {
+        let m = json(r#"{"theme":"sombre","palette":"nord","accent":"250","mode":"cachee","pill_mode":"fixe","info":"haut","status":"encoche","edge":"jamais","motion":"calmes","files_sort":"-date",
+            "buttons":["reseau","bluetooth","son","batterie","notifs","guide","reglages"],"widgets":["cpu","ram","net","up","temp","disk","weather","todo","event","uptime"]}"#);
+        let c = read(&m);
+        assert!((c.theme, c.mode, c.pill_mode, c.info, c.status, c.edge, c.motion) == (Shade::Dark, Show::Hidden, Show::Fixed, Info::Top, Place::Pill, Edge::Never, Moves::Calm));
+        assert!(c.accent == Accent::Hue(250) && c.palette.id() == "nord" && c.files_sort == SortBy { by: Sort::Date, desc: true });
+        assert!(c.buttons == BUTTONS.map(|b| b.0) && c.widgets == WIDGETS.map(|w| w.0));
+        let out = fields(&c);
+        for (k, v) in &m { assert_eq!(out.get(k), Some(v), "{k}") }
+    }
+    #[test]
+    fn valeur_inconnue_ne_coute_qu_elle() {
+        let c = read(&json(r#"{"mode":"flottante","palette":"futur","delay":null,"accent":"NaN","city":"Lille","solid":true,"widgets":["cpu","lune","temp"]}"#));
+        assert!(c.mode == Show::Dodge && c.palette == Colors::Wall && c.delay == 0.12 && c.accent == Accent::Auto);
+        assert!(c.city == "Lille" && c.solid && c.widgets == [Meter::Cpu, Meter::Temp]);
+    }
+    #[test]
+    fn migration() {
+        let mut m = json(r#"{"glass":true,"city":"Lille","mine":{"glass":true,"solid":true}}"#);
+        migrate(&mut m);
+        assert_eq!(Value::Object(m.clone()), serde_json::json!({"version": VERSION, "city": "Lille", "mine": {"solid": true}}));
+        let once = m.clone();
+        migrate(&mut m);
+        assert_eq!(m, once);
+        // Écrit par une Lucarne plus récente : ni son numéro ni ses réglages ne sont perdus.
+        let p = dossier("futur");
+        std::fs::write(&p, r#"{"version":99,"mode":"flottante","aurore":3}"#).unwrap();
+        let f = seul(&p);
+        let c = f.first();
+        f.push(&c, &Config { city: "Lille".into(), ..c.clone() });
+        assert!(f.write());
+        assert_eq!(Value::Object(disque(&p)), serde_json::json!({"version": 99, "mode": "flottante", "aurore": 3, "city": "Lille"}));
+        // L'ancien fichier reste à côté quand le numéro change.
+        std::fs::write(&p, r#"{"glass":true}"#).unwrap();
+        let c = f.first();
+        f.push(&c, &Config { solid: true, ..c.clone() });
+        assert!(f.write() && !disque(&p).contains_key("glass"));
+        assert_eq!(std::fs::read_to_string(p.with_extension("v0.json")).unwrap(), r#"{"glass":true}"#);
+    }
+    /// La barre et les réglages écrivent chacun de leur côté, sans s'être relus.
+    #[test]
+    fn deux_programmes() {
+        let p = dossier("deux");
+        let (a, b) = (seul(&p), seul(&p));
+        let (ca, cb) = (a.first(), b.first());
+        let (na, nb) = (Config { pinned: vec!["firefox".into()], ..ca.clone() }, Config { mode: Show::Fixed, ..cb.clone() });
+        a.push(&ca, &na);
+        b.push(&cb, &nb);
+        assert!(a.write() && b.write());
+        let (turn, m) = a.read();
+        let c = a.merge(turn, m).unwrap();
+        assert!(c.pinned == ["firefox"] && c.mode == Show::Fixed);
+        // Ce qui attend ici l'emporte sur ce qu'on relit ; une lecture d'avant l'écriture est refusée.
+        a.push(&c, &Config { solid: true, ..c.clone() });
+        let (turn, m) = a.read();
+        assert!(a.merge(turn, m.clone()).unwrap().solid);
+        assert!(a.write() && a.merge(turn, m).is_none());
+        // À moitié tapé dans un éditeur : on garde ce qu'on avait, et l'écriture suivante met la moitié de côté.
+        std::fs::write(&p, r#"{"solid": tr"#).unwrap();
+        let (turn, m) = a.read();
+        let c = a.merge(turn, m).unwrap();
+        assert!(c.solid && c.pinned == ["firefox"]);
+        a.push(&c, &Config { city: "Lille".into(), ..c.clone() });
+        assert!(a.write() && read(&disque(&p)).pinned == ["firefox"] && p.with_extension("json.bak").exists());
+    }
+    /// Huit programmes écrivent en même temps : aucun réglage ne se perd.
+    #[test]
+    fn ecritures_simultanees() {
+        let p = dossier("foule");
+        let base = Config::default();
+        let change: [fn(&mut Config); 8] = [|c| c.solid = true, |c| c.center = false, |c| c.thick = false, |c| c.zoom = 1.4, |c| c.labels = true, |c| c.lyrics = true, |c| c.split = true, |c| c.edge = Edge::Wide];
+        std::thread::scope(|t| for f in change { let (p, base) = (&p, &base); t.spawn(move || { let x = seul(p); let mut c = base.clone(); f(&mut c); for _ in 0..20 { x.push(base, &c); assert!(x.write()) } }); });
+        let mut want = base.clone();
+        for f in change { f(&mut want) }
+        assert!(read(&disque(&p)) == want);
+    }
+}

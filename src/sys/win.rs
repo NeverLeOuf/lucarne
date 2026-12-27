@@ -284,7 +284,7 @@ fn edge_loop(s: &S) {
         let (w, h) = unsafe { let _ = GetCursorPos(&mut p); (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)) };
         s.update(|d| { let x = p.x >= 0 && p.x < w; let e = [x && p.y == 0, x && p.y == h - 1]; let c = d.edge != e; d.edge = e; c });
         // Rien ne cache la barre : personne ne l'appelle du bord.
-        let far = { let d = s.get(); !d.zen && d.cfg.mode != "cachee" && d.cfg.pill_mode != "cachee" && !d.windows.iter().any(|w| w.top || w.low) };
+        let far = { let d = s.get(); !d.zen && d.cfg.mode != Show::Hidden && d.cfg.pill_mode != Show::Hidden && !d.windows.iter().any(|w| w.top || w.low) };
         std::thread::sleep(Duration::from_millis(if far { 250 } else { 40 }));
     }
 }

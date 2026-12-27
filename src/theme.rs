@@ -111,7 +111,7 @@ impl Seed {
 /// Un thème tout prêt : fond, carte, carte survolée, texte, texte second, accent, seconde teinte, alerte ; en sombre puis en clair.
 pub struct Palette { pub id: &'static str, pub name: &'static str, dark: [u32; 8], light: [u32; 8] }
 /// Graphite et Encre sont de Lucarne. Les autres reprennent des palettes libres (licence MIT, voir assets/PALETTES.md).
-pub const PALETTES: [Palette; 11] = [
+pub static PALETTES: [Palette; 11] = [
     Palette { id: "graphite", name: "Graphite", dark: [0x1c1c1e, 0x2c2c2e, 0x3a3a3c, 0xf5f5f7, 0xaeaeb2, 0x0a84ff, 0x64d2ff, 0xff453a], light: [0xf2f2f7, 0xffffff, 0xe5e5ea, 0x1d1d1f, 0x6e6e73, 0x007aff, 0x5856d6, 0xff3b30] },
     Palette { id: "encre", name: "Encre", dark: [0x0a0a0a, 0x171717, 0x262626, 0xfafafa, 0xa3a3a3, 0xfafafa, 0xa3a3a3, 0xff6166], light: [0xf5f5f5, 0xffffff, 0xe8e8e8, 0x0a0a0a, 0x525252, 0x171717, 0x737373, 0xdc2626] },
     Palette { id: "catppuccin", name: "Catppuccin", dark: [0x1e1e2e, 0x313244, 0x45475a, 0xcdd6f4, 0xa6adc8, 0xcba6f7, 0x89b4fa, 0xf38ba8], light: [0xe6e9ef, 0xeff1f5, 0xccd0da, 0x4c4f69, 0x6c6f85, 0x8839ef, 0x1e66f5, 0xd20f39] },
@@ -124,7 +124,6 @@ pub const PALETTES: [Palette; 11] = [
     Palette { id: "dracula", name: "Dracula", dark: [0x282a36, 0x343746, 0x44475a, 0xf8f8f2, 0x6272a4, 0xbd93f9, 0xff79c6, 0xff5555], light: [0xf5f0de, 0xfffbeb, 0xe6e2d3, 0x1f1f1f, 0x6c664b, 0x644ac9, 0xa3144d, 0xcb3a2a] },
     Palette { id: "ayu", name: "Ayu", dark: [0x1f2430, 0x282e3b, 0x3a4254, 0xcccac2, 0x707a8c, 0xffcc66, 0x6acdff, 0xff6666], light: [0xf3f4f5, 0xfcfcfc, 0xe7e9eb, 0x5c6166, 0x787b80, 0xf29718, 0x21a1e2, 0xe65050] },
 ];
-pub fn palette(id: &str) -> Option<&'static Palette> { PALETTES.iter().find(|p| p.id == id) }
 
 fn lum(c: Color32) -> f32 {
     let f = |x: u8| { let x = x as f32 / 255.0; if x <= 0.03928 { x / 12.92 } else { ((x + 0.055) / 1.055).powf(2.4) } };

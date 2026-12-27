@@ -40,7 +40,7 @@ pub fn start(s: &S) {
     });
     let c = s.clone();
     spawn("panneau", move || {
-        let key = |g: &Config, zen: bool, on: &[String]| (format!("{} {} {} {} {} {} {}", g.zoom(), g.delay, g.edge, g.layout(), g.bar_h(), g.mode, g.pill_mode), zen, on.join("/"));
+        let key = |g: &Config, zen: bool, on: &[String]| (format!("{} {} {:?} {} {} {:?} {:?}", g.zoom(), g.delay, g.edge, g.layout(), g.bar_h(), g.mode, g.pill_mode), zen, on.join("/"));
         let look = || { let g = c.get(); (g.cfg.clone(), g.zen, g.screens.clone()) };
         // Lancement : reprend la gestion, ou défait celle d'une session où elle a été coupée.
         let mut auto = c.get().cfg.desks_auto;

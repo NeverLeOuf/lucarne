@@ -267,12 +267,12 @@ fn stats(s: &S) {
             let new_alert = st.alert != alert;
             st.alert = alert;
             // Dans la barre, on ne redessine que si un chiffre affiché change.
-            let on = |k: &str, f: &dyn Fn() -> String| if d.cfg.widgets.iter().any(|w| w == k) { f() } else { String::new() };
+            let on = |k: Meter, f: &dyn Fn() -> String| if d.cfg.widgets.contains(&k) { f() } else { String::new() };
             let pct = |v: f32| format!("{:.0}", v * 100.0);
             let now = [
-                on("cpu", &|| pct(sy.global_cpu_usage() / 100.0)), on("ram", &|| pct(ram)), on("temp", &|| format!("{:.0}", temp.unwrap_or(0.0))),
-                on("net", &|| crate::ui::human((rx as f32 / dt) as u64)), on("up", &|| crate::ui::human((tx as f32 / dt) as u64)), on("uptime", &|| (st.uptime / 60).to_string()),
-                on("disk", &|| st.disks.first().map_or(String::new(), |x| crate::ui::human(x.2 - x.1))),
+                on(Meter::Cpu, &|| pct(sy.global_cpu_usage() / 100.0)), on(Meter::Ram, &|| pct(ram)), on(Meter::Temp, &|| format!("{:.0}", temp.unwrap_or(0.0))),
+                on(Meter::Net, &|| crate::ui::human((rx as f32 / dt) as u64)), on(Meter::Up, &|| crate::ui::human((tx as f32 / dt) as u64)), on(Meter::Uptime, &|| (st.uptime / 60).to_string()),
+                on(Meter::Disk, &|| st.disks.first().map_or(String::new(), |x| crate::ui::human(x.2 - x.1))),
             ].join(" ");
             let c = now != said;
             said = now;
@@ -287,7 +287,7 @@ fn stats(s: &S) {
 pub fn look(s: &S, bar: bool) {
     let mut kept = None;
     let (mut wall, mut stamp) = (None, None);
-    let mut cfg_t = config_mtime();
+    let mut cfg_t = s.config_mtime();
     let mut watch = sys::Watch::new();
     loop {
         let w = sys::wallpaper();
@@ -309,11 +309,11 @@ pub fn look(s: &S, bar: bool) {
         let dark = sys::prefers_dark();
         let still = sys::still();
         s.update(|d| { let c = (d.prefers_dark, d.still) != (dark, still); (d.prefers_dark, d.still) = (dark, still); c });
-        let t = config_mtime();
+        let t = s.config_mtime();
         if t != cfg_t {
             cfg_t = t;
-            let c = load_config();
-            s.update(|d| { let ch = d.cfg != c; if d.cfg.roots != c.roots { d.index_at = None } d.cfg = c; ch });
+            // Écrit d'ici pendant la lecture : on relit aussitôt.
+            while !s.reread() {}
         }
         watch.wait();
     }

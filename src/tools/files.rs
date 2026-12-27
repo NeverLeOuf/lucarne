@@ -8,8 +8,6 @@ use std::{collections::{BTreeSet, HashMap, HashSet}, path::{Path, PathBuf}, sync
 
 #[derive(Clone, Debug)]
 struct Entry { path: PathBuf, name: String, key: String, dir: bool, size: u64, at: Option<SystemTime> }
-#[derive(Clone, Copy, PartialEq)]
-enum Sort { Name, Size, Date }
 
 struct Tab { dir: PathBuf, back: Vec<PathBuf>, fwd: Vec<PathBuf>, q: String, sel: BTreeSet<usize>, anchor: usize, scroll_to: bool }
 impl Tab { fn new(d: PathBuf) -> Tab { Tab { dir: d, back: vec![], fwd: vec![], q: String::new(), sel: BTreeSet::new(), anchor: 0, scroll_to: false } } }
@@ -109,9 +107,8 @@ impl Pane {
         let p = if arg.is_empty() { dirs::home_dir().unwrap_or_default() } else { PathBuf::from(arg) };
         let p = std::path::absolute(&p).unwrap_or(p);
         let (dir, select) = if there(&p) != Some(false) { (p, None) } else { (p.parent().map(Path::to_owned).unwrap_or_else(|| "/".into()), Some(p)) };
-        let (grid, hidden, by) = { let c = &s.get().cfg; (c.files_grid, c.files_hidden, c.files_sort.clone()) };
-        let sort = match by.trim_start_matches('-') { "date" => Sort::Date, "taille" => Sort::Size, _ => Sort::Name };
-        let mut f = Pane { n, active: true, pair: false, sh: sh.clone(), nav: Default::default(), resort: Default::default(), bulk: None, want: None, s: s.clone(), ctx: ctx.clone(), img: Images::new(ctx), tabs: vec![Tab::new(dir)], cur: 0, list: vec![], raw: vec![], err: None, loaded: None, eye: Default::default(), incoming: Default::default(), deep: Latest::new(ctx), found: Default::default(), news: Default::default(), sheet: None, bin: None, band: None, scroll: None, eject: None, select, grid, hidden, sort, desc: by.starts_with('-'), rename: None, edit_path: None, jobs: vec![], msg: None, last_q: String::new(), focus_q: false };
+        let (grid, hidden, by) = { let c = &s.get().cfg; (c.files_grid, c.files_hidden, c.files_sort) };
+        let mut f = Pane { n, active: true, pair: false, sh: sh.clone(), nav: Default::default(), resort: Default::default(), bulk: None, want: None, s: s.clone(), ctx: ctx.clone(), img: Images::new(ctx), tabs: vec![Tab::new(dir)], cur: 0, list: vec![], raw: vec![], err: None, loaded: None, eye: Default::default(), incoming: Default::default(), deep: Latest::new(ctx), found: Default::default(), news: Default::default(), sheet: None, bin: None, band: None, scroll: None, eject: None, select, grid, hidden, sort: by.by, desc: by.desc, rename: None, edit_path: None, jobs: vec![], msg: None, last_q: String::new(), focus_q: false };
         f.load();
         // Un dossier qui change ailleurs se met à jour ici. À part : un disque réseau muet ne fige pas la fenêtre.
         let (eye, news, c) = (Arc::downgrade(&f.eye), f.news.clone(), ctx.clone());
@@ -672,7 +669,7 @@ impl Pane {
                 let (resp, h) = hot(ui, r, n);
                 let a = text(ui.painter(), pos2(x, r.center().y), Align2::LEFT_CENTER, n, semi(12.0), t.dim.lerp_to_gamma(t.text, h.max((self.sort == k) as u8 as f32)));
                 if self.sort == k { text(ui.painter(), pos2(a.right() + 10.0, r.center().y), Align2::CENTER_CENTER, if self.desc { ic::CARET_DOWN } else { ic::CARET_UP }, icon(12.0), t.accent); }
-                if resp.clicked() { if self.sort == k { self.desc ^= true } else { self.sort = k; self.desc = k != Sort::Name } let by = format!("{}{}", if self.desc { "-" } else { "" }, match k { Sort::Name => "nom", Sort::Size => "taille", Sort::Date => "date" }); pref(&self.s, |c| c.files_sort = by); self.refresh() }
+                if resp.clicked() { if self.sort == k { self.desc ^= true } else { self.sort = k; self.desc = k != Sort::Name } let by = SortBy { by: k, desc: self.desc }; pref(&self.s, |c| c.files_sort = by); self.refresh() }
             }
             area.top() + 28.0
         };
@@ -868,7 +865,7 @@ fn keep_image(d: &Path, b: &[u8]) -> Result<PathBuf, String> {
     Ok(p)
 }
 /// Change un réglage et l'enregistre.
-fn pref(s: &S, f: impl FnOnce(&mut Config)) { let c = { let mut d = s.get(); f(&mut d.cfg); d.cfg.clone() }; save_config(&c) }
+fn pref(s: &S, f: impl FnOnce(&mut Config)) { s.set(f) }
 /// Une ligne de la barre latérale. `end` : place laissée à droite pour un bouton.
 #[allow(clippy::too_many_arguments)]
 fn side_row(ui: &mut Ui, t: &Theme, g: &str, name: &str, p: &Path, on: bool, bar: Option<f32>, end: f32) -> Response {
@@ -1091,7 +1088,7 @@ impl Files {
 impl Tool for Files {
     fn close(&mut self) {
         // Une fenêtre ouverte sur un dossier précis ne remplace pas la session habituelle.
-        if self.keep { save(&session(), &Session { panes: self.panes.iter().map(|p| (p.tabs.iter().map(|t| t.dir.clone()).collect(), p.cur)).collect(), cur: self.cur }) }
+        if self.keep { save(&session(), &Session { panes: self.panes.iter().map(|p| (p.tabs.iter().map(|t| t.dir.clone()).collect(), p.cur)).collect(), cur: self.cur }); }
         for p in &self.panes { p.nav.fetch_add(1, Relaxed); }
     }
     fn input(&mut self, c: &Context, raw: &mut RawInput) {

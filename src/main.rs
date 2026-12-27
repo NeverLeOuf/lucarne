@@ -1,5 +1,6 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 mod agendas;
+mod config;
 mod glass;
 mod host;
 mod icons;
@@ -73,11 +74,12 @@ fn bar() -> Result<(), String> {
     #[cfg(windows)]
     update::watch(s.clone());
     #[cfg(target_os = "linux")]
-    let r = if std::env::var_os("LUCARNE_WINDOW").is_some() { host::run(s) } else {
-        sys::layer::run(s.clone()).or_else(|e| { eprintln!("lucarne : pas de layer-shell ({e}), mode fenêtre"); host::run(s) })
+    let r = if std::env::var_os("LUCARNE_WINDOW").is_some() { host::run(s.clone()) } else {
+        sys::layer::run(s.clone()).or_else(|e| { eprintln!("lucarne : pas de layer-shell ({e}), mode fenêtre"); host::run(s.clone()) })
     };
     #[cfg(windows)]
-    let r = host::run(s);
+    let r = host::run(s.clone());
+    s.flush();
     sys::stop();
     r
 }

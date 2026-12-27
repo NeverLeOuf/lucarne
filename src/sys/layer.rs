@@ -270,7 +270,7 @@ impl Host {
         self.name();
     }
     fn add(&mut self, on: Option<WlOutput>, qh: &QueueHandle<Host>) {
-        let (bottom, fixed, zoom, band) = { let d = self.s.get(); let c = &d.cfg; (c.low_main(), c.mode == "fixe", c.zoom(), (c.band(c.low_main()) * c.zoom()) as i32) };
+        let (bottom, fixed, zoom, band) = { let d = self.s.get(); let c = &d.cfg; (c.low_main(), c.mode == Show::Fixed, c.zoom(), (c.band(c.low_main()) * c.zoom()) as i32) };
         // « dock » : KWin la garde quand on affiche le bureau
         let layer = self.layers.create_layer_surface(qh, self.compositor.create_surface(qh), Layer::Top, Some("dock"), on.as_ref());
         place(&layer, bottom, fixed, band);
@@ -324,7 +324,7 @@ impl Host {
         b.shell.lead = lead;
         if b.fresh { b.resize(&self.gfx)? }
         let bottom = self.s.get().cfg.low_main();
-        let fixed = self.s.get().cfg.mode == "fixe";
+        let fixed = self.s.get().cfg.mode == Show::Fixed;
         let z = self.s.get().cfg.zoom();
         let band = (self.s.get().cfg.band(bottom) * z) as i32;
         if (bottom, fixed, z, band) != (b.bottom, b.fixed, b.zoom, b.band) {

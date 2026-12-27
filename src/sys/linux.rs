@@ -243,8 +243,7 @@ fn gather(s: &S) -> Result<(), String> {
     desk_do("{ const here = workspace.currentDesktop; workspace.desktops.slice().forEach(d => { if (d.id !== here.id) { leave(d, here); workspace.removeDesktop(d); } }); names(); }")?;
     if auto {
         let _ = std::fs::write(data_dir().join("bureaux.json"), "1");
-        let c = { let mut d = s.get(); d.cfg.desks_auto = false; d.cfg.clone() };
-        save_config(&c);
+        s.set(|c| c.desks_auto = false);
         s.poke();
     }
     s.toast(if auto { "Un seul bureau, bureaux automatiques coupés" } else { "Toutes les fenêtres sont ici" });
@@ -272,11 +271,11 @@ pub(super) fn watch(c: &Config, zen: bool, screens: &[String]) {
     let side = |low: bool| {
         let (main, pill) = (c.low_main() == low, c.low_pill() == low);
         // Cachée même sans fenêtre dessous : le bord doit pouvoir l'appeler à tout moment.
-        let always = zen || (main && c.mode == "cachee") || (pill && c.split && c.pill_mode == "cachee");
+        let always = zen || (main && c.mode == Show::Hidden) || (pill && c.split && c.pill_mode == Show::Hidden);
         format!("{{ top: {}, on: {}, always: {always}, band: {:.0}, since: 0, from: 0, done: false }}", !low, main || pill, c.band(low) * z)
     };
     let js = WATCH.replace("BARRES", &serde_json::to_string(screens).unwrap_or("[]".into())).replace("COTES", &format!("[{}, {}]", side(false), side(true))).replace("CENTRE", &format!("{:.0}", 150.0 * z)).replace("ATTENTE", &format!("{:.0}", c.delay.clamp(0.0, 1.0) * 1000.0))
-        .replace("REGLE", match c.edge.as_str() { "large" => "large", "jamais" => "jamais", _ => "malin" });
+        .replace("REGLE", match c.edge { Edge::Wide => "large", Edge::Never => "jamais", Edge::Smart => "malin" });
     kwin_script(&js, "lucarne-watch", true);
 }
 const WATCH: &str = r#"
