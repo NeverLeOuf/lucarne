@@ -500,12 +500,16 @@ impl File {
         Some(read(&m))
     }
     pub fn mtime(&self) -> Option<SystemTime> { std::fs::metadata(&self.path).ok()?.modified().ok() }
-    /// Écrit ce qui attend, sous verrou. Faux : à retenter.
-    pub fn write(&self) -> bool {
+    /// Écrit ce qui attend, sous verrou. Faux : rien n'est écrit ni perdu, à retenter.
+    pub fn write(&self) -> bool { self.put(false) }
+    /// Avant de quitter : il n'y aura pas d'autre essai, un voisin qui tient le verrou n'empêche plus d'écrire.
+    pub fn last(&self) -> bool { self.put(true) }
+    fn put(&self, last: bool) -> bool {
         let _one = self.writing.lock().unwrap_or_else(|e| e.into_inner());
         let (patch, good) = { let w = self.wait(); (w.patch.clone(), w.good.clone()) };
         if patch.is_empty() { return true }
-        let _lock = self.lock();
+        let lock = self.lock();
+        if lock.is_err() && !last { return false }
         let mut m = match look(&self.path) { Found::Good(m) => m, Found::None => Fields::new(), Found::Bad => { self.keep("json.bak"); good } };
         // Avant de changer de version, l'ancien fichier reste à côté, pour qui voudrait revenir en arrière.
         if !m.is_empty() && version(&m) < VERSION { self.keep(&format!("v{}.json", version(&m))) }
@@ -518,17 +522,18 @@ impl File {
         w.good = m;
         true
     }
-    /// Verrou entre programmes, rendu à la fermeture même après un plantage. Un disque qui n'en offre pas, ou un voisin
-    /// figé, n'empêche pas d'écrire : le fichier est de toute façon remplacé d'un bloc.
-    fn lock(&self) -> Option<std::fs::File> {
+    /// Verrou entre programmes, rendu à la fermeture même après un plantage. Erreur : un voisin le tient encore, écrire
+    /// quand même effacerait ce qu'il est en train de poser. Un disque qui n'offre pas de verrou n'empêche pas d'écrire.
+    fn lock(&self) -> Result<Option<std::fs::File>, ()> {
         let _ = self.path.parent().map(std::fs::create_dir_all);
-        let f = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(self.path.with_extension("lock")).ok()?;
+        let Ok(f) = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(self.path.with_extension("lock")) else { return Ok(None) };
         let end = Instant::now() + Duration::from_secs(2);
         loop {
             match f.try_lock() {
-                Ok(()) => return Some(f),
+                Ok(()) => return Ok(Some(f)),
                 Err(std::fs::TryLockError::WouldBlock) if Instant::now() < end => std::thread::sleep(Duration::from_millis(10)),
-                Err(_) => return None,
+                Err(std::fs::TryLockError::WouldBlock) => return Err(()),
+                Err(_) => return Ok(None),
             }
         }
     }
@@ -699,13 +704,28 @@ mod tests {
         a.push(&c, &Config { city: "Lille".into(), ..c.clone() });
         assert!(a.write() && read(&disque(&p)).pinned == ["firefox"] && p.with_extension("json.bak").exists());
     }
+    /// Un voisin tient le verrou : on attend son tour au lieu d'écrire par-dessus lui, sauf au moment de quitter.
+    #[test]
+    fn verrou_tenu() {
+        let p = dossier("verrou");
+        let (a, b) = (seul(&p), seul(&p));
+        let c = a.first();
+        a.push(&c, &Config { solid: true, ..c.clone() });
+        let held = b.lock().unwrap();
+        assert!(!a.write() && !p.exists());
+        drop(held);
+        assert!(a.write() && read(&disque(&p)).solid);
+        a.push(&c, &Config { city: "Lille".into(), ..c.clone() });
+        let _held = b.lock().unwrap();
+        assert!(a.last() && read(&disque(&p)).city == "Lille");
+    }
     /// Huit programmes écrivent en même temps : aucun réglage ne se perd.
     #[test]
     fn ecritures_simultanees() {
         let p = dossier("foule");
         let base = Config::default();
         let change: [fn(&mut Config); 8] = [|c| c.solid = true, |c| c.center = false, |c| c.thick = false, |c| c.zoom = 1.4, |c| c.labels = true, |c| c.lyrics = true, |c| c.split = true, |c| c.edge = Edge::Wide];
-        std::thread::scope(|t| for f in change { let (p, base) = (&p, &base); t.spawn(move || { let x = seul(p); let mut c = base.clone(); f(&mut c); for _ in 0..20 { x.push(base, &c); assert!(x.write()) } }); });
+        std::thread::scope(|t| for f in change { let (p, base) = (&p, &base); t.spawn(move || { let x = seul(p); let mut c = base.clone(); f(&mut c); for _ in 0..20 { x.push(base, &c); while !x.write() {} } }); });
         let mut want = base.clone();
         for f in change { f(&mut want) }
         assert!(read(&disque(&p)) == want);

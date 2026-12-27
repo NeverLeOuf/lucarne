@@ -437,7 +437,7 @@ impl Shared {
     }
     pub fn config_mtime(&self) -> Option<std::time::SystemTime> { self.file.as_ref()?.mtime() }
     /// Avant de quitter : ce qui attendait d'être écrit l'est.
-    pub fn flush(&self) { if let Some(x) = &self.file { x.write(); } }
+    pub fn flush(&self) { if let Some(x) = &self.file { x.last(); } }
     pub fn save_store(&self) {
         let s = self.get().store.clone();
         save(&store_path(), &s);
@@ -459,27 +459,29 @@ pub fn load<T: Default + serde::de::DeserializeOwned>(p: &Path) -> T {
         T::default()
     })
 }
-/// Écriture atomique : fichier temporaire puis renommage.
-pub fn save<T: Serialize>(p: &Path, v: &T) -> bool {
-    let Some(dir) = p.parent() else { return false };
-    let _ = std::fs::create_dir_all(dir);
-    let tmp = p.with_extension(format!("tmp{}", std::process::id()));
-    let ok = serde_json::to_vec_pretty(v).ok().and_then(|b| std::fs::write(&tmp, b).ok()).and_then(|_| std::fs::rename(&tmp, p).ok());
-    if ok.is_none() {
-        eprintln!("lucarne : écriture impossible de {}", p.display());
-    }
-    ok.is_some()
-}
+/// Écriture atomique : fichier temporaire puis renommage. Son nom n'appartient qu'à cette écriture : deux à la fois ne se
+/// volent pas leur brouillon.
+pub fn save<T: Serialize>(p: &Path, v: &T) -> bool { replace(p, v, false) }
 /// Comme `save`, pour ce que les autres comptes de l'ordinateur ne doivent pas lire.
-pub fn save_private<T: Serialize>(p: &Path, v: &T) {
-    // Créé d'abord vide et fermé aux autres : le secret n'est jamais lisible, même un instant.
-    let tmp = p.with_extension(format!("tmp{}", std::process::id()));
+pub fn save_private<T: Serialize>(p: &Path, v: &T) { replace(p, v, true); }
+fn replace<T: Serialize>(p: &Path, v: &T, private: bool) -> bool {
+    static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let tmp = p.with_extension(format!("tmp{}-{}", std::process::id(), N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
+    // Un brouillon laissé par un plantage, sous le même numéro, laisse la place.
+    let _ = (p.parent().map(std::fs::create_dir_all), std::fs::remove_file(&tmp));
     let mut o = std::fs::OpenOptions::new();
     o.write(true).create_new(true);
+    // Fermé aux autres dès sa création : le secret n'est jamais lisible, même un instant.
     #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o600);
-    let _ = (p.parent().map(std::fs::create_dir_all), std::fs::remove_file(&tmp));
-    if o.open(&tmp).is_ok() { save(p, v); } else { eprintln!("lucarne : écriture impossible de {}", p.display()) }
+    if private { std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o600); }
+    #[cfg(not(unix))]
+    let _ = private;
+    let done = serde_json::to_vec_pretty(v).map_err(std::io::Error::from).and_then(|b| std::io::Write::write_all(&mut o.open(&tmp)?, &b)).and_then(|_| std::fs::rename(&tmp, p));
+    if let Err(e) = &done {
+        let _ = std::fs::remove_file(&tmp);
+        eprintln!("lucarne : écriture impossible de {} ({e})", p.display());
+    }
+    done.is_ok()
 }
 /// Repère un code de connexion (4 à 8 chiffres) si le texte en parle.
 pub fn find_code(text: &str) -> Option<String> {
