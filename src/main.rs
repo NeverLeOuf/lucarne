@@ -14,6 +14,7 @@ mod services;
 mod shell;
 #[cfg(target_os = "linux")]
 mod shot;
+mod spectrum;
 mod state;
 mod sys;
 mod theme;

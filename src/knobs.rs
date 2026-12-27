@@ -62,6 +62,8 @@ pub fn all(c: &Config) -> Vec<Knob> {
     let on = c.frugal();
     add(true, Flip, A, "frugal", "Mode économe", "batterie léger performance vieux pc", ic::LIGHTNING, vec![way("Activé", on, &|c| c.set_frugal(true)), way("Coupé", !on, &|c| c.set_frugal(false))]);
 
+    add(c.motion != Moves::Off, Flip, A, "rhythm", "Barres de musique en rythme", "son audio visualiseur spectre égaliseur lueur", ic::MUSIC_NOTES, flip(|c| &mut c.rhythm));
+
     const U: &str = "Comportement";
     add(c.mode != Show::Fixed || (c.split && c.pill_mode != Show::Fixed), One, U, "edge", "Bord de l'écran", "rappeler souris coin", ic::TARGET, [("Malin", Edge::Smart), ("Partout", Edge::Wide), ("Jamais", Edge::Never)].map(|(n, e)| way(n, c.edge == e, &|c| c.edge = e)).into());
     add(c.show_apps, One, U, "middle", "Clic du milieu", "molette fermer rouvrir", ic::TARGET, vec![way("Fermer", c.middle_close, &|c| c.middle_close = true), way("Rouvrir", !c.middle_close, &|c| c.middle_close = false)]);

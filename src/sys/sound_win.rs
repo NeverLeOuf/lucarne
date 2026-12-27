@@ -125,6 +125,60 @@ pub(super) fn status_loop(s: &S) {
     }
 }
 
+// ---------- barres de musique ----------
+/// Le son qui sort du PC, lu sur la sortie en cours (« loopback ») : le micro n'est jamais ouvert.
+pub(super) struct Listen { client: IAudioClient, cap: IAudioCaptureClient, rate: f32, voices: usize, float: bool, id: String, seen: std::time::Instant }
+fn id_of(d: &IMMDevice) -> R<String> { unsafe { Ok(take(d.GetId()?)) } }
+impl Listen {
+    pub(super) fn open(_: &S) -> Result<Listen, String> { Self::tap().map_err(text) }
+    fn tap() -> R<Listen> {
+        unsafe {
+            let d = endpoint(false)?;
+            let client: IAudioClient = d.Activate(CLSCTX_ALL, None)?;
+            let f = client.GetMixFormat()?;
+            // Le format de mélange de Windows : 32 bits flottants, sauf très vieux pilote. Structure compactée : tout se copie.
+            let (rate, voices, bits, tag) = ((*f).nSamplesPerSec, (*f).nChannels, (*f).wBitsPerSample, (*f).wFormatTag);
+            let float = tag == 3 || (tag == 0xFFFE && (*f).cbSize >= 22 && { let x = f as *const WAVEFORMATEXTENSIBLE; std::ptr::addr_of!((*x).SubFormat).read_unaligned().data1 == 3 });
+            // 200 ms d'avance : on vient lire quand on veut, sans être réveillé à chaque paquet.
+            let done = client.Initialize(AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_LOOPBACK, 2_000_000, 0, f, None);
+            CoTaskMemFree(Some(f as *const _));
+            done?;
+            if !(float && bits == 32) && bits != 16 { return Err(windows::core::Error::new(AUDCLNT_E_UNSUPPORTED_FORMAT, "format de son inconnu")) }
+            let cap = client.GetService()?;
+            client.Start()?;
+            Ok(Listen { client, cap, rate: rate as f32, voices: voices.max(1) as usize, float, id: id_of(&d)?, seen: std::time::Instant::now() })
+        }
+    }
+    fn drain(&mut self, out: &mut Vec<f32>) -> R<()> {
+        unsafe {
+            while self.cap.GetNextPacketSize()? > 0 {
+                let (mut p, mut n, mut flags) = (std::ptr::null_mut(), 0, 0);
+                self.cap.GetBuffer(&mut p, &mut n, &mut flags, None, None)?;
+                let (n, all) = (n as usize, n as usize * self.voices);
+                // Une seule voie : la moyenne de toutes.
+                if p.is_null() || flags & AUDCLNT_BUFFERFLAGS_SILENT.0 as u32 != 0 { out.resize(out.len() + n, 0.0) }
+                else if self.float { out.extend(std::slice::from_raw_parts(p as *const f32, all).chunks_exact(self.voices).map(|c| c.iter().sum::<f32>() / c.len() as f32)) }
+                else { out.extend(std::slice::from_raw_parts(p as *const i16, all).chunks_exact(self.voices).map(|c| c.iter().map(|x| *x as f32 / 32768.0).sum::<f32>() / c.len() as f32)) }
+                self.cap.ReleaseBuffer(n as u32)?;
+            }
+        }
+        Ok(())
+    }
+}
+impl crate::spectrum::Tap for Listen {
+    fn rate(&self) -> f32 { self.rate }
+    fn read(&mut self, out: &mut Vec<f32>, calm: bool) -> Result<(), String> {
+        // Rien n'arrive quand rien ne joue : dans le silence, on vient voir moins souvent.
+        std::thread::sleep(Duration::from_millis(if calm { 150 } else { 33 }));
+        if self.seen.elapsed() > Duration::from_secs(1) {
+            self.seen = std::time::Instant::now();
+            if endpoint(false).and_then(|d| id_of(&d)).map_err(text)? != self.id { return Err("la sortie a changé".into()) }
+        }
+        self.drain(out).map_err(text)
+    }
+}
+impl Drop for Listen { fn drop(&mut self) { unsafe { let _ = self.client.Stop(); } } }
+
 // ---------- réglages ----------
 fn text(e: windows::core::Error) -> String { e.message().to_string() }
 pub(super) fn volume(v: f32) -> Result<(), String> { unsafe { volume_of(false).and_then(|a| a.SetMasterVolumeLevelScalar(v.clamp(0.0, 1.0), std::ptr::null())).map_err(text) } }

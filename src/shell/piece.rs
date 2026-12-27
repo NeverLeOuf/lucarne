@@ -171,6 +171,7 @@ pub(super) struct Cx<'a> {
     pub look: Look<'a>,
     pub img: &'a mut Images,
     pub peek: &'a mut extras::Peek,
+    pub beat: &'a mut pill::Beat,
     pub wave: (f64, Vec2), // début de l'arrivée des cartes, et d'où elles viennent
     pub typing: bool,      // un champ de l'encoche a le clavier
     pub asks: Vec<Ask>,

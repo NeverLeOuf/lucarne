@@ -59,7 +59,8 @@ pub fn run(args: &[String]) -> Result<(), String> {
     if let Some(seed) = wall.as_ref().and_then(|w| crate::theme::Seed::from_image(w)) { s.get().seed = seed }
     if name == "media" || arg == "media" {
         let mut d = s.get();
-        d.media = Some(Media { player: "x".into(), title: "Clair de lune".into(), artist: "Claude Debussy".into(), playing: true, len: 300.0, art: String::new() });
+        d.media = Some(Media { player: "x".into(), title: "Clair de lune".into(), artist: "Claude Debussy".into(), playing: true, len: 300.0, art: opt("--pochette=").map_or(String::new(), |p| format!("file://{p}")) });
+        s.meter.put([0.95, 0.62, 0.78, 0.45, 0.3]);
         d.media_pos = (120.0, Some(Instant::now()));
     }
     if args.iter().any(|a| a == "--agendas") {

@@ -563,6 +563,7 @@ impl Settings {
         });
         card(ui, t, "Sur cet ordinateur seulement", |ui| {
             line(ui, t, "Historique du presse-papiers", "Retrouve tes dernières copies. Oublié à l'arrêt ; les gestionnaires de mots de passe sont ignorés.", |ui| { toggle(ui, &mut self.c.clipboard, t); });
+            line(ui, t, "Barres de musique en rythme", if cfg!(windows) { "Elles suivent le son qui sort du PC, jamais le micro. Rien n'est gardé." } else { "Elles suivent le son qui sort du PC, jamais le micro. Rien n'est gardé. KDE peut afficher son icône de micro pendant ce temps." }, |ui| { toggle(ui, &mut self.c.rhythm, t); });
             line(ui, t, "Notifications dans l'encoche", if cfg!(windows) { "Elles s'y affichent et s'y rangent, si Windows l'autorise (Confidentialité, Notifications)." } else { "Elles s'y affichent et s'y rangent. Un code de connexion se copie d'un clic." }, |ui| { toggle(ui, &mut self.c.notifications, t); });
         });
         card(ui, t, "Aide et fichier de réglages", |ui| {

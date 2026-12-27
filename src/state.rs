@@ -111,7 +111,7 @@ impl Win {
 }
 /// Icône de la zone de notification.
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct Tray { pub id: String, pub name: String, pub icon: String, pub alert: bool, pub menu: String, pub only_menu: bool }
+pub struct Tray { pub id: String, pub name: String, pub icon: String, pub alert: bool, pub menu: String, pub only_menu: bool, pub mic: bool }
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct MenuItem { pub id: i32, pub label: String, pub on: Option<bool>, pub enabled: bool, pub sep: bool, pub more: bool, pub sub: Vec<MenuItem> }
 /// Ce qu'une application affiche sur son icône.
@@ -387,6 +387,7 @@ pub struct Shared {
     pub tx: Mutex<Option<std::sync::mpsc::Sender<Action>>>,
     cv: std::sync::Condvar,
     file: Option<Arc<File>>, // config.json ; rien dans les essais
+    pub meter: crate::spectrum::Meter, // le son mesuré, lu par les barres de musique
 }
 pub type S = Arc<Shared>;
 
@@ -394,10 +395,10 @@ impl Shared {
     pub fn new() -> S {
         let file = File::open(crate::config::path());
         let d = Data { cfg: file.first(), store: load(&store_path()), feeds: crate::agendas::load_feeds(), prefers_dark: None, ..Default::default() };
-        Arc::new(Shared { data: Mutex::new(d), wake: OnceLock::new(), tx: Mutex::new(None), cv: Default::default(), file: Some(file) })
+        Arc::new(Shared { data: Mutex::new(d), wake: OnceLock::new(), tx: Mutex::new(None), cv: Default::default(), file: Some(file), meter: Default::default() })
     }
     pub fn demo() -> S {
-        Arc::new(Shared { data: Mutex::new(Data::default()), wake: OnceLock::new(), tx: Mutex::new(None), cv: Default::default(), file: None })
+        Arc::new(Shared { data: Mutex::new(Data::default()), wake: OnceLock::new(), tx: Mutex::new(None), cv: Default::default(), file: None, meter: Default::default() })
     }
     pub fn get(&self) -> MutexGuard<'_, Data> {
         self.data.lock().unwrap_or_else(|e| e.into_inner())

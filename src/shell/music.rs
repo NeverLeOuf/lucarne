@@ -22,12 +22,12 @@ impl Panel for Music {
         // À gauche : pochette, titre, commandes.
         let a = Rect::from_min_size(r.min + vec2(16.0, 16.0), vec2(230.0, 230.0));
         let art = Rect::from_center_size(a.center(), Vec2::splat(230.0));
+        cx.aura(&p, art.center(), vec2(440.0, 330.0), &m.art);
         if let Some(x) = cx.img.get(&m.art, 256) { cover(&p, art, R_CARD, &x, 1.0) } else { rr(&p, art, R_CARD, t.surface); text(&p, art.center(), Align2::CENTER_CENTER, ic::MUSIC_NOTES, icon_fill(56.0), hue); }
         if m.playing {
             let b = Rect::from_min_size(art.left_bottom() + vec2(10.0, -36.0), vec2(38.0, 26.0));
             rr(&p, b, R_CTRL, Color32::from_black_alpha(170));
-            pill::music_bars(&p, b.center(), 5, 16.0, cx.now, if t.dark { hue } else { hue.lerp_to_gamma(Color32::WHITE, 0.6) });
-            ui.ctx().request_repaint_after_secs(0.033);
+            cx.music_bars(&p, b.center(), 16.0, if t.dark { hue } else { hue.lerp_to_gamma(Color32::WHITE, 0.6) });
         }
         let mid = a.center().x;
         text_clip(&p, pos2(mid, a.bottom() + 26.0), Align2::CENTER_CENTER, &m.title, semi(15.0), t.text, 236.0);

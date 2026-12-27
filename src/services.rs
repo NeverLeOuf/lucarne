@@ -565,11 +565,11 @@ const ROOM: usize = 128 << 20;
 /// Cache de textures chargées par un petit groupe de threads.
 pub struct Images {
     q: Arc<Queue>,
-    rx: std::sync::mpsc::Receiver<(String, Option<egui::ColorImage>)>,
+    rx: std::sync::mpsc::Receiver<(String, Option<egui::ColorImage>, Option<Hues>)>,
     map: HashMap<String, (Tex, u64)>,
     frame: u64,
     mono: HashSet<String>,
-    tint: HashMap<String, egui::Color32>,
+    tint: HashMap<String, Hues>,
     lost: HashMap<String, (u32, Instant)>, // logos introuvables : nombre d'essais, prochain essai
 }
 impl Images {
@@ -588,7 +588,8 @@ impl Images {
                     }
                 };
                 let img = crate::guard::catch(|| load_image(&k, px)).flatten();
-                if tx.send((k, img)).is_err() { return }
+                let hues = img.as_ref().filter(|_| k.starts_with("http") || k.starts_with("file://") || k.contains("pochette-")).and_then(hues_of);
+                if tx.send((k, img, hues)).is_err() { return }
                 ctx.request_repaint();
             });
         }
@@ -597,9 +598,9 @@ impl Images {
     /// À appeler une fois par image : reçoit les textures et libère les moins utilisées.
     pub fn poll(&mut self, ctx: &egui::Context) {
         self.frame += 1;
-        while let Ok((k, i)) = self.rx.try_recv() {
+        while let Ok((k, i, hues)) = self.rx.try_recv() {
             if k.starts_with("tray:") && i.as_ref().is_some_and(|i| i.pixels().iter().all(|p| p.r() == p.a() && p.g() == p.a() && p.b() == p.a())) { self.mono.insert(k.clone()); }
-            if k.starts_with("http") || k.starts_with("file://") { if self.tint.len() > 50 { self.tint.clear() } if let Some(c) = i.as_ref().and_then(tint_of) { self.tint.insert(k.clone(), c); } }
+            if let Some(h) = hues { if self.tint.len() > 50 { self.tint.clear() } self.tint.insert(k.clone(), h); }
             // Un jeu pose son logo un moment après sa fenêtre, et une application s'installe pendant que la barre tourne.
             if i.is_some() { self.lost.remove(&k); } else if k.starts_with("fen:") || k.starts_with("icon:") {
                 if self.lost.len() > 200 { self.lost.clear() }
@@ -632,7 +633,9 @@ impl Images {
         }
     }
     /// Couleur dominante d'une pochette.
-    pub fn tint(&self, key: &str) -> Option<egui::Color32> { self.tint.get(key).copied() }
+    pub fn tint(&self, key: &str) -> Option<egui::Color32> { self.hues(key).map(|h| h[0]) }
+    /// Ses deux couleurs, pour la lueur.
+    pub fn hues(&self, key: &str) -> Option<Hues> { self.tint.get(key).copied() }
     /// Vrai pour une icône d'une seule teinte, à colorer selon le thème.
     pub fn mono(&self, key: &str) -> bool { self.mono.contains(key) }
     /// `key` : « icon:nom », « file:chemin » ou une URL http(s)/file. Après « icon:nom », `Win::icon_key` ajoute la fenêtre à interroger si le thème n'a rien.
@@ -662,17 +665,31 @@ impl Drop for Images {
     fn drop(&mut self) { if let Ok(mut g) = self.q.0.lock() { g.shut = true } self.q.1.notify_all(); }
 }
 
-/// Moyenne des pixels, les plus colorés pesant davantage. Rien pour une image grise.
-fn tint_of(i: &egui::ColorImage) -> Option<egui::Color32> {
-    let (mut a, mut w) = ([0.0f32; 3], 0.0);
+/// La couleur dominante d'une image et la seconde ; la même deux fois si elle n'en a qu'une.
+pub type Hues = [egui::Color32; 2];
+/// Les pixels sont rangés par teinte, les plus colorés pesant davantage : du rouge et du bleu ne font pas du violet.
+/// Rien pour une image grise.
+fn hues_of(i: &egui::ColorImage) -> Option<Hues> {
+    const N: usize = 12;
+    let mut bins = [[0.0f32; 4]; N];
     for p in i.pixels().iter().step_by((i.pixels().len() / 2000).max(1)) {
-        let c = [p.r(), p.g(), p.b()].map(|x| x as f32);
-        let (hi, lo) = (c[0].max(c[1]).max(c[2]), c[0].min(c[1]).min(c[2]));
-        let k = ((hi - lo) / 255.0).powi(2) * hi / 255.0;
-        for j in 0..3 { a[j] += c[j] * k }
-        w += k;
+        let [r, g, b] = [p.r(), p.g(), p.b()].map(|x| x as f32);
+        let (hi, lo) = (r.max(g).max(b), r.min(g).min(b));
+        let d = hi - lo;
+        if d < 8.0 { continue }
+        let h = if hi == r { (g - b) / d + 6.0 } else if hi == g { (b - r) / d + 2.0 } else { (r - g) / d + 4.0 };
+        let k = (d / 255.0).powi(2) * hi / 255.0;
+        for (a, x) in bins[(h * N as f32 / 6.0) as usize % N].iter_mut().zip([r * k, g * k, b * k, k]) { *a += x }
     }
-    (w > 4.0).then(|| { let [r, g, b] = a.map(|x| (x / w) as u8); egui::Color32::from_rgb(r, g, b) })
+    if bins.iter().map(|b| b[3]).sum::<f32>() <= 4.0 { return None }
+    // Une teinte à cheval sur deux cases compte avec ses voisines.
+    let near = |i: usize| [i + N - 1, i, i + 1].map(|j| bins[j % N]).into_iter().fold([0.0; 4], |a, b| std::array::from_fn(|j| a[j] + b[j]));
+    let far = |i: usize, j: usize| i.abs_diff(j).min(N - i.abs_diff(j)) > 2;
+    let best = |ok: &dyn Fn(usize) -> bool| (0..N).filter(|i| ok(*i)).max_by(|a, b| near(*a)[3].total_cmp(&near(*b)[3]));
+    let of = |i: usize| { let [r, g, b, w] = near(i).map(|x| x.max(1e-6)); egui::Color32::from_rgb((r / w).round() as u8, (g / w).round() as u8, (b / w).round() as u8) };
+    let one = best(&|_| true)?;
+    let two = best(&|i| far(i, one)).filter(|i| near(*i)[3] > 0.15 * near(one)[3]);
+    Some([of(one), of(two.unwrap_or(one))])
 }
 fn load_image(key: &str, px: u32) -> Option<egui::ColorImage> {
     #[cfg(target_os = "linux")]
@@ -783,6 +800,15 @@ pub fn unescape(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn couleurs_de_pochette() {
+        let of = |f: &dyn Fn(usize) -> [u8; 3]| hues_of(&egui::ColorImage::from_rgb([40, 40], &(0..1600).flat_map(f).collect::<Vec<_>>()));
+        // Deux tiers de rouge, un tiers de bleu : pas de violet.
+        assert_eq!(of(&|i| if i % 3 == 0 { [20, 40, 220] } else { [230, 30, 20] }).unwrap().map(|c| c.to_array()), [[230, 30, 20, 255], [20, 40, 220, 255]]);
+        let one = of(&|_| [30, 200, 90]).unwrap();
+        assert_eq!(one[0], one[1]);
+        assert!(of(&|i| [i as u8; 3]).is_none(), "une photo grise n'a pas de couleur");
+    }
     #[test]
     fn seule_la_derniere_demande_compte() {
         let c = egui::Context::default();

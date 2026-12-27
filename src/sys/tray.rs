@@ -86,7 +86,7 @@ fn read(id: &str) -> Option<Tray> {
     let tip = m.get("ToolTip").and_then(|v| if let Value::Structure(x) = &**v { x.fields().get(2).and_then(s_of) } else { None }).unwrap_or_default();
     let label = [tip, t("Title"), t("Id")].into_iter().find(|x| !x.trim().is_empty()).unwrap_or_default();
     let menu = t("Menu");
-    Some(Tray { id: id.into(), name: strip_tags(&label), icon, alert, menu: if menu == "/NO_DBUSMENU" { String::new() } else { menu }, only_menu: m.get("ItemIsMenu").is_some_and(|v| b_of(v)) })
+    Some(Tray { id: id.into(), name: strip_tags(&label), icon, alert, menu: if menu == "/NO_DBUSMENU" { String::new() } else { menu }, only_menu: m.get("ItemIsMenu").is_some_and(|v| b_of(v)), mic: t("Id") == "microphone" && name.starts_with("microphone-sensitivity") })
 }
 /// Images brutes ARGB (ordre réseau) : on garde la plus proche de 48 px, rangée une fois sur le disque de session.
 fn pixmap(v: &Value) -> Option<PathBuf> {

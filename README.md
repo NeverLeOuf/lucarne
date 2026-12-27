@@ -383,6 +383,7 @@ L'historique du presse-papiers reste en mémoire vive.
 Les vignettes des photos sont gardées dans `~/.cache/lucarne/vignettes` (100 Mo au plus) et partent avec `lucarne remove`.
 La liste des noms de tes fichiers, sans leur contenu, est gardée dans `~/.cache/lucarne/index.bin` (`%LOCALAPPDATA%\lucarne` sous Windows), lisible par toi seul
 sous Linux : la recherche est prête dès le lancement. Elle ne quitte pas le PC.
+Les barres de musique écoutent le son qui sort du PC, jamais le micro, et seulement pendant que ça joue et qu'elles se voient. Rien n'est enregistré ni envoyé.
 Une recherche web ouvre ton navigateur, rien ne part avant Entrée. Favoris, alias, textes gardés et choix appris restent
 dans `~/.local/share/lucarne/store.json` (en clair : n'y garde pas de mot de passe) ; « Oublier les choix appris » efface l'apprentissage.
 
@@ -452,7 +453,12 @@ dans `~/.local/share/lucarne/store.json` (en clair : n'y garde pas de mot de pas
 - Windows, halo noir autour des îlots (0.8.1) : la barre est composée par Windows lui-même, sans dépendre du pilote graphique. Le halo a été reproduit puis
   supprimé sur le Windows de GitHub, en retirant la transparence à la fenêtre comme le font certains pilotes ; jamais essayé sur les PC où il a été vu. Si Windows
   refuse cette composition, la barre se découpe au ras des îlots, sans ombre.
-- Les barres de musique de la pilule sont une animation, pas une mesure du son.
+- Barres de musique en rythme et lueur de la pochette (0.10.0) : la mesure porte sur tout ce qui sort du PC, pas sur le lecteur seul ; une vidéo ou un appel
+  pendant la musique les fait bouger aussi. Linux : essayé avec un vrai PipeWire sans carte son, changement de sortie compris, pas encore sur un vrai KDE ni installé.
+  Windows : compilé et lancé sur le Windows de GitHub, jamais avec une vraie carte son. Un son en mode exclusif (WASAPI) n'y est pas mesurable. Sans mesure possible, les
+  barres restent un dessin immobile.
+- KDE compte toute écoute comme un micro : son icône « Microphone », au nom de Lucarne, peut s'allumer dans sa propre barre tant que les barres de musique se voient.
+  Lucarne retire cette icône de sa zone de notification quand elle est seule en cause, et la montre dès qu'une autre application ouvre le micro.
 - « Deux barres », les boutons au choix, l'onglet Contrôles, le verre, les nouvelles animations, le clic au bord et la musique
   dans la Journée : vérifiés par tests et rendus hors écran, pas encore installés ni essayés sur le PC. Le flou réel de KWin et
   ce que le verre consomme restent à juger là-bas.

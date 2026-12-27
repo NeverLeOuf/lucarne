@@ -75,7 +75,7 @@ fn keep(h: isize) -> Option<PathBuf> {
 }
 fn key(i: &Icon) -> String { format!("{}/{}", i.hwnd, i.id) }
 fn show() {
-    let v: Vec<Tray> = ICONS.lock().unwrap_or_else(|e| e.into_inner()).iter().filter(|i| !i.hidden && !i.file.is_empty()).map(|i| Tray { id: key(i), name: i.tip.clone(), icon: format!("file:{}", i.file), alert: false, menu: String::new(), only_menu: false }).collect();
+    let v: Vec<Tray> = ICONS.lock().unwrap_or_else(|e| e.into_inner()).iter().filter(|i| !i.hidden && !i.file.is_empty()).map(|i| Tray { id: key(i), name: i.tip.clone(), icon: format!("file:{}", i.file), alert: false, menu: String::new(), ..Default::default() }).collect();
     if let Some(s) = STATE.get() { s.update(|d| { let c = d.tray != v; d.tray = v; c }) }
 }
 /// La vraie barre des tâches, celle d'un autre programme.
