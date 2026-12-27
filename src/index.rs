@@ -13,6 +13,7 @@ pub struct Index {
     orig: Vec<u8>,     // nom d'origine, seulement s'il diffère du nom replié
     orig_off: Vec<u32>,
     parent: Vec<u32>,  // bit de poids fort : dossier
+    depth: Vec<u8>,    // nombre de dossiers au-dessus, sous la racine
     roots: Vec<PathBuf>, // les premières entrées sont les racines
 }
 
@@ -83,15 +84,16 @@ pub fn fold(s: &str) -> String {
 }
 
 /// Score d'un nom replié pour un terme replié ; None si absent.
-pub fn score(name: &[u8], q: &[u8]) -> Option<i32> {
-    let at = memchr::memmem::find(name, q)?;
+pub fn score(name: &[u8], q: &[u8]) -> Option<i32> { Some(score_at(name, q, memchr::memmem::find(name, q)?)) }
+/// Le même, quand on sait déjà où le terme apparaît d'abord.
+fn score_at(name: &[u8], q: &[u8], at: usize) -> i32 {
     let stem = name.iter().rposition(|b| *b == b'.').filter(|p| *p > 0).unwrap_or(name.len());
     let boundary = at == 0 || !name[at - 1].is_ascii_alphanumeric();
     let mut s = 100;
     if at == 0 { s += 60 }
     if boundary { s += 40 }
     if name.len() == q.len() || (at == 0 && stem == q.len()) { s += 120 }
-    Some(s - (name.len() as i32 - q.len() as i32).min(60) / 2)
+    s - (name.len() as i32 - q.len() as i32).min(60) / 2
 }
 
 /// Correspondance souple (sous-séquence) pour les noms courts : applications, fenêtres.
@@ -140,11 +142,17 @@ impl Index {
             self.orig.push(0);
         }
         self.parent.push(parent | if dir { DIR } else { 0 });
+        self.depth.push(if (id as usize) < self.roots.len() || (parent as usize) < self.roots.len() { 0 } else { self.depth[parent as usize].saturating_add(1) });
         id
     }
 
     /// Parcours en largeur : chaque niveau est lu en parallèle, puis fusionné.
+    /// Sur ses propres threads, peu pressés : une recherche en cours n'attend jamais la lecture d'un dossier.
     pub fn build(roots: &[PathBuf]) -> Index {
+        let pool = rayon::ThreadPoolBuilder::new().num_threads(3).thread_name(|_| "index".into()).start_handler(|_| crate::sys::calm()).build();
+        match pool { Ok(p) => p.install(|| Self::read(roots)), Err(_) => Self::read(roots) }
+    }
+    fn read(roots: &[PathBuf]) -> Index {
         let mut ix = Index { roots: roots.to_vec(), ..Default::default() };
         let mut buf = Vec::new();
         let mut level: Vec<(u32, PathBuf)> = roots
@@ -186,6 +194,7 @@ impl Index {
         ix.fold.shrink_to_fit();
         ix.orig.shrink_to_fit();
         ix.parent.shrink_to_fit();
+        ix.depth.shrink_to_fit();
         ix.fold_off.shrink_to_fit();
         ix.orig_off.shrink_to_fit();
         ix
@@ -217,106 +226,113 @@ impl Index {
         p
     }
 
+    /// Où se trouve un dossier : lui-même, ou les racines qu'il contient. Vide s'il n'est pas dans l'index.
+    fn place(&self, d: &Path) -> Vec<u32> {
+        self.roots.iter().enumerate().filter_map(|(r, root)| {
+            if root.starts_with(d) { return Some(r as u32) }
+            let mut at = r as u32;
+            for c in d.strip_prefix(root).ok()?.components() {
+                let c = c.as_os_str().to_str()?;
+                at = (self.roots.len()..self.len()).find(|i| self.parent[*i] == at | DIR && self.name(*i) == c)? as u32;
+            }
+            Some(at)
+        }).collect()
+    }
+
     /// `under` limite la recherche à un dossier. `boost` favorise des chemins (fichiers récents).
     pub fn search(&self, query: &str, kind: Kind, under: Option<&Path>, limit: usize, boost: &(dyn Fn(&Path) -> i32 + Sync)) -> Vec<Hit> {
         let q = fold(query);
         let mut toks: Vec<&[u8]> = q.split_whitespace().map(str::as_bytes).collect();
-        if toks.is_empty() || self.fold_off.is_empty() {
+        toks.sort_by_key(|t| std::cmp::Reverse(t.len()));
+        toks.dedup();
+        toks.truncate(32);
+        let within = under.map(|u| self.place(u));
+        if toks.is_empty() || self.fold_off.is_empty() || within.as_ref().is_some_and(|w| w.is_empty()) {
             return vec![];
         }
-        toks.sort_by_key(|t| std::cmp::Reverse(t.len()));
-        let (exts, n) = (kind.exts(), self.len());
+        let find: Vec<_> = toks.iter().map(|t| memchr::memmem::Finder::new(*t)).collect();
+        let (exts, n, roots) = (kind.exts(), self.len(), self.roots.len());
         let chunk = (n / (rayon::current_num_threads() * 4)).max(8192);
-        // Chaque tâche balaye une tranche contiguë, avec chaque terme comme pivot
-        // possible : « 2024 facture » trouve facture.pdf rangé dans 2024/.
-        let eval = |i: usize| -> Option<(i32, u32)> {
-            if i < self.roots.len() {
-                return None;
-            }
-            let dir = self.parent[i] & DIR != 0;
-            if (kind == Kind::Files && dir) || (kind == Kind::Dirs && !dir) {
-                return None;
-            }
-            let name = self.fold_name(i);
-            if !exts.is_empty() {
-                let e = name.iter().rposition(|b| *b == b'.').map(|p| &name[p + 1..])?;
-                if dir || !exts.iter().any(|x| x.as_bytes() == e) {
-                    return None;
-                }
-            }
-            let mut s = 0;
-            for t in &toks {
-                if let Some(x) = score(name, t) {
-                    s += x;
-                    continue;
-                }
-                let mut p = (self.parent[i] & !DIR) as usize;
-                loop {
-                    if p < self.roots.len() {
-                        return None;
-                    }
-                    if memchr::memmem::find(self.fold_name(p), t).is_some() {
-                        s += 25;
-                        break;
-                    }
-                    p = (self.parent[p] & !DIR) as usize;
-                }
-            }
-            let (mut depth, mut p) = (0, (self.parent[i] & !DIR) as usize);
-            while p >= self.roots.len() {
-                depth += 1;
+        // Ce que valent les dossiers au-dessus d'une entrée : les termes qu'on y trouve, et s'ils sont sous `under`.
+        // Les fichiers d'un même dossier se suivent : on ne remonte qu'une fois pour tous.
+        let above = |mut p: usize| -> (u32, bool) {
+            let (mut has, mut inside) = (0u32, within.is_none());
+            loop {
+                inside |= within.as_ref().is_some_and(|w| w.contains(&(p as u32)));
+                if p < roots { return (has, inside) }
+                let name = self.fold_name(p);
+                if toks.len() > 1 { for (k, f) in find.iter().enumerate() { if has & (1 << k) == 0 && f.find(name).is_some() { has |= 1 << k } } }
                 p = (self.parent[p] & !DIR) as usize;
             }
-            Some((s / toks.len() as i32 - depth * 4 + if dir { 12 } else { 0 }, i as u32))
         };
+        // Chaque tâche balaye une tranche contiguë, avec chaque terme comme pivot
+        // possible : « 2024 facture » trouve facture.pdf rangé dans 2024/.
         let mut found: Vec<(i32, u32)> = (0..n.div_ceil(chunk))
             .into_par_iter()
             .flat_map_iter(|c| {
-                let (a, b) = (c * chunk, ((c + 1) * chunk).min(n));
+                let (a, b) = ((c * chunk).max(roots), ((c + 1) * chunk).min(n));
+                let mut out: Vec<(i32, u32)> = vec![];
+                if a >= b { return out }
                 let start = self.fold_off[a] as usize;
                 let end = self.fold_off.get(b).map_or(self.fold.len(), |x| *x as usize);
                 let hay = &self.fold[start..end];
-                let mut out: Vec<(i32, u32)> = vec![];
-                for t in &toks {
-                    let finder = memchr::memmem::Finder::new(t);
+                let plain = toks.len() == 1 && within.is_none();
+                let mut last = (usize::MAX, (0, true));
+                let mut eval = |i: usize, k: usize, at: usize| -> Option<(i32, u32)> {
+                    let dir = self.parent[i] & DIR != 0;
+                    if (kind == Kind::Files && dir) || (kind == Kind::Dirs && !dir) { return None }
+                    let name = self.fold_name(i);
+                    // Un terme d'avant est aussi dans ce nom : l'entrée a déjà été vue.
+                    if find[..k].iter().any(|f| f.find(name).is_some()) { return None }
+                    if !exts.is_empty() {
+                        let e = name.iter().rposition(|b| *b == b'.').map(|p| &name[p + 1..])?;
+                        if dir || !exts.iter().any(|x| x.as_bytes() == e) { return None }
+                    }
+                    let mut s = score_at(name, toks[k], at);
+                    if !plain {
+                        let p = (self.parent[i] & !DIR) as usize;
+                        if last.0 != p { last = (p, above(p)) }
+                        let (has, inside) = last.1;
+                        if !inside { return None }
+                        for (j, f) in find.iter().enumerate().skip(k + 1) {
+                            s += match f.find(name) { Some(at) => score_at(name, toks[j], at), None if has & (1 << j) != 0 => 25, None => return None };
+                        }
+                        for j in 0..k { if has & (1 << j) != 0 { s += 25 } else { return None } }
+                    }
+                    Some((s / toks.len() as i32 - self.depth[i] as i32 * 4 + if dir { 12 } else { 0 }, i as u32))
+                };
+                for (k, finder) in find.iter().enumerate() {
                     let (mut pos, mut i) = (0, a);
                     while let Some(m) = finder.find(&hay[pos..]) {
-                        let abs = (start + pos + m) as u32;
-                        i += self.fold_off[i..b].partition_point(|o| *o <= abs) - 1;
-                        out.extend(eval(i));
+                        let abs = start + pos + m;
+                        // Souvent l'entrée d'à côté ; sinon, on la cherche.
+                        let next = |i: usize| self.fold_off.get(i + 1).map_or(self.fold.len(), |x| *x as usize);
+                        for _ in 0..4 { if next(i) <= abs { i += 1 } }
+                        if next(i) <= abs { i += self.fold_off[i..b].partition_point(|o| *o as usize <= abs) - 1 }
+                        out.extend(eval(i, k, abs - self.fold_off[i] as usize));
                         i += 1;
-                        if i >= b {
-                            break;
-                        }
+                        if i >= b { break }
                         pos = self.fold_off[i] as usize - start;
                     }
                 }
-                // Une entrée peut avoir été trouvée par plusieurs termes.
-                if toks.len() > 1 {
-                    out.sort_unstable_by_key(|x| x.1);
-                    out.dedup_by_key(|x| x.1);
-                }
                 let keep = limit.max(64) * 4;
-                if under.is_none() && out.len() > keep {
+                if out.len() > keep {
                     out.select_nth_unstable_by(keep, |x, y| y.cmp(x));
                     out.truncate(keep);
                 }
                 out
             })
             .collect();
-        if under.is_none() && found.len() > limit * 8 {
+        if found.len() > limit * 8 {
             found.select_nth_unstable_by(limit * 8, |x, y| y.cmp(x));
             found.truncate(limit * 8);
         }
         let mut hits: Vec<Hit> = found
             .par_iter()
-            .filter_map(|(s, i)| {
+            .map(|(s, i)| {
                 let i = *i as usize;
                 let path = self.path(i);
-                if under.is_some_and(|u| !path.starts_with(u)) {
-                    return None;
-                }
-                Some(Hit { score: s + boost(&path), name: self.name(i).to_owned(), dir: self.parent[i] & DIR != 0, path })
+                Hit { score: s + boost(&path), name: self.name(i).to_owned(), dir: self.parent[i] & DIR != 0, path }
             })
             .collect();
         hits.par_sort_by(|a, b| b.score.cmp(&a.score).then_with(|| a.path.cmp(&b.path)));

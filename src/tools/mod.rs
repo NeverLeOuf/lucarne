@@ -47,7 +47,7 @@ pub fn icon() -> egui::IconData {
     egui::IconData { width: i.resolution()[0] as u32, height: i.resolution()[1] as u32, rgba: i.pixels().iter().flat_map(|p| p.to_srgba_unmultiplied()).collect() }
 }
 
-struct Win { tool: Box<dyn Tool>, s: S, t: Theme, z: f32 }
+struct Win { tool: Box<dyn Tool>, s: S, t: Theme, z: f32, paste: crate::services::Paste }
 impl eframe::App for Win {
     fn ui(&mut self, ui: &mut egui::Ui, _: &mut eframe::Frame) {
         let t = theme(&self.s);
@@ -57,10 +57,11 @@ impl eframe::App for Win {
         if z != self.z { self.z = z; ui.ctx().set_zoom_factor(z) }
         { let d = self.s.get(); crate::ui::set_pace(d.cfg.pace(d.still)) }
         self.tool.ui(ui);
+        crate::services::copied(ui.ctx());
         crate::ui::draw_glow(ui, &self.t);
     }
     fn clear_color(&self, _: &egui::Visuals) -> [f32; 4] { self.t.bg.to_normalized_gamma_f32() }
-    fn raw_input_hook(&mut self, c: &egui::Context, i: &mut egui::RawInput) { self.tool.input(c, i) }
+    fn raw_input_hook(&mut self, c: &egui::Context, i: &mut egui::RawInput) { self.tool.input(c, i); self.paste.keys(c, i) }
     fn on_exit(&mut self, _: Option<&eframe::glow::Context>) { self.tool.close() }
 }
 
@@ -77,8 +78,8 @@ pub fn run(name: &str, arg: &str) -> Result<(), String> {
     s.get().still = crate::sys::still();
     let opt = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default().with_title(title).with_inner_size(size).with_min_inner_size([360.0, 420.0]).with_app_id(format!("lucarne-{name}")).with_icon(icon()).with_drag_and_drop(true),
-        // Fichiers traduit lui-même Ctrl+C, X et V : sinon, coller des fichiers venus d'ailleurs ne lui parviendrait pas.
-        clipboard_shortcuts: name != "files",
+        // Copier et coller passent par `Paste` : rien n'attend l'application d'en face.
+        clipboard_shortcuts: false,
         ..Default::default()
     };
     let (name, arg) = (name.to_owned(), arg.to_owned());
@@ -88,10 +89,11 @@ pub fn run(name: &str, arg: &str) -> Result<(), String> {
         let _ = look.wake.set(Box::new(move || ctx.request_repaint()));
         let l = look.clone();
         crate::services::spawn("look", move || crate::services::look(&l, false));
+        if matches!(&*name, "files" | "photos") { crate::services::spawn("vignettes", || crate::services::trim_thumbs(100 << 20)) }
         let t = theme(&look);
         t.apply(&cc.egui_ctx);
         let tool = make(&name, &arg, &cc.egui_ctx, &look).ok_or("outil inconnu")?;
-        Ok(Box::new(Win { tool, s: look, t, z: 0.0 }))
+        Ok(Box::new(Win { tool, s: look, t, z: 0.0, paste: Default::default() }))
     })).map_err(|e| e.to_string())
 }
 

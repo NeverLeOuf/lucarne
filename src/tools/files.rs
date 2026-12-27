@@ -14,15 +14,29 @@ enum Sort { Name, Size, Date }
 struct Tab { dir: PathBuf, back: Vec<PathBuf>, fwd: Vec<PathBuf>, q: String, sel: BTreeSet<usize>, anchor: usize, scroll_to: bool }
 impl Tab { fn new(d: PathBuf) -> Tab { Tab { dir: d, back: vec![], fwd: vec![], q: String::new(), sel: BTreeSet::new(), anchor: 0, scroll_to: false } } }
 
+/// Dossier surveillé et sa date à la dernière lecture.
+type Eye = Arc<Mutex<(PathBuf, Option<SystemTime>)>>;
+/// Trouvés dans les sous-dossiers : où, pour quelle frappe, et quoi.
+type Deep = (PathBuf, String, Vec<Arc<Entry>>);
 type Listing = Arc<Mutex<Option<(PathBuf, Result<Vec<Arc<Entry>>, String>)>>>;
 /// Ce que les deux volets partagent.
 #[derive(Default)]
-struct Common { clip: Mutex<(Vec<PathBuf>, bool)>, undo: Mutex<Vec<Undo>>, sizes: Mutex<HashMap<PathBuf, (u64, Instant)>>, index: Mutex<Arc<Index>>, drives: Mutex<Vec<Drive>>, stale: AtomicBool }
+struct Common { clip: Mutex<(Vec<PathBuf>, bool)>, undo: Mutex<Vec<Undo>>, sizes: Mutex<HashMap<PathBuf, (u64, Instant)>>, index: Mutex<Option<(Arc<Index>, Instant)>>, drives: Mutex<Vec<Drive>>, places: Mutex<Vec<Place>>, stale: AtomicBool }
+impl Common {
+    /// L'index du disque, lu à la première recherche seulement : ouvrir un dossier ne coûte que ce dossier.
+    fn index(&self, roots: &[PathBuf]) -> Arc<Index> {
+        let mut g = self.index.lock().unwrap();
+        if let Some((i, at)) = &*g && at.elapsed().as_secs() < 120 { return i.clone() }
+        let i = Arc::new(Index::build(roots));
+        *g = Some((i.clone(), Instant::now()));
+        i
+    }
+}
 /// Un disque de la barre latérale. Sans `at`, il est branché mais pas encore ouvert.
 #[derive(Clone)]
 struct Drive { name: String, at: Option<PathBuf>, used: u64, total: u64, dev: String, out: bool }
 /// Ce qu'une tâche de fond rapporte au volet qui l'a lancée.
-enum News { Paste(Clip, PathBuf), Made(PathBuf), Say(String, bool), Go(PathBuf), Bin(Result<Vec<Item>, String>), With(PathBuf, String, Vec<App>, Vec<App>) }
+enum News { Stale(PathBuf), Paste(Clip, PathBuf), Made(PathBuf), Say(String, bool), Go(PathBuf), Bin(Result<Vec<Item>, String>), With(PathBuf, String, Vec<App>, Vec<App>) }
 /// Fichiers en cours de glisser-déposer.
 struct Drag(Vec<PathBuf>);
 struct Bulk { src: Vec<PathBuf>, find: String, rep: String, tpl: String, start: usize, out: Vec<(PathBuf, String)>, bad: Option<(usize, &'static str)>, fresh: bool }
@@ -37,7 +51,8 @@ impl Bulk {
 struct Pane {
     n: usize, active: bool, pair: bool, sh: Arc<Common>, nav: Arc<AtomicU64>, resort: Arc<AtomicBool>, bulk: Option<Bulk>, want: Option<&'static str>,
     s: S, ctx: Context, img: Images, tabs: Vec<Tab>, cur: usize,
-    list: Vec<Arc<Entry>>, raw: Vec<Arc<Entry>>, err: Option<String>, loaded: Option<PathBuf>, stamp: Option<SystemTime>, checked: Instant, incoming: Listing,
+    list: Vec<Arc<Entry>>, raw: Vec<Arc<Entry>>, err: Option<String>, loaded: Option<PathBuf>, eye: Eye, incoming: Listing,
+    deep: Latest<Deep>, found: Deep,
     news: Arc<Mutex<Vec<News>>>, sheet: Option<Sheet>, bin: Option<Bin>, band: Option<(Pos2, BTreeSet<usize>)>, scroll: Option<f32>, eject: Option<Drive>,
     select: Option<PathBuf>, grid: bool, hidden: bool, sort: Sort, desc: bool,
     rename: Option<(PathBuf, String, bool)>, edit_path: Option<String>,
@@ -48,31 +63,30 @@ fn entry(path: PathBuf, name: String) -> Arc<Entry> {
     let m = std::fs::metadata(&path).ok(); // suit les liens
     Arc::new(Entry { key: crate::index::fold(&name), name, dir: m.as_ref().is_some_and(|m| m.is_dir()), size: m.as_ref().map_or(0, |m| m.len()), at: m.and_then(|m| m.modified().ok()), path })
 }
+fn stamp(d: &Path) -> Option<SystemTime> { std::fs::metadata(d).and_then(|m| m.modified()).ok() }
 fn read(dir: &Path) -> Result<Vec<Arc<Entry>>, String> {
     use rayon::prelude::*;
     let v: Vec<_> = std::fs::read_dir(dir).map_err(|e| e.to_string())?.flatten().collect();
     Ok(v.into_par_iter().map(|e| entry(e.path(), e.file_name().to_string_lossy().into_owned())).collect())
 }
 /// Tri naturel : « img2 » avant « img10 ».
-fn natural(a: &str, b: &str) -> std::cmp::Ordering {
-    let (mut x, mut y) = (a.chars().peekable(), b.chars().peekable());
-    loop {
-        match (x.peek().copied(), y.peek().copied()) {
-            (None, None) => return a.cmp(b),
-            (None, _) => return std::cmp::Ordering::Less,
-            (_, None) => return std::cmp::Ordering::Greater,
-            (Some(c), Some(d)) if c.is_ascii_digit() && d.is_ascii_digit() => {
-                let n = |i: &mut std::iter::Peekable<std::str::Chars>| { let mut s = String::new(); while let Some(c) = i.peek().filter(|c| c.is_ascii_digit()) { s.push(*c); i.next(); } s.trim_start_matches('0').to_owned() };
-                let (m, n) = (n(&mut x), n(&mut y));
-                let o = m.len().cmp(&n.len()).then(m.cmp(&n));
-                if o.is_ne() { return o }
-            }
-            (Some(c), Some(d)) => {
-                if c != d { return c.cmp(&d) }
-                x.next(); y.next();
-            }
+pub(super) fn natural(a: &str, b: &str) -> std::cmp::Ordering {
+    let (x, y) = (a.as_bytes(), b.as_bytes());
+    let (mut i, mut j) = (0, 0);
+    // Un nombre sans ses zéros de tête, et où il finit.
+    let number = |s: &[u8], mut i: usize| { while s.get(i) == Some(&b'0') { i += 1 } let from = i; while s.get(i).is_some_and(u8::is_ascii_digit) { i += 1 } (from, i) };
+    while let (Some(c), Some(d)) = (x.get(i), y.get(j)) {
+        if c.is_ascii_digit() && d.is_ascii_digit() {
+            let ((m, e), (n, f)) = (number(x, i), number(y, j));
+            let o = (e - m).cmp(&(f - n)).then_with(|| x[m..e].cmp(&y[n..f]));
+            if o.is_ne() { return o }
+            (i, j) = (e, f);
+        } else {
+            if c != d { return c.cmp(d) }
+            (i, j) = (i + 1, j + 1);
         }
     }
+    (x.len() - i).min(1).cmp(&(y.len() - j).min(1)).then_with(|| a.cmp(b))
 }
 fn when(t: Option<SystemTime>) -> String {
     let Some(t) = t else { return String::new() };
@@ -94,11 +108,19 @@ impl Pane {
     fn new(ctx: &Context, s: &S, arg: &str, n: usize, sh: &Arc<Common>) -> Pane {
         let p = if arg.is_empty() { dirs::home_dir().unwrap_or_default() } else { PathBuf::from(arg) };
         let p = std::path::absolute(&p).unwrap_or(p);
-        let (dir, select) = if p.is_dir() { (p, None) } else { (p.parent().map(Path::to_owned).unwrap_or_else(|| "/".into()), Some(p)) };
+        let (dir, select) = if there(&p) != Some(false) { (p, None) } else { (p.parent().map(Path::to_owned).unwrap_or_else(|| "/".into()), Some(p)) };
         let (grid, hidden, by) = { let c = &s.get().cfg; (c.files_grid, c.files_hidden, c.files_sort.clone()) };
         let sort = match by.trim_start_matches('-') { "date" => Sort::Date, "taille" => Sort::Size, _ => Sort::Name };
-        let mut f = Pane { n, active: true, pair: false, sh: sh.clone(), nav: Default::default(), resort: Default::default(), bulk: None, want: None, s: s.clone(), ctx: ctx.clone(), img: Images::new(ctx), tabs: vec![Tab::new(dir)], cur: 0, list: vec![], raw: vec![], err: None, loaded: None, stamp: None, checked: Instant::now(), incoming: Default::default(), news: Default::default(), sheet: None, bin: None, band: None, scroll: None, eject: None, select, grid, hidden, sort, desc: by.starts_with('-'), rename: None, edit_path: None, jobs: vec![], msg: None, last_q: String::new(), focus_q: false };
+        let mut f = Pane { n, active: true, pair: false, sh: sh.clone(), nav: Default::default(), resort: Default::default(), bulk: None, want: None, s: s.clone(), ctx: ctx.clone(), img: Images::new(ctx), tabs: vec![Tab::new(dir)], cur: 0, list: vec![], raw: vec![], err: None, loaded: None, eye: Default::default(), incoming: Default::default(), deep: Latest::new(ctx), found: Default::default(), news: Default::default(), sheet: None, bin: None, band: None, scroll: None, eject: None, select, grid, hidden, sort, desc: by.starts_with('-'), rename: None, edit_path: None, jobs: vec![], msg: None, last_q: String::new(), focus_q: false };
         f.load();
+        // Un dossier qui change ailleurs se met à jour ici. À part : un disque réseau muet ne fige pas la fenêtre.
+        let (eye, news, c) = (Arc::downgrade(&f.eye), f.news.clone(), ctx.clone());
+        spawn("veille", move || loop {
+            std::thread::sleep(std::time::Duration::from_secs(1));
+            let Some(eye) = eye.upgrade() else { return };
+            let (d, at) = eye.lock().unwrap().clone();
+            if !d.as_os_str().is_empty() && stamp(&d) != at { news.lock().unwrap().push(News::Stale(d)); c.request_repaint() }
+        });
         f
     }
     fn dir(&self) -> PathBuf { self.tabs[self.cur].dir.clone() }
@@ -110,10 +132,16 @@ impl Pane {
     fn load(&mut self) {
         self.band = None;
         self.nav.fetch_add(1, Relaxed); // arrête le calcul des tailles du dossier précédent
-        let (d, slot, c) = (self.dir(), self.incoming.clone(), self.ctx.clone());
-        self.stamp = std::fs::metadata(&d).and_then(|m| m.modified()).ok();
+        let (d, slot, c, eye) = (self.dir(), self.incoming.clone(), self.ctx.clone(), self.eye.clone());
+        *eye.lock().unwrap() = Default::default();
         // Lecture en tâche de fond : un disque lent ne fige jamais la fenêtre.
-        spawn("lecture", move || { let r = read(&d); *slot.lock().unwrap() = Some((d, r)); c.request_repaint(); });
+        spawn("lecture", move || {
+            let at = stamp(&d);
+            let r = read(&d);
+            *eye.lock().unwrap() = (d.clone(), at);
+            *slot.lock().unwrap() = Some((d, r));
+            c.request_repaint();
+        });
     }
     fn go(&mut self, d: PathBuf) {
         self.bin = None;
@@ -147,6 +175,20 @@ impl Pane {
     }
     fn say(&mut self, m: impl Into<String>, bad: bool) { self.msg = Some((m.into(), Instant::now(), bad)) }
     fn refresh(&mut self) {
+        let q = self.tabs[self.cur].q.trim().to_owned();
+        if !q.is_empty() {
+            let (sh, roots, d) = (self.sh.clone(), self.s.get().cfg.roots(), self.dir());
+            self.deep.ask(move || {
+                let hits = sh.index(&roots).search(&q, Kind::All, Some(&d), 400, &|_| 0);
+                // Ceux du dossier affiché sont déjà là, lus à l'instant.
+                let v = hits.into_iter().filter(|h| h.path.parent() != Some(&d) && h.path.symlink_metadata().is_ok()).map(|h| entry(h.path, h.name)).collect();
+                (d, q, v)
+            });
+        }
+        self.show();
+    }
+    /// Range ce qu'on connaît déjà. Ce que donnent les sous-dossiers s'ajoute en arrivant.
+    fn show(&mut self) {
         let (tab, q) = (&self.tabs[self.cur], self.tabs[self.cur].q.trim().to_owned());
         let keep: HashSet<PathBuf> = tab.sel.iter().filter_map(|i| self.list.get(*i)).map(|e| e.path.clone()).chain(self.select.clone()).collect();
         self.list = if q.is_empty() {
@@ -163,11 +205,9 @@ impl Pane {
             // Le dossier affiché d'abord, puis ses sous-dossiers grâce à l'index.
             let f = crate::index::fold(&q);
             let mut v: Vec<Arc<Entry>> = self.raw.iter().filter(|e| e.key.contains(&f)).cloned().collect();
-            let have: HashSet<PathBuf> = v.iter().map(|e| e.path.clone()).collect();
-            let ix = self.sh.index.lock().unwrap().clone();
-            for h in ix.search(&q, Kind::All, Some(&tab.dir), 400, &|_| 0) {
-                if !have.contains(&h.path) && h.path.symlink_metadata().is_ok() { v.push(entry(h.path, h.name)) }
-            }
+            // En attendant la réponse, ce qui convient encore de la frappe d'avant.
+            let (d, was, more) = &self.found;
+            if *d == tab.dir { v.extend(more.iter().filter(|e| *was == q || e.key.contains(&f)).cloned()) }
             v
         };
         let t = &mut self.tabs[self.cur];
@@ -447,8 +487,8 @@ impl Pane {
             if resp.middle_clicked() { go = Some((p.to_owned(), true)) }
             resp
         };
-        let places = [(ic::HOUSE, "Dossier personnel", dirs::home_dir()), (ic::DESKTOP, "Bureau", dirs::desktop_dir()), (ic::DOWNLOAD_SIMPLE, "Téléchargements", dirs::download_dir()), (ic::FILE_TEXT, "Documents", dirs::document_dir()), (ic::IMAGES, "Images", dirs::picture_dir()), (ic::MUSIC_NOTES, "Musique", dirs::audio_dir()), (ic::VIDEO_CAMERA, "Vidéos", dirs::video_dir())];
-        for (g, n, p) in &places { if let Some(p) = p && p.is_dir() { place(ui, g, n, p, None, 0.0); } }
+        let places = self.sh.places.lock().unwrap().clone();
+        for (g, n, p) in &places { place(ui, g, n, p, None, 0.0); }
         let trash = side_row(ui, t, ic::TRASH, "Corbeille", Path::new("corbeille"), bin, None, 0.0);
         let favs = self.s.get().cfg.files_favs.clone();
         let mut unfav = None;
@@ -849,6 +889,10 @@ fn side_row(ui: &mut Ui, t: &Theme, g: &str, name: &str, p: &Path, on: bool, bar
     resp
 }
 
+type Place = (&'static str, &'static str, PathBuf);
+fn places() -> Vec<Place> {
+    [(ic::HOUSE, "Dossier personnel", dirs::home_dir()), (ic::DESKTOP, "Bureau", dirs::desktop_dir()), (ic::DOWNLOAD_SIMPLE, "Téléchargements", dirs::download_dir()), (ic::FILE_TEXT, "Documents", dirs::document_dir()), (ic::IMAGES, "Images", dirs::picture_dir()), (ic::MUSIC_NOTES, "Musique", dirs::audio_dir()), (ic::VIDEO_CAMERA, "Vidéos", dirs::video_dir())].into_iter().filter_map(|(g, n, p)| Some((g, n, p?))).collect()
+}
 fn drives() -> Vec<Drive> {
     let mut seen = BTreeSet::new();
     let vol = desk::volumes();
@@ -879,6 +923,7 @@ impl Pane {
             self.refresh();
             self.measure();
         }
+        if let Some(x) = self.deep.take(std::time::Duration::ZERO) && x.0 == self.dir() && !self.tabs[self.cur].q.is_empty() { self.found = x; self.show() }
         let news = std::mem::take(&mut *self.news.lock().unwrap());
         for n in news { self.hear(n) }
         if self.resort.swap(false, Relaxed) && self.sort == Sort::Size { self.refresh() }
@@ -888,15 +933,13 @@ impl Pane {
         self.jobs.retain(|j| { let j = j.lock().unwrap(); fin |= j.done; errs.extend(j.error.clone()); !j.done });
         if fin { self.load(); self.sh.stale.store(true, Relaxed); if self.bin.is_some() { self.open_bin() } }
         for e in errs { self.say(e, true) }
-        // Surveillance légère du dossier affiché.
-        if self.checked.elapsed().as_secs_f32() > 1.0 {
-            self.checked = Instant::now();
-            if std::fs::metadata(self.dir()).and_then(|m| m.modified()).ok() != self.stamp { self.load() }
-        }
-        c.request_repaint_after_secs(1.1);
+        // Au repos, rien à redessiner ; un message s'efface tout seul.
+        if self.msg.as_ref().is_some_and(|m| m.1.elapsed().as_secs() > 10) { self.msg = None }
+        if self.msg.is_some() || !self.jobs.is_empty() { c.request_repaint_after_secs(1.1) }
     }
     fn hear(&mut self, n: News) {
         match n {
+            News::Stale(d) => if d == self.dir() { self.load() },
             News::Paste(Clip::Files(v, cut), d) if !v.is_empty() => self.bring(v, cut, d),
             News::Paste(..) => self.say("Aucun fichier à coller", false),
             News::Made(p) => self.made(p, false),
@@ -931,7 +974,7 @@ fn look(p: &Path) -> Look {
     l
 }
 
-pub struct Files { s: S, sh: Arc<Common>, panes: Vec<Pane>, cur: usize, keep: bool, look: Look, asked: PathBuf, got: Arc<Mutex<Option<Look>>>, disks: (u64, Instant), hint: bool }
+pub struct Files { s: S, sh: Arc<Common>, panes: Vec<Pane>, cur: usize, keep: bool, look: Look, asked: PathBuf, got: Arc<Mutex<Option<Look>>>, hint: bool }
 #[derive(serde::Serialize, serde::Deserialize, Default)]
 #[serde(default)]
 struct Session { panes: Vec<(Vec<PathBuf>, usize)>, cur: usize }
@@ -942,14 +985,13 @@ impl Files {
         let from = desk::from_uri(arg).map(|p| p.to_string_lossy().into_owned());
         let arg = from.as_deref().unwrap_or(arg);
         let sh: Arc<Common> = Default::default();
-        let (ix, roots, c) = (sh.clone(), s.get().cfg.roots(), ctx.clone());
-        spawn("index", move || { let i = Index::build(&roots); *ix.index.lock().unwrap() = Arc::new(i); c.request_repaint(); });
+        *sh.places.lock().unwrap() = places();
         let mut panes = vec![];
         let mut cur = 0;
         // Sans dossier demandé, on retrouve les onglets de la dernière fois.
         if arg.is_empty() && let Ok(l) = std::fs::read(session()).map_err(|_| ()).and_then(|b| serde_json::from_slice::<Session>(&b).map_err(|_| ())) {
             for (dirs, at) in l.panes.into_iter().take(2) {
-                let dirs: Vec<PathBuf> = dirs.into_iter().filter(|d| d.is_dir()).take(40).collect();
+                let dirs: Vec<PathBuf> = dirs.into_iter().filter(|d| there(d) != Some(false)).take(40).collect();
                 let Some(d) = dirs.get(at).or(dirs.first()) else { continue };
                 let mut p = Pane::new(ctx, s, &d.to_string_lossy(), panes.len(), &sh);
                 p.cur = at.min(dirs.len() - 1);
@@ -960,18 +1002,21 @@ impl Files {
         }
         if panes.is_empty() { panes.push(Pane::new(ctx, s, arg, 0, &sh)) }
         let hint = cfg!(target_os = "linux") && { let c = &s.get().cfg; !c.files_asked && !c.files_default };
-        let f = Files { s: s.clone(), sh, panes, cur, keep: arg.is_empty(), look: Look::default(), asked: PathBuf::new(), got: Default::default(), disks: (desk::volumes_stamp(), Instant::now()), hint };
+        let f = Files { s: s.clone(), sh, panes, cur, keep: arg.is_empty(), look: Look::default(), asked: PathBuf::new(), got: Default::default(), hint };
         f.read_drives(ctx);
+        // Clé branchée, disque ouvert ou retiré : la liste suit toute seule.
+        let (sh, c) = (Arc::downgrade(&f.sh), ctx.clone());
+        spawn("disques", move || {
+            let mut was = desk::volumes_stamp();
+            loop {
+                std::thread::sleep(std::time::Duration::from_secs(1));
+                let (Some(sh), n) = (sh.upgrade(), desk::volumes_stamp()) else { return };
+                if std::mem::replace(&mut was, n) != n { sh.stale.store(true, Relaxed); c.request_repaint() }
+            }
+        });
         f
     }
-    fn read_drives(&self, c: &Context) { let (sh, c) = (self.sh.clone(), c.clone()); spawn("disques", move || { let v = drives(); *sh.drives.lock().unwrap() = v; c.request_repaint() }); }
-    /// Clé branchée, disque ouvert ou retiré : la liste suit toute seule.
-    fn watch_drives(&mut self, c: &Context) {
-        if self.disks.1.elapsed().as_secs_f32() < 1.0 { return }
-        let n = desk::volumes_stamp();
-        if n != self.disks.0 || self.sh.stale.swap(false, Relaxed) { self.read_drives(c) }
-        self.disks = (n, Instant::now());
-    }
+    fn read_drives(&self, c: &Context) { let (sh, c) = (self.sh.clone(), c.clone()); spawn("disques", move || { let v = drives(); let mut l = places(); l.retain(|x| x.2.is_dir()); *sh.places.lock().unwrap() = l; *sh.drives.lock().unwrap() = v; c.request_repaint() }); }
     /// Les volets quittent le disque avant qu'on le retire : ouverts dessus, ils l'en empêcheraient.
     fn eject(&mut self, d: Drive) {
         let (Some(at), home) = (d.at, dirs::home_dir().unwrap_or_default()) else { return };
@@ -1021,7 +1066,7 @@ impl Files {
         u.set_clip_rect(r);
         ScrollArea::vertical().id_salt(&e.path).auto_shrink(false).show(&mut u, |ui| {
             let w = ui.available_width();
-            let tex = is_image(&e.path).then(|| p.img.get(&format!("file:{}", e.path.display()), 720)).flatten();
+            let tex = is_image(&e.path).then(|| p.img.get(&format!("grand:{}", e.path.display()), 720)).flatten();
             let h = tex.as_ref().map_or(96.0, |x| { let s = x.resolution_vec2(); (w * s.y / s.x).min(340.0) });
             let (q, _) = ui.allocate_exact_size(vec2(w, h), Sense::hover());
             match &tex { Some(x) => { let s = x.resolution_vec2(); let k = (q.width() / s.x).min(q.height() / s.y); cover(ui.painter(), Rect::from_center_size(q.center(), s * k), 10.0, x, 1.0) } None => { text(ui.painter(), q.center(), Align2::CENTER_CENTER, kind_icon(&e.path, e.dir), if e.dir { icon_fill(56.0) } else { icon(56.0) }, if e.dir { t.fill } else { t.dim }); } }
@@ -1050,27 +1095,18 @@ impl Tool for Files {
         for p in &self.panes { p.nav.fetch_add(1, Relaxed); }
     }
     fn input(&mut self, c: &Context, raw: &mut RawInput) {
-        let text = c.egui_wants_keyboard_input();
+        // Dans un champ, le texte copié ; ailleurs, des fichiers, que le volet lira lui-même.
+        if c.egui_wants_keyboard_input() { return }
         for e in &mut raw.events {
             let egui::Event::Key { key, pressed: true, modifiers: m, .. } = e else { continue };
-            let ctrl = m.command && !m.alt && !m.shift;
-            match key {
-                Key::C if ctrl => *e = egui::Event::Copy,
-                Key::X if ctrl => *e = egui::Event::Cut,
-                Key::Copy => *e = egui::Event::Copy,
-                Key::Cut => *e = egui::Event::Cut,
-                Key::Insert if ctrl => *e = egui::Event::Copy,
-                // Dans un champ, le texte copié ; ailleurs, des fichiers, que le volet lira lui-même.
-                _ if (*key == Key::V && ctrl) || *key == Key::Paste || (*key == Key::Insert && m.shift) => if text { c.send_viewport_cmd(ViewportCommand::RequestPaste) } else { *e = egui::Event::Paste(String::new()) },
-                _ => {}
-            }
+            if (*key == Key::V && m.command && !m.alt && !m.shift) || *key == Key::Paste || (*key == Key::Insert && m.shift) { *e = egui::Event::Paste(String::new()) }
         }
     }
     fn ui(&mut self, ui: &mut Ui) {
         let t = theme(&self.s);
         let c = ui.ctx().clone();
         for p in &mut self.panes { p.sync() }
-        self.watch_drives(&c);
+        if self.sh.stale.swap(false, Relaxed) { self.read_drives(&c) }
         self.cur = self.cur.min(self.panes.len() - 1);
         let drop: Vec<PathBuf> = c.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_owned()).collect());
         if c.input(|i| i.key_pressed(Key::F6)) { self.cur = (self.cur + 1) % self.panes.len() }
@@ -1178,6 +1214,19 @@ mod tests {
         let to = e.d.join("a/e.txt");
         e.until(|_| to.exists());
         assert!(!e.d.join("e.txt").exists());
+    }
+    #[test]
+    fn cherche_aussi_dans_les_sous_dossiers() {
+        let mut e = Essai::new("profond");
+        std::fs::write(e.d.join("a/bonjour.txt"), "x").unwrap();
+        let d = e.d.clone();
+        e.f.panes[0].s.get().cfg.roots = vec![d];
+        assert!(e.f.sh.index.lock().unwrap().is_none(), "rien n'est lu tant qu'on ne cherche pas");
+        e.pas(vec![egui::Event::Text("b".into())]);
+        e.until(|f| f.panes[0].list.iter().map(|x| x.name.as_str()).eq(["b.txt", "bonjour.txt"]));
+        // Un dossier qui change ailleurs se remet à jour sans qu'on touche à rien.
+        std::fs::write(e.d.join("beau.txt"), "x").unwrap();
+        e.until(|f| f.panes[0].list.iter().any(|x| x.name == "beau.txt"));
     }
     #[test]
     fn nom_deja_pris_demande() {

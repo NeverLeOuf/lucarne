@@ -3,12 +3,61 @@ use crate::{index::Index, state::*, sys, theme::Seed};
 use std::{
     collections::{HashMap, HashSet},
     path::{Path, PathBuf},
-    sync::{Arc, Condvar, Mutex},
+    sync::{Arc, Condvar, Mutex, atomic::{AtomicUsize, Ordering::Relaxed}},
     time::{Duration, Instant},
 };
 
 pub fn spawn(name: &str, f: impl FnOnce() + Send + 'static) {
     let _ = std::thread::Builder::new().name(name.into()).stack_size(1 << 20).spawn(f);
+}
+
+/// Coller sans jamais attendre : le texte est lu à part. L'application qui l'a copié peut être figée ; passé ce délai, on renonce.
+pub const PASTE: Duration = Duration::from_millis(800);
+#[derive(Default, Clone)]
+pub struct Paste(Arc<(Mutex<Vec<String>>, AtomicUsize)>);
+impl Paste {
+    pub fn ask(&self, wake: impl FnOnce() + Send + 'static) { self.with(|| sys::paste(PASTE), wake) }
+    fn with(&self, read: impl FnOnce() -> Option<String> + Send + 'static, wake: impl FnOnce() + Send + 'static) {
+        // Ctrl+V martelé devant une application figée ne doit pas empiler les threads.
+        if self.0.1.fetch_add(1, Relaxed) >= 4 { self.0.1.fetch_sub(1, Relaxed); return }
+        let (me, at) = (self.0.clone(), Instant::now());
+        spawn("coller", move || {
+            let t = read();
+            me.1.fetch_sub(1, Relaxed);
+            // Trop tard, le curseur a pu changer de champ.
+            let Some(t) = t.filter(|t| !t.is_empty() && at.elapsed() < PASTE * 2) else { return };
+            me.0.lock().unwrap().push(t.replace("\r\n", "\n"));
+            wake();
+        });
+    }
+    pub fn take(&self) -> Vec<String> { std::mem::take(&mut *self.0.0.lock().unwrap()) }
+    /// Avant chaque image d'une fenêtre : Ctrl+C, X et V deviennent copier, couper et coller.
+    pub fn keys(&self, c: &egui::Context, raw: &mut egui::RawInput) {
+        use egui::{Event, Key};
+        raw.events.retain_mut(|e| {
+            let Event::Key { key, pressed: true, modifiers: m, .. } = e else { return true };
+            let ctrl = m.command && !m.alt && !m.shift;
+            match key {
+                Key::C | Key::Insert if ctrl => *e = Event::Copy,
+                Key::X if ctrl => *e = Event::Cut,
+                Key::Copy => *e = Event::Copy,
+                Key::Cut => *e = Event::Cut,
+                Key::Delete if m.shift && !m.command && !m.alt && c.text_edit_focused() => *e = Event::Cut,
+                Key::V if ctrl => { self.ask_for(c); return false }
+                Key::Paste => { self.ask_for(c); return false }
+                Key::Insert if m.shift => { self.ask_for(c); return false }
+                _ => {}
+            }
+            true
+        });
+        raw.events.extend(self.take().into_iter().map(Event::Paste));
+    }
+    fn ask_for(&self, c: &egui::Context) { let c = c.clone(); self.ask(move || c.request_repaint()) }
+}
+/// Ce qui vient d'être copié dans une fenêtre part vers le bureau, pas seulement vers elle-même.
+pub fn copied(c: &egui::Context) {
+    let t = c.output(|o| o.commands.iter().rev().find_map(|x| if let egui::OutputCommand::CopyText(t) = x { Some(t.clone()) } else { None }));
+    if let Some(t) = t { spawn("copier", move || { let _ = sys::copy(&t); }) }
 }
 
 pub fn start(s: &S) {
@@ -38,7 +87,7 @@ pub fn start(s: &S) {
         for _ in 0..24 { std::thread::sleep(Duration::from_secs(5)); if sys::apps_stamp() != seen { break } }
     });
     let s2 = s.clone();
-    spawn("index", move || reindex(&s2));
+    spawn("index", move || { peek(&s2); reindex(&s2) });
     let s2 = s.clone();
     spawn("stats", move || stats(&s2));
     let s2 = s.clone();
@@ -102,6 +151,68 @@ pub fn detach(mut c: std::process::Command) -> Result<(), String> {
         .map_err(|e| format!("{} : {e}", c.get_program().to_string_lossy()))?;
     spawn("wait", move || { let _ = ch.wait(); });
     Ok(())
+}
+
+type Task<T> = Box<dyn FnOnce() -> T + Send>;
+/// Un travail à part dont seule la dernière demande compte : la frappe n'attend jamais une recherche dépassée.
+pub struct Latest<T> { tx: std::sync::mpsc::Sender<(u64, Task<T>)>, got: Arc<(Mutex<Option<(u64, T)>>, Condvar)>, asked: u64, had: u64 }
+impl<T: Send + 'static> Latest<T> {
+    pub fn new(ctx: &egui::Context) -> Self {
+        let (tx, rx) = std::sync::mpsc::channel::<(u64, Task<T>)>();
+        let got: Arc<(Mutex<Option<(u64, T)>>, Condvar)> = Default::default();
+        let (out, c) = (got.clone(), ctx.clone());
+        spawn("recherche", move || while let Ok(mut x) = rx.recv() {
+            while let Ok(y) = rx.try_recv() { x = y }
+            let r = (x.1)();
+            *out.0.lock().unwrap() = Some((x.0, r));
+            out.1.notify_all();
+            c.request_repaint();
+        });
+        Latest { tx, got, asked: 0, had: 0 }
+    }
+    pub fn ask(&mut self, f: impl FnOnce() -> T + Send + 'static) {
+        self.asked += 1;
+        let _ = self.tx.send((self.asked, Box::new(f)));
+    }
+    pub fn pending(&self) -> bool { self.had < self.asked }
+    /// La réponse à la dernière demande, attendue au plus `max`. Une seule fois par demande.
+    pub fn take(&mut self, max: Duration) -> Option<T> {
+        if !self.pending() { return None }
+        let end = Instant::now() + max;
+        let mut g = self.got.0.lock().unwrap();
+        loop {
+            if g.as_ref().is_some_and(|x| x.0 == self.asked) { self.had = self.asked; return g.take().map(|x| x.1) }
+            let left = end.saturating_duration_since(Instant::now());
+            if left.is_zero() { return None }
+            g = self.got.1.wait_timeout(g, left).unwrap().0;
+        }
+    }
+}
+
+/// Est-ce un dossier ? None si le disque ne répond pas tout de suite : une fenêtre s'ouvre sans l'attendre.
+pub fn there(p: &Path) -> Option<bool> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let p = p.to_owned();
+    spawn("disque", move || { let _ = tx.send(p.is_dir()); });
+    rx.recv_timeout(Duration::from_millis(150)).ok()
+}
+
+/// Regarde, hors de l'interface, si les fichiers dont on se sert existent encore : un disque réseau muet ne fige rien.
+pub fn peek(s: &S) {
+    static BUSY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    use std::sync::atomic::Ordering::SeqCst;
+    if BUSY.swap(true, SeqCst) { return }
+    let paths: Vec<PathBuf> = {
+        let d = s.get();
+        let st = &d.store;
+        let mut used: Vec<(&String, &u32)> = st.usage.iter().filter(|(k, _)| Path::new(k).is_absolute()).collect();
+        used.sort_by(|a, b| b.1.cmp(a.1).then(a.0.cmp(b.0)));
+        let keyed = st.favs.iter().chain(st.aliases.values()).filter_map(|k| k.strip_prefix("file:"));
+        used.into_iter().take(40).map(|x| x.0.as_str()).chain(keyed).map(PathBuf::from).chain(st.stash.iter().cloned()).collect()
+    };
+    let known: HashMap<PathBuf, Option<bool>> = paths.into_iter().map(|p| { let m = std::fs::metadata(&p).ok().map(|m| m.is_dir()); (p, m) }).collect();
+    s.update(|d| { let c = *d.known != known; if c { d.known = Arc::new(known) } c });
+    BUSY.store(false, SeqCst);
 }
 
 pub fn reindex(s: &S) {
@@ -378,8 +489,20 @@ pub const DAYS: [&str; 7] = ["lundi", "mardi", "mercredi", "jeudi", "vendredi", 
 pub const MONTHS: [&str; 12] = ["janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août", "septembre", "octobre", "novembre", "décembre"];
 
 // ---------- images (icônes, pochettes, vignettes) ----------
-type Queue = (Mutex<Vec<(String, u32)>>, Condvar);
+#[derive(Default)]
+struct Wanted { v: Vec<(String, u32)>, shut: bool }
+impl Wanted {
+    /// Une grande image est celle qu'on regarde : elle passe avant les vignettes. Sinon la dernière demandée, la plus visible.
+    fn next(&mut self) -> Option<(String, u32)> {
+        let i = self.v.iter().rposition(|x| x.1 > 1000).or(self.v.len().checked_sub(1))?;
+        Some(self.v.remove(i))
+    }
+}
+type Queue = (Mutex<Wanted>, Condvar);
 enum Tex { Pending, None, Ready(egui::TextureHandle) }
+impl Tex { fn bytes(&self) -> usize { if let Tex::Ready(t) = self { t.byte_size() } else { 0 } } }
+/// Au-delà, les images les plus anciennes sont rendues. Celles qu'on voit restent, quel que soit leur poids.
+const ROOM: usize = 128 << 20;
 /// Cache de textures chargées par un petit groupe de threads.
 pub struct Images {
     q: Arc<Queue>,
@@ -399,8 +522,11 @@ impl Images {
             spawn("images", move || loop {
                 let (k, px) = {
                     let mut g = q.0.lock().unwrap();
-                    while g.is_empty() { g = q.1.wait(g).unwrap() }
-                    g.pop().unwrap()
+                    loop {
+                        if g.shut { return }
+                        if let Some(x) = g.next() { break x }
+                        g = q.1.wait(g).unwrap();
+                    }
                 };
                 let img = load_image(&k, px);
                 if tx.send((k, img)).is_err() { return }
@@ -426,11 +552,24 @@ impl Images {
             let t = i.map_or(Tex::None, |i| Tex::Ready(ctx.load_texture(&k, i, egui::TextureOptions::LINEAR)));
             self.map.insert(k, (t, self.frame));
         }
-        if self.map.len() > 400 {
-            let mut ages: Vec<u64> = self.map.values().map(|v| v.1).collect();
-            ages.sort_unstable();
-            let cut = ages[ages.len() - 300];
-            self.map.retain(|_, v| v.1 >= cut || matches!(v.0, Tex::Pending));
+        // Un dossier traversé en vitesse : ce qui n'est déjà plus à l'écran n'est pas décodé pour rien.
+        {
+            let (mut g, now) = (self.q.0.lock().unwrap(), self.frame);
+            if g.v.len() > 8 {
+                let map = &mut self.map;
+                g.v.retain(|(k, _)| {
+                    let keep = map.get(k).is_some_and(|m| m.1 + 2 >= now);
+                    if !keep && matches!(map.get(k), Some((Tex::Pending, _))) { map.remove(k); }
+                    keep
+                });
+            }
+        }
+        let mut size: usize = self.map.values().map(|v| v.0.bytes()).sum();
+        if size > ROOM || self.map.len() > 400 {
+            let mut old: Vec<(u64, String, usize)> = self.map.iter().filter(|(_, v)| v.1 + 2 < self.frame && !matches!(v.0, Tex::Pending)).map(|(k, v)| (v.1, k.clone(), v.0.bytes())).collect();
+            old.sort_unstable();
+            // Un peu plus que nécessaire, pour ne pas recommencer à chaque image.
+            for (_, k, n) in old { if size <= ROOM / 4 * 3 && self.map.len() <= 300 { break } size -= n; self.map.remove(&k); }
         }
     }
     /// Couleur dominante d'une pochette.
@@ -446,7 +585,7 @@ impl Images {
         // L'ancienne réponse reste en place pendant le nouvel essai : rien ne clignote.
         if let Some(x) = self.lost.get_mut(key).filter(|x| x.1 <= Instant::now()) {
             x.1 = Instant::now() + Duration::from_secs(600);
-            self.q.0.lock().unwrap().push((key.into(), px));
+            self.q.0.lock().unwrap().v.push((key.into(), px));
             self.q.1.notify_one();
         }
         if let Some((t, used)) = self.map.get_mut(key) {
@@ -454,10 +593,14 @@ impl Images {
             return if let Tex::Ready(t) = t { Some(t.clone()) } else { None };
         }
         self.map.insert(key.into(), (Tex::Pending, self.frame));
-        self.q.0.lock().unwrap().push((key.into(), px));
+        self.q.0.lock().unwrap().v.push((key.into(), px));
         self.q.1.notify_one();
         None
     }
+}
+impl Drop for Images {
+    /// Un volet fermé rend ses threads.
+    fn drop(&mut self) { if let Ok(mut g) = self.q.0.lock() { g.shut = true } self.q.1.notify_all(); }
 }
 
 /// Moyenne des pixels, les plus colorés pesant davantage. Rien pour une image grise.
@@ -495,7 +638,31 @@ pub fn to_color(i: image::DynamicImage, px: u32) -> egui::ColorImage {
     let i = if i.width() > px || i.height() > px { i.thumbnail(px, px) } else { i }.into_rgba8();
     egui::ColorImage::from_rgba_unmultiplied([i.width() as usize, i.height() as usize], &i)
 }
+/// Vignettes déjà faites : rouvrir un dossier de photos ne les décode pas toutes de nouveau.
+pub fn thumbs() -> PathBuf { if cfg!(test) { return std::env::temp_dir().join(format!("lucarne-vignettes-{}", std::process::id())) } dirs::cache_dir().unwrap_or_else(std::env::temp_dir).join("lucarne/vignettes") }
+/// Au-delà de 100 Mo, les plus anciennes s'en vont.
+pub fn trim_thumbs(max: u64) {
+    let mut v: Vec<(std::time::SystemTime, u64, PathBuf)> = std::fs::read_dir(thumbs()).into_iter().flatten().flatten().filter_map(|e| { let m = e.metadata().ok()?; Some((m.modified().ok()?, m.len(), e.path())) }).collect();
+    let mut n: u64 = v.iter().map(|x| x.1).sum();
+    if n <= max { return }
+    v.sort();
+    for (_, l, p) in v { if n <= max / 2 { break } n -= l; let _ = std::fs::remove_file(p); }
+}
 pub fn load_file(p: &Path, px: u32) -> Option<egui::ColorImage> {
+    let m = std::fs::metadata(p).ok().filter(|m| px <= 256 && m.len() > 200_000);
+    let Some(m) = m else { return decode(p, px) };
+    let id = std::hash::BuildHasher::hash_one(&std::hash::BuildHasherDefault::<std::hash::DefaultHasher>::default(), (p, m.len(), m.modified().ok(), px));
+    let f = thumbs().join(format!("{id:016x}.png"));
+    if let Some(i) = image::ImageReader::open(&f).ok().and_then(|r| r.with_guessed_format().ok()?.decode().ok()) { return Some(to_color(i, px)) }
+    let i = decode(p, px)?;
+    // À côté puis renommée : une autre fenêtre ne lit jamais une vignette à moitié écrite.
+    let tmp = f.with_extension(format!("tmp{:?}", std::thread::current().id()).replace(['(', ')'], "") + &std::process::id().to_string());
+    let b: Vec<u8> = i.pixels().iter().flat_map(|p| p.to_srgba_unmultiplied()).collect();
+    let _ = std::fs::create_dir_all(thumbs());
+    if image::save_buffer_with_format(&tmp, &b, i.width() as u32, i.height() as u32, image::ColorType::Rgba8, image::ImageFormat::Png).is_err() || std::fs::rename(&tmp, &f).is_err() { let _ = std::fs::remove_file(&tmp); }
+    Some(i)
+}
+fn decode(p: &Path, px: u32) -> Option<egui::ColorImage> {
     if p.extension().is_some_and(|e| e.eq_ignore_ascii_case("svg") || e.eq_ignore_ascii_case("svgz")) {
         return svg(&std::fs::read(p).ok()?, px);
     }
@@ -503,7 +670,13 @@ pub fn load_file(p: &Path, px: u32) -> Option<egui::ColorImage> {
     let mut l = image::Limits::default();
     l.max_alloc = Some(1 << 30);
     r.limits(l);
-    Some(to_color(r.decode().ok()?, px))
+    // Un téléphone tenu debout enregistre une photo couchée, et note de quel côté la tourner.
+    let mut d = r.into_decoder().ok()?;
+    let side = image::ImageDecoder::orientation(&mut d).unwrap_or(image::metadata::Orientation::NoTransforms);
+    let i = image::DynamicImage::from_decoder(d).ok()?;
+    let mut i = if i.width() > px || i.height() > px { i.thumbnail(px, px) } else { i };
+    i.apply_orientation(side);
+    Some(to_color(i, px))
 }
 pub fn svg(b: &[u8], px: u32) -> Option<egui::ColorImage> {
     use resvg::{tiny_skia, usvg};
@@ -551,6 +724,91 @@ pub fn unescape(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn seule_la_derniere_demande_compte() {
+        let c = egui::Context::default();
+        let mut l = Latest::new(&c);
+        assert!(!l.pending() && l.take(Duration::ZERO).is_none());
+        for i in 0..50 { l.ask(move || { std::thread::sleep(Duration::from_millis(5)); i }) }
+        // Les demandes dépassées sont sautées, pas calculées une à une.
+        let t = Instant::now();
+        assert_eq!(l.take(Duration::from_secs(5)), Some(49));
+        assert!(t.elapsed() < Duration::from_millis(150) && !l.pending() && l.take(Duration::ZERO).is_none());
+    }
+    #[test]
+    fn coller_n_attend_personne() {
+        let (p, c) = (Paste::default(), egui::Context::default());
+        // Une application figée : la demande rend la main aussitôt, et n'en empile pas plus de quatre.
+        let t = Instant::now();
+        for _ in 0..20 { p.with(|| { std::thread::sleep(Duration::from_millis(200)); None }, || {}) }
+        assert!(t.elapsed() < Duration::from_millis(100) && p.0.1.load(Relaxed) == 4 && p.take().is_empty());
+        std::thread::sleep(Duration::from_millis(400));
+        let (tx, rx) = std::sync::mpsc::channel();
+        p.with(|| Some("un\r\ndeux".into()), move || { let _ = tx.send(()); });
+        rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        // Le texte arrive avant l'image suivante, et Ctrl+C devient « copier ».
+        let key = egui::Event::Key { key: egui::Key::C, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::COMMAND };
+        let mut raw = egui::RawInput { events: vec![key], ..Default::default() };
+        p.keys(&c, &mut raw);
+        assert_eq!(raw.events, [egui::Event::Copy, egui::Event::Paste("un\ndeux".into())]);
+    }
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn un_tube_muet_est_abandonne() {
+        use std::io::Write;
+        let (r, mut w) = std::io::pipe().unwrap();
+        w.write_all(b"debut").unwrap();
+        let t = Instant::now();
+        assert!(sys::read_by(r, 100, Duration::from_millis(120)).is_none());
+        assert!((100..600).contains(&t.elapsed().as_millis()));
+        let (r, mut w) = std::io::pipe().unwrap();
+        w.write_all("été".as_bytes()).unwrap();
+        drop(w);
+        assert_eq!(sys::read_by(r, 100, Duration::from_secs(5)).unwrap(), "été".as_bytes());
+    }
+    #[test]
+    fn grande_image_avant_les_vignettes() {
+        let mut w = Wanted { v: [("a", 192), ("photo", 4096), ("b", 192), ("c", 192)].map(|x| (x.0.to_owned(), x.1)).to_vec(), shut: false };
+        let mut next = || w.next().map(|x| x.0).unwrap_or_default();
+        assert_eq!([next(), next(), next(), next(), next()], ["photo", "c", "b", "a", ""]);
+    }
+    #[test]
+    fn photo_debout_et_vignette_gardee() {
+        use image::ImageEncoder;
+        let d = std::env::temp_dir().join(format!("lucarne-photo-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&d);
+        let f = d.join("a.jpg");
+        // Une image couchée, bruitée pour peser son poids, que son étiquette demande de tourner d'un quart.
+        let mut x = 1u32;
+        let px: Vec<u8> = (0..800 * 600 * 3).map(|_| { x ^= x << 13; x ^= x >> 17; x ^= x << 5; x as u8 }).collect();
+        let mut b = vec![];
+        let mut e = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut b, 95);
+        e.set_exif_metadata(vec![b'M', b'M', 0, 42, 0, 0, 0, 8, 0, 1, 1, 0x12, 0, 3, 0, 0, 0, 1, 0, 6, 0, 0, 0, 0, 0, 0]).unwrap();
+        e.write_image(&px, 800, 600, image::ExtendedColorType::Rgb8).unwrap();
+        std::fs::write(&f, &b).unwrap();
+        assert_eq!(load_file(&f, 4096).unwrap().size(), [600, 800]);
+        let a = load_file(&f, 192).unwrap();
+        assert_eq!(a.size(), [144, 192]);
+        assert_eq!(std::fs::read_dir(thumbs()).unwrap().count(), 1);
+        assert!(load_file(&f, 192).unwrap() == a, "la vignette relue est la même");
+        trim_thumbs(0);
+        assert_eq!(std::fs::read_dir(thumbs()).unwrap().count(), 0);
+        let _ = (std::fs::remove_dir_all(&d), std::fs::remove_dir_all(thumbs()));
+    }
+    /// Un long parcours de photos ne garde en mémoire que ce qu'on voit, plus un peu.
+    #[test]
+    fn images_bornees() {
+        let c = egui::Context::default();
+        let mut i = Images::new(&c);
+        for n in 0..40 {
+            let t = c.load_texture("x", egui::ColorImage::filled([2048, 1024], egui::Color32::RED), Default::default());
+            i.map.insert(format!("p{n}"), (Tex::Ready(t), i.frame));
+            i.poll(&c);
+            i.get("p0", 96); // toujours à l'écran
+        }
+        let size: usize = i.map.values().map(|v| v.0.bytes()).sum();
+        assert!(size <= ROOM && i.map.contains_key("p0") && i.map.contains_key("p39") && !i.map.contains_key("p5"), "{} Mo", size >> 20);
+    }
     #[test]
     fn titres_de_chansons() {
         let f = |a: &str, t: &str| { let (a, t) = clean_song(a, t); format!("{a}|{t}") };

@@ -311,7 +311,7 @@ impl Shell {
             let q = Rect::from_min_size(c.min + vec2(8.0, 36.0 + i as f32 * 35.0), vec2(cw - 16.0, 33.0));
             let (resp, h) = hot(ui, q, ("reserve", i));
             rr(&p, q, 10.0, t.raised.gamma_multiply(h));
-            text(&p, pos2(q.left() + 18.0, q.center().y), Align2::CENTER_CENTER, kind_icon(f, f.is_dir()), icon(18.0), t.accent);
+            text(&p, pos2(q.left() + 18.0, q.center().y), Align2::CENTER_CENTER, kind_icon(f, self.is_dir(f)), icon(18.0), t.accent);
             text_clip(&p, pos2(q.left() + 36.0 + 3.0 * h, q.center().y), Align2::LEFT_CENTER, &f.file_name().unwrap_or_default().to_string_lossy(), regular(13.0), t.text, q.width() - 68.0);
             let x = Rect::from_center_size(pos2(q.right() - 16.0, q.center().y), vec2(24.0, 24.0));
             let (rx, hx) = hot(ui, x, ("oter", i));

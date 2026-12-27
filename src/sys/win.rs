@@ -1,6 +1,7 @@
 //! Couche système Windows : fenêtres, raccourcis, audio, médias, radios, barre des tâches.
+use super::{AGAIN, again, next_try, note_crash};
 use crate::{services::{detach, spawn}, state::*, theme::Seed};
-use std::{collections::HashMap, os::windows::ffi::OsStrExt, path::{Path, PathBuf}, process::Command, sync::{OnceLock, atomic::{AtomicBool, AtomicIsize, Ordering::Relaxed}}, time::{Duration, Instant}};
+use std::{collections::HashMap, os::windows::ffi::OsStrExt, path::{Path, PathBuf}, process::Command, sync::{Condvar, Mutex, OnceLock, atomic::{AtomicBool, AtomicIsize, Ordering::Relaxed}}, time::{Duration, Instant}};
 use windows::{
     Devices::Radios::{Radio, RadioKind, RadioState},
     Media::Control::{GlobalSystemMediaTransportControlsSessionManager as Manager, GlobalSystemMediaTransportControlsSessionPlaybackStatus as Playback},
@@ -11,7 +12,7 @@ use windows::{
         Graphics::{Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute}, Gdi::*},
         Media::Audio::{AudioSessionStateActive, AudioSessionStateExpired, Endpoints::IAudioEndpointVolume, IAudioSessionControl2, IAudioSessionManager2, IMMDeviceEnumerator, ISimpleAudioVolume, MMDeviceEnumerator, eCapture, eConsole, eRender},
         System::{Com::*, DataExchange::*, Diagnostics::Debug::MessageBeep, LibraryLoader::{GetModuleHandleW, GetProcAddress}, Power::*, Registry::*, Shutdown::LockWorkStation, Threading::*},
-        UI::{Input::KeyboardAndMouse::*, Shell::*, WindowsAndMessaging::*},
+        UI::{Accessibility::{HWINEVENTHOOK, SetWinEventHook}, Input::KeyboardAndMouse::*, Shell::*, WindowsAndMessaging::*},
     },
     core::{HSTRING, PCWSTR, PWSTR, w},
 };
@@ -35,8 +36,14 @@ pub fn send(cmd: &str) -> bool {
 pub fn single(_: &S) -> bool {
     unsafe {
         // Le mutex vit autant que le processus.
-        let m = CreateMutexW(None, true, w!("Local\\LucarneUnique"));
-        m.is_ok() && GetLastError() != ERROR_ALREADY_EXISTS
+        // Repartie après une erreur : l'ancienne met un instant à finir.
+        for _ in 0..if again() > 0 { 100 } else { 1 } {
+            let m = CreateMutexW(None, true, w!("Local\\LucarneUnique"));
+            let taken = GetLastError() == ERROR_ALREADY_EXISTS;
+            match m { Ok(_) if !taken => return true, Ok(h) => { let _ = CloseHandle(h); } Err(_) => return false }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        false
     }
 }
 fn push(c: Cmd) {
@@ -166,9 +173,16 @@ fn taskbar(hide: bool) {
 
 pub fn start(s: &S) {
     let _ = STATE.set(s.clone());
-    // Quoi qu'il arrive, la barre des tâches revient.
-    let old = std::panic::take_hook();
-    std::panic::set_hook(Box::new(move |i| { taskbar(false); old(i) }));
+    // Quoi qu'il arrive, la barre des tâches revient. Puis Lucarne repart, sauf si les erreurs s'enchaînent.
+    let (old, born, once) = (std::panic::take_hook(), Instant::now(), AtomicBool::new(false));
+    if again() > 0 { s.toast("Lucarne est repartie après une erreur") }
+    std::panic::set_hook(Box::new(move |i| {
+        if once.swap(true, Relaxed) { loop { std::thread::park() } }
+        taskbar(false);
+        old(i);
+        note_crash(i);
+        if let Some(k) = next_try(again(), born.elapsed()) && let Ok(exe) = std::env::current_exe() { let _ = Command::new(exe).env(AGAIN, k.to_string()).spawn(); }
+    }));
     spawn("keys", keys);
     for (n, f) in [("windows", win_loop as fn(&S)), ("edge", edge_loop), ("status", status_loop), ("radios", radio_loop), ("media", media_loop), ("clipboard", clip_loop)] {
         let s = s.clone();
@@ -197,6 +211,8 @@ fn exe_of(h: HWND) -> (String, u32) {
     unsafe { GetWindowThreadProcessId(h, Some(&mut pid)); }
     (exe_of_pid(pid), pid)
 }
+/// Ce thread passe après tout le reste, processeur et disque : personne n'attend ce qu'il fait.
+pub fn calm() { unsafe { let _ = SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_BEGIN); } }
 pub fn exe_of_pid(pid: u32) -> String {
     unsafe {
         let Ok(p) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else { return String::new() };
@@ -207,10 +223,28 @@ pub fn exe_of_pid(pid: u32) -> String {
         if ok { String::from_utf16_lossy(&b[..n as usize]) } else { String::new() }
     }
 }
+/// Windows prévient dès qu'une fenêtre s'ouvre, change ou passe devant : la barre suit tout de suite, et dort le reste du temps.
+static STIR: (Mutex<bool>, Condvar) = (Mutex::new(false), Condvar::new());
+unsafe extern "system" fn stir(_: HWINEVENTHOOK, _: u32, h: HWND, what: i32, child: i32, _: u32, _: u32) {
+    // Le curseur et les boutons bougent sans cesse : seules les fenêtres entières comptent.
+    if what != OBJID_WINDOW.0 || child != 0 || unsafe { GetAncestor(h, GA_ROOT) } != h { return }
+    if let Ok(mut g) = STIR.0.lock() { *g = true }
+    STIR.1.notify_one();
+}
+fn stirs() {
+    unsafe {
+        for (a, b) in [(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_MINIMIZEEND), (EVENT_OBJECT_CREATE, EVENT_OBJECT_NAMECHANGE), (EVENT_OBJECT_CLOAKED, EVENT_OBJECT_UNCLOAKED)] {
+            let _ = SetWinEventHook(a, b, None, Some(stir), 0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
+        }
+        let mut msg = MSG_::default();
+        while GetMessageW(&mut msg, None, 0, 0).as_bool() { DispatchMessageW(&msg); }
+    }
+}
 fn win_loop(s: &S) {
+    spawn("fenetres", stirs);
     let mut exes: HashMap<isize, (String, u32)> = HashMap::new();
     let me = std::env::current_exe().unwrap_or_default().to_string_lossy().into_owned();
-    let mut n = 0u32;
+    let mut bar_at = None::<Instant>;
     loop {
         let mut v: Vec<HWND> = vec![];
         let fg = unsafe { let _ = EnumWindows(Some(each), LPARAM(&mut v as *mut _ as isize)); GetForegroundWindow() };
@@ -232,9 +266,14 @@ fn win_loop(s: &S) {
             Win { id: id.to_string(), title, app, active: h == fg, pid, top: up && r.top < bt && r.bottom > 0, low: up && r.bottom > sh - bb && r.top < sh, urgent: false, desks: vec![], bare: false, area: up.then(|| [r.left, r.top, r.right - r.left, r.bottom - r.top].map(|v| (v as f32 / dpi) as i32)), ..Default::default() }
         }).collect();
         s.update(|d| { let c = d.windows != list; d.windows = list; c });
-        if n % 4 == 0 { let hide = s.get().cfg.hide_taskbar; if hide || HIDDEN.load(Relaxed) { taskbar(hide) } }
-        n = n.wrapping_add(1);
-        std::thread::sleep(Duration::from_millis(350));
+        if bar_at.is_none_or(|t| t.elapsed().as_millis() > 1400) { bar_at = Some(Instant::now()); let hide = s.get().cfg.hide_taskbar; if hide || HIDDEN.load(Relaxed) { taskbar(hide) } }
+        // Sans nouvelle, un coup d'œil de temps en temps : tout ne s'annonce pas.
+        let mut g = STIR.0.lock().unwrap();
+        if !*g { g = STIR.1.wait_timeout(g, Duration::from_millis(1500)).unwrap().0 }
+        *g = false;
+        drop(g);
+        // Une fenêtre qu'on déplace prévient cent fois par seconde.
+        std::thread::sleep(Duration::from_millis(40));
     }
 }
 
@@ -244,7 +283,9 @@ fn edge_loop(s: &S) {
         let mut p = POINT::default();
         let (w, h) = unsafe { let _ = GetCursorPos(&mut p); (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)) };
         s.update(|d| { let x = p.x >= 0 && p.x < w; let e = [x && p.y == 0, x && p.y == h - 1]; let c = d.edge != e; d.edge = e; c });
-        std::thread::sleep(Duration::from_millis(40));
+        // Rien ne cache la barre : personne ne l'appelle du bord.
+        let far = { let d = s.get(); !d.zen && d.cfg.mode != "cachee" && d.cfg.pill_mode != "cachee" && !d.windows.iter().any(|w| w.top || w.low) };
+        std::thread::sleep(Duration::from_millis(if far { 250 } else { 40 }));
     }
 }
 
@@ -385,6 +426,7 @@ impl Watch {
     pub fn new() -> Watch { Watch }
     pub fn wait(&mut self) { std::thread::sleep(std::time::Duration::from_secs(3)) }
 }
+pub fn paste(_: Duration) -> Option<String> { arboard::Clipboard::new().and_then(|mut c| c.get_text()).ok() }
 pub fn copy(t: &str) -> Result<(), String> { arboard::Clipboard::new().and_then(|mut c| c.set_text(t)).map_err(|e| e.to_string()) }
 
 // ---------- actions ----------
