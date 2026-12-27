@@ -22,7 +22,7 @@ pub fn demo(s: &S, dark: bool) {
     (d.stats.ram_used, d.stats.ram_total, d.stats.temp, d.stats.cores) = (15 << 30, 32 << 30, Some(52.0), vec![0.2; 16]);
     d.stats.disks = vec![("/".into(), 180 << 30, 500 << 30)];
     d.stats.top = vec![("firefox".into(), 6.2, 1_900_000_000), ("rustc".into(), 4.1, 820_000_000), ("kwin_wayland".into(), 1.3, 310_000_000)];
-    d.weather = Some(Weather { place: "Exemple".into(), temp: 9.0, code: 2, day: true, wind: 12.0, days: [("jeu.", 2, 9.), ("ven.", 61, 8.), ("sam.", 3, 7.), ("dim.", 0, 10.), ("lun.", 71, 2.)].map(|(a, b, c)| (a.into(), b, 1.0, c)).to_vec() });
+    d.weather = Some(Weather { place: "Exemple".into(), temp: 9.0, code: 2, day: true, days: [("jeu.", 2, 9.), ("ven.", 61, 8.), ("sam.", 3, 7.), ("dim.", 0, 10.), ("lun.", 71, 2.)].map(|(a, b, c)| (a.into(), b, 1.0, c)).to_vec() });
     d.store.todos = ["Relire le devis", "Acheter du café"].map(|t| Todo { text: t.into(), done: false }).to_vec();
     d.store.events = vec![Event { title: "Sport".into(), at: now + chrono::Duration::hours(22), ..Default::default() }, Event { title: "Dîner".into(), at: now + chrono::Duration::days(3), ..Default::default() }];
     d.store.stash = vec!["/tmp/maquette.png".into(), "/tmp/contrat.pdf".into()];
@@ -142,6 +142,6 @@ pub fn run(args: &[String]) -> Result<(), String> {
 fn save(p: &egui_glow::Painter, w: u32, h: u32, out: &str) -> Result<(), String> {
     let i = p.read_screen_rgba([w, h]);
     let mut b = i.as_raw().to_vec();
-    b.chunks_exact_mut(4).for_each(|p| p[3] = 255);
+    b.as_chunks_mut::<4>().0.iter_mut().for_each(|p| p[3] = 255);
     image::save_buffer(out, &b, w, h, image::ColorType::Rgba8).map_err(|e| e.to_string())
 }

@@ -43,7 +43,7 @@ impl Island for Status {
 /// éveil) s'ajoutent aux boutons choisis tant qu'ils durent.
 fn zones(cx: &Look) -> Vec<(&'static str, &'static str, String, String, f32)> {
     let s = &cx.v.st;
-    let on = |n: Btn| cx.v.cfg.buttons.iter().any(|b| *b == n);
+    let on = |n: Btn| cx.v.cfg.buttons.contains(&n);
     let mut v = vec![];
     if on(Btn::Files) { v.push(("fichiers", ic::FOLDER, String::new(), "Fichiers\nClic : ouvrir l'explorateur".into(), 30.0)) }
     if on(Btn::Tools) { v.push(("outils", ic::SQUARES_FOUR, String::new(), "Outils\nMinuteur, fichiers gardés, capture, copies".into(), 30.0)) }

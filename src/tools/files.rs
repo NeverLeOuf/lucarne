@@ -545,7 +545,9 @@ impl Pane {
         let y = r.center().y;
         let (b, f, up) = (icon_btn(ui, pos2(r.left() + 16.0, y), 17.0, ic::ARROW_LEFT, t, "b"), icon_btn(ui, pos2(r.left() + 50.0, y), 17.0, ic::ARROW_RIGHT, t, "f"), icon_btn(ui, pos2(r.left() + 84.0, y), 17.0, ic::ARROW_UP, t, "u"));
         let c = ui.ctx().clone();
-        if b.clicked() { self.act("back", &c) } if f.clicked() { self.act("fwd", &c) } if up.clicked() { self.act("up", &c) }
+        if b.clicked() { self.act("back", &c) }
+        if f.clicked() { self.act("fwd", &c) }
+        if up.clicked() { self.act("up", &c) }
         let small = r.width() < 700.0;
         let tools = r.right() - if small { 142.0 } else { 178.0 };
         let sr = Rect::from_min_max(pos2(tools - if small { 130.0 } else { 230.0 }, r.top()), pos2(tools - 8.0, r.bottom()));

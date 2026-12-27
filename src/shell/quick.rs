@@ -12,7 +12,9 @@ pub(super) fn tiles(ui: &mut Ui, at: Pos2, w: f32, cols: usize, th: f32, cx: &mu
     let (t, st) = (cx.t, cx.v.st.clone());
     let cw = (w + 8.0) / cols as f32 - 8.0;
     let net = if st.net_name.is_empty() { "Hors ligne".to_owned() } else { st.net_name.clone() };
-    let tiles: [(&str, &str, String, bool, Option<Action>, &'static str); 6] = [
+    // Icône, nom, état écrit, allumé, ce que fait un clic, page du système.
+    type Tile<'a> = (&'a str, &'a str, String, bool, Option<Action>, &'static str);
+    let tiles: [Tile; 6] = [
         (if st.wifi.is_some() { ic::WIFI_HIGH } else { ic::NETWORK }, if st.wifi.is_some() { "Wi-Fi" } else { "Réseau" }, if st.wifi == Some(false) { "Désactivé".into() } else { net }, st.wifi.unwrap_or(!st.net_name.is_empty()), st.wifi.map(|w| Action::Wifi(!w)), "wifi"),
         (ic::BLUETOOTH, "Bluetooth", st.bt_dev.as_ref().map_or(match st.bt { None => "Absent", Some(true) => "Activé", _ => "Désactivé" }.into(), |d| d.0.clone()), st.bt == Some(true), st.bt.map(|b| Action::Bluetooth(!b)), "bluetooth"),
         (if st.mic_muted { ic::MICROPHONE_SLASH } else { ic::MICROPHONE }, "Micro", if st.mic_muted { "Coupé" } else { "Ouvert" }.into(), !st.mic_muted, Some(Action::MicMute), "sound"),
@@ -37,7 +39,7 @@ pub(super) fn tiles(ui: &mut Ui, at: Pos2, w: f32, cols: usize, th: f32, cx: &mu
             { let mut d = cx.s.get(); match &a { Action::Wifi(b) => d.status.wifi = Some(*b), Action::Bluetooth(b) => d.status.bt = Some(*b), Action::MicMute => d.status.mic_muted ^= true, Action::Awake(b) => d.awake = *b, Action::Quiet(b) => d.quiet = *b, Action::NightLight => if let Some(n) = &mut d.status.night { if n.on { n.paused ^= true } else { n.on = true } }, _ => {} } }
             cx.s.act(a);
         }
-        if resp.secondary_clicked() { if !page.is_empty() { cx.s.act(Action::SystemSettings(page)); cx.go(Open::None) } }
+        if resp.secondary_clicked() && !page.is_empty() { cx.s.act(Action::SystemSettings(page)); cx.go(Open::None) }
     }
     ui.set_opacity(base);
 }
