@@ -1095,20 +1095,11 @@ impl Tool for Files {
         for p in &self.panes { p.nav.fetch_add(1, Relaxed); }
     }
     fn input(&mut self, c: &Context, raw: &mut RawInput) {
-        let text = c.egui_wants_keyboard_input();
+        // Dans un champ, le texte copié ; ailleurs, des fichiers, que le volet lira lui-même.
+        if c.egui_wants_keyboard_input() { return }
         for e in &mut raw.events {
             let egui::Event::Key { key, pressed: true, modifiers: m, .. } = e else { continue };
-            let ctrl = m.command && !m.alt && !m.shift;
-            match key {
-                Key::C if ctrl => *e = egui::Event::Copy,
-                Key::X if ctrl => *e = egui::Event::Cut,
-                Key::Copy => *e = egui::Event::Copy,
-                Key::Cut => *e = egui::Event::Cut,
-                Key::Insert if ctrl => *e = egui::Event::Copy,
-                // Dans un champ, le texte copié ; ailleurs, des fichiers, que le volet lira lui-même.
-                _ if (*key == Key::V && ctrl) || *key == Key::Paste || (*key == Key::Insert && m.shift) => if text { c.send_viewport_cmd(ViewportCommand::RequestPaste) } else { *e = egui::Event::Paste(String::new()) },
-                _ => {}
-            }
+            if (*key == Key::V && m.command && !m.alt && !m.shift) || *key == Key::Paste || (*key == Key::Insert && m.shift) { *e = egui::Event::Paste(String::new()) }
         }
     }
     fn ui(&mut self, ui: &mut Ui) {

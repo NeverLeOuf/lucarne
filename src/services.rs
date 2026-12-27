@@ -3,12 +3,61 @@ use crate::{index::Index, state::*, sys, theme::Seed};
 use std::{
     collections::{HashMap, HashSet},
     path::{Path, PathBuf},
-    sync::{Arc, Condvar, Mutex},
+    sync::{Arc, Condvar, Mutex, atomic::{AtomicUsize, Ordering::Relaxed}},
     time::{Duration, Instant},
 };
 
 pub fn spawn(name: &str, f: impl FnOnce() + Send + 'static) {
     let _ = std::thread::Builder::new().name(name.into()).stack_size(1 << 20).spawn(f);
+}
+
+/// Coller sans jamais attendre : le texte est lu à part. L'application qui l'a copié peut être figée ; passé ce délai, on renonce.
+pub const PASTE: Duration = Duration::from_millis(800);
+#[derive(Default, Clone)]
+pub struct Paste(Arc<(Mutex<Vec<String>>, AtomicUsize)>);
+impl Paste {
+    pub fn ask(&self, wake: impl FnOnce() + Send + 'static) { self.with(|| sys::paste(PASTE), wake) }
+    fn with(&self, read: impl FnOnce() -> Option<String> + Send + 'static, wake: impl FnOnce() + Send + 'static) {
+        // Ctrl+V martelé devant une application figée ne doit pas empiler les threads.
+        if self.0.1.fetch_add(1, Relaxed) >= 4 { self.0.1.fetch_sub(1, Relaxed); return }
+        let (me, at) = (self.0.clone(), Instant::now());
+        spawn("coller", move || {
+            let t = read();
+            me.1.fetch_sub(1, Relaxed);
+            // Trop tard, le curseur a pu changer de champ.
+            let Some(t) = t.filter(|t| !t.is_empty() && at.elapsed() < PASTE * 2) else { return };
+            me.0.lock().unwrap().push(t.replace("\r\n", "\n"));
+            wake();
+        });
+    }
+    pub fn take(&self) -> Vec<String> { std::mem::take(&mut *self.0.0.lock().unwrap()) }
+    /// Avant chaque image d'une fenêtre : Ctrl+C, X et V deviennent copier, couper et coller.
+    pub fn keys(&self, c: &egui::Context, raw: &mut egui::RawInput) {
+        use egui::{Event, Key};
+        raw.events.retain_mut(|e| {
+            let Event::Key { key, pressed: true, modifiers: m, .. } = e else { return true };
+            let ctrl = m.command && !m.alt && !m.shift;
+            match key {
+                Key::C | Key::Insert if ctrl => *e = Event::Copy,
+                Key::X if ctrl => *e = Event::Cut,
+                Key::Copy => *e = Event::Copy,
+                Key::Cut => *e = Event::Cut,
+                Key::Delete if m.shift && !m.command && !m.alt && c.text_edit_focused() => *e = Event::Cut,
+                Key::V if ctrl => { self.ask_for(c); return false }
+                Key::Paste => { self.ask_for(c); return false }
+                Key::Insert if m.shift => { self.ask_for(c); return false }
+                _ => {}
+            }
+            true
+        });
+        raw.events.extend(self.take().into_iter().map(Event::Paste));
+    }
+    fn ask_for(&self, c: &egui::Context) { let c = c.clone(); self.ask(move || c.request_repaint()) }
+}
+/// Ce qui vient d'être copié dans une fenêtre part vers le bureau, pas seulement vers elle-même.
+pub fn copied(c: &egui::Context) {
+    let t = c.output(|o| o.commands.iter().rev().find_map(|x| if let egui::OutputCommand::CopyText(t) = x { Some(t.clone()) } else { None }));
+    if let Some(t) = t { spawn("copier", move || { let _ = sys::copy(&t); }) }
 }
 
 pub fn start(s: &S) {
@@ -685,6 +734,37 @@ mod tests {
         let t = Instant::now();
         assert_eq!(l.take(Duration::from_secs(5)), Some(49));
         assert!(t.elapsed() < Duration::from_millis(150) && !l.pending() && l.take(Duration::ZERO).is_none());
+    }
+    #[test]
+    fn coller_n_attend_personne() {
+        let (p, c) = (Paste::default(), egui::Context::default());
+        // Une application figée : la demande rend la main aussitôt, et n'en empile pas plus de quatre.
+        let t = Instant::now();
+        for _ in 0..20 { p.with(|| { std::thread::sleep(Duration::from_millis(200)); None }, || {}) }
+        assert!(t.elapsed() < Duration::from_millis(100) && p.0.1.load(Relaxed) == 4 && p.take().is_empty());
+        std::thread::sleep(Duration::from_millis(400));
+        let (tx, rx) = std::sync::mpsc::channel();
+        p.with(|| Some("un\r\ndeux".into()), move || { let _ = tx.send(()); });
+        rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        // Le texte arrive avant l'image suivante, et Ctrl+C devient « copier ».
+        let key = egui::Event::Key { key: egui::Key::C, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::COMMAND };
+        let mut raw = egui::RawInput { events: vec![key], ..Default::default() };
+        p.keys(&c, &mut raw);
+        assert_eq!(raw.events, [egui::Event::Copy, egui::Event::Paste("un\ndeux".into())]);
+    }
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn un_tube_muet_est_abandonne() {
+        use std::io::Write;
+        let (r, mut w) = std::io::pipe().unwrap();
+        w.write_all(b"debut").unwrap();
+        let t = Instant::now();
+        assert!(sys::read_by(r, 100, Duration::from_millis(120)).is_none());
+        assert!((100..600).contains(&t.elapsed().as_millis()));
+        let (r, mut w) = std::io::pipe().unwrap();
+        w.write_all("été".as_bytes()).unwrap();
+        drop(w);
+        assert_eq!(sys::read_by(r, 100, Duration::from_secs(5)).unwrap(), "été".as_bytes());
     }
     #[test]
     fn grande_image_avant_les_vignettes() {

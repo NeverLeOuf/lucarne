@@ -3,9 +3,10 @@
 use crate::{shell::{BAR, HEIGHT, Shell}, state::*};
 use egui::{Rect, ViewportCommand as V, pos2, vec2};
 
-struct Host { shell: Shell, s: S, tall: bool, kb: bool, bottom: Option<(bool, bool)>, screen: egui::Vec2 }
+struct Host { shell: Shell, s: S, tall: bool, kb: bool, bottom: Option<(bool, bool)>, screen: egui::Vec2, paste: crate::services::Paste }
 impl eframe::App for Host {
     fn clear_color(&self, _: &egui::Visuals) -> [f32; 4] { [0.0; 4] }
+    fn raw_input_hook(&mut self, c: &egui::Context, i: &mut egui::RawInput) { self.paste.keys(c, i) }
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         let z = self.s.get().cfg.zoom();
@@ -23,6 +24,7 @@ impl eframe::App for Host {
         let h = ctx.viewport_rect().height();
         self.shell.full = Some(Rect::from_min_size(pos2(0.0, if self.s.get().cfg.low_main() { h - self.screen.y } else { 0.0 }), self.screen));
         self.shell.ui(ui);
+        crate::services::copied(&ctx);
         #[cfg(windows)]
         crate::sys::shape(&self.shell.islands(), ctx.pixels_per_point());
         #[cfg(target_os = "linux")]
@@ -63,11 +65,12 @@ pub fn run(s: S) -> Result<(), String> {
         #[cfg(target_os = "linux")]
         event_loop_builder: std::env::var_os("DISPLAY").filter(|d| !d.is_empty()).map(|_| -> eframe::EventLoopBuilderHook { Box::new(|b| { winit::platform::x11::EventLoopBuilderExtX11::with_x11(b); }) }),
         persist_window: false,
+        clipboard_shortcuts: false,
         ..Default::default()
     };
     eframe::run_native("Lucarne", opt, Box::new(move |cc| {
         let ctx = cc.egui_ctx.clone();
         let _ = s.wake.set(Box::new(move || ctx.request_repaint()));
-        Ok(Box::new(Host { shell: Shell::new(&cc.egui_ctx, s.clone()), s, tall: false, kb: false, bottom: None, screen: vec2(1280.0, 720.0) }))
+        Ok(Box::new(Host { shell: Shell::new(&cc.egui_ctx, s.clone()), s, tall: false, kb: false, bottom: None, screen: vec2(1280.0, 720.0), paste: Default::default() }))
     })).map_err(|e| e.to_string())
 }

@@ -33,7 +33,7 @@ pub fn clip_set(v: &[PathBuf], cut: bool) -> bool {
 pub fn clip_get() -> Clip {
     use wl_clipboard_rs::paste::{ClipboardType, Error, MimeType, Seat, get_contents, get_mime_types};
     let types = match get_mime_types(ClipboardType::Regular, Seat::Unspecified) { Ok(t) => t, Err(Error::ClipboardEmpty | Error::NoSeats) => return Clip::Empty, Err(_) => return Clip::Unknown };
-    let get = |m: &str| { let mut b = vec![]; get_contents(ClipboardType::Regular, Seat::Unspecified, MimeType::Specific(m)).ok()?.0.take(64 << 20).read_to_end(&mut b).ok()?; Some(b) };
+    let get = |m: &str| { read_by(get_contents(ClipboardType::Regular, Seat::Unspecified, MimeType::Specific(m)).ok()?.0, 64 << 20, Duration::from_secs(5)) };
     let read = |m: &str| types.contains(m).then(|| get(m)).flatten().map(|b| String::from_utf8_lossy(&b).into_owned());
     let gnome = read(GNOME);
     let v = read("text/uri-list").map(|t| uris(&t)).filter(|v| !v.is_empty()).or_else(|| gnome.as_deref().map(uris)).unwrap_or_default();

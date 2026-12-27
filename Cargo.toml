@@ -32,6 +32,7 @@ wayland-protocols-wlr = { version = "0.3", features = ["client"] }
 wayland-protocols = { version = "0.32", features = ["client", "staging"] }
 zbus = "5"
 wl-clipboard-rs = "0.9"
+arboard = { version = "3", default-features = false }
 libc = "0.2"
 raw-window-handle = "0.6"
 x11rb = { version = "0.13", features = ["shape"] }

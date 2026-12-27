@@ -426,6 +426,7 @@ impl Watch {
     pub fn new() -> Watch { Watch }
     pub fn wait(&mut self) { std::thread::sleep(std::time::Duration::from_secs(3)) }
 }
+pub fn paste(_: Duration) -> Option<String> { arboard::Clipboard::new().and_then(|mut c| c.get_text()).ok() }
 pub fn copy(t: &str) -> Result<(), String> { arboard::Clipboard::new().and_then(|mut c| c.set_text(t)).map_err(|e| e.to_string()) }
 
 // ---------- actions ----------
