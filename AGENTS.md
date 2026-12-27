@@ -21,6 +21,11 @@ Barre, recherche et outils de bureau en un seul binaire Rust, pour Linux (KDE Pl
   - Bureaux virtuels : garder simple.
 
 ## 4. Design System, UX & Motion
+- **Lecture obligatoire avant toute modification d'interface** : chaque agent doit impérativement lire les guides de référence dans `docs/design/` avant de concevoir, modifier ou auditer une interface :
+  - `docs/design/01-ui-design-rules.md` — règles UI, tokens sémantiques, contraste/accessibilité WCAG 2.2 AA, Swap Test, Freeze Test et checklist anti-« AI slop ».
+  - `docs/design/02-ui-motion-playbook.md` — feeling, règle fréquence = sobriété, timings/courbes de référence, interruption, budget 60 fps et `prefers-reduced-motion`.
+  - `docs/design/03-app-building-blocks.md` — briques produit, cohérence visuelle, états `loading` / `empty` / `error` et alternatives clavier.
+  *(Appliquer strictement leurs principes de design, d'interaction et d'accessibilité au rendu natif Rust de Lucarne.)*
 - **Échelle stricte** : espacements (`4`, `8`, `12`, `16`, `24`, `32`, `48px`) et rayons (`8`, `12`, `16px`, `full`).
 - **Typographie** : `tabular-nums` obligatoire sur tous les chiffres.
 - **Lisibilité d'abord** : des mots plutôt que des icônes muettes, taille réglable, guide des raccourcis.
