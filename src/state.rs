@@ -476,6 +476,7 @@ pub struct Data {
     pub drop_pos: Option<egui::Pos2>,
     pub awake: bool,
     pub quiet: bool,
+    pub mcp: Arc<crate::mcp::Mcp>, // ce que les assistants IA ont demandé
     pub toast: Option<(String, Instant)>,
     pub squeezed: Vec<String>, // demandé dans les réglages, mais sans place à l'écran
     #[cfg_attr(not(windows), allow(dead_code))]

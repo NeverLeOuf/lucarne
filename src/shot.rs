@@ -269,6 +269,12 @@ pub fn run(args: &[String]) -> Result<(), String> {
     if name == "micro" {
         s.get().status.mic_by = vec!["Discord".into()]
     }
+    if name == "mcp" {
+        crate::mcp::answer(
+            &s,
+            r#"{"who":"claude-code","tool":"presse_papiers","args":{}}"#,
+        );
+    }
     if name == "code" {
         let mut d = s.get();
         d.notifs.push(Notif {

@@ -2,7 +2,7 @@
 mod calc;
 mod files;
 mod mesures;
-mod notes;
+pub mod notes;
 mod ops;
 mod photos;
 mod settings;

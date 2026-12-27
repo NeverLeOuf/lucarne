@@ -201,6 +201,30 @@ iCloud, Outlook, Nextcloud et les autres : pareil avec leur lien iCal (`webcal:/
 ou se retire. Les rendez-vous apparaissent dans le calendrier, l'encoche et la pilule une demi-heure avant, même sans connexion.
 Sans agenda, rien ne tourne ; avec, une lecture tous les quarts d'heure, sans travail si rien n'a changé.
 
+## Assistants IA (serveur MCP)
+
+Claude Code, Antigravity ou un autre assistant de ton PC peuvent demander à Lucarne ce que tu as sous la main, ou lancer un minuteur.
+**Coupé d'origine.** Réglages, Avancé, Données, « Assistants IA » :
+
+1. Allume « Ouvrir Lucarne aux assistants » et coche ce qu'ils peuvent demander.
+2. « Copier la commande », puis colle-la dans un terminal, une seule fois. Pour un autre assistant, « Copier le bloc » donne le JSON de son fichier de
+   serveurs MCP (Antigravity : `~/.gemini/config/mcp_config.json`).
+
+| Case | Outils | D'origine |
+|---|---|---|
+| Rendez-vous | `prochain_rendez_vous` : titre, début, fin, dix au plus | cochée |
+| Noms des fichiers | `chercher_fichiers` : des chemins, jamais le contenu | cochée |
+| Minuteur et focus | `minuteur`, `focus` ; un minuteur en cours n'est pas remplacé sans le demander | cochée |
+| Dernière copie | `presse_papiers` : la dernière seulement, jamais l'historique | décochée |
+| Notes | `notes` : les brouillons, pas les fichiers ouverts à côté | décochée |
+
+- **Tu le vois.** À chaque lecture, l'encoche le dit six secondes (« Claude Code lit ton agenda »). Pour une copie ou des notes, elle surgit même cachée,
+  sauf si « Surgit pour une alerte » est coupé ou après « Tout cacher ». Les réglages listent les cinq dernières demandes.
+- **Pas de barre, pas de lecture.** `lucarne mcp`, que l'assistant lance lui-même, ne lit rien seul : il demande à la barre, qui vérifie tes réglages à chaque fois.
+- **Mots de passe.** Ce qui ressemble à un mot de passe, une clé ou un code de connexion est retenu ou masqué. Ce sont des indices, pas une garantie : un mot
+  de passe fait de mots ordinaires passe. Ce que marque un gestionnaire de mots de passe n'entre jamais dans Lucarne.
+- Lucarne n'envoie rien sur internet, mais un assistant transmet d'ordinaire ce qu'il lit à son propre service.
+
 ## Barre et réglages
 
 Deux niveaux. **L'essentiel**, d'abord : style de barre, clair ou sombre, taille, lancement au démarrage, en images. L'interrupteur **Avancé**, en haut,
@@ -380,6 +404,7 @@ les paroles (LRCLIB) et les agendas en ligne s'activent dans les réglages. Conv
 Les adresses d'agenda valent un mot de passe : elles restent dans `~/.config/lucarne/agendas.json`, lisible par toi seul comme la copie
 des rendez-vous (`~/.local/share/lucarne/agendas-lus.json`). Lucarne ne parle qu'au serveur de l'agenda, toujours en https.
 L'historique du presse-papiers reste en mémoire vive.
+Les assistants IA n'ont accès à rien tant que tu ne l'as pas permis (voir « Assistants IA »).
 Les vignettes des photos sont gardées dans `~/.cache/lucarne/vignettes` (100 Mo au plus) et partent avec `lucarne remove`.
 La liste des noms de tes fichiers, sans leur contenu, est gardée dans `~/.cache/lucarne/index.bin` (`%LOCALAPPDATA%\lucarne` sous Windows), lisible par toi seul
 sous Linux : la recherche est prête dès le lancement. Elle ne quitte pas le PC.
@@ -411,6 +436,10 @@ dans `~/.local/share/lucarne/store.json` (en clair : n'y garde pas de mot de pas
   posée en haut ou en bas, découpée au contour des îlots si le bureau n'a pas de transparence ; elle demande `libxkbcommon-x11`.
   Essayé avec KWin X11 et Openbox dans le cloud, jamais sur un vrai PC, et pas encore installé. Pas de bande réservée en mode
   fixe, et une seule barre. `lucarne` lancé dans un terminal dit « mode fenêtre » dans ce cas. Le `.exe` n'est pas fait pour Wine.
+- Assistants IA (0.13.0) : pas encore installé. Le protocole (versions de novembre 2024 à juillet 2026) et le témoin sont essayés par des tests, et l'aller-retour
+  complet avec une vraie barre sous Linux, dans le cloud ; jamais avec Claude Code ou Antigravity eux-mêmes, ni sur un vrai KDE. Sous Windows, le tube entre l'assistant
+  et la barre n'est essayé que par un test, chez GitHub. Le nom de l'assistant est celui qu'il se donne. `focus` lance la session de concentration actuelle (le compte à rebours),
+  sans couper les notifications. Un secret déjà lu par l'assistant ne se reprend pas.
 - Mouvements et échelles (0.9.0) : vérifiés image par image hors écran, avec des tests, pas encore installés ni vus sur un vrai écran. Le calcul d'une image prend
   au plus 10 ms dans le cloud, sans carte graphique ; le dessin par la carte reste à mesurer sur un vrai PC. Passer à la recherche, au presse-papiers ou aux
   fenêtres depuis un autre panneau change le contenu d'un coup : ils repartent de zéro. L'échelle des écarts porte sur les pages et les marges, pas sur chaque détail dessiné.

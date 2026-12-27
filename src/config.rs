@@ -151,6 +151,43 @@ pub enum Btn {
     Prefs,
 }
 
+/// Ce qu'un assistant IA peut demander à Lucarne, chacun autorisé à part.
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Reach {
+    #[serde(rename = "agenda")]
+    Agenda,
+    #[serde(rename = "fichiers")]
+    Files,
+    #[serde(rename = "minuteur")]
+    Timer,
+    #[serde(rename = "presse-papiers")]
+    Clip,
+    #[serde(rename = "notes")]
+    Notes,
+}
+impl Reach {
+    pub const ALL: [Reach; 5] = [
+        Reach::Agenda,
+        Reach::Files,
+        Reach::Timer,
+        Reach::Clip,
+        Reach::Notes,
+    ];
+    pub fn label(self) -> &'static str {
+        match self {
+            Reach::Agenda => "Rendez-vous",
+            Reach::Files => "Noms des fichiers",
+            Reach::Timer => "Minuteur et focus",
+            Reach::Clip => "Dernière copie",
+            Reach::Notes => "Notes",
+        }
+    }
+    /// Peut contenir un mot de passe : jamais autorisé d'origine, et la pilule surgit pour le dire.
+    pub fn private(self) -> bool {
+        matches!(self, Reach::Clip | Reach::Notes)
+    }
+}
+
 /// Une astuce montrée tant qu'on ne s'en est pas servi.
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub enum Tip {
@@ -379,6 +416,9 @@ pub struct Config {
     pub own: Vec<String>, // goûts réglés à la main, qui suivent d'une barre toute prête à l'autre
     pub pinned: Vec<String>,
     pub roots: Vec<PathBuf>,
+    pub mcp: bool, // les assistants IA de cet ordinateur peuvent interroger la barre
+    #[serde(deserialize_with = "known")]
+    pub mcp_allow: Vec<Reach>, // sur quoi
 }
 impl Config {
     /// La barre des tâches est-elle en bas ? Et la pilule ?
@@ -867,6 +907,8 @@ impl Config {
             own: vec![],
             pinned: vec![],
             roots: vec![],
+            mcp: false,
+            mcp_allow: vec![Reach::Agenda, Reach::Files, Reach::Timer],
         }
     }
 }
