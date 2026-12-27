@@ -478,7 +478,7 @@ dans `~/.local/share/lucarne/store.json` (en clair : n'y garde pas de mot de pas
   Essayé avec KWin X11 et Openbox dans le cloud, jamais sur un vrai PC, et pas encore installé. Pas de bande réservée en mode
   fixe, et une seule barre. `lucarne` lancé dans un terminal dit « mode fenêtre » dans ce cas. Le `.exe` n'est pas fait pour Wine.
 - Encoche vivante, statuts indépendants à droite et Widget Studio : vérifiés par tests et contrôle des places sur toutes les largeurs, pas encore installés ni essayés sur un vrai écran KDE ou Windows. Les mini-panneaux Réseau, Bluetooth et Énergie s'ouvrent sous leur icône respective ; le temps d'écran du module suit la durée de la session en cours.
-- Coffre des codes (0.14.0) : pas encore installé. Essayé avec GNOME Keyring et un bureau Wayland sans écran, jamais avec KWallet ; sous Windows, compilé seulement.
+- Coffre des codes (0.14.0) : pas encore installé. Essayé avec GNOME Keyring, un bureau Wayland sans écran et le trousseau du Windows de GitHub ; jamais avec KWallet ni sur un vrai PC.
   La page est reconnue à son titre : un site qui n'y écrit ni son nom ni « connexion » n'est pas vu, et un site trompeur peut imiter ce titre, donc regarde
   l'adresse avant de coller. Pas de lecture de QR code ni d'export ; garde les codes de secours donnés par chaque site. Un programme lancé sous ton
   compte peut lire un trousseau ouvert. Sous X11, un code copié peut entrer dans l'historique d'un autre gestionnaire de presse-papiers.
