@@ -15,6 +15,8 @@ use windows::{
 
 const TRAY: PCWSTR = w!("Shell_TrayWnd");
 static ON: AtomicBool = AtomicBool::new(false);
+/// Le fil de cette fenêtre tourne déjà.
+static RUN: AtomicBool = AtomicBool::new(false);
 static MINE: AtomicIsize = AtomicIsize::new(0);
 static ICONS: Mutex<Vec<Icon>> = Mutex::new(vec![]);
 
@@ -105,32 +107,43 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
         DefWindowProcW(h, m, w, l)
     }
 }
+/// Une fenêtre tant que le réglage est allumé. Rallumé pendant qu'elle se ferme, il en ouvre une autre.
 fn host() {
+    loop {
+        while ON.load(Relaxed) { if !window() { return eprintln!("lucarne : zone de notification refusée par Windows") } }
+        RUN.store(false, Relaxed);
+        if !ON.load(Relaxed) || RUN.swap(true, Relaxed) { return }
+    }
+}
+fn window() -> bool {
     unsafe {
-        let Ok(m) = GetModuleHandleW(None) else { return };
+        let Ok(m) = GetModuleHandleW(None) else { return false };
         let c = WNDCLASSW { lpfnWndProc: Some(proc), hInstance: m.into(), lpszClassName: TRAY, ..Default::default() };
         RegisterClassW(&c);
-        let Ok(h) = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, TRAY, w!(""), WS_POPUP, 0, 0, 0, 0, None, None, Some(m.into()), None) else { ON.store(false, Relaxed); return };
+        let Ok(h) = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, TRAY, w!(""), WS_POPUP, 0, 0, 0, 0, None, None, Some(m.into()), None) else { return false };
         MINE.store(h.0 as isize, Relaxed);
         front();
         // Les applications déjà lancées renvoient leur icône à ce signal, celui d'un Explorateur qui redémarre.
         let _ = SendNotifyMessageW(HWND_BROADCAST, RegisterWindowMessageW(w!("TaskbarCreated")), WPARAM(0), LPARAM(0));
+        // Éteint pendant l'ouverture : personne n'a pu la fermer.
+        if !ON.load(Relaxed) { let _ = PostMessageW(Some(h), WM_CLOSE, WPARAM(0), LPARAM(0)); }
         let mut msg = MSG::default();
         while GetMessageW(&mut msg, None, 0, 0).as_bool() { DispatchMessageW(&msg); }
         MINE.store(0, Relaxed);
         ICONS.lock().unwrap().clear();
         show();
     }
+    true
 }
 /// Les messages vont à la première fenêtre de la pile : la nôtre doit rester devant celle de Windows.
 fn front() { let h = MINE.load(Relaxed); if h != 0 { unsafe { let _ = SetWindowPos(hw(h), Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE); } } }
 /// Suit le réglage « Masquer la barre des tâches » ; appelée à chaque changement de fenêtre.
 pub(super) fn tend(on: bool) {
-    if ON.swap(on, Relaxed) != on {
-        if on { spawn("zone", host) } else { unsafe { let _ = PostMessageW(Some(hw(MINE.load(Relaxed))), WM_CLOSE, WPARAM(0), LPARAM(0)); } }
-        return;
-    }
-    if !on || MINE.load(Relaxed) == 0 { return }
+    let was = ON.swap(on, Relaxed);
+    if on && !RUN.swap(true, Relaxed) { return spawn("zone", host) }
+    let h = MINE.load(Relaxed);
+    if h == 0 { return }
+    if !on { if was { unsafe { let _ = PostMessageW(Some(hw(h)), WM_CLOSE, WPARAM(0), LPARAM(0)); } } return }
     if unsafe { FindWindowW(TRAY, None) }.is_ok_and(|h| h.0 as isize != MINE.load(Relaxed)) { front() }
     // Une application plantée ne retire pas son icône.
     let gone = { let mut v = ICONS.lock().unwrap(); let n = v.len(); v.retain(|i| unsafe { IsWindow(Some(hw(i.hwnd))) }.as_bool()); v.len() != n };
@@ -187,9 +200,10 @@ mod tests {
     fn icone_recue() {
         let _ = STATE.set(Shared::demo());
         let s = STATE.get().unwrap();
-        tend(true);
+        // Le suivi des fenêtres, lancé par l'autre essai, lit le même réglage.
+        s.get().cfg.hide_taskbar = true;
         let wait = |f: &dyn Fn() -> bool| (0..100).any(|_| { std::thread::sleep(Duration::from_millis(50)); f() });
-        assert!(wait(&|| MINE.load(Relaxed) != 0));
+        assert!(wait(&|| { tend(true); MINE.load(Relaxed) != 0 }), "fenêtre ouverte");
         unsafe {
             let h = CreateWindowExW(WINDOW_EX_STYLE(0), w!("STATIC"), w!("essai"), WINDOW_STYLE(0), 0, 0, 0, 0, None, None, None, None).unwrap();
             let mut n = NOTIFYICONDATAW { cbSize: size_of::<NOTIFYICONDATAW>() as u32, hWnd: h, uID: 42, uFlags: NIF_ICON | NIF_MESSAGE | NIF_TIP, uCallbackMessage: WM_APP + 3, hIcon: LoadIconW(None, IDI_WARNING).unwrap(), ..Default::default() };
@@ -205,7 +219,8 @@ mod tests {
             assert!(wait(&|| !s.get().tray.iter().any(|t| t.name == "Lucarne essaie")), "icône retirée");
             let _ = DestroyWindow(h);
         }
-        tend(false);
-        assert!(wait(&|| MINE.load(Relaxed) == 0), "la vraie barre reprend sa place");
+        s.get().cfg.hide_taskbar = false;
+        taskbar(false);
+        assert!(wait(&|| { tend(false); MINE.load(Relaxed) == 0 }), "la vraie barre reprend sa place");
     }
 }

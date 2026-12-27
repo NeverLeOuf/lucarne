@@ -193,7 +193,7 @@ pub fn grab_focus(on: bool) {
         }
     }
 }
-fn taskbar(hide: bool) {
+pub(super) fn taskbar(hide: bool) {
     if HIDDEN.swap(hide, Relaxed) == hide && !hide { return }
     unsafe {
         let c = if hide { SW_HIDE } else { SW_SHOWNA };
@@ -234,7 +234,7 @@ unsafe extern "system" fn each(h: HWND, l: LPARAM) -> windows::core::BOOL {
         let mut cloak = 0u32;
         let _ = DwmGetWindowAttribute(h, DWMWA_CLOAKED, &mut cloak as *mut _ as *mut _, 4);
         let owned = GetWindow(h, GW_OWNER).is_ok_and(|o| !o.is_invalid());
-        if IsWindowVisible(h).as_bool() && cloak == 0 && ex & WS_EX_TOOLWINDOW.0 == 0 && (!owned || ex & WS_EX_APPWINDOW.0 != 0) && GetWindowTextLengthW(h) > 0 && h.0 as isize != HWND_BAR.load(Relaxed) { v.push(h) }
+        if IsWindowVisible(h).as_bool() && cloak == 0 && ex & WS_EX_TOOLWINDOW.0 == 0 && (!owned || ex & WS_EX_APPWINDOW.0 != 0) && h.0 as isize != HWND_BAR.load(Relaxed) && GetWindowTextLengthW(h) > 0 { v.push(h) }
     }
     true.into()
 }
@@ -745,7 +745,14 @@ pub fn autostart(set: Option<bool>) -> Result<bool, String> {
 #[cfg(test)]
 mod essais {
     use super::*;
-    fn wait(f: impl Fn() -> bool) -> bool { (0..100).any(|_| { std::thread::sleep(Duration::from_millis(50)); f() }) }
+    /// Attend, en répondant à Windows : lire le titre d'une fenêtre de ce programme passe par le fil qui l'a créée.
+    fn wait(f: impl Fn() -> bool) -> bool {
+        (0..100).any(|_| {
+            std::thread::sleep(Duration::from_millis(50));
+            unsafe { let mut m = MSG_::default(); while PeekMessageW(&mut m, None, 0, 0, PM_REMOVE).as_bool() { DispatchMessageW(&m); } }
+            f()
+        })
+    }
     fn state() -> &'static S { let _ = STATE.set(Shared::demo()); STATE.get().unwrap() }
     #[test]
     fn ecrans_et_places() {
