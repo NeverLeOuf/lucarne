@@ -7,6 +7,8 @@ pub(crate) struct Anim {
     pub w: Spring,
     pub s: Spring,
     pub near: f32,
+    pub zoom: Spring, // la même proximité, avec de l'élan : sur un îlot, l'icône dépasse un peu et revient
+    pub push: Spring, // ce que ses voisines s'écartent d'elle
     pub jump: Option<f64>,
     pub hop: Option<f64>,   // un seul saut : elle demande qu'on la regarde
     pub dip: Spring,        // elle s'affaisse quand une de ses fenêtres se ferme
@@ -14,6 +16,8 @@ pub(crate) struct Anim {
     pub seen: u64,
 }
 
+/// De combien, au plus, les voisines s'écartent de l'icône survolée.
+const SPREAD: f32 = 5.0;
 /// L'application demande qu'on la regarde.
 fn calls(it: &DockItem, cx: &Look) -> bool {
     it.wins.iter().any(|w| w.urgent && !w.active) || cx.v.badge(it).is_some_and(|b| b.urgent)
@@ -29,7 +33,7 @@ pub(super) struct Dock {
     lens: f32,                // la recherche grossit sous la souris, comme les icônes
     pub anim: std::collections::HashMap<String, Anim>,
     gen_: u64,
-    glide: Option<SpringRect>,
+    glide: Option<Rangef>,
     vol_ring: Option<(String, f64)>, // volume réglé à la molette sur une icône : anneau montré un instant
     drag_app: Option<(String, f64)>,
 }
@@ -94,7 +98,14 @@ impl Dock {
         let z = u / 34.0;
         // Taille d'une icône au repos, et ce qu'elle gagne sous la souris. Sur un dock elle grandit vers le haut, posée
         // sur ses pieds, et sort un peu du verre.
-        let (size, grows) = if mac { (40.0, 14.0) } else { (u * 0.62, 5.0) };
+        let isle = cx.v.cfg.single() && pace().kind == Motion::Lively;
+        let (size, grows) = if mac {
+            (40.0, 14.0)
+        } else if isle {
+            (u * 0.6, 8.0)
+        } else {
+            (u * 0.62, 5.0)
+        };
         let c = pos2(r.left() + hb / 2.0, r.center().y);
         let (resp, h) = hot(
             ui,
@@ -181,6 +192,8 @@ impl Dock {
                 w: Spring::new(u),
                 s: Spring::new(if cold { 100.0 } else { 0.0 }),
                 near: 0.0,
+                zoom: Spring::new(0.0),
+                push: Spring::new(0.0),
                 jump: None,
                 hop: None,
                 dip: Spring::new(0.0),
@@ -199,6 +212,26 @@ impl Dock {
             }
             if !a.x.done() || !a.w.done() || !a.s.done() || (a.near - near).abs() > 0.01 {
                 moving = true
+            }
+            let mut close = a.near;
+            if isle {
+                let mid = r.left() + a.x.x + u / 2.0;
+                // Écart le plus fort à mi-chemin, nul sous la souris et au loin : les cases, elles, ne bougent pas.
+                let away = mouse.map_or(0.0, |m| {
+                    let d = (mid - m.x) / (2.4 * u);
+                    if d.abs() < 1.0 {
+                        d * (1.0 - d.abs()) * 4.0 * SPREAD
+                    } else {
+                        0.0
+                    }
+                });
+                (a.zoom.to, a.push.to) = (near * 100.0, away);
+                a.zoom.step(dt, 24.0, 0.55);
+                a.push.step(dt, 22.0, 0.7);
+                moving |= !a.zoom.done() || !a.push.done();
+                close = a.zoom.x / 100.0
+            } else {
+                (a.zoom, a.push) = (Spring::new(a.near * 100.0), Spring::new(0.0))
             }
             // Lancement : l'icône rebondit jusqu'à ce que la fenêtre arrive.
             let (mut dy, mut squash) = (0.0, 0.0);
@@ -243,7 +276,15 @@ impl Dock {
                     moving = true
                 }
             }
-            place.push((a.x.x, a.w.x, (a.s.x / 100.0).max(0.0), a.near, dy, squash));
+            place.push((
+                a.x.x,
+                a.w.x,
+                (a.s.x / 100.0).max(0.0),
+                close,
+                dy,
+                squash,
+                a.push.x,
+            ));
         }
         // Un fichier tenu sur une icône fait venir sa fenêtre, pour l'y déposer.
         let over =
@@ -279,22 +320,14 @@ impl Dock {
         let act = dock.iter().position(|d| d.wins.iter().any(|w| w.active));
         let k = fade(ui.ctx(), ui.scope_id().with("actif"), act.is_some(), 0.15);
         if let Some(i) = act {
-            let to = Rect::from_min_size(pos2(place[i].0, 0.0), vec2(place[i].1, 1.0));
-            let s = self.glide.get_or_insert_with(|| SpringRect::new(to));
-            s.to(to);
-            s.step(dt);
-            if !s.done() {
-                ui.ctx().request_repaint()
-            }
+            // Le bord de devant part vite, l'autre le rattrape : la surbrillance s'étire en route et on voit d'où elle vient.
+            let to = Rangef::new(place[i].0, place[i].0 + place[i].1);
+            self.glide = Some(slide(ui.ctx(), ui.scope_id().with("devant"), to))
         }
-        if let Some(s) = &self.glide
+        if let Some(q) = self.glide
             && k > 0.0
         {
-            let q = s.rect();
-            let cell = Rect::from_min_size(
-                pos2(r.left() + q.left(), r.top()),
-                vec2(q.width(), r.height()),
-            );
+            let cell = Rect::from_x_y_ranges(r.left() + q.min..=r.left() + q.max, r.y_range());
             // Le dock laisse ses icônes nues : le trait dessous suffit à dire laquelle est devant.
             if !mac {
                 rr(
@@ -306,15 +339,15 @@ impl Dock {
             }
             gleam(
                 ui.painter(),
-                pos2(cell.left() + u / 2.0, r.bottom() - 3.5),
-                14.0,
+                pos2(cell.center().x, r.bottom() - 3.5),
+                14.0 + (cell.width() - u).max(0.0) * 0.6,
                 18.0,
                 &t,
                 k,
             );
         }
         for (n, it) in dock.iter().enumerate() {
-            let (x, w, grow, near, dy, squash) = place[n];
+            let (x, w, grow, near, dy, squash, push) = place[n];
             let cell = Rect::from_min_size(pos2(r.left() + x, r.top()), vec2(w, hb));
             let c = pos2(cell.left() + u / 2.0, r.center().y);
             let id = ui.scope_id().with(("app", it.id()));
@@ -346,7 +379,7 @@ impl Dock {
             }
             let s = (size + grows * near) * grow * (1.0 - 0.14 * press);
             let up = if mac { grows * near / 2.0 } else { 0.0 };
-            let at = c + vec2(0.0, dy - 1.0 - up);
+            let at = c + vec2(push, dy - 1.0 - up);
             let flat = vec2(s * (1.0 + 0.08 * squash), s * (1.0 - 0.12 * squash));
             app_icon(
                 p,

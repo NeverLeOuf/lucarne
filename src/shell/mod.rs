@@ -117,6 +117,7 @@ struct Body {
     due: f64,          // instant où il part à son tour
     near: Option<f32>, // arrivée en cours : 1 sous la souris, 0 au loin
     lift: [Spring; 2], // élan vers la souris
+    breath: Spring,    // le verre se gonfle sous la souris, se tasse sous le doigt
     falls: Retry,      // erreurs de suite en dessinant son contenu
     back: f64,         // après une erreur, instant où il se montre de nouveau
 }
@@ -132,6 +133,7 @@ impl Body {
             due: 0.0,
             near: None,
             lift: [Spring::new(0.0); 2],
+            breath: Spring::new(0.0),
             falls: Retry::new(),
             back: 0.0,
         }
@@ -216,6 +218,7 @@ pub(crate) struct View {
     edge_held: [bool; 2],
     edge_kwin: bool,
     cpu: Vec<f32>,
+    effort: Option<[u8; 2]>, // ce que font le processeur et la mémoire, en seizièmes
     ram: Vec<f32>,
     down: Vec<f32>,
     up: Vec<f32>,
@@ -359,8 +362,17 @@ impl Shell {
             busy_at: None,
         }
     }
-    pub(crate) fn target(s: &S) -> Theme {
+    /// Les couleurs, sans le verre.
+    fn solid(s: &S) -> Theme {
         let t = crate::tools::theme(s);
+        let d = s.get();
+        if d.cfg.single() && d.cfg.palette.palette().is_none() {
+            return Theme::from_seed(d.seed.steeped(), t.dark);
+        }
+        t
+    }
+    pub(crate) fn target(s: &S) -> Theme {
+        let t = Self::solid(s);
         let d = s.get();
         if !d.cfg.frost {
             return t;
@@ -480,7 +492,7 @@ impl Shell {
     }
     /// La barre continue, quand le style en a une : ce qui vit à ce bord s'y pose sans fond à soi.
     fn strips(&self) -> Vec<(Rect, bool)> {
-        if !self.v.cfg.fused() {
+        if !self.v.cfg.strip() {
             return vec![];
         }
         let low = self.v.cfg.low(Slot::Pill);
@@ -977,7 +989,7 @@ impl Shell {
                 to.extend(q)
             }
         }
-        (v.gpu, v.uptime) = (d.stats.gpu, d.stats.uptime);
+        (v.gpu, v.uptime, v.effort) = (d.stats.gpu, d.stats.uptime, d.stats.effort);
         let (mut send, mut key, mut take) = (None, false, vec![]);
         // Un raccourci ou un fichier déposé ne concerne qu'une barre.
         let (files, words, cmds, ask) = if self.lead {
@@ -1770,7 +1782,7 @@ impl Shell {
         let in_strip = self.strips().iter().any(|s| s.1 == self.low(i));
         let free = i != Slot::Bubble
             && !in_strip
-            && !(i == Slot::Pill && (self.notched() || self.v.cfg.fused()))
+            && !(i == Slot::Pill && self.notched())
             && self.open == Open::None
             && self.body[i].rect.done()
             && pace().kind == Motion::Lively;
@@ -1786,7 +1798,17 @@ impl Shell {
         let [x, y] = &mut self.body[i].lift;
         (x.to, y.to) = (to.x, to.y);
         let v = vec2(x.step(dt, 18.0, 0.7), y.step(dt, 18.0, 0.7));
-        if !x.done() || !y.done() {
+        let still = x.done() && y.done();
+        // Appuyer tasse le verre, relâcher le laisse rebondir : l'îlot entier répond au doigt.
+        let over = free && self.v.cfg.single() && at.is_some_and(|m| r.contains(m));
+        let b = &mut self.body[i].breath;
+        b.to = match (over, down) {
+            (true, true) => -1.6,
+            (true, false) => 1.0,
+            _ => 0.0,
+        };
+        b.step(dt, 24.0, 0.45);
+        if !still || !b.done() {
             ctx.request_repaint()
         }
         v
@@ -1823,18 +1845,11 @@ impl Shell {
         let mut skin = self.t;
         // Un panneau porte du texte : son fond est plus dense que celui de la barre.
         if self.v.cfg.frost {
-            skin.bg = skin
-                .bg
-                .lerp_to_gamma(crate::tools::theme(&self.s).bg, 0.35 * k)
+            skin.bg = skin.bg.lerp_to_gamma(Self::solid(&self.s).bg, 0.35 * k)
         }
         // Sur une barre pleine, l'encoche fermée n'a pas de fond à elle ; il vient quand elle s'ouvre.
         let fused = i == Slot::Pill && !self.strips().is_empty();
-        if fused && self.v.cfg.single() && k < 0.02 {
-            // Une capsule à peine plus claire que la barre : l'heure et ce qui se passe forment un seul objet.
-            let ink = self.t.raised.gamma_multiply(0.75);
-            rr(root.painter(), r, FULL, ink)
-        } else if i == Slot::Pill && self.notched() && self.body[Slot::Pill].rect.rect().top() < 1.5
-        {
+        if i == Slot::Pill && self.notched() && self.body[Slot::Pill].rect.rect().top() < 1.5 {
             // Plus sombre que les îlots : elle prolonge le bord de l'écran.
             let shadow = if self.t.dark { 110.0 } else { 50.0 };
             // Sur la barre des menus, rien ne la soulève tant qu'elle est fermée.
@@ -1871,7 +1886,13 @@ impl Shell {
             } else if fade_side < 1.0 {
                 p.set_opacity(fade_side)
             }
-            self.plate(&p, r, radius, &skin, k)
+            self.plate(
+                &p,
+                r.expand(self.body[i].breath.x * (1.0 - k)),
+                radius,
+                &skin,
+                k,
+            )
         }
         let mut clip = r.shrink(1.0).intersect(shown);
         // Les icônes du dock sortent du verre en grandissant.

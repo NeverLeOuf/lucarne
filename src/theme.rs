@@ -79,6 +79,13 @@ fn to_oklab(r: u8, g: u8, b: u8) -> [f32; 3] {
 }
 
 impl Seed {
+    /// Infusée : le verre prend franchement la teinte du fond d'écran, au lieu de la suggérer.
+    pub fn steeped(self) -> Seed {
+        Seed {
+            base_c: (self.base_c * 1.9).min(0.085),
+            ..self
+        }
+    }
     pub fn from_image(path: &Path) -> Option<Seed> {
         let img = image::ImageReader::open(path)
             .ok()?

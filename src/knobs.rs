@@ -81,7 +81,7 @@ pub fn all(c: &Config) -> Vec<Knob> {
             B,
             "style",
             "Style de barre",
-            "disposition façon mac macos productivité windows modèle préréglage",
+            "disposition îlots flottants barre unique façon mac macos productivité windows modèle préréglage",
             ic::LAYOUT,
             Style::ALL
                 .map(|(s, n, _)| way(n, c.style == s, &|c| c.wear(s)))
@@ -93,7 +93,7 @@ pub fn all(c: &Config) -> Vec<Knob> {
             match c.style {
                 Style::Lucarne => "Barre du bas",
                 Style::Mac => "Dock",
-                Style::Pro => "Barre",
+                Style::Pro => "Îlots",
             },
             "cacher masquer toujours visible s'efface automatique",
             ic::EYE,
@@ -104,7 +104,7 @@ pub fn all(c: &Config) -> Vec<Knob> {
         v.push(knob(
             B,
             "edge",
-            "Place de la barre",
+            "Place des îlots",
             "en haut en bas bord position",
             ic::LAYOUT,
             vec![
@@ -116,7 +116,7 @@ pub fn all(c: &Config) -> Vec<Knob> {
         v.push(knob(
             B,
             "pill_mode",
-            if c.fused() {
+            if c.strip() {
                 "Barre du haut"
             } else {
                 "Encoche"
@@ -126,7 +126,7 @@ pub fn all(c: &Config) -> Vec<Knob> {
             show(|c| &mut c.pill_mode),
         ))
     }
-    if !c.fused() {
+    if c.style == Style::Lucarne {
         v.push(flip(
             B,
             "corner",

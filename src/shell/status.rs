@@ -44,7 +44,33 @@ impl Island for Status {
             } else {
                 t.dim.lerp_to_gamma(t.text, 0.75 + 0.25 * h)
             };
-            if what == "heure" {
+            if what == "reseau" && i > 0 {
+                ui.painter().vline(
+                    q.left(),
+                    Rangef::point(q.center().y).expand(8.0),
+                    Stroke::new(1.0, t.line),
+                );
+            }
+            if what == "effort" {
+                let [cpu, ram] = cx.v.effort.unwrap_or_default().map(|x| x as f32 / 16.0);
+                let id = ui.scope_id().with("effort");
+                let cpu = glide(ui.ctx(), id, cpu, 0.6);
+                let hot = cpu.max(ram) > 0.9;
+                ring(
+                    ui.painter(),
+                    q.center(),
+                    8.0,
+                    cpu.max(0.04),
+                    2.5,
+                    if hot { t.call() } else { t.accent },
+                    t.raised,
+                );
+                ui.painter().circle_filled(
+                    q.center(),
+                    2.0,
+                    if ram > 0.9 { t.call() } else { t.dim },
+                );
+            } else if what == "heure" {
                 // Date + heure en tabular-nums (zéro saut d'une minute à l'autre).
                 let clk = text(
                     ui.painter(),
@@ -92,7 +118,8 @@ impl Island for Status {
                     "reseau" => cx.toggle(Open::Net),
                     "bluetooth" => cx.toggle(Open::Bluetooth),
                     "batterie" => cx.ask(Ask::Hub(hub::CONTROLS)),
-                    "heure" => cx.ask(Ask::Hub(hub::DAY)),
+                    "heure" | "temps" => cx.ask(Ask::Hub(hub::DAY)),
+                    "effort" => cx.s.act(Action::Monitor(crate::tools::mesures::Page::All)),
                     "notifs" => cx.ask(Ask::Hub(hub::NOTIFS)),
                     "son" => cx.toggle(Open::Sound),
                     _ => cx.ask(Ask::Hub(hub::CONTROLS)),
@@ -121,10 +148,44 @@ fn zones(p: &Painter, cx: &Look) -> Vec<(&'static str, &'static str, String, Str
     let mut v = vec![];
     // Sur une barre continue, chaque état est une icône à sa place, à distance égale : le volume se lit à son dessin, et son
     // chiffre au survol.
-    let calm = cx.v.cfg.fused();
+    let calm = cx.v.cfg.strip() || cx.v.cfg.single();
     let one = |w: f32| if calm { 36.0 } else { w };
     if !cx.v.cfg.corners() {
         return v;
+    }
+    // Le temps qu'il fait et l'effort du PC, d'abord : on les lit, on n'y touche presque jamais.
+    if cx.v.cfg.single() {
+        if let Some(w) = cx.v.weather.as_ref().filter(|_| cx.v.cfg.weather) {
+            let (g, say) = sky(w.code, w.day);
+            let deg = format!("{:.0}°", w.temp);
+            let wide = 28.0 + width(p, &deg, semi(12.0)) + 8.0;
+            v.push((
+                "temps",
+                g,
+                deg,
+                format!("{say} · {}\nClic : ta journée", w.place),
+                wide,
+            ))
+        }
+        if let Some(e) = cx.v.effort {
+            let [cpu, ram] = e.map(|x| x as f32 / 16.0);
+            let say = if ram > 0.9 {
+                "Mémoire presque pleine"
+            } else if cpu > 0.85 {
+                "Ton PC travaille dur"
+            } else if cpu > 0.4 {
+                "Ton PC est occupé"
+            } else {
+                "Ton PC est tranquille"
+            };
+            v.push((
+                "effort",
+                "",
+                String::new(),
+                format!("{say}\nClic : le Moniteur"),
+                36.0,
+            ))
+        }
     }
     let (g, net) = cx.v.net();
     v.push((

@@ -222,7 +222,7 @@ fn desk(p: &Painter, s: Rect, t: &Theme, style: Style, edge: Edge) {
     let strip = match style {
         Style::Lucarne => 0.0,
         Style::Mac => 7.0 * k,
-        Style::Pro => 12.0 * k,
+        Style::Pro => 0.0,
     };
     let high = mac || edge == Edge::Top;
     if strip > 0.0 {
@@ -792,7 +792,7 @@ impl Settings {
                     ui,
                     t,
                     "Place",
-                    "La barre entière change de bord, ses panneaux avec elle.",
+                    "Les îlots changent de bord, leurs panneaux avec eux.",
                     |ui| {
                         let e = self.c.edge;
                         let of = [Edge::Bottom, Edge::Top];
@@ -802,9 +802,9 @@ impl Settings {
                         }
                     },
                 );
-                fixed(ui, &mut self.c.mode, "Barre toujours visible")
+                fixed(ui, &mut self.c.mode, "Îlots toujours visibles")
             } else {
-                let (low, top) = if self.c.fused() {
+                let (low, top) = if self.c.strip() {
                     ("Dock toujours visible", "Barre du haut toujours visible")
                 } else {
                     ("Barre du bas toujours visible", "Encoche toujours visible")
@@ -812,7 +812,7 @@ impl Settings {
                 fixed(ui, &mut self.c.mode, low);
                 fixed(ui, &mut self.c.pill_mode, top)
             }
-            if !self.c.fused() {
+            if self.c.style == Style::Lucarne {
                 line(
                     ui,
                     t,
@@ -826,7 +826,7 @@ impl Settings {
                     },
                 );
             }
-            if !self.c.fused() {
+            if self.c.style == Style::Lucarne {
                 line(
                     ui,
                     t,

@@ -59,7 +59,7 @@ pub enum Style {
     /// La barre des menus en haut, un dock détaché en bas.
     #[serde(rename = "mac")]
     Mac,
-    /// Tout sur une seule barre, en bas ou en haut.
+    /// Trois îlots de verre sur une seule rangée, en bas ou en haut.
     #[serde(rename = "pro")]
     Pro,
 }
@@ -82,8 +82,8 @@ impl Style {
         ),
         (
             Style::Pro,
-            "Barre unique",
-            "Une seule barre : tes applications à gauche, l'heure au centre, l'état du PC à droite.",
+            "Îlots flottants",
+            "Une seule rangée, détachée du bord : trois îlots de verre teintés par ton fond d'écran. Applications, heure, état du PC.",
         ),
     ];
 }
@@ -309,15 +309,15 @@ impl Config {
         };
         (self.mode, self.pill_mode) = (show, show);
     }
-    /// L'encoche vit sur une barre continue.
-    pub fn fused(&self) -> bool {
-        self.style != Style::Lucarne
+    /// Une bande pleine court d'un côté à l'autre de l'écran, l'encoche posée dessus.
+    pub fn strip(&self) -> bool {
+        self.style == Style::Mac
     }
     /// Un dock détaché du bord, aux grandes icônes nues.
     pub fn dock(&self) -> bool {
         self.style == Style::Mac
     }
-    /// Tout tient sur une barre.
+    /// Tout tient sur une rangée d'îlots, d'un seul côté de l'écran.
     pub fn single(&self) -> bool {
         self.style == Style::Pro
     }
@@ -329,9 +329,9 @@ impl Config {
             Style::Pro => false,
         }
     }
-    /// L'état du PC à droite : au choix avec l'encoche seule, toujours sur une barre continue.
+    /// L'état du PC à droite : au choix avec l'encoche seule, toujours ailleurs.
     pub fn corners(&self) -> bool {
-        self.corner || self.fused()
+        self.corner || self.style != Style::Lucarne
     }
     /// L'heure au bout de la barre des menus, là où un Mac la montre. Ailleurs, l'encoche la porte.
     pub fn clock_in_status(&self) -> bool {
@@ -365,16 +365,12 @@ impl Config {
             (Style::Lucarne, false) => (6.0, 36.0),
             (Style::Mac, true) => (8.0, 60.0),
             (Style::Mac, false) => (0.0, 32.0),
-            (Style::Pro, _) => (0.0, 48.0),
+            (Style::Pro, _) => (8.0, 44.0),
         }
     }
-    /// L'encoche fermée, comptée de même : sur la barre unique, une capsule au milieu de sa hauteur.
+    /// L'encoche fermée, comptée de même.
     pub fn pill_row(&self) -> (f32, f32) {
-        if self.single() {
-            (6.0, 36.0)
-        } else {
-            self.row(false)
-        }
+        self.row(false)
     }
     /// Hauteur des applications.
     pub fn bar_h(&self) -> f32 {

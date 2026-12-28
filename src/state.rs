@@ -538,6 +538,7 @@ pub struct Stats {
     pub gpu: Option<f32>,
     pub temp: Option<f32>,
     pub top: Vec<(String, f32, u64)>,
+    pub effort: Option<[u8; 2]>, // processeur et mémoire en seizièmes : ne bouge que si cela se voit
     pub alert: Option<(&'static str, f32)>, // seulement quand il y a un vrai problème
     pub uptime: u64,
 }

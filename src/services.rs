@@ -745,12 +745,23 @@ fn stats(s: &S) {
         // Trois mesures de suite avant de déranger.
         hot = if bad.is_some() { (hot + 1).min(3) } else { 0 };
         let alert = bad.filter(|_| had || hot == 3).map(|(k, v)| (k, v.round()));
+        let step = |x: f32, was: Option<u8>| {
+            let x = x.clamp(0.0, 1.0) * 16.0;
+            // Il faut franchir le cran pour de bon : sinon la jauge tremblerait entre deux.
+            was.filter(|w| (x - *w as f32).abs() < 0.8)
+                .unwrap_or(x.round() as u8)
+        };
+        let was = s.get().stats.effort;
+        let effort = Some([
+            step(sy.global_cpu_usage() / 100.0, was.map(|w| w[0])),
+            step(ram, was.map(|w| w[1])),
+        ]);
         if level == 0 {
             s.update(|d| {
                 let st = &mut d.stats;
                 (st.ram_used, st.ram_total, st.temp) = (sy.used_memory(), sy.total_memory(), temp);
-                let c = st.alert != alert;
-                st.alert = alert;
+                let c = st.alert != alert || d.cfg.single() && st.effort != effort;
+                (st.alert, st.effort) = (alert, effort);
                 c
             });
             if left {
@@ -811,6 +822,7 @@ fn stats(s: &S) {
                     q.pop_front();
                 }
             }
+            st.effort = effort;
             st.cores = sy.cpus().iter().map(|c| c.usage() / 100.0).collect();
             (st.ram_used, st.ram_total, st.temp, st.gpu) =
                 (sy.used_memory(), sy.total_memory(), temp, gpu_busy);
