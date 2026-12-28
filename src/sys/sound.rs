@@ -191,7 +191,7 @@ fn read_audio(s: &S, l: &mut Link) -> Res<()> {
     };
     s.update(|d| {
         if same && !m && v != d.status.vol && d.cfg.hide_taskbar {
-            crate::haptic::volume()
+            crate::haptic::volume(v)
         }
         let n = (v, m, mic);
         let c = n != (d.status.vol, d.status.muted, d.status.mic_muted);

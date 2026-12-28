@@ -6,26 +6,23 @@ use std::{
     f32::consts::{PI, TAU},
     sync::{
         Mutex,
-        atomic::{AtomicBool, Ordering::Relaxed},
+        atomic::{AtomicBool, AtomicU32, Ordering::Relaxed},
         mpsc::{Receiver, Sender, channel},
     },
     time::{Duration, Instant},
 };
 
 pub const RATE: u32 = 48_000;
-/// Un cran de curseur : 12 ms, comme un petit moteur sous le doigt.
-const TICK: usize = 576;
+/// Un cran de curseur ou de volume : 25 ms.
+const TICK: usize = 1200;
 /// Après le dernier son, la sortie reste ouverte ce temps-là : le cran suivant part sans attendre.
 const LINGER: Duration = Duration::from_millis(1500);
 /// Deux crans plus proches ne font qu'un bourdonnement.
 const APART: Duration = Duration::from_millis(28);
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Cue {
-    /// Un curseur passe un cran.
+    /// Un curseur passe un cran, ou le volume du PC change par une touche ou une molette.
     Tick,
-    /// Le volume du PC change par une touche ou une molette.
-    #[cfg_attr(windows, allow(dead_code))] // Windows garde ses propres touches
-    Volume,
     /// Une notification.
     Notice,
     /// Un code de connexion est arrivé.
@@ -63,31 +60,36 @@ fn strike(out: &mut Vec<f32>, at: f32, hz: f32, secs: f32, gain: f32) {
         *x += gain * shape * tone
     }
 }
-/// Un choc court : une bosse douce, plus raide au départ qu'à l'arrivée.
-fn tap(n: usize, parts: &[(f32, f32)]) -> Vec<f32> {
+/// Une goutte mate : une seule onde ronde, dont la note tombe un peu en s'éteignant. Toujours la même, d'un cran à l'autre.
+fn drop(n: usize) -> Vec<f32> {
+    const FROM: f32 = 540.0;
+    const TO: f32 = 300.0;
+    let mut turn = 0.0f32;
     (0..n)
         .map(|i| {
-            let (t, k) = (i as f32 / RATE as f32, i as f32 / (n - 1) as f32);
-            let shape = (PI * k.powf(0.6)).sin().powi(2);
-            shape
-                * parts
-                    .iter()
-                    .map(|(hz, g)| g * (TAU * hz * t).sin())
-                    .sum::<f32>()
+            let k = i as f32 / (n - 1) as f32;
+            turn += TAU * (TO + (FROM - TO) * (-3.5 * k).exp()) / RATE as f32;
+            // Une bosse douce, plus raide au départ qu'à l'arrivée.
+            (PI * k.powf(0.5)).sin().powi(2) * turn.sin()
         })
         .collect()
 }
-/// Le son d'un moment, entre -1 et 1. Chacun a sa force ; le volume du PC fait le reste.
+/// La force du tic pour qu'il s'entende pareil à tout volume du PC : `v` de 0 à 1, ou un peu plus.
+/// Tout en bas, il a atteint sa pleine force et s'efface avec le reste.
+fn steady(v: f32) -> f32 {
+    // Ce que le système fait du volume affiché : un cube sous Linux, une courbe voisine du carré sous Windows.
+    const CURVE: f32 = if cfg!(windows) { 1.75 } else { 3.0 };
+    const HEARD: f32 = 0.034;
+    const MOST: f32 = 0.9;
+    (HEARD / v.max(0.01).powf(CURVE)).min(MOST)
+}
+/// Le son d'un moment, entre -1 et 1. Chacun a sa force et suit le volume du PC, sauf le tic, qui reste égal.
 pub fn synth(cue: Cue) -> Vec<f32> {
     let mut v = vec![];
     let peak = match cue {
         Cue::Tick => {
-            v = tap(TICK, &[(170.0, 1.0), (340.0, 0.25)]);
-            0.28
-        }
-        Cue::Volume => {
-            v = tap(TICK * 5 / 2, &[(262.0, 1.0), (523.0, 0.45), (1046.0, 0.12)]);
-            0.36
+            v = drop(TICK);
+            steady(f32::from_bits(LEVEL.load(Relaxed)))
         }
         Cue::Notice => {
             // Une quinte qui monte, posée sur son octave grave.
@@ -118,9 +120,12 @@ pub fn synth(cue: Cue) -> Vec<f32> {
 // ---------- quand ----------
 static ON: AtomicBool = AtomicBool::new(false); // muet tant que les réglages ne sont pas lus
 static MUSIC: AtomicBool = AtomicBool::new(false);
-/// Reprend les réglages et ce qui joue. Appelé à chaque image : deux valeurs à ranger, rien de plus.
+/// Le volume du PC, en bits de `f32`.
+static LEVEL: AtomicU32 = AtomicU32::new(0.5f32.to_bits());
+/// Reprend les réglages et ce qui joue. Appelé à chaque image : trois valeurs à ranger, rien de plus.
 pub fn follow(d: &Data) {
     ON.store(d.cfg.sounds, Relaxed);
+    LEVEL.store(d.status.vol.to_bits(), Relaxed);
     MUSIC.store(d.media.as_ref().is_some_and(|m| m.playing), Relaxed)
 }
 /// Le dernier cran entendu, et la dernière fois qu'un curseur de Lucarne a bougé.
@@ -138,16 +143,17 @@ pub fn slide(a: f32, b: f32) {
         play(Cue::Tick)
     }
 }
-/// Le volume du PC a changé. Si c'est un curseur de Lucarne, il s'est déjà fait entendre.
+/// Le volume du PC vient de passer à `v`. Si c'est un curseur de Lucarne, il s'est déjà fait entendre.
 #[cfg_attr(windows, allow(dead_code))]
-pub fn volume() {
+pub fn volume(v: f32) {
+    LEVEL.store(v.to_bits(), Relaxed);
     let mut l = LAST.lock().unwrap_or_else(|e| e.into_inner());
     if l.0.is_none_or(|t| t.elapsed() >= APART)
         && l.1
             .is_none_or(|t| t.elapsed() >= Duration::from_millis(250))
     {
         l.0 = Some(Instant::now());
-        play(Cue::Volume)
+        play(Cue::Tick)
     }
 }
 pub fn play(cue: Cue) {
@@ -216,14 +222,16 @@ impl Mix {
 #[cfg(test)]
 mod tests {
     use super::*;
-    const ALL: [Cue; 5] = [Cue::Tick, Cue::Volume, Cue::Notice, Cue::Code, Cue::Done];
+    const ALL: [Cue; 4] = [Cue::Tick, Cue::Notice, Cue::Code, Cue::Done];
     /// Sans clic (début, fin et pas entre deux points tout en douceur), jamais trop fort, et grave.
     #[test]
     fn sons_doux() {
         for cue in ALL {
             let v = synth(cue);
             let top = v.iter().fold(0.0f32, |m, x| m.max(x.abs()));
-            assert!((0.25..=0.6).contains(&top), "{cue:?} : crête {top}");
+            if cue != Cue::Tick {
+                assert!((0.25..=0.6).contains(&top), "{cue:?} : crête {top}")
+            }
             assert!(v[0].abs() < 1e-3 && v[v.len() - 1].abs() < 1e-3, "{cue:?}");
             let jump = v.windows(2).fold(0.0f32, |m, w| m.max((w[1] - w[0]).abs()));
             assert!(jump < 0.08, "{cue:?} : marche de {jump}");
@@ -232,7 +240,25 @@ mod tests {
             let hz = turns as f32 / 2.0 / (v.len() as f32 / RATE as f32);
             assert!(hz < 700.0, "{cue:?} : {hz} Hz");
         }
-        assert_eq!(synth(Cue::Tick).len(), 576, "12 ms à 48 kHz");
+        assert_eq!(synth(Cue::Tick).len(), 1200, "25 ms à 48 kHz");
+    }
+    /// Ce qui sort des enceintes ne bouge pas quand le volume change, et ne sature jamais.
+    #[test]
+    #[cfg(not(windows))]
+    fn tic_egal() {
+        let heard = |v: f32| 20.0 * (steady(v) * v.powi(3)).log10();
+        for v in [0.35, 0.5, 0.75, 1.0, 1.5] {
+            assert!((heard(v) - heard(0.5)).abs() < 0.1, "{v} : {} dB", heard(v))
+        }
+        assert!(heard(0.25) > heard(0.5) - 8.0, "encore là tout en bas");
+        assert!((0..=150).all(|v| steady(v as f32 / 100.0) <= 0.9));
+    }
+    /// La note tombe : moins d'allers-retours dans la seconde moitié.
+    #[test]
+    fn goutte() {
+        let v = drop(TICK * 4);
+        let turns = |x: &[f32]| x.windows(2).filter(|w| w[0] * w[1] < 0.0).count();
+        assert!(turns(&v[..TICK * 2]) > turns(&v[TICK * 2..]));
     }
     /// Pour les regarder de près : `LUCARNE_SONS=dossier cargo test sons_a_voir -- --ignored`.
     #[test]
