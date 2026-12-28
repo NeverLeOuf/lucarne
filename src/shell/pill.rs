@@ -1,6 +1,8 @@
 //! La pilule : l'heure la plupart du temps, puis ce qui se passe maintenant.
 use super::*;
 use crate::agents::News;
+use crate::grab::{self, Got};
+use crate::twice::Twice;
 use crate::vault::{self, Hush, Wanted};
 
 /// Un rappel laisse le temps de le lire et d'y aller.
@@ -12,6 +14,12 @@ const LATE: f32 = 180.0;
 const NEWS: f32 = 8.0;
 /// Une phrase copiée peut devenir un rendez-vous : proposé ce temps-là, puis oublié.
 const PLAN: f32 = 10.0;
+/// Une copie faite deux fois, ou un téléchargement fini : le temps de s'en servir.
+const TWICE: f32 = 10.0;
+const GRAB: f32 = 10.0;
+const DRAG_IT: &str = "à glisser où tu veux";
+const JOT: &str = "Garder en note";
+const COPY_IT: &str = "Copier";
 const NOTE_IT: &str = "Ajouter à l'agenda";
 const READ_IT: &str = "Ouvrir le mail";
 const IN_MAIL: &str = "Code par mail";
@@ -28,9 +36,11 @@ enum Mode {
     Done(bool),
     Agent(Box<News>),
     Code(Wanted),
-    Key(String),                 // un lien pour le coffre vient d'être copié
-    Remind(String),              // ce qu'on avait remis à plus tard
-    Back(String),                // ce qui s'est passé pendant une absence
+    Key(String),    // un lien pour le coffre vient d'être copié
+    Remind(String), // ce qu'on avait remis à plus tard
+    Back(String),   // ce qui s'est passé pendant une absence
+    Twice(Box<Twice>),
+    Got(Arc<Got>),
     Plan(Box<(String, String)>), // un rendez-vous copié : quoi, et quand
 }
 /// Compartiments de l'encoche : activités vivantes en priorité ; l'heure reste ici seulement si elle n'est pas à droite.
@@ -110,7 +120,11 @@ pub(super) struct Pill {
     later: Option<(String, Instant)>, // rappel de l'accueil
     code_at: Option<Instant>,
     trip: away::Away,
-    dated: Option<Instant>, // la proposition de rendez-vous déjà traitée
+    paired: Option<Instant>,     // la double copie déjà traitée
+    got: (u64, Option<Instant>), // le dernier téléchargement, et quand il s'est montré
+    got_due: Option<Instant>,    // il attend son tour
+    held: bool,                  // il est au bout de la souris
+    dated: Option<Instant>,      // la proposition de rendez-vous déjà traitée
 }
 impl Default for Pill {
     fn default() -> Self {
@@ -145,6 +159,10 @@ impl Default for Pill {
             code_at: None,
             later: None,
             trip: Default::default(),
+            paired: None,
+            got: (0, None),
+            got_due: None,
+            held: false,
             dated: None,
         }
     }
@@ -153,7 +171,10 @@ impl Pill {
     /// Elle montre un code ou un message, pas l'heure.
     #[cfg(windows)]
     pub fn private(&self) -> bool {
-        matches!(self.mode, Mode::Notif | Mode::Code(_) | Mode::Key(_))
+        matches!(
+            self.mode,
+            Mode::Notif | Mode::Code(_) | Mode::Key(_) | Mode::Twice(_)
+        )
     }
     /// Mérite d'apparaître même quand la barre est cachée.
     pub fn alert(&self) -> bool {
@@ -170,6 +191,8 @@ impl Pill {
                     | Mode::Remind(_)
                     | Mode::Back(_)
                     | Mode::Plan(_)
+                    | Mode::Twice(_)
+                    | Mode::Got(_)
             )
     }
     /// Le volume, quand le bureau ne le montre plus : même devant un plein écran, c'est la réponse à un geste.
@@ -191,6 +214,8 @@ impl Pill {
                 | Mode::Remind(_)
                 | Mode::Back(_)
                 | Mode::Plan(_)
+                | Mode::Twice(_)
+                | Mode::Got(_)
                 | Mode::Toast(_, true)
         )
     }
@@ -204,6 +229,10 @@ impl Pill {
         (self.notif_at, self.notif_due, self.flash, self.vol_at) = (None, None, None, None);
         self.news_due = None;
         (self.news.1, self.code_at, self.dev_at, self.done) = (None, None, None, None)
+    }
+    /// On est allé voir le message.
+    pub fn heard(&mut self) {
+        (self.notif_at, self.notif_due) = (None, None)
     }
     /// Dit une fois ce qui attend encore.
     pub fn remind(&mut self, s: String) {
@@ -230,6 +259,15 @@ impl Pill {
             self.notif_at = Some(Instant::now());
             self.notif_due = None
         }
+        // La réponse à un geste passe devant : ce qui arrive au même moment attend qu'elle ait fini.
+        let twice = v
+            .twice
+            .as_ref()
+            .filter(|t| fresh(Some(t.1), TWICE).is_some() && self.paired != Some(t.1))
+            .filter(|t| !matches!(t.0, Twice::Link(..)))
+            .map(|t| t.0.clone());
+        let hall = blind;
+        let blind = blind || twice.is_some();
         // Le temps qu'elle reste ne compte que si on peut la voir.
         if read {
             (self.notif_at, self.notif_due) = (None, None)
@@ -294,7 +332,7 @@ impl Pill {
             self.code_for = (v.asked.clone(), v.wanted.clone());
             self.code_at = (v.wanted != Wanted::Nothing).then(Instant::now)
         }
-        match self.trip.follow(away, blind && !read, v, &self.seen, now) {
+        match self.trip.follow(away, hall && !read, v, &self.seen, now) {
             away::Then::Nothing => {}
             away::Then::Alone if read => {}
             // Un code vient d'arriver : le recopier presse plus que le bilan.
@@ -336,7 +374,29 @@ impl Pill {
         {
             self.news.1 = (t.elapsed().as_secs_f32() < LATE).then(Instant::now)
         }
-        let m = if noted {
+        if let Some(g) = v.got.as_ref().filter(|g| g.n != self.got.0) {
+            (self.got, self.got_due, self.held) = ((g.n, Some(Instant::now())), None, false)
+        }
+        let told = v.agents.news.is_some() && fresh(self.news.1, NEWS).is_some();
+        if (blind || noted || told) && fresh(self.got.1, GRAB).is_some() {
+            self.got_due = self.got.1.take()
+        } else if !(blind || noted || told)
+            && let Some(t) = self.got_due.take()
+        {
+            self.got.1 = (t.elapsed().as_secs_f32() < LATE).then(Instant::now)
+        }
+        // Emporté : une fois lâché, il n'a plus rien à proposer.
+        if matches!(self.mode, Mode::Got(_)) && v.drag.mine {
+            self.held = true
+        } else if std::mem::take(&mut self.held) {
+            self.got.1 = None
+        }
+        let got = v.got.as_ref().filter(|g| {
+            g.busy && self.got.1.is_some() || self.held || fresh(self.got.1, GRAB).is_some()
+        });
+        let m = if let Some(x) = twice {
+            Mode::Twice(Box::new(x))
+        } else if noted {
             Mode::Notif
         } else if let Some(n) = v
             .agents
@@ -349,6 +409,8 @@ impl Pill {
             Mode::Back(s.words.clone())
         } else if let Some((s, undo)) = v.said() {
             Mode::Toast(s.into(), undo)
+        } else if let Some(g) = got {
+            Mode::Got(g.clone())
         } else if let Some((s, _)) = self.later.as_ref().filter(|l| l.1.elapsed() < REMIND) {
             Mode::Remind(s.clone())
         } else if let Some((s, _)) = v
@@ -488,12 +550,30 @@ impl Pill {
             Mode::Toast(s, true) => w(s) + 58.0 + w(UNDO) + 16.0,
             Mode::Toast(s, _) | Mode::Remind(s) | Mode::Back(s) => w(s) + 58.0,
             Mode::Plan(x) => w(&x.0).min(170.0) + width(p, &x.1, regular(12.0)) + w(NOTE_IT) + 86.0,
+            Mode::Twice(x) => match &**x {
+                Twice::Sum { ask, say, .. } => {
+                    width(p, ask, regular(13.0)).min(150.0)
+                        + w("  =  ")
+                        + w(say)
+                        + w(COPY_IT)
+                        + 90.0
+                }
+                Twice::Text(s) => w(&line(s)).min(200.0) + w(JOT) + 78.0,
+                Twice::Link(..) => 0.0,
+            },
+            Mode::Got(g) => {
+                w(&g.name()).min(220.0) + width(p, DRAG_IT, regular(12.0)) + w(todo(g)) + 86.0
+            }
             Mode::Volume | Mode::Light => 220.0,
             Mode::Flash(_, s) => w(s) + 58.0,
             Mode::Headset(n, _) => w(n) + 110.0,
             Mode::Done(_) => 220.0,
             Mode::Agent(n) => {
-                w(&n.title) + 12.0 + width(p, &n.body, regular(13.0)).min(180.0) + 60.0
+                w(&n.title)
+                    + 12.0
+                    + width(p, &n.body, regular(13.0)).min(180.0)
+                    + 60.0
+                    + key_room(p, cx)
             }
             Mode::Code(Wanted::One(_)) => 300.0,
             Mode::Code(k) => w(&which(k)) + 58.0,
@@ -541,6 +621,13 @@ impl Island for Pill {
         ui.set_opacity(base);
         if resp.hovered() {
             ui.ctx().set_cursor_icon(CursorIcon::PointingHand)
+        }
+        if let Mode::Got(g) = &self.mode {
+            cx.carry(ui, &resp, &g.files);
+            // Tant qu'on le regarde, il reste.
+            if resp.hovered() && self.got.1.is_some() {
+                self.got.1 = Some(Instant::now())
+            }
         }
         let lit = fade(
             ui.ctx(),
@@ -590,6 +677,45 @@ impl Island for Pill {
                         _ => cx.ask(Ask::Hub(hub::DAY)),
                     }
                 }
+                Mode::Twice(x) => {
+                    self.paired = cx.v.twice.as_ref().map(|t| t.1);
+                    match *x {
+                        Twice::Sum { copy, .. } => {
+                            cx.s.act(Action::Copy(copy));
+                            cx.s.toast("Résultat copié")
+                        }
+                        Twice::Text(s) => {
+                            let s = s.trim_end().replace("\r\n", "\n");
+                            let had = {
+                                let mut d = cx.s.get();
+                                let v = d.store.notes.as_deref().unwrap_or_default();
+                                let had = v.iter().any(|n| n.trim_end() == s);
+                                d.store.jot(&s);
+                                had
+                            };
+                            if had {
+                                cx.s.toast("Déjà dans tes notes")
+                            } else {
+                                cx.s.offer("Gardé dans tes notes", Back::Noted(s));
+                                cx.s.save_soon()
+                            }
+                        }
+                        Twice::Link(..) => {}
+                    }
+                }
+                Mode::Got(g) if g.busy => {}
+                Mode::Got(g) => match (g.act, g.files.first()) {
+                    (grab::Do::Extract, _) => grab::extract(cx.s, &g),
+                    (a, Some(f)) => {
+                        self.got.1 = None;
+                        cx.s.act(if a == grab::Do::Open {
+                            Action::Open(f.clone())
+                        } else {
+                            Action::Reveal(f.clone())
+                        })
+                    }
+                    _ => {}
+                },
                 Mode::Plan(_) => {
                     if let Some((p, at)) = cx.v.plan.clone() {
                         self.dated = Some(at);
@@ -812,6 +938,80 @@ impl Pill {
                     t.dim,
                 );
             }
+            Mode::Twice(x) => {
+                let (g, act) = match &**x {
+                    Twice::Sum { .. } => (ic::CALCULATOR, COPY_IT),
+                    _ => (ic::FILE_TEXT, JOT),
+                };
+                ico(g, t.accent);
+                let at = pos2(r.right() - 16.0, y);
+                let b = text(&p, at, Align2::RIGHT_CENTER, act, semi(13.0), t.accent);
+                let (at, room) = (pos2(tx, y), b.left() - 16.0 - tx);
+                let c = Align2::LEFT_CENTER;
+                match &**x {
+                    _ if cx.v.veil => {
+                        text(&p, at, c, piece::HIDDEN, semi(13.0), t.text);
+                    }
+                    Twice::Sum { ask, say, .. } => {
+                        // La réponse se lit toujours en entier ; la question se coupe.
+                        let ask = format!("{ask} =");
+                        let left = room - width(&p, say, semi(13.0)) - 8.0;
+                        let a = text_clip(&p, at, c, &ask, regular(13.0), t.dim, left);
+                        text(&p, pos2(a.right() + 8.0, y), c, say, semi(13.0), t.text);
+                    }
+                    Twice::Text(s) | Twice::Link(s, _) => {
+                        text_clip(&p, at, c, &line(s), semi(13.0), t.text, room);
+                    }
+                }
+            }
+            Mode::Got(g) => {
+                ico(
+                    match &g.files[..] {
+                        _ if cx.v.veil => ic::DOWNLOAD_SIMPLE,
+                        [f] => kind_icon(f, g.dir),
+                        _ => ic::DOWNLOAD_SIMPLE,
+                    },
+                    t.accent,
+                );
+                let b = text(
+                    &p,
+                    pos2(r.right() - 16.0, y),
+                    Align2::RIGHT_CENTER,
+                    todo(g),
+                    semi(13.0),
+                    if g.busy { t.dim } else { t.accent },
+                );
+                let name = if cx.v.veil {
+                    "Téléchargement fini".to_owned()
+                } else {
+                    g.name()
+                };
+                let room = b.left() - 16.0 - tx;
+                let a = text_clip(
+                    &p,
+                    pos2(tx, y),
+                    Align2::LEFT_CENTER,
+                    &name,
+                    semi(13.0),
+                    t.text,
+                    room,
+                );
+                let left = room - a.width() - 8.0;
+                // En entier, en bref, ou pas du tout : jamais coupé.
+                let hint = [DRAG_IT, "à glisser"]
+                    .into_iter()
+                    .find(|h| !g.busy && width(&p, h, regular(12.0)) <= left);
+                if let Some(h) = hint {
+                    text(
+                        &p,
+                        pos2(a.right() + 8.0, y),
+                        Align2::LEFT_CENTER,
+                        h,
+                        regular(12.0),
+                        t.dim,
+                    );
+                }
+            }
             Mode::Toast(s, _) | Mode::Remind(s) | Mode::Back(s) => {
                 ico(
                     if matches!(m, Mode::Back(_)) {
@@ -897,6 +1097,14 @@ impl Pill {
             Mode::Agent(n) => {
                 let (g, c) = agents::glyph(n, &t);
                 ico(g, c);
+                // La touche s'apprend là où elle sert.
+                let mut room = room;
+                if key_room(&p, cx) > 0.0 {
+                    let at = pos2(r.right() - 16.0, y);
+                    let k = &cx.v.go_key;
+                    text(&p, at, Align2::RIGHT_CENTER, k, regular(12.0), t.dim);
+                    room -= key_room(&p, cx)
+                }
                 let w = text_clip(
                     &p,
                     pos2(tx, y),
@@ -1325,6 +1533,31 @@ fn which(k: &Wanted) -> String {
     match k {
         Wanted::Many(s) if !s.is_empty() => format!("{s} : choisir le compte"),
         _ => "Choisir un code de connexion".into(),
+    }
+}
+/// La place de la touche, à droite d'une annonce.
+fn key_room(p: &Painter, cx: &Look) -> f32 {
+    match cx.v.go_key.as_str() {
+        "" => 0.0,
+        k => width(p, k, regular(12.0)) + 16.0,
+    }
+}
+/// Un texte copié, sur une ligne.
+fn line(s: &str) -> String {
+    s.split_whitespace()
+        .take(12)
+        .collect::<Vec<_>>()
+        .join(" ")
+        .chars()
+        .take(60)
+        .collect()
+}
+fn todo(g: &Got) -> &'static str {
+    match g.act {
+        _ if g.busy => "Extraction…",
+        grab::Do::Extract => "Extraire",
+        grab::Do::Open => "Ouvrir",
+        grab::Do::Show => "Voir le dossier",
     }
 }
 fn date_label(now: DateTime<Local>) -> String {

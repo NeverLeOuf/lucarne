@@ -13,12 +13,17 @@ pub(crate) const KEYS: [(char, &str, &str); 8] = [
     ('O', "Régler Lucarne", ic::GEAR_SIX),
 ];
 /// Ce qui se fait sans lettre.
-pub(super) const GESTURES: [(&str, &str, &str); 4] = [
+pub(super) const GESTURES: [(&str, &str, &str); 5] = [
     ("Ouvrir la palette", "Alt+Espace", ic::MAGNIFYING_GLASS),
     (
         "Toutes tes applications",
         if cfg!(windows) { "Win" } else { "Meta" },
         ic::SQUARES_FOUR,
+    ),
+    (
+        "QR code, résultat ou note de ta copie",
+        "Copier deux fois",
+        ic::COPY,
     ),
     ("Ouvrir l'icône n° 1 à 9", "Meta+1 à 9", ic::APP_WINDOW),
     (
@@ -28,6 +33,13 @@ pub(super) const GESTURES: [(&str, &str, &str); 4] = [
     ),
 ];
 
+/// L'aller-retour, sur une touche à lui.
+pub(crate) const GO: (char, &str, &str) = (
+    '\r',
+    "Aller à ce qui t'attend, puis revenir",
+    ic::ARROW_SQUARE_OUT,
+);
+
 /// Ce que fait chaque lettre, au clavier ou depuis la recherche.
 impl Shell {
     pub(super) fn key_do(&mut self, c: char) {
@@ -36,6 +48,7 @@ impl Shell {
             s.s.act(a)
         };
         match c {
+            '\r' => self.swing(),
             'J' => self.hub_at(hub::DAY),
             'P' => self.hub_at(hub::CONTROLS),
             'S' => self.toggle(Open::Sound),

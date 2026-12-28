@@ -1218,6 +1218,15 @@ impl Search {
                     };
                     (*what, how, *g, Do::Key(*c))
                 })
+                .chain(std::iter::once((
+                    keys::GO.1,
+                    match cx.v.go_key.as_str() {
+                        "" => "Entrée pour le faire".to_owned(),
+                        k => k.to_owned(),
+                    },
+                    keys::GO.2,
+                    Do::Key(keys::GO.0),
+                )))
                 .chain(
                     keys::GESTURES
                         .iter()

@@ -507,6 +507,7 @@ const ALT: i32 = 0x0800_0000;
 const META: i32 = 0x1000_0000;
 const SHIFT: i32 = 0x0200_0000;
 const CTRL: i32 = 0x0400_0000;
+const ENTER: i32 = 0x0100_0004;
 const SPACE: i32 = 0x20;
 const V: i32 = 0x56;
 pub(super) const META_KEY: i32 = 16_777_250; // la touche Meta seule
@@ -561,6 +562,11 @@ fn hotkeys(s: &S) -> Option<()> {
         ),
     ];
     let row = digit_row();
+    all.push((
+        "go".into(),
+        crate::shell::keys::GO.1.into(),
+        vec![META | ENTER, META | CTRL | ENTER],
+    ));
     all.push((
         "guide".into(),
         "Aide et raccourcis".into(),
@@ -617,6 +623,14 @@ fn hotkeys(s: &S) -> Option<()> {
                 format!("Meta+Alt+{n}")
             };
             s.get().app_keys.insert(n, k);
+        }
+        if name == "go" {
+            // Changée dans les réglages du bureau, elle ne se devine pas : on ne dit que celles qu'on a choisies.
+            s.get().go_key = match free.first() {
+                Some(k) if *k == META | ENTER => "Meta+Entrée".into(),
+                Some(k) if *k == META | CTRL | ENTER => "Meta+Ctrl+Entrée".into(),
+                _ => String::new(),
+            }
         }
         if free.is_empty() {
             eprintln!("lucarne : aucun raccourci libre pour « {label} »")
@@ -1235,7 +1249,7 @@ fn notif_loop(s: &S) -> zbus::Result<()> {
             HashMap<String, OwnedValue>,
             i32,
         );
-        let Ok((app, _, _, title, body, ..)) = m.body().deserialize::<N>() else {
+        let Ok((app, _, _, title, body, _, hints, _)) = m.body().deserialize::<N>() else {
             continue;
         };
         let (title, body) = (strip_tags(&title), strip_tags(&body));
@@ -1244,7 +1258,12 @@ fn notif_loop(s: &S) -> zbus::Result<()> {
         } else {
             title
         };
-        super::notified(s, &app, title, body);
+        let id = hints
+            .get("desktop-entry")
+            .and_then(|v| <&str>::try_from(v).ok())
+            .filter(|x| !x.is_empty())
+            .unwrap_or(&app);
+        super::notified(s, &app, id, title, body);
     }
     Ok(())
 }

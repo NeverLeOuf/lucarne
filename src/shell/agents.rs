@@ -70,6 +70,18 @@ impl Seen {
                 })
             })
     }
+    /// Celui qui attend vraiment : une question d'abord, puis une réponse pas encore lue.
+    pub fn next<'a>(&self, v: &'a View) -> Option<&'a Agent> {
+        let phase = self.say(v).map(|s| s.phase)?;
+        (phase != Phase::Works)
+            .then(|| {
+                v.agents
+                    .list
+                    .iter()
+                    .find(|a| a.phase == phase && !self.has(a))
+            })
+            .flatten()
+    }
     /// Mène au terminal de l'agent.
     pub fn go(&mut self, id: &str, cx: &mut Cx) {
         let v = cx.v;
@@ -82,6 +94,7 @@ impl Seen {
             self.add(a)
         }
         if a.is_some_and(|a| show(cx.s, a, &v.windows)) {
+            cx.ask(Ask::Hop);
             cx.go(Open::None)
         } else if cx.open == Open::Agents {
             cx.s.toast("Fenêtre introuvable")

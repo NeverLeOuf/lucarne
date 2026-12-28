@@ -72,6 +72,7 @@ panels! {
     Codes codes: vault::Codes, Pill;
     Shelf shelf: shelf::Shelf, Pill;
     Card headset: headset::Card, Pill;
+    Beam beam: beam::Beam, Pill;
     Net net: net::Net, Under(Slot::Status);
     Bluetooth bluetooth: bluetooth::Bluetooth, Under(Slot::Status);
     Sound sound: sound::Sound, Under(Slot::Status);
@@ -118,6 +119,7 @@ pub(super) enum Ask {
     Key(char),              // ce que fait un raccourci
     Learn(Tip),
     Welcomed,
+    Hop,   // on part vers une autre fenêtre : de quoi en revenir
     Setup, // les étapes de l'accueil remises à plus tard
 }
 

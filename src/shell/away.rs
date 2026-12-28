@@ -202,6 +202,7 @@ mod tests {
             at: ago(m),
             code: None,
             mail: None,
+            app: String::new(),
         };
         let mut v = View::default();
         let seen = agents::Seen::default();

@@ -536,6 +536,7 @@ impl Host {
         }
         drop(f);
         let to = free(&to)?;
+        crate::grab::ours(&to);
         if let Err(e) = std::fs::rename(&part.0, &to) {
             let _ = std::fs::remove_file(&to);
             return Err(e);

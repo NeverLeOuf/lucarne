@@ -244,6 +244,10 @@ pub fn calc(s: &str) -> Option<f64> {
     p.ws();
     (p.i == p.s.len() && v.is_finite()).then_some(v)
 }
+/// Un calcul posé sur une ligne, déjà écrit comme on le lit.
+pub fn sum(s: &str) -> Option<String> {
+    calc_line(s)
+}
 fn calc_line(s: &str) -> Option<String> {
     let s = s.trim_end_matches([' ', '=']);
     // Un nombre seul n'est pas un calcul.

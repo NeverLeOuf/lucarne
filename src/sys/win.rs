@@ -268,6 +268,12 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                     && STATE.get().is_some_and(|s| s.get().cfg.clipboard)
                 {
                     Some(Cmd::Clip)
+                } else if WIN.load(Relaxed)
+                    && vk == VK_RETURN
+                    // Avec Ctrl, c'est le Narrateur.
+                    && unsafe { GetAsyncKeyState(VK_CONTROL.0 as i32) } >= 0
+                {
+                    Some(Cmd::Go)
                 } else {
                     None
                 };
@@ -318,6 +324,9 @@ fn keys() {
                 &windows::core::GUID::from_u128(0xa7ad8041_b45a_4cae_87a3_eecbb468a9e1),
                 DEVICE_NOTIFY_WINDOW_HANDLE,
             );
+        }
+        if let Some(s) = STATE.get() {
+            s.get().go_key = "Win+Entrée".into()
         }
         let h = SetWindowsHookExW(WH_KEYBOARD_LL, Some(hook), Some(m.into()), 0);
         // Filet de sécurité : si le hook est absent ou retiré par Windows, le raccourci officiel répond.
@@ -1236,6 +1245,62 @@ fn follow(root: &Path, tx: &std::sync::mpsc::Sender<Option<PathBuf>>) {
                     break;
                 }
                 at += int(0);
+            }
+        }
+        let _ = CloseHandle(h);
+    }
+}
+
+/// Chaque changement de nom dans ce dossier : ce qui s'est passé (2 parti, 4 ancien nom, 5 nouveau nom), et le nom.
+pub fn names(dir: &Path, mut f: impl FnMut(Vec<(u32, String)>)) {
+    unsafe {
+        let Ok(h) = CreateFileW(
+            &HSTRING::from(dir),
+            FILE_LIST_DIRECTORY.0,
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+            None,
+            OPEN_EXISTING,
+            FILE_FLAG_BACKUP_SEMANTICS,
+            None,
+        ) else {
+            return;
+        };
+        let mut buf = vec![0u32; 4096];
+        loop {
+            let mut n = 0;
+            if ReadDirectoryChangesW(
+                h,
+                buf.as_mut_ptr().cast(),
+                (buf.len() * 4) as u32,
+                false,
+                FILE_NOTIFY_CHANGE_FILE_NAME,
+                Some(&mut n),
+                None,
+                None,
+            )
+            .is_err()
+            {
+                break;
+            }
+            let b = std::slice::from_raw_parts(buf.as_ptr().cast::<u8>(), n as usize);
+            let (mut at, mut v) = (0, vec![]);
+            while let Some(e) = b.get(at..at + 12) {
+                let int = |k: usize| u32::from_le_bytes([e[k], e[k + 1], e[k + 2], e[k + 3]]);
+                let end = (at + 12 + int(8) as usize).min(b.len());
+                let name: Vec<u16> = b[at + 12..end]
+                    .as_chunks::<2>()
+                    .0
+                    .iter()
+                    .map(|c| u16::from_le_bytes(*c))
+                    .collect();
+                v.push((int(4), String::from_utf16_lossy(&name)));
+                if int(0) == 0 {
+                    break;
+                }
+                at += int(0) as usize
+            }
+            if !v.is_empty() {
+                f(v)
             }
         }
         let _ = CloseHandle(h);
