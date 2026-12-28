@@ -188,7 +188,9 @@ pub(super) fn draw(
             x(a),
             x(b),
             6.0,
-            t.accent.gamma_multiply(if gone { 0.4 } else { 1.0 }),
+            e.hue
+                .map_or(t.accent, |h| feed_color(h, &t))
+                .gamma_multiply(if gone { 0.4 } else { 1.0 }),
         );
     }
     for h in (0..=24).step_by(3).filter(|h| *h as f32 >= from) {

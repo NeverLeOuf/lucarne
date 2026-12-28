@@ -55,11 +55,30 @@ impl MailProvider {
     pub fn port(self) -> u16 {
         993
     }
+    /// Microsoft n'accepte plus aucun mot de passe par IMAP depuis septembre 2024 : seul le transfert vers une autre boîte marche.
+    pub fn closed(self) -> bool {
+        self == MailProvider::Outlook
+    }
+    /// Le service d'après l'adresse, dès qu'elle est écrite.
+    pub fn of(email: &str) -> Option<MailProvider> {
+        let host = email.trim().rsplit_once('@')?.1.to_lowercase();
+        let name = host.split('.').next().unwrap_or_default();
+        match host.as_str() {
+            "gmail.com" | "googlemail.com" => Some(MailProvider::Gmail),
+            "icloud.com" | "me.com" | "mac.com" => Some(MailProvider::ICloud),
+            _ if host.contains('.') && ["outlook", "hotmail", "live", "msn"].contains(&name) => {
+                Some(MailProvider::Outlook)
+            }
+            _ => None,
+        }
+    }
     /// Page officielle pour créer un mot de passe d'application en 1 clic.
     pub fn help_url(self) -> Option<&'static str> {
         match self {
             MailProvider::Gmail => Some("https://myaccount.google.com/apppasswords"),
-            MailProvider::Outlook => Some("https://account.live.com/proofs/manage/additional"),
+            MailProvider::Outlook => {
+                Some("https://outlook.live.com/mail/0/options/mail/forwarding")
+            }
             MailProvider::ICloud => Some("https://account.apple.com/account/manage"),
             MailProvider::Imap => None,
         }
@@ -67,13 +86,13 @@ impl MailProvider {
     pub fn guide(self) -> &'static str {
         match self {
             MailProvider::Gmail => {
-                "Crée un « Mot de passe d'application » Google (16 lettres), puis colle-le ci-dessous."
+                "Sur la page Google, donne un nom (« Lucarne »), puis copie les 16 lettres. La validation en deux étapes doit être active."
             }
             MailProvider::Outlook => {
-                "Active IMAP dans Outlook et crée un mot de passe d'application Microsoft."
+                "Depuis 2024, Microsoft refuse les mots de passe d'application. La solution : faire suivre tes messages Outlook vers une boîte Gmail ou iCloud, puis relier celle-ci."
             }
             MailProvider::ICloud => {
-                "Crée un mot de passe spécifique à une app depuis ton compte Apple."
+                "Sur la page Apple : Connexion et sécurité → Mots de passe pour applications. L'identification à deux facteurs doit être active."
             }
             MailProvider::Imap => {
                 "Indique ton serveur IMAP sécurisé (TLS, port 993), ton adresse et ton mot de passe."
@@ -553,5 +572,15 @@ mod tests {
         assert_eq!(MailProvider::Outlook.host(), "outlook.office365.com");
         assert_eq!(MailProvider::ICloud.host(), "imap.mail.me.com");
         assert!(MailProvider::Gmail.help_url().is_some());
+        for (email, want) in [
+            ("a@gmail.com", Some(MailProvider::Gmail)),
+            (" A@Me.com ", Some(MailProvider::ICloud)),
+            ("a@hotmail.fr", Some(MailProvider::Outlook)),
+            ("a@live", None),
+            ("a@exemple.fr", None),
+            ("a", None),
+        ] {
+            assert_eq!(MailProvider::of(email), want, "{email}")
+        }
     }
 }

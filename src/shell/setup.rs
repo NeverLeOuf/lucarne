@@ -14,8 +14,6 @@ use std::sync::Mutex;
 
 /// Une étape remise revient un jour plus tard.
 const DAY: i64 = 24 * 3600;
-/// Adresse de l'agenda Google à copier.
-const GOOGLE: &str = "https://calendar.google.com/calendar/r/settings";
 
 /// Ce qu'on tape pendant le parcours, et où l'on en est.
 #[derive(Default)]
@@ -26,6 +24,7 @@ pub(super) struct Setup {
     feed: String,
     key: String,
     fault: Option<String>,
+    guide: Option<agendas::Guide>, // le chemin montré vers l'adresse de l'agenda
     pub found: Option<Arc<Mutex<Option<Vec<Kind>>>>>, // agents trouvés sur ce PC ; rien : on cherche encore
 }
 impl Setup {
@@ -139,6 +138,10 @@ impl Welcome {
             t.text,
         );
         let fault = self.setup.fault.clone();
+        let sub = match self.setup.guide {
+            Some(g) if step == Step::Day => g.steps()[0],
+            _ => sub,
+        };
         text_clip(
             &q,
             pos2(x, r.top() + 70.0),
@@ -162,36 +165,44 @@ impl Welcome {
                     false,
                     cx,
                 );
-                let where_w = width(&p, "Où la trouver ?", regular(13.0)) + 12.0;
+                // Google, iCloud : la page s'ouvre, et le chemin prend la place de la phrase du haut.
+                let words = agendas::Guide::ALL.map(|g| (g, agendas::source(g.url())));
+                let widths = words.map(|w| width(&p, w.1, regular(13.0)) + 16.0);
                 enter |= entry(
                     ui,
                     row(1.0),
-                    where_w,
+                    widths.iter().sum::<f32>() + 4.0,
                     ("Ton agenda", "Adresse iCal, facultative"),
                     &mut self.setup.feed,
                     true,
                     cx,
                 );
-                let c = Rect::from_min_max(
-                    pos2(right - where_w, row(1.0).top() + 6.0),
-                    pos2(right, row(1.0).bottom() - 6.0),
-                );
-                let (resp, h) = hot(ui, c, "où est l'adresse");
-                text(
-                    &p,
-                    pos2(right, c.center().y),
-                    Align2::RIGHT_CENTER,
-                    "Où la trouver ?",
-                    regular(13.0),
-                    t.dim.lerp_to_gamma(t.text, h),
-                );
-                if resp
-                    .on_hover_text(
-                        "Google Agenda : choisis ton agenda à gauche, « Intégrer l'agenda », puis copie l'« Adresse secrète au format iCal »",
-                    )
-                    .clicked()
-                {
-                    cx.s.act(Action::Url(GOOGLE.into()))
+                let mut x = right + 8.0;
+                for (i, (g, say)) in words.into_iter().enumerate().rev() {
+                    let c = Rect::from_min_max(
+                        pos2(x - widths[i], row(1.0).top() + 6.0),
+                        pos2(x, row(1.0).bottom() - 6.0),
+                    );
+                    x -= widths[i];
+                    let (resp, h) = hot(ui, c, ("où est l'adresse", i));
+                    let on = self.setup.guide == Some(g);
+                    text(
+                        &p,
+                        c.center(),
+                        Align2::CENTER_CENTER,
+                        say,
+                        regular(13.0),
+                        t.dim
+                            .lerp_to_gamma(t.accent, on as u8 as f32)
+                            .lerp_to_gamma(t.text, h),
+                    );
+                    if resp
+                        .on_hover_text(format!("Ouvrir {} et voir où trouver l'adresse", g.name()))
+                        .clicked()
+                    {
+                        (self.setup.guide, self.setup.fault) = (Some(g), None);
+                        cx.s.act(Action::Url(g.url().into()))
+                    }
                 }
             }
             Step::Phone => {
@@ -207,7 +218,11 @@ impl Welcome {
                 .enumerate()
                 {
                     if self.gesture(ui, r, i, done, say, "", "Ouvrir", cx) {
-                        cx.go(go)
+                        if go == Open::Phone {
+                            phone::pair(cx)
+                        } else {
+                            cx.go(go)
+                        }
                     }
                 }
             }
@@ -311,7 +326,7 @@ impl Welcome {
                     return Ok(true);
                 }
                 drop(d);
-                cx.go(Open::Phone);
+                phone::pair(cx);
                 Ok(false)
             }
             Step::Ai => {

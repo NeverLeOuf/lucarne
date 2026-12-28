@@ -9,6 +9,12 @@ use zeroize::Zeroizing;
 
 const LINE: f32 = 56.0;
 const ROWS: usize = 6;
+/// Les codes par SMS ne passent pas par Lucarne : le téléphone les envoie au PC comme une notification, et l'encoche les propose.
+const SMS: &str = if cfg!(windows) {
+    "Codes par SMS : relie ton iPhone ou Android avec « Mobile connecté », ils s'affichent dans l'encoche."
+} else {
+    "Codes par SMS : relie un Android avec KDE Connect, ils s'affichent dans l'encoche. Un iPhone ne les donne pas à Linux."
+};
 
 #[derive(Default)]
 struct ScanSlot {
@@ -87,7 +93,7 @@ impl Codes {
         self.err = None;
         let slot = self.scan.clone();
         let s = cx.s.clone();
-        cx.s.toast("Sélectionne ou affiche le QR code 2FA à l'écran…");
+        cx.s.toast("Encadre le QR code affiché par le site");
         spawn("qr-2fa", move || {
             let res = crate::qr::scan_screen_otp();
             if let Ok(uri) = &res {
@@ -138,14 +144,14 @@ impl Panel for Codes {
             0.0
         };
         let h = if self.mail_wizard {
-            let extra = if self.mail_provider == MailProvider::Imap {
-                56.0
-            } else {
-                0.0
+            let extra = match self.mail_provider {
+                MailProvider::Imap => 8.0,
+                p if p.closed() => -148.0,
+                _ => 16.0,
             };
             378.0 + extra
         } else if self.form(v) {
-            356.0
+            444.0
         } else if v.state != State::Ready {
             176.0
         } else {
@@ -542,18 +548,17 @@ impl Codes {
             let g = ui.painter().layout(s.to_owned(), regular(12.0), c, w - 8.0);
             ui.painter().galley(pos2(l + 4.0, y), g, c);
         };
-        // Actions 1-clic en haut : Scanner un QR code 2FA à l'écran + Connecter mes codes par e-mail
-        let top_y = r.top() + 50.0;
-        let qr_w = (w - 8.0) * 0.54;
-        let qr_r = Rect::from_min_size(pos2(l, top_y), vec2(qr_w, 36.0));
+        // Les deux façons qui ne demandent rien à recopier, puis les SMS, puis la clé à la main.
+        let mut top_y = r.top() + 50.0;
+        let wide = |y: f32| Rect::from_min_size(pos2(l, y), vec2(w, 36.0));
         if action_pill(
             ui,
-            qr_r,
+            wide(top_y),
             ic::CAMERA,
             if scanning {
-                "Lecture du QR code…"
+                "Encadre le QR code…"
             } else {
-                "Scanner un QR 2FA à l'écran"
+                "Scanner un QR code 2FA sur mon écran"
             },
             true,
             "form-scan-qr",
@@ -562,13 +567,11 @@ impl Codes {
         {
             self.start_scan(cx);
         }
-        let mail_r =
-            Rect::from_min_size(pos2(qr_r.right() + 8.0, top_y), vec2(w - qr_w - 8.0, 36.0));
         if action_pill(
             ui,
-            mail_r,
+            wide(top_y + 44.0),
             ic::ENVELOPE,
-            "Codes par e-mail",
+            "Recevoir mes codes par e-mail",
             false,
             "form-mail-wizard",
             &t,
@@ -576,10 +579,12 @@ impl Codes {
             self.open_mail_wizard(cx);
             return;
         }
+        say(ui, top_y + 92.0, SMS, t.dim);
+        top_y += 88.0;
         say(
             ui,
             top_y + 44.0,
-            "Ou ajoute un compte à la main : devant le QR code du site, choisis « Saisir la clé » puis colle-la ici.",
+            "Ou à la main : devant le QR code du site, choisis « Saisir la clé ».",
             t.dim,
         );
         let field = |ui: &mut Ui, n: usize, s: &mut String, name: &str, hint: &str, hide: bool| {
@@ -751,11 +756,15 @@ impl Codes {
                 ui,
                 help_r,
                 ic::ARROW_SQUARE_OUT,
-                &format!(
-                    "Créer un mot de passe d'application {}",
-                    self.mail_provider.name()
-                ),
-                false,
+                &if self.mail_provider.closed() {
+                    "Faire suivre mes messages Outlook".to_owned()
+                } else {
+                    format!(
+                        "Créer un mot de passe d'application {}",
+                        self.mail_provider.name()
+                    )
+                },
+                true,
                 "mail-help-url",
                 &t,
             ) {
@@ -764,6 +773,20 @@ impl Codes {
             y += 38.0;
         }
 
+        let fy = cx.brim - 48.0;
+        if self.mail_provider.closed() {
+            // Rien à remplir ici : la boîte qui reçoit, elle, se relie.
+            let q = Rect::from_min_size(pos2(l, fy), vec2(174.0, 32.0));
+            if cx.chip(ui, q, "Relier Gmail", "mail-vers-gmail") {
+                (self.mail_provider, self.focus) = (MailProvider::Gmail, true);
+                self.mail_email.clear()
+            }
+            let q = Rect::from_min_size(pos2(q.right() + 8.0, fy), vec2(88.0, 32.0));
+            if cx.chip(ui, q, "Retour", "mail-retour") {
+                self.mail_wizard = false
+            }
+            return;
+        }
         // Étape 2 : champs (Adresse, Mot de passe d'application, Serveur si IMAP)
         let mut field = |id_n: usize, s: &mut String, label: &str, hint: &str, hide: bool| {
             title(ui.painter(), pos2(l + 4.0, y + 6.0), label, &t);
@@ -813,6 +836,12 @@ impl Codes {
         if std::mem::take(&mut self.focus) {
             first.request_focus();
         }
+        // L'adresse dit déjà le service : rien à choisir.
+        if first.changed()
+            && let Some(p) = MailProvider::of(&self.mail_email)
+        {
+            self.mail_provider = p
+        }
 
         let status = if m.busy {
             ("Connexion sécurisée en cours…", t.accent)
@@ -832,7 +861,6 @@ impl Codes {
         let sg = p.layout(status.0.to_owned(), regular(12.0), status.1, w - 8.0);
         p.galley(pos2(l + 4.0, y), sg, status.1);
 
-        let fy = cx.brim - 48.0;
         let conn_r = Rect::from_min_size(pos2(l, fy), vec2(174.0, 32.0));
         if action_pill(
             ui,

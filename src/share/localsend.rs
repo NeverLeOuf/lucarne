@@ -677,10 +677,7 @@ fn open(s: &S, id: Identity, ports: &[u16], dir: PathBuf) -> Result<(Arc<Host>, 
     let tcp = tcp.ok_or_else(|| format!("Le port {CAST} est déjà pris"))?;
     let port = tcp.local_addr().map_err(|e| e.to_string())?.port();
     let tls = id.server()?;
-    let name = clean(
-        &sysinfo::System::host_name().unwrap_or_else(|_| "PC".into()),
-        40,
-    );
+    let name = clean(super::pc_name(), 40);
     let me = Arc::new(Me { id, name, port });
     let off = Arc::new(AtomicBool::new(false));
     let close = Close {

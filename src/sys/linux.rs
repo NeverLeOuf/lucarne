@@ -33,7 +33,7 @@ pub(super) fn session() -> Option<&'static Connection> {
     })
     .as_ref()
 }
-fn system() -> Option<&'static Connection> {
+pub(super) fn system() -> Option<&'static Connection> {
     static C: OnceLock<Option<Connection>> = OnceLock::new();
     C.get_or_init(|| {
         connection::Builder::system()
@@ -726,7 +726,7 @@ pub fn search_key() -> String {
 fn read(p: impl AsRef<Path>) -> Option<String> {
     std::fs::read_to_string(p).ok().map(|s| s.trim().to_owned())
 }
-fn sysfs(class: &str) -> Vec<PathBuf> {
+pub(super) fn sysfs(class: &str) -> Vec<PathBuf> {
     std::fs::read_dir(format!("/sys/class/{class}"))
         .map(|d| d.flatten().map(|e| e.path()).collect())
         .unwrap_or_default()
@@ -1328,20 +1328,18 @@ pub fn act(s: &S, a: Action) -> Result<(), String> {
             .set_property("WirelessEnabled", on)
             .map_err(|e| e.to_string()),
         Action::Bluetooth(on) => {
-            let o = bluez();
-            let (path, _) = o
-                .iter()
-                .find(|(_, i)| i.contains_key("org.bluez.Adapter1"))
-                .ok_or("Aucun adaptateur Bluetooth")?;
-            proxy(
-                system().ok_or("Le système ne répond pas")?,
-                "org.bluez",
-                path.as_str(),
-                "org.bluez.Adapter1",
-            )
-            .ok_or("Le Bluetooth ne répond pas")?
-            .set_property("Powered", on)
-            .map_err(|e| e.to_string())
+            let s = s.clone();
+            // À part : la fenêtre du mot de passe peut rester ouverte longtemps.
+            spawn("bluetooth", move || {
+                if let Err(e) = super::headset::power(on) {
+                    s.toast(e);
+                    s.update(|d| {
+                        d.status.bt = d.status.bt.map(|_| !on);
+                        true
+                    })
+                }
+            });
+            Ok(())
         }
         Action::Brightness(v) => {
             let (p, m) = backlight().ok_or("Pas d'écran réglable")?;

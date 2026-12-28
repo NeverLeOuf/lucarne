@@ -287,7 +287,14 @@ impl Pill {
             .as_ref()
             .filter(|d| d.0.elapsed().as_secs_f32() < 4.0)
         {
-            Mode::Headset(n.clone(), *b)
+            // Sa batterie arrive souvent un instant après lui.
+            let now = v
+                .headsets
+                .iter()
+                .flat_map(|h| h.iter())
+                .find(|h| h.name == *n)
+                .and_then(|h| h.left());
+            Mode::Headset(n.clone(), now.or(*b))
         } else {
             Mode::Time
         };

@@ -9,6 +9,8 @@ const STRIP: f32 = 66.0;
 const PAGES: [Kind; 4] = [Kind::Cpu, Kind::Ram, Kind::Disk, Kind::Net];
 /// Minuteur de la Journée, écart compris.
 const QUICK: f32 = 48.0;
+/// Le téléphone, sous les outils, écart compris.
+const PHONE: f32 = 64.0;
 /// Le champ des rendez-vous.
 const RDV: &str = "rendez-vous à écrire";
 
@@ -83,6 +85,8 @@ impl Panel for Hub {
                         + GAP
                         + QUICK
                         + if cx.v.media.is_some() { STRIP } else { 0.0 }
+                } else if self.tab == 2 {
+                    PHONE
                 } else if self.tab == 5 {
                     44.0
                 } else {
@@ -418,20 +422,13 @@ impl Hub {
         );
         // Rendez-vous
         let (c, p) = cx.rise(ui, base, card(0.0), 5);
-        title(
-            &p,
-            c.min + vec2(16.0, 20.0),
-            &if sel == today {
-                "Rendez-vous".to_owned()
-            } else {
-                format!(
-                    "{} {}",
-                    DAYS[sel.weekday().num_days_from_monday() as usize],
-                    sel.day()
-                )
-            },
-            &t,
-        );
+        let day_name = |d: NaiveDate| {
+            format!(
+                "{} {}",
+                DAYS[d.weekday().num_days_from_monday() as usize],
+                d.day()
+            )
+        };
         let mut ev: Vec<&Event> =
             cx.v.events
                 .iter()
@@ -447,7 +444,24 @@ impl Hub {
         if sel == today {
             ev.sort_by_key(|e| (e.at.date_naive().max(today), e.all_day, e.at))
         }
+        // Journée vide : le prochain, et lui seul. Le reste attend son tour.
+        let rest = sel == today && !ev.iter().any(|e| e.on(today));
+        if rest {
+            ev.truncate(1)
+        }
         let more = ev.len().saturating_sub(3);
+        title(
+            &p,
+            c.min + vec2(16.0, 20.0),
+            &if sel != today {
+                day_name(sel)
+            } else if rest && !ev.is_empty() {
+                "Prochain rendez-vous".into()
+            } else {
+                "Rendez-vous".into()
+            },
+            &t,
+        );
         let all = Rect::from_min_max(
             pos2(c.right() - 104.0, c.top() + 6.0),
             pos2(c.right() - 8.0, c.top() + 34.0),
@@ -477,9 +491,50 @@ impl Hub {
                 regular(13.0),
                 t.dim,
             );
+            let q = Rect::from_min_size(c.min + vec2(8.0, 68.0), vec2(200.0, 32.0));
+            if cx.s.get().feeds.is_empty()
+                && cx.chip(ui, q, "Relier Google ou iCloud", "hub-agendas")
+            {
+                cx.ask(Ask::Settings("Données"))
+            }
         }
-        for (i, e) in ev.iter().take(3).enumerate() {
+        // Sa couleur dit de quel agenda il vient.
+        let mark = |e: &Event, y: f32, h: f32| {
+            if let Some(hue) = e.hue {
+                rr(
+                    &p,
+                    Rect::from_min_size(pos2(c.left() + 8.0, y - h / 2.0), vec2(3.0, h)),
+                    FULL,
+                    feed_color(hue, &t),
+                )
+            }
+        };
+        if let Some(e) = ev.first().filter(|_| rest) {
+            let day = e.at.date_naive();
+            let when = if e.all_day {
+                day_name(day)
+            } else {
+                format!("{} à {}", day_name(day), e.at.format("%H:%M"))
+            };
+            mark(e, c.top() + 57.0, 36.0);
+            for (s, y, f, k) in [
+                (&e.title, 48.0, semi(15.0), t.text),
+                (&when, 68.0, regular(13.0), t.dim),
+            ] {
+                text_clip(
+                    &p,
+                    c.min + vec2(16.0, y),
+                    Align2::LEFT_CENTER,
+                    s,
+                    f,
+                    k,
+                    cw - 32.0,
+                );
+            }
+        }
+        for (i, e) in ev.iter().take(3).enumerate().filter(|_| !rest) {
             let y = c.top() + 47.0 + i as f32 * 26.0;
+            mark(e, y, 14.0);
             let on = e.at.date_naive().max(sel);
             text(
                 &p,
@@ -1302,6 +1357,65 @@ impl Hub {
             if resp.clicked() {
                 cx.key(k)
             }
+        }
+        // Le téléphone, qu'il soit déjà à portée ou pas encore relié.
+        let row = Rect::from_min_size(
+            pos2(b.left(), b.top() + 238.0),
+            vec2(b.width(), PHONE - 8.0),
+        );
+        hrule(&p, row.x_range(), row.top() - 1.0, &t);
+        let (mut q, p) = cx.rise(ui, base, row.with_min_y(row.top() + 8.0), 7);
+        let near =
+            cx.v.share
+                .peers
+                .iter()
+                .find(|x| x.kind == crate::share::Kind::Phone);
+        let (say, sub, go) = match near {
+            Some(x) => (
+                x.name.clone(),
+                "À portée. Glisse un fichier sur l'encoche pour l'envoyer.",
+                "Ouvrir",
+            ),
+            None => (
+                "Connecter mon iPhone ou Android".into(),
+                "Photos, fichiers et liens par le Wi-Fi, sans câble ni compte.",
+                "Connecter",
+            ),
+        };
+        let (resp, h) = tap(ui, &mut q, "téléphone");
+        rr(&p, q, R_CARD, t.raised.gamma_multiply(0.7 * h));
+        text(
+            &p,
+            pos2(q.left() + 24.0, q.center().y),
+            Align2::CENTER_CENTER,
+            ic::DEVICE_MOBILE,
+            icon(22.0),
+            t.accent,
+        );
+        for (s, y, f, k) in [
+            (say.as_str(), -9.0, semi(13.0), t.text),
+            (sub, 9.0, regular(12.0), t.dim),
+        ] {
+            text_clip(
+                &p,
+                pos2(q.left() + 48.0, q.center().y + y),
+                Align2::LEFT_CENTER,
+                s,
+                f,
+                k,
+                q.width() - 160.0,
+            );
+        }
+        text(
+            &p,
+            pos2(q.right() - 16.0, q.center().y),
+            Align2::RIGHT_CENTER,
+            go,
+            semi(13.0),
+            t.accent,
+        );
+        if resp.clicked() {
+            phone::pair(cx)
         }
     }
     fn notifs(ui: &mut Ui, b: Rect, cx: &mut Cx) {

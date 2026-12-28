@@ -1149,6 +1149,12 @@ impl Shell {
         v.shelf = d.shelf.clone();
         let saved = v.stash.len();
         drop(d);
+        if let Some((_, files)) = send.take_if(|s| s.0.is_empty()) {
+            // Pas encore de téléphone : le fichier attend dans le panneau qui explique comment le relier.
+            self.s.set(|c| c.share = true);
+            self.set_open(Open::Phone);
+            self.pieces.phone.give(files)
+        }
         if let Some((to, files)) = send {
             crate::share::send(&self.s, &to, files);
             self.set_open(Open::Phone);
@@ -3755,6 +3761,70 @@ mod essais {
         }
         let j = b.s.get().share.jobs.first().cloned().unwrap();
         assert!(j.out && j.who == "Pixel de Sam" && !j.stage.live());
+    }
+    /// Sans téléphone, l'encoche survolée propose d'en relier un ; ce qu'on y lâche attend dans son panneau.
+    #[test]
+    fn premier_telephone_par_un_glisser() {
+        let mut b = Banc::new();
+        b.s.get().share = Default::default();
+        b.s.get().cfg.share = false;
+        {
+            let mut d = b.s.get();
+            (d.drag.over, d.drag.pos) = (true, Some(pos2(800.0, 20.0)));
+            d.drag.kind = crate::shelf::Kind::File;
+        }
+        b.images(90, vec![]);
+        let aims = b.shell.pieces.shelf.aims.clone();
+        assert!(aims.len() == 1 && aims[0].1.is_empty());
+        let m = aims[0].0.center();
+        assert!(b.shell.seen(Slot::Pill).contains(m));
+        {
+            let mut d = b.s.get();
+            let g = &mut d.drag;
+            (g.over, g.pos, g.drop, g.due) = (false, None, Some(m), Some(Instant::now()));
+        }
+        b.images(3, vec![]);
+        b.s.get().drag.land(vec![std::env::temp_dir()], None);
+        b.images(5, vec![]);
+        assert_eq!(b.shell.open, Open::Phone);
+        assert!(b.s.get().cfg.share && b.s.get().store.stash.is_empty());
+        assert_eq!(b.shell.pieces.phone.picked(&b.shell.v).len(), 1);
+        // « Ne m'intéresse pas » : plus un mot.
+        let mut b = Banc::new();
+        b.s.get().share = Default::default();
+        b.s.set(|c| {
+            c.answer(crate::config::Step::Phone, crate::config::Answer::Never);
+        });
+        {
+            let mut d = b.s.get();
+            (d.drag.over, d.drag.pos) = (true, Some(pos2(800.0, 20.0)));
+            d.drag.kind = crate::shelf::Kind::File;
+        }
+        b.images(90, vec![]);
+        assert!(b.shell.pieces.shelf.aims.is_empty());
+    }
+    /// L'onglet Outils mène au téléphone, et l'allume.
+    #[test]
+    fn telephone_depuis_les_outils() {
+        let mut b = Banc::new();
+        b.s.get().share = Default::default();
+        b.s.get().cfg.share = false;
+        b.shell.hub_at(2);
+        b.images(60, vec![]);
+        let m = b.shell.seen(Slot::Pill).center_bottom() - vec2(0.0, 40.0);
+        for pressed in [true, false] {
+            b.image(vec![
+                egui::Event::PointerMoved(m),
+                egui::Event::PointerButton {
+                    pos: m,
+                    button: PointerButton::Primary,
+                    pressed,
+                    modifiers: Default::default(),
+                },
+            ]);
+        }
+        b.images(10, vec![]);
+        assert!(b.shell.open == Open::Phone && b.s.get().cfg.share);
     }
     /// Une demande descend une fois ; refermée, elle reste dans l'encoche sans revenir de force.
     #[cfg(target_os = "linux")]

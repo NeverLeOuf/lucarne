@@ -7,8 +7,8 @@ exe=$(cargo test --no-run --message-format=json 2>/dev/null | sed -n 's/.*"execu
 t=$(mktemp -d); chmod 700 "$t"
 export HOME="$t" XDG_RUNTIME_DIR="$t" XDG_CONFIG_HOME="$t/config" XDG_STATE_HOME="$t/state"
 # WirePlumber sans son module Bluetooth, qui attendrait un vrai BlueZ.
-mkdir -p "$t/config/wireplumber"
-sed '/bluetooth/d' /usr/share/wireplumber/wireplumber.conf >"$t/config/wireplumber/wireplumber.conf"
+mkdir -p "$t/config/wireplumber/wireplumber.conf.d"
+echo 'wireplumber.profiles = { main = { hardware.bluetooth = disabled } }' >"$t/config/wireplumber/wireplumber.conf.d/sans-bluetooth.conf"
 unset PULSE_SERVER WAYLAND_DISPLAY DISPLAY
 exec dbus-run-session -- sh -eu -c '
   exe=$1
