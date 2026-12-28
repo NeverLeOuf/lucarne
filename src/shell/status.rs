@@ -27,7 +27,7 @@ impl Island for Status {
         w.buttons = (!cx.v.cfg.status_in_pill()).then(|| zones(p, cx).iter().map(|z| z.4).sum());
         w.tray = if cx.v.cfg.tray { cx.v.tray.len() } else { 0 };
         self.wanted_right.clear();
-        for wid in cx.v.cfg.studio_on(Side::Right) {
+        for wid in studio::speaking(cx, Side::Right) {
             let (_, full, compact, _, _) = studio::live_modes(wid, cx);
             let sample_f = full.replace(|ch: char| ch.is_ascii_digit(), "0");
             let sample_c = compact.replace(|ch: char| ch.is_ascii_digit(), "0");

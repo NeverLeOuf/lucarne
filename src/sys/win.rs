@@ -1789,6 +1789,10 @@ pub fn prefers_dark() -> Option<bool> {
     };
     r.is_ok().then_some(v == 0)
 }
+/// Windows ne donne qu'un nom de compte : on salue sans nom plutôt que de travers.
+pub fn first_name() -> String {
+    String::new()
+}
 pub fn autostart(set: Option<bool>) -> Result<bool, String> {
     let k = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run");
     unsafe {

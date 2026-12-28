@@ -11,7 +11,7 @@ mod tasks;
 use crate::{state::*, theme::*};
 use std::sync::Arc;
 
-pub use settings::{LAYOUTS, Settings as Prefs, layout_tiles, preset_art};
+pub use settings::{LAYOUTS, Settings as Prefs, layout_tiles};
 pub trait Tool {
     fn ui(&mut self, ui: &mut egui::Ui);
     /// Appelé à la fermeture de la fenêtre.

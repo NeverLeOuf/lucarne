@@ -60,7 +60,7 @@ fn hash(s: &str) -> u64 {
 }
 
 /// Vérifie une adresse collée, et dit quoi faire quand ce n'est pas la bonne.
-fn check(raw: &str) -> Result<String, String> {
+pub fn check(raw: &str) -> Result<String, String> {
     let u = raw.trim();
     let low = u.to_ascii_lowercase();
     let u = if low.starts_with("webcal://") {

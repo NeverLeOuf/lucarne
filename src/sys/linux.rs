@@ -2354,6 +2354,42 @@ pub fn chime() {
 pub fn cached_seed() -> Option<crate::theme::Seed> {
     crate::theme::Seed::from_image(&wallpaper()?)
 }
+/// Prénom de la session, pour la saluer. Vide si le compte n'en porte pas.
+pub fn first_name() -> String {
+    let mut buf = [0 as libc::c_char; 4096];
+    // SAFETY : `buf` porte les chaînes de `pw`, et lui survit.
+    let full = unsafe {
+        let mut pw: libc::passwd = std::mem::zeroed();
+        let mut out = std::ptr::null_mut();
+        let r = libc::getpwuid_r(
+            libc::getuid(),
+            &mut pw,
+            buf.as_mut_ptr(),
+            buf.len(),
+            &mut out,
+        );
+        if r != 0 || out.is_null() || pw.pw_gecos.is_null() {
+            return String::new();
+        }
+        std::ffi::CStr::from_ptr(pw.pw_gecos)
+            .to_string_lossy()
+            .into_owned()
+    };
+    given(&full)
+}
+/// « Camille Martin,,, » → « Camille ».
+fn given(gecos: &str) -> String {
+    let w = gecos
+        .split(',')
+        .next()
+        .and_then(|n| n.split_whitespace().next())
+        .unwrap_or("");
+    let mut c = w.chars();
+    match c.next() {
+        Some(a) if w.chars().count() <= 16 => a.to_uppercase().chain(c).collect(),
+        _ => String::new(),
+    }
+}
 /// None : lit l'état ; Some : active ou désactive le lancement à l'ouverture de session.
 pub fn autostart(set: Option<bool>) -> Result<bool, String> {
     let f = dirs::config_dir()

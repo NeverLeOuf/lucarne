@@ -92,7 +92,7 @@ panels! {
     Phone phone: phone::Phone, Pill;
     Prefs prefs: prefs::Prefs, Center;
     Studio studio: studio::Studio, Center;
-    Welcome welcome: welcome::Welcome, Center;
+    Welcome welcome: welcome::Welcome, Pill;
     Agents agents: agents::Agents, Pill;
 }
 impl Pieces {
@@ -132,6 +132,7 @@ pub(super) enum Ask {
     Try(char),                     // la même, à l'essai : on revient au guide ensuite
     Learn(Tip),
     Welcomed,
+    Setup, // les étapes de l'accueil remises à plus tard
 }
 
 /// La barre à cet instant, en dehors des pièces.

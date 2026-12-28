@@ -16,6 +16,20 @@ pub(super) struct Calendar {
     input: String,
     wheel: f32,
 }
+/// Un rendez-vous écrit comme on le dit. Sans date, il va au jour sélectionné.
+pub(super) fn written(s: &str, sel: NaiveDate, now: DateTime<Local>) -> Option<Intent> {
+    let s = s.trim();
+    let plain = query::parse(s, now);
+    let dated = s.contains('/')
+        || sel == now.date_naive()
+        || matches!(&plain, Some(Intent::Event { title, .. }) if title.split_whitespace().count() + 1 < s.split_whitespace().count());
+    if dated {
+        plain
+    } else {
+        query::parse(&format!("{s} {}", sel.format("%d/%m/%Y")), now)
+    }
+    .filter(|i| matches!(i, Intent::Event { .. }))
+}
 impl Panel for Calendar {
     fn size(&self, _: &Look) -> Vec2 {
         vec2(344.0, 486.0)
@@ -351,18 +365,7 @@ impl Panel for Calendar {
             && ui.input(|i| i.key_pressed(Key::Enter))
             && !self.input.trim().is_empty()
         {
-            // Sans date écrite, le rendez-vous va au jour sélectionné.
-            let s = self.input.trim().to_owned();
-            let with_day = format!("{s} {}", sel.format("%d/%m/%Y"));
-            let plain = query::parse(&s, now);
-            let dated = s.contains('/')
-                || sel == today
-                || matches!(&plain, Some(Intent::Event { title, .. }) if title.split_whitespace().count() + 1 < s.split_whitespace().count());
-            match if dated {
-                plain
-            } else {
-                query::parse(&with_day, now)
-            } {
+            match written(&self.input, sel, now) {
                 Some(i @ Intent::Event { .. }) => {
                     if let Intent::Event { at, .. } = &i {
                         self.day = Some(at.date_naive())

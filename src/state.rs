@@ -378,6 +378,13 @@ pub struct Weather {
     pub day: bool,
     pub days: Vec<(String, u32, f32, f32)>,
 }
+impl Weather {
+    /// Prévision d'un des jours qui viennent.
+    pub fn on(&self, d: NaiveDate) -> Option<&(String, u32, f32, f32)> {
+        let name = crate::services::day_short(chrono::Datelike::weekday(&d));
+        self.days.iter().find(|x| x.0 == name)
+    }
+}
 
 #[derive(Default)]
 pub struct Stats {

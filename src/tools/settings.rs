@@ -161,7 +161,6 @@ pub fn preset_art(p: &Painter, s: Rect, t: &Theme, i: usize) {
         match i {
             BARE => &[(Bit::Notch, 0.5, true), (Bit::Apps, 0.5, false)],
             FLUID => &[
-                (Bit::Words, 0.0, true),
                 (Bit::Notch, 0.5, true),
                 (Bit::Buttons, 1.0, true),
                 (Bit::Apps, 0.5, false),
@@ -975,7 +974,7 @@ impl Settings {
             ui,
             t,
             "Revoir l'accueil",
-            "Les styles et la recherche, à essayer de nouveau. Les astuces reviennent aussi.",
+            "Les deux gestes et la configuration, à revoir. Les astuces reviennent aussi.",
             |ui| {
                 if button(ui, "", "Revoir", false, t).clicked() {
                     self.c.welcomed = false;

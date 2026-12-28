@@ -3,6 +3,8 @@ use super::*;
 use crate::agents::News;
 use crate::vault::{self, Hush, Wanted};
 
+/// Un rappel laisse le temps de le lire et d'y aller.
+const REMIND: Duration = Duration::from_secs(12);
 #[derive(Clone, Debug, PartialEq)]
 enum Mode {
     Time,
@@ -15,7 +17,8 @@ enum Mode {
     Done(bool),
     Agent(Box<News>),
     Code(Wanted),
-    Key(String), // un lien pour le coffre vient d'être copié
+    Key(String),    // un lien pour le coffre vient d'être copié
+    Remind(String), // ce qu'on avait remis à plus tard
 }
 /// Compartiments de l'encoche : activités vivantes en priorité ; l'heure reste ici seulement si elle n'est pas à droite.
 #[derive(Clone, Copy, Debug, PartialEq, Hash)]
@@ -91,6 +94,7 @@ pub(super) struct Pill {
     pub tall: bool,
     pub hinge: Vec2, // l'heure dans la pilule, depuis le milieu de son bord
     code_for: (String, Wanted), // la page qui demande un code, et lequel
+    later: Option<(String, Instant)>, // rappel de l'accueil
     code_at: Option<Instant>,
     read: bool, // un assistant vient de lire la dernière copie ou les notes
 }
@@ -122,6 +126,7 @@ impl Default for Pill {
             hinge: vec2(0.0, H / 2.0),
             code_for: Default::default(),
             code_at: None,
+            later: None,
             read: false,
         }
     }
@@ -139,6 +144,7 @@ impl Pill {
                     | Mode::Agent(_)
                     | Mode::Code(_)
                     | Mode::Key(_)
+                    | Mode::Remind(_)
             )
     }
     /// L'heure est là, et rien ne la remplace.
@@ -148,10 +154,19 @@ impl Pill {
     pub fn hoverable(&self) -> bool {
         !matches!(
             self.mode,
-            Mode::Notif | Mode::Done(_) | Mode::Agent(_) | Mode::Code(_) | Mode::Key(_)
+            Mode::Notif
+                | Mode::Done(_)
+                | Mode::Agent(_)
+                | Mode::Code(_)
+                | Mode::Key(_)
+                | Mode::Remind(_)
         )
     }
 
+    /// Dit une fois ce qui attend encore.
+    pub fn remind(&mut self, s: String) {
+        self.later = Some((s, Instant::now()))
+    }
     pub fn update(
         &mut self,
         v: &View,
@@ -242,6 +257,8 @@ impl Pill {
             .filter(|t| t.1.elapsed().as_secs_f32() < 4.0)
         {
             Mode::Toast(s.clone())
+        } else if let Some((s, _)) = self.later.as_ref().filter(|l| l.1.elapsed() < REMIND) {
+            Mode::Remind(s.clone())
         } else if let Some((s, _)) = v
             .caught
             .as_ref()
@@ -359,7 +376,7 @@ impl Pill {
                     }) + 60.0
                 }
             }
-            Mode::Toast(s) => w(s) + 58.0,
+            Mode::Toast(s) | Mode::Remind(s) => w(s) + 58.0,
             Mode::Volume | Mode::Light => 220.0,
             Mode::Flash(_, s) => w(s) + 58.0,
             Mode::Headset(n, _) => w(n) + 110.0,
@@ -479,6 +496,10 @@ impl Island for Pill {
                     }
                 }
                 Mode::Key(_) => vault::accept(cx.s),
+                Mode::Remind(_) => {
+                    self.later = None;
+                    cx.ask(Ask::Setup)
+                }
                 _ => match self.cell {
                     Some(Cell::Guide) if cx.touring => cx.go(Open::Guide),
                     Some(Cell::Agent) => match self.seen.say(cx.v).and_then(|s| s.one) {
@@ -589,7 +610,7 @@ impl Pill {
                     }
                 }
             }
-            Mode::Toast(s) => {
+            Mode::Toast(s) | Mode::Remind(s) => {
                 ico(ic::INFO, t.accent);
                 text_clip(
                     &p,

@@ -9,6 +9,8 @@ const STRIP: f32 = 66.0;
 const PAGES: [Kind; 4] = [Kind::Cpu, Kind::Ram, Kind::Disk, Kind::Net];
 /// Minuteur de la Journée, écart compris.
 const QUICK: f32 = 48.0;
+/// Le champ des rendez-vous.
+const RDV: &str = "rendez-vous à écrire";
 
 #[derive(Default)]
 pub(super) struct Hub {
@@ -16,9 +18,56 @@ pub(super) struct Hub {
     left: Option<(usize, f64, f32)>, // onglet quitté, quand, et de quel côté il sort
     pub day: Option<NaiveDate>,      // jour choisi dans la Journée
     pub input: String,               // tâche en train de s'écrire
+    rdv: String,                     // rendez-vous en train de s'écrire
+    pin: Option<DateTime<Local>>,    // son heure, choisie sur la ligne
     ticked: Option<(String, f64)>,   // tâche cochée, qui s'en va
     spin: f32,                       // molette sur les onglets
+    aim: bool,                       // le champ du rendez-vous prend le clavier dès qu'il est là
     dial: f32,                       // molette sur le minuteur
+}
+/// Le bandeau de la Journée, en haut de la page : résumé, météo, heures. `k` : la ligne des heures, dépliée ou non.
+pub(super) fn band(page: Rect, k: f32) -> Rect {
+    page.with_max_y(page.top() + hours::tall(k))
+}
+/// L'écart sous le bandeau.
+const GAP: f32 = 12.0;
+/// Des mots courts : les six tiennent, quoi qu'il arrive.
+pub(super) const TABS: [&str; 6] = [
+    "Journée",
+    "Musique",
+    "Outils",
+    "Système",
+    "Notifs",
+    "Contrôles",
+];
+const NOTIFS: usize = 4;
+/// Combien de notifications attendent, en trois signes au plus.
+pub(super) fn tally(n: usize) -> String {
+    match n {
+        0 => String::new(),
+        1..100 => n.to_string(),
+        _ => "99+".into(),
+    }
+}
+/// Place de la pastille, écart compris.
+pub(super) fn chip(p: &Painter, count: &str) -> f32 {
+    if count.is_empty() {
+        0.0
+    } else {
+        4.0 + (width(p, count, semi(12.0)) + 10.0).max(18.0)
+    }
+}
+/// Chaque onglet a la largeur de son mot : la place qui reste se partage entre eux.
+pub(super) fn tabs(p: &Painter, r: Rect, count: &str) -> [Rect; 6] {
+    let mut w = TABS.map(|s| width(p, s, semi(13.0)));
+    w[NOTIFS] += chip(p, count);
+    let gap = (r.width() - w.iter().sum::<f32>()) / 6.0;
+    let mut x = r.left();
+    w.map(|w| {
+        let q = Rect::from_min_size(pos2(x, r.top()), vec2(w + gap, r.height()));
+        x += w + gap;
+        q
+    })
 }
 impl Panel for Hub {
     fn size(&self, cx: &Look) -> Vec2 {
@@ -29,7 +78,11 @@ impl Panel for Hub {
                 + 230.0
                 + 16.0
                 + if self.tab == 0 {
-                    QUICK + if cx.v.media.is_some() { STRIP } else { 0.0 }
+                    let day = self.day.unwrap_or(cx.clock.date_naive());
+                    hours::tall(hours::busy(cx.v, day) as u8 as f32)
+                        + GAP
+                        + QUICK
+                        + if cx.v.media.is_some() { STRIP } else { 0.0 }
                 } else if self.tab == 5 {
                     44.0
                 } else {
@@ -39,6 +92,7 @@ impl Panel for Hub {
     }
     fn open(&mut self, cx: &mut Cx) {
         self.day = None;
+        self.pin = None;
         crate::agendas::look(cx.s);
         let s = cx.s.clone();
         spawn("fichiers", move || peek(&s))
@@ -48,19 +102,6 @@ impl Panel for Hub {
         let t = cx.t;
         let p = ui.painter().clone();
         let bar = Rect::from_min_size(r.min + vec2(16.0, 16.0), vec2(r.width() - 32.0, 36.0));
-        let n = cx.v.notifs.len();
-        let names = [
-            "Journée".to_owned(),
-            "Musique".into(),
-            "Outils".into(),
-            "Système".into(),
-            if n > 0 {
-                format!("Notifications  {n}")
-            } else {
-                "Notifications".into()
-            },
-            "Contrôles".into(),
-        ];
         // Si l'heure vit déjà à droite, un bouton Calendrier discret évite tout doublon ; sinon l'heure tient le coin.
         let day_lbl = format!("{} {}", day_short(cx.clock.weekday()), cx.clock.day());
         let when_w = if cx.v.cfg.clock_in_status() {
@@ -97,19 +138,8 @@ impl Panel for Hub {
         if resp.clicked() {
             cx.go(Open::Calendar)
         }
-        // Chaque onglet a la largeur de son mot : la place qui reste se partage entre eux.
-        let widths: Vec<f32> = names.iter().map(|s| width(&p, s, semi(13.0))).collect();
-        let x0 = when.right() + 16.0;
-        let gap = (bar.right() - x0 - widths.iter().sum::<f32>()) / 6.0;
-        let mut x = x0;
-        let cells: Vec<Rect> = widths
-            .iter()
-            .map(|w| {
-                let q = Rect::from_min_size(pos2(x, bar.top()), vec2(w + gap, 36.0));
-                x += w + gap;
-                q
-            })
-            .collect();
+        let count = tally(cx.v.notifs.len());
+        let cells = tabs(&p, bar.with_min_x(when.right() + 16.0), &count);
         // La lumière file d'un onglet à l'autre et s'étire en route ; tout le panneau repose sur ce filet.
         let at = cells[self.tab].x_range();
         let s = slide(
@@ -131,17 +161,33 @@ impl Panel for Hub {
             &t,
             1.0,
         );
-        for (i, name) in names.iter().enumerate() {
+        for (i, name) in TABS.into_iter().enumerate() {
             let q = cells[i];
             let (resp, h) = hot(ui, q, ("onglet", i));
-            text(
+            let more = if i == NOTIFS { chip(&p, &count) } else { 0.0 };
+            let a = text(
                 &p,
-                q.center(),
+                q.center() - vec2(more / 2.0, 0.0),
                 Align2::CENTER_CENTER,
                 name,
                 semi(13.0),
                 t.dim.lerp_to_gamma(t.text, under(q.x_range(), s).max(h)),
             );
+            if more > 0.0 {
+                let c = Rect::from_min_size(
+                    pos2(a.right() + 4.0, q.center().y - 9.0),
+                    vec2(more - 4.0, 18.0),
+                );
+                rr(&p, c, FULL, t.raised);
+                text(
+                    &p,
+                    c.center(),
+                    Align2::CENTER_CENTER,
+                    &count,
+                    semi(12.0),
+                    t.text,
+                );
+            }
             if resp.clicked() {
                 self.turn(i, cx)
             }
@@ -207,6 +253,14 @@ impl Panel for Hub {
     }
 }
 impl Hub {
+    /// Quelque chose est commencé : on ne referme pas dessus.
+    pub fn writing(&self) -> bool {
+        !self.input.is_empty() || !self.rdv.is_empty()
+    }
+    /// Une heure choisie sur la ligne : il ne reste qu'à écrire ce que c'est.
+    pub fn plan(&mut self, at: DateTime<Local>) {
+        (self.pin, self.aim) = (Some(at), true)
+    }
     pub fn turn(&mut self, i: usize, cx: &mut Cx) {
         if i == self.tab || i > 5 {
             return;
@@ -245,6 +299,24 @@ impl Hub {
         let p0 = ui.painter().clone();
         let today = now.date_naive();
         let sel = self.day.unwrap_or(today);
+        // Un jour vide n'a pas de ligne : la page remonte, sans à-coup.
+        let k = fade(
+            ui.ctx(),
+            Id::unique("ligne des heures"),
+            hours::busy(cx.v, sel),
+            0.22,
+        );
+        let told = hours::draw(ui, band(b, k), sel, self.pin, k, cx);
+        if let Some(at) = told.picked {
+            self.plan(at)
+        }
+        if told.plan {
+            // Une heure plausible, à changer d'une flèche ou en l'écrivant.
+            let next = if sel == today { now.hour() + 1 } else { 9 };
+            self.pin = (next < 24).then(|| hours::at(sel, next as f32));
+            self.aim = true
+        }
+        b.min.y += hours::tall(k) + GAP;
         let dw = (b.width() - 6.0 * 8.0) / 7.0;
         for i in 0..7 {
             let d = now.date_naive() + chrono::Duration::days(i);
@@ -273,9 +345,11 @@ impl Hub {
                 )
             }
             rr(&p, q, R_CARD, t.raised.gamma_multiply(0.6 * h * (1.0 - k)));
+            let sky_of = cx.v.weather.as_ref().and_then(|w| w.on(d));
+            let mid = q.center() - vec2(if sky_of.is_some() { 18.0 } else { 0.0 }, 0.0);
             text(
                 &p,
-                q.center() - vec2(0.0, 14.0),
+                mid - vec2(0.0, 14.0),
                 Align2::CENTER_CENTER,
                 if i == 0 {
                     "auj.".into()
@@ -287,39 +361,61 @@ impl Hub {
             );
             text(
                 &p,
-                q.center() + vec2(0.0, 7.0),
+                mid + vec2(0.0, 7.0),
                 Align2::CENTER_CENTER,
                 d.day(),
                 display(20.0),
                 if i == 0 { t.accent } else { t.text },
             );
+            if let Some((_, code, _, hi)) = sky_of {
+                let at = q.center() + vec2(18.0, 0.0);
+                text(
+                    &p,
+                    at - vec2(0.0, 13.0),
+                    Align2::CENTER_CENTER,
+                    sky(*code, true).0,
+                    icon(18.0),
+                    t.dim,
+                );
+                text(
+                    &p,
+                    at + vec2(1.0, 8.0),
+                    Align2::CENTER_CENTER,
+                    format!("{hi:.0}°"),
+                    regular(12.0),
+                    t.dim,
+                );
+            }
             if cx.v.busy_days.contains(&d) {
-                p.circle_filled(q.center_bottom() - vec2(0.0, 6.0), 2.0, t.accent);
+                p.circle_filled(pos2(mid.x, q.bottom() - 6.0), 2.0, t.accent);
             }
             if resp.clicked() {
                 if on {
                     cx.ask(Ask::Day(d))
                 } else {
-                    self.day = Some(d)
+                    self.day = Some(d);
+                    // Un rendez-vous en cours d'écriture suit le jour choisi.
+                    self.pin = self
+                        .pin
+                        .map(|p| hours::at(d, hours::hour_of(p)))
+                        .filter(|p| *p > now)
                 }
             }
         }
-        let cw = (b.width() - 16.0) / 3.0;
+        let cw = (b.width() - 8.0) / 2.0;
         let card = |i: f32| {
             Rect::from_min_max(
                 pos2(b.left() + i * (cw + 8.0), b.top() + 70.0),
                 pos2(b.left() + i * (cw + 8.0) + cw, b.bottom()),
             )
         };
-        // Trois colonnes sur le même verre, qu'un filet suffit à séparer.
-        for i in [1.0, 2.0] {
-            vrule(
-                &p0,
-                card(i).left() - 5.0,
-                Rangef::new(b.top() + 82.0, b.bottom() - 6.0),
-                &t,
-            )
-        }
+        // Deux colonnes sur le même verre, qu'un filet suffit à séparer : ce qui a une heure, et ce qui n'en a pas.
+        vrule(
+            &p0,
+            card(1.0).left() - 4.0,
+            Rangef::new(b.top() + 82.0, b.bottom() - 6.0),
+            &t,
+        );
         // Rendez-vous
         let (c, p) = cx.rise(ui, base, card(0.0), 5);
         title(
@@ -351,15 +447,26 @@ impl Hub {
         if sel == today {
             ev.sort_by_key(|e| (e.at.date_naive().max(today), e.all_day, e.at))
         }
-        if ev.len() > 3 {
-            text(
-                &p,
-                pos2(c.right() - 16.0, c.top() + 20.0),
-                Align2::RIGHT_CENTER,
-                format!("+ {}", ev.len() - 3),
-                regular(12.0),
-                t.dim,
-            );
+        let more = ev.len().saturating_sub(3);
+        let all = Rect::from_min_max(
+            pos2(c.right() - 104.0, c.top() + 6.0),
+            pos2(c.right() - 8.0, c.top() + 34.0),
+        );
+        let (resp, h) = hot(ui, all, "hub-calendrier");
+        text(
+            &p,
+            pos2(all.right() - 8.0, all.center().y),
+            Align2::RIGHT_CENTER,
+            if more > 0 {
+                format!("{more} de plus")
+            } else {
+                "Calendrier".into()
+            },
+            semi(12.0),
+            t.dim.lerp_to_gamma(t.text, h),
+        );
+        if resp.clicked() {
+            cx.ask(Ask::Day(sel))
         }
         if ev.is_empty() {
             text(
@@ -370,43 +477,75 @@ impl Hub {
                 regular(13.0),
                 t.dim,
             );
-            if cx.chip(
-                ui,
-                Rect::from_min_max(
-                    pos2(c.left() + 8.0, c.bottom() - 40.0),
-                    c.max - vec2(8.0, 8.0),
-                ),
-                "Ouvrir le calendrier",
-                "hub-calendrier",
-            ) {
-                cx.ask(Ask::Day(sel));
-            }
         }
         for (i, e) in ev.iter().take(3).enumerate() {
-            let y = c.top() + 48.0 + i as f32 * 38.0;
+            let y = c.top() + 47.0 + i as f32 * 26.0;
             let on = e.at.date_naive().max(sel);
-            let day = if on == today {
-                "aujourd'hui".into()
-            } else {
-                format!("{} {}", day_short(on.weekday()), on.day())
-            };
-            text_clip(
-                &p,
-                pos2(c.left() + 16.0, y - 2.0),
-                Align2::LEFT_CENTER,
-                &e.title,
-                semi(13.0),
-                t.text,
-                cw - 32.0,
-            );
             text(
                 &p,
-                pos2(c.left() + 16.0, y + 16.0),
+                pos2(c.left() + 16.0, y),
                 Align2::LEFT_CENTER,
-                format!("{day}, {}", e.hour(on)),
-                regular(12.0),
+                if on == sel {
+                    e.hour(on)
+                } else {
+                    format!("{} {}", day_short(on.weekday()), on.day())
+                },
+                regular(13.0),
                 t.dim,
             );
+            text_clip(
+                &p,
+                pos2(c.left() + 74.0, y),
+                Align2::LEFT_CENTER,
+                &e.title,
+                regular(13.0),
+                t.text,
+                cw - 90.0,
+            );
+        }
+        let q = Rect::from_min_max(
+            pos2(c.left() + 8.0, c.bottom() - 40.0),
+            c.max - vec2(8.0, 8.0),
+        );
+        let hint = match self.pin {
+            Some(at) => format!("Quoi à {} ?", at.format("%H:%M")),
+            None => "Dentiste 16h…".into(),
+        };
+        let e = field(ui, &p, q, &mut self.rdv, &hint, RDV, &t);
+        let mut typing = e.clicked() || e.has_focus();
+        if std::mem::take(&mut self.aim) {
+            e.request_focus();
+            typing = true
+        }
+        // Au clavier aussi, l'heure se déplace : un quart d'heure par flèche.
+        if let Some(at) = self.pin.filter(|_| e.has_focus()) {
+            let d = ui.input_mut(|i| {
+                i.count_and_consume_key(Modifiers::NONE, Key::ArrowUp) as i64
+                    - i.count_and_consume_key(Modifiers::NONE, Key::ArrowDown) as i64
+            });
+            let to = at + chrono::Duration::minutes(15 * d);
+            if d != 0 && to > now && to.date_naive() == at.date_naive() {
+                self.pin = Some(to)
+            }
+        }
+        let enter = ui.input(|i| i.key_pressed(Key::Enter));
+        if enter && (e.has_focus() || e.lost_focus()) && !self.rdv.trim().is_empty() {
+            // Une heure écrite l'emporte sur celle choisie sur la ligne.
+            let said =
+                calendar::written(&self.rdv, sel, now).or(self.pin.map(|at| Intent::Event {
+                    title: self.rdv.trim().into(),
+                    at,
+                }));
+            match said {
+                Some(i) => {
+                    cx.apply(i);
+                    self.rdv.clear();
+                    self.pin = None
+                }
+                None => {
+                    cx.s.toast("À quelle heure ? Écris-la, ou clique sur la ligne")
+                }
+            }
         }
         // À faire
         let (c, p) = cx.rise(ui, base, card(1.0), 6);
@@ -487,117 +626,13 @@ impl Hub {
             pos2(c.left() + 8.0, c.bottom() - 40.0),
             c.max - vec2(8.0, 8.0),
         );
-        rr(&p, q, R_CTRL, t.raised);
-        let e = ui.put(
-            q.shrink2(vec2(10.0, 2.0)),
-            TextEdit::singleline(&mut self.input)
-                .frame(Frame::NONE)
-                .font(regular(13.0))
-                .align(Align2::LEFT_CENTER)
-                .hint_text(RichText::new("Ajouter…").color(t.dim)),
-        );
-        // Le clavier n'est demandé au système que si on clique dans le champ.
-        cx.typing = e.clicked() || e.has_focus();
-        if ui.input(|i| i.key_pressed(Key::Enter)) && !self.input.trim().is_empty() {
+        let e = field(ui, &p, q, &mut self.input, "Ajouter…", "tâche à écrire", &t);
+        typing |= e.clicked() || e.has_focus();
+        // Le clavier n'est demandé au système que si on clique dans un champ, ou sur la ligne des heures.
+        cx.typing = typing || told.picked.is_some();
+        if enter && (e.has_focus() || e.lost_focus()) && !self.input.trim().is_empty() {
             let x = std::mem::take(&mut self.input);
             cx.apply(Intent::Todo(x.trim().into()));
-        }
-        // Météo
-        let (c, p) = cx.rise(ui, base, card(2.0), 7);
-        title(&p, c.min + vec2(16.0, 20.0), "Météo", &t);
-        if let Some(m) = &cx.v.weather {
-            text_clip(
-                &p,
-                pos2(c.right() - 16.0, c.top() + 20.0),
-                Align2::RIGHT_CENTER,
-                &m.place,
-                regular(12.0),
-                t.dim,
-                cw - 80.0,
-            );
-            let (g, name) = sky(m.code, m.day);
-            text(
-                &p,
-                c.min + vec2(28.0, 55.0),
-                Align2::CENTER_CENTER,
-                g,
-                icon_fill(28.0),
-                t.accent,
-            );
-            let a = text(
-                &p,
-                c.min + vec2(50.0, 55.0),
-                Align2::LEFT_CENTER,
-                format!("{:.0}°", m.temp),
-                display(28.0),
-                t.text,
-            );
-            text_clip(
-                &p,
-                pos2(c.right() - 16.0, c.top() + 56.0),
-                Align2::RIGHT_CENTER,
-                name,
-                regular(13.0),
-                t.text,
-                c.right() - 22.0 - a.right(),
-            );
-            let n = m.days.len().clamp(1, 4);
-            for (i, (d, code, _, hi)) in m.days.iter().take(4).enumerate() {
-                let x = c.left() + 6.0 + (i as f32 + 0.5) * (cw - 12.0) / n as f32;
-                text(
-                    &p,
-                    pos2(x, c.top() + 92.0),
-                    Align2::CENTER_CENTER,
-                    d,
-                    regular(12.0),
-                    t.dim,
-                );
-                text(
-                    &p,
-                    pos2(x, c.top() + 113.0),
-                    Align2::CENTER_CENTER,
-                    sky(*code, true).0,
-                    icon(18.0),
-                    t.text,
-                );
-                text(
-                    &p,
-                    pos2(x, c.top() + 136.0),
-                    Align2::CENTER_CENTER,
-                    format!("{hi:.0}°"),
-                    semi(13.0),
-                    t.text,
-                );
-            }
-        } else {
-            let wait = cx.v.cfg.weather && !cx.v.cfg.city.is_empty();
-            text(
-                &p,
-                c.min + vec2(16.0, 48.0),
-                Align2::LEFT_CENTER,
-                if cx.v.weather_err.is_some() {
-                    "Indisponible pour l'instant."
-                } else if wait {
-                    "Chargement…"
-                } else {
-                    "Aucune ville choisie."
-                },
-                regular(13.0),
-                t.dim,
-            );
-            if !wait
-                && cx.chip(
-                    ui,
-                    Rect::from_min_max(
-                        pos2(c.left() + 8.0, c.bottom() - 40.0),
-                        c.max - vec2(8.0, 8.0),
-                    ),
-                    "Choisir une ville",
-                    "meteo",
-                )
-            {
-                cx.go(Open::Prefs)
-            }
         }
     }
     /// L'état du PC en un coup d'œil : une phrase, quatre repères, ce qui travaille.
@@ -1628,6 +1663,27 @@ fn music_strip(ui: &mut Ui, r: Rect, cx: &mut Cx) {
     ui.set_opacity(base);
 }
 /// Un minuteur sans changer d'onglet : la souris sur l'encoche, un clic sur la durée.
+/// Un champ d'une ligne, au pied d'une colonne.
+fn field(
+    ui: &mut Ui,
+    p: &Painter,
+    q: Rect,
+    s: &mut String,
+    hint: &str,
+    id: &str,
+    t: &Theme,
+) -> Response {
+    rr(p, q, R_CTRL, t.raised);
+    ui.put(
+        q.shrink2(vec2(10.0, 2.0)),
+        TextEdit::singleline(s)
+            .id(Id::unique(id))
+            .frame(Frame::NONE)
+            .font(regular(13.0))
+            .align(Align2::LEFT_CENTER)
+            .hint_text(RichText::new(hint).color(t.dim)),
+    )
+}
 fn timer_strip(ui: &mut Ui, r: Rect, cx: &mut Cx) {
     let now = cx.clock;
     let t = cx.t;

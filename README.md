@@ -39,16 +39,26 @@ Sur un autre bureau, associe un raccourci à `lucarne search` et un à `lucarne 
 
 ## Premier lancement
 
-Rien à régler : la barre arrive avec le style **Signature Smooth**, clair ou sombre comme ton système, et tes applications courantes déjà épinglées
+Rien à régler : la barre arrive avec le style **Lucarne**, clair ou sombre comme ton système, et tes applications courantes déjà épinglées
 (navigateur, fichiers, courrier, musique…, si elles sont installées). La barre du système se range, et revient quand Lucarne se ferme.
 
-Un accueil en trois étapes s'ouvre au centre, « Passer » le ferme à tout moment :
+L'encoche entre en scène, puis s'ouvre sur une petite carte qui te salue (par ton prénom sous Linux, s'il est dans ton compte). Deux gestes, cochés dès
+qu'ils sont faits :
 
-1. **Un style**, parmi trois : un clic l'applique pour de vrai, sous tes yeux.
-2. **Le premier super-pouvoir** : presse le raccourci de la recherche (celui qui marche sur ton PC), ou « Essayer d'un clic ». Les touches s'allument
-   et trois idées arrivent : lancer un minuteur de 5 minutes, convertir 50 € en USD, explorer ses fichiers. Chacune fait vraiment ce qu'elle dit.
-   Pressé une deuxième fois, le raccourci ouvre la recherche.
-3. **« C'est parti »**, avec une case déjà cochée : « Démarrer Lucarne avec mon PC ». Rien n'est changé au démarrage avant ce clic, ni avec « Passer ».
+- **Ta journée**, qui s'ouvre depuis l'encoche.
+- **La recherche**, avec le raccourci qui marche sur ton PC, ou d'un clic.
+
+La case « Ouvrir avec mon PC » est déjà cochée ; rien n'est changé au démarrage avant « Commencer », ni avec Échap.
+« Choisir un autre style » mène aux réglages.
+
+« Commencer » propose ensuite ce qui demande une information, en trois étapes facultatives (ce qui est déjà en place est sauté) :
+
+1. **Météo et agenda** : ta ville, et l'adresse iCal de ton agenda.
+2. **Téléphone et codes** : relier ton téléphone, ajouter un premier code de connexion.
+3. **Espace IA** : les agents trouvés sur ton PC, reliés à la barre d'un clic, ou une clé Claude ou Gemini.
+
+À chaque étape : « Configurer », « Plus tard » (un seul rappel dans l'encoche, 24 h après, si ce n'est toujours pas fait) ou « Ne m'intéresse pas » (on n'en
+reparle plus). « Configurer plus tard » passe tout le reste d'un coup.
 
 Il ne prend ni le clavier ni les clics d'à côté : on peut continuer à travailler, il attend. « Revoir l'accueil » est dans les réglages.
 
@@ -72,7 +82,7 @@ Sous KDE, Meta appartient au menu de Plasma tant que « Remplacer la barre de KD
 ## La recherche
 
 À l'ouverture, avant toute frappe : ce qui te sert le plus, ce qui se passe en ce moment (minuteur, rendez-vous proche, lien
-copié, musique) et les outils. Au-dessus, trois pilules disent quoi essayer (« Tape = 245 * 19% pour calculer ») et changent tour à tour ; un clic
+copié, musique) et les outils. Au-dessus, trois pilules disent quoi essayer (« Calcule = 245 * 19% ») et changent tour à tour ; un clic
 place l'exemple dans le champ, sans rien lancer. Ce que tu n'as jamais essayé passe d'abord, la souris dessus les arrête. Pour les masquer : `?`, une ligne
 « Essayer », Ctrl+K. `?` ou « Tout ce que je sais faire » ouvre le
 catalogue complet, et `?son` le filtre. Un mot courant suffit souvent : « pomodoro » ou « traduire » mènent au bon outil.
@@ -131,7 +141,10 @@ Une seule échelle de tailles pour toute l'interface, vérifiée par un test (`e
 
 Dès que la souris arrive, l'encoche s'étire et s'éclaire, puis s'ouvre.
 
-**Journée** : en bas du panneau, un minuteur se lance d'un clic (5, 10, 30 minutes ou 25 de concentration) ; quand de la musique est chargée, elle s'y
+**Journée** : en haut, une phrase dit la suite (« Libre jusqu'à 16:00 »), avec la météo à droite. S'il y a un rendez-vous ce jour-là, une fine ligne d'heures
+le montre : la souris y lit chaque heure, un clic sur une heure à venir la retient, il reste à écrire quoi, puis Entrée (↑ et ↓ décalent d'un quart
+d'heure). Un jour vide n'a pas de ligne, juste « Planifier ». Dessous, sept jours avec leur météo, les rendez-vous et les choses à faire.
+En bas du panneau, un minuteur se lance d'un clic (5, 10, 30 minutes ou 25 de concentration) ; quand de la musique est chargée, elle s'y
 pilote aussi. Souris sur l'encoche, un clic : c'est parti.
 
 **Micro et caméra** (Linux) : l'encoche dit quelle application écoute ou filme, tant que ça dure. Réglable.
@@ -217,7 +230,7 @@ se fond dans la barre.
 
 Réglages, « Style de barre », pour ne rien régler soi-même. Chaque style est complet : disposition, densité, matière, animations, boutons.
 
-- **Signature Smooth** (d'origine) : grandes icônes en bas, tout le reste dans l'encoche. Verre liquide, animations vives.
+- **Lucarne** (d'origine) : grandes icônes en bas, l'heure et ta journée dans l'encoche, qui s'écarte devant une fenêtre. Verre liquide, animations vives. Si tu avais l'ancien style d'origine (« Signature Smooth »), ta barre ne bouge pas.
 - **Productivité Pro** : un bouton titré par fenêtre à gauche ; en haut, mesures du PC, puis fichiers, outils, raccourcis (« ? »), réseau, Bluetooth, son et batterie. Compacte, animations brèves.
 - **Façon Mac** : nom et menus de l'application en haut à gauche, encoche au centre, boutons à droite, dock en bas.
 - **Minimaliste** : rien à l'écran, chaque bord fait venir sa barre.
@@ -564,6 +577,9 @@ ou un jeton gardé en clair dans `~/.config/lucarne/github.json`, lisible par to
   posée en haut ou en bas, découpée au contour des îlots si le bureau n'a pas de transparence ; elle demande `libxkbcommon-x11`.
   Essayé avec KWin X11 et Openbox dans le cloud, jamais sur un vrai PC, et pas encore installé. Pas de bande réservée en mode
   fixe, et une seule barre. `lucarne` lancé dans un terminal dit « mode fenêtre » dans ce cas. Le `.exe` n'est pas fait pour Wine.
+- L'accueil en une carte, sa configuration en trois étapes, la ligne d'heures de la Journée et le style Lucarne (0.19.0) : installés sur KDE, panneau Journée vu en
+  vrai ; le parcours de configuration et son rappel du lendemain sont vérifiés par tests et captures, pas encore suivis de bout en bout à la main. Une clé
+  OpenAI ou d'un autre service se règle dans Réglages, Données. Windows : compilé seulement ; l'accueil y salue sans prénom.
 - Encoche vivante, bandeau supérieur continu, Smart Stack à la molette, Widget Studio et Temps d'écran par catégorie (0.17.0) : vérifiés par tests et contrôle des places sur toutes les largeurs, pas encore installés ni essayés sur un vrai écran KDE ou Windows. Le bandeau supérieur continu en verre dépoli intègre l'encoche et les widgets gauche/droite (masqué uniquement en plein écran ; en mode Auto, toucher n'importe quel point du bord haut révèle toute la rangée). Un coup de molette sur un widget fait défiler les cartes (Média, Perf, Météo, IA, Temps d'écran) façon Smart Stack sans élargir la barre ni voler de widget de l'autre côté. Les mini-panneaux Réseau, Bluetooth, Énergie, Espace IA (agents locaux cliquables en 1 clic, quotas en direct et sessions IA dans les navigateurs : Claude, Gemini, ChatGPT, Perplexity) et Temps d'écran (suivi local toujours actif à 0 % CPU au repos, oublié chaque nuit) s'ouvrent au clic sur leur icône ou module respectif.
 - Lecteur média (scrubbing exact & badge LIVE), presse-papiers texte brut, calendrier et panneau Son (0.17.0) : vérifiés par tests unitaires et compilation Linux/Windows, pas encore installés ni éprouvés sur un vrai lecteur MPRIS/SMTC. Le scrubbing au clic et au glisser envoie la position absolue (`SetPosition` MPRIS avec repli `Seek` sous Linux, `TryChangePlaybackPositionAsync` SMTC sous Windows) avec aperçu du timecode sous le curseur ; tout flux sans durée ou > 24 h (YouTube Live, Twitch, radio) affiche un badge `● LIVE`.
 - Capture express (floutage de zone sensible et OCR) & pipette couleur `/couleur` (0.17.0) : le floutage mosaïque irréversible et le formatage/parsing HEX/RGB/HSL sont vérifiés par tests unitaires ; la pipette native (`org.freedesktop.portal.Screenshot.PickColor` sous Wayland KDE, `GetPixel` GDI sous Windows) et la libération des caches à la fermeture n'ont pas encore tourné sur un vrai PC.

@@ -269,6 +269,34 @@ impl Tip {
     pub const ENOUGH: u8 = 5;
 }
 
+/// Une étape du parcours qui suit l'accueil.
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+pub enum Step {
+    #[serde(rename = "journee")]
+    Day,
+    #[serde(rename = "telephone")]
+    Phone,
+    #[serde(rename = "ia")]
+    Ai,
+}
+impl Step {
+    pub const ALL: [Step; 3] = [Step::Day, Step::Phone, Step::Ai];
+}
+/// Ce qu'on y a répondu.
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Answer {
+    #[serde(rename = "fait")]
+    Done,
+    /// Remise, et quand (secondes Unix).
+    #[serde(rename = "plus_tard")]
+    Later(i64),
+    /// Remise, et déjà rappelée une fois.
+    #[serde(rename = "rappele")]
+    Reminded,
+    #[serde(rename = "jamais")]
+    Never,
+}
+
 /// Couleur des boutons : celle du thème, ou une teinte en degrés. Écrite « auto » ou « 250 ».
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum Accent {
@@ -451,20 +479,21 @@ pub struct Config {
     pub edge: Edge,      // où le bord appelle la barre
     pub zoom: f32,       // taille de toute l'interface
     pub motion: Moves,
-    pub pace: f32,                  // vitesse des animations
-    pub live: bool,                 // micro et caméra en service signalés dans la pilule
-    pub gauges: bool,               // courbe et anneaux à côté des mesures
-    pub welcomed: bool,             // l'accueil du premier lancement est passé
-    pub expert: bool,               // tous les réglages, au lieu de l'essentiel
-    pub hints: bool,                // astuces à la première utilisation
-    pub learned: BTreeMap<Tip, u8>, // combien de fois chacune a été vue, ou `Tip::DONE`
-    pub tried: String,              // lettres du guide déjà essayées
-    pub screens: bool,              // une barre sur chaque écran (Linux)
-    pub notch: bool,                // pilule en forme d'encoche
-    pub tray: bool,                 // icônes de notification
-    pub app_menu: bool,             // nom et menus de l'application active dans la barre
-    pub previews: bool,             // miniatures au survol
-    pub middle_close: bool,         // clic du milieu : ferme au lieu de rouvrir
+    pub pace: f32,                     // vitesse des animations
+    pub live: bool,                    // micro et caméra en service signalés dans la pilule
+    pub gauges: bool,                  // courbe et anneaux à côté des mesures
+    pub welcomed: bool,                // l'accueil du premier lancement est passé
+    pub setup: BTreeMap<Step, Answer>, // réponses au parcours de l'accueil
+    pub expert: bool,                  // tous les réglages, au lieu de l'essentiel
+    pub hints: bool,                   // astuces à la première utilisation
+    pub learned: BTreeMap<Tip, u8>,    // combien de fois chacune a été vue, ou `Tip::DONE`
+    pub tried: String,                 // lettres du guide déjà essayées
+    pub screens: bool,                 // une barre sur chaque écran (Linux)
+    pub notch: bool,                   // pilule en forme d'encoche
+    pub tray: bool,                    // icônes de notification
+    pub app_menu: bool,                // nom et menus de l'application active dans la barre
+    pub previews: bool,                // miniatures au survol
+    pub middle_close: bool,            // clic du milieu : ferme au lieu de rouvrir
     pub files_preview: bool,
     pub files_sizes: bool,
     pub files_grid: bool,
@@ -669,6 +698,9 @@ impl Config {
         );
         (self.mode, self.pill_mode) = if i == BARE {
             (Show::Hidden, Show::Hidden)
+        } else if i == FLUID {
+            // Le haut de l'écran appartient aux onglets : l'encoche s'écarte dès qu'une fenêtre la touche.
+            (Show::Fixed, Show::Dodge)
         } else {
             (Show::Fixed, Show::Fixed)
         };
@@ -684,12 +716,14 @@ impl Config {
                 Btn::Clock,
             ]
         } else {
-            MINIMAL.to_vec()
+            // L'heure ne se lit qu'à un endroit : dans l'encoche, sauf en façon Mac.
+            let mut v = MINIMAL.to_vec();
+            v.retain(|b| i != FLUID || *b != Btn::Clock);
+            v
         };
         // Modules du Widget Studio adaptés à chaque style (« zéro trifouillage »).
         self.studio_sides.clear();
         self.studio = match i {
-            FLUID => vec![Module::Media, Module::Weather],
             PRO => {
                 self.studio_sides.insert(Module::Media, Side::Left);
                 self.studio_sides.insert(Module::Perf, Side::Left);
@@ -715,7 +749,7 @@ impl Config {
             self.show_apps,
             self.pill_status,
             self.tray,
-        ) = (true, false, i != BARE, true, false, true);
+        ) = (true, false, i == PRO || i == MAC, true, false, true);
         // « Pro » se lit comme une barre des tâches : compacte, à gauche, une fenêtre par bouton.
         (self.thick, self.center, self.labels, self.app_menu) =
             (i == FLUID || i == MAC, i != PRO, i == PRO, i == MAC);
@@ -850,6 +884,13 @@ impl Config {
         };
         (self.previews, self.gauges, self.files_sizes) = (!on, !on, !on);
     }
+    /// Retient une réponse. Déjà rappelée, une étape remise de nouveau ne le sera plus.
+    pub fn answer(&mut self, s: Step, a: Answer) {
+        let again = self.setup.get(&s) == Some(&Answer::Reminded);
+        if !(again && matches!(a, Answer::Later(_))) {
+            self.setup.insert(s, a);
+        }
+    }
     /// Une astuce a servi, ou vient d'être vue une fois de plus.
     pub fn tip_done(&mut self, t: Tip) {
         self.learned.insert(t, Tip::DONE);
@@ -873,9 +914,9 @@ impl Config {
 pub const PRESETS: [(usize, &str, &str, &str); 4] = [
     (
         FLUID,
-        "Signature Smooth",
-        "Fluide et vivante",
-        "Média à gauche, encoche vivante au centre, météo et statuts à droite, dock fluide en bas. Prête dès le premier clic.",
+        "Lucarne",
+        "L'essentiel, et rien de trop",
+        "Une encoche qui s'écarte devant tes fenêtres, ta journée dedans, tes applications en bas. Le reste vient quand il sert.",
     ),
     (
         PRO,
@@ -1044,6 +1085,7 @@ impl Config {
             live: true,
             gauges: true,
             welcomed: false,
+            setup: BTreeMap::new(),
             expert: false,
             hints: true,
             learned: BTreeMap::new(),
@@ -1090,7 +1132,7 @@ impl Config {
 use serde_json::Value;
 pub type Fields = serde_json::Map<String, Value>;
 /// Une étape par version du fichier ; en ajouter une suffit. Elles passent aussi sur « Ma barre », gardée dans `mine`.
-const STEPS: [fn(&mut Fields); 4] = [
+const STEPS: [fn(&mut Fields); 5] = [
     // 0 → 1 : jusqu'à la 0.4, sans numéro. L'ancien verre a disparu, son réglage aussi.
     |m| {
         m.remove("glass");
@@ -1124,6 +1166,23 @@ const STEPS: [fn(&mut Fields); 4] = [
         if !m.is_empty() {
             m.entry("studio").or_insert(serde_json::json!([]));
             m.entry("top_strip").or_insert(false.into());
+        }
+    },
+    // 4 → 5 : la barre d'origine s'allège. Qui avait la précédente la garde telle quelle.
+    |m| {
+        if m.is_empty() {
+            return;
+        }
+        for (k, v) in [
+            ("pill_mode", "fixe".into()),
+            ("top_strip", true.into()),
+            ("studio", serde_json::json!(["media", "meteo"])),
+            (
+                "buttons",
+                serde_json::json!(["reseau", "bluetooth", "son", "batterie", "notifs", "heure"]),
+            ),
+        ] {
+            m.entry(k).or_insert(v);
         }
     },
 ];
@@ -1612,8 +1671,8 @@ mod tests {
         migrate(&mut m);
         assert_eq!(
             Value::Object(m.clone()),
-            serde_json::json!({"version": VERSION, "city": "Lille", "expert": true, "split": false, "info": "auto", "status": "barre", "notch": false, "hide_taskbar": false, "auto_hide": false, "studio": [], "top_strip": false,
-            "mine": {"solid": true, "expert": true, "split": false, "info": "auto", "status": "barre", "notch": false, "hide_taskbar": false, "auto_hide": false, "studio": [], "top_strip": false}})
+            serde_json::json!({"version": VERSION, "city": "Lille", "expert": true, "split": false, "info": "auto", "status": "barre", "notch": false, "hide_taskbar": false, "auto_hide": false, "studio": [], "top_strip": false, "pill_mode": "fixe", "buttons": MINIMAL,
+            "mine": {"solid": true, "expert": true, "split": false, "info": "auto", "status": "barre", "notch": false, "hide_taskbar": false, "auto_hide": false, "studio": [], "top_strip": false, "pill_mode": "fixe", "buttons": MINIMAL}})
         );
         let once = m.clone();
         migrate(&mut m);
@@ -1758,6 +1817,14 @@ mod tests {
         assert!(
             c.layout() == 2 && !c.expert,
             "reprendre sa barre ne touche qu'à la barre"
+        );
+        // La barre d'origine de la 0.18 reste celle de qui l'avait.
+        let c = read(&json(r#"{"version":4,"city":"Lille"}"#));
+        assert!(
+            c.pill_mode == Show::Fixed
+                && c.top_strip
+                && c.studio == [Module::Media, Module::Weather]
+                && c.buttons == MINIMAL
         );
         // Premier lancement : pas de fichier, rien à migrer, et il en reste ainsi après une première écriture.
         let p = dossier("neuf");

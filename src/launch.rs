@@ -659,13 +659,7 @@ const fn spark(
 pub const SPARKS: [Spark; 12] = {
     use crate::icons as ic;
     [
-        spark(
-            "calc",
-            ic::CALCULATOR,
-            "Tape",
-            "= 245 * 19%",
-            "pour calculer",
-        ),
+        spark("calc", ic::CALCULATOR, "Calcule", "= 245 * 19%", ""),
         spark("timer", ic::TIMER, "Tape", "timer 10m", ""),
         spark("stash", ic::TRAY, "Glisse un fichier sur l'encoche", "", ""),
         spark("money", ic::CURRENCY_EUR, "Tape", "50 € en USD", ""),

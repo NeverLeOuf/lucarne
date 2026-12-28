@@ -23,6 +23,14 @@ pub(super) fn clean_cut(s: &str, max: usize) -> String {
     format!("{}…", slice.trim_end())
 }
 
+/// Les widgets d'un côté qui ont quelque chose à dire : sans musique, « Média » laisse la place. On les voit tous quand on les range.
+pub(super) fn speaking(cx: &Look, side: Side) -> Vec<Module> {
+    let mut v = cx.v.cfg.studio_on(side);
+    if !cx.edit_widgets && cx.v.media.as_ref().is_none_or(|m| m.title.is_empty()) {
+        v.retain(|m| *m != Module::Media)
+    }
+    v
+}
 /// Valeur en direct d'un widget : (icône, libellé normal, libellé compact icône+chiffre, détail, alerte).
 pub(super) fn live_modes(w: Module, cx: &Look) -> (&'static str, String, String, String, bool) {
     match w {

@@ -12,6 +12,7 @@ use crate::{
 use std::path::PathBuf;
 
 const CHIPS: f32 = 42.0; // pilules de la recherche vide
+const FILTERS: f32 = 36.0; // la ligne de filtres, qui prend leur place dès qu'on tape
 const TURN: f64 = 12.0; // secondes que reste chacune
 const FOOT: f32 = 46.0; // pied : filet, touches, actions
 const MAX: usize = 9;
@@ -204,8 +205,7 @@ pub(super) struct Search {
 }
 impl Search {
     fn height(&self) -> f32 {
-        HEAD + 36.0
-            + if self.chips { CHIPS } else { 0.0 }
+        HEAD + if self.chips { CHIPS } else { FILTERS }
             + self
                 .items
                 .len()
@@ -416,7 +416,7 @@ impl Panel for Search {
                 t.dim,
             );
         }
-        if sub.is_none() && !self.tune {
+        if sub.is_none() && !self.tune && !self.chips {
             // La sélection passe d'un filtre à l'autre sous les mots, sans disparaître.
             let cells = KINDS.map(|(k, name)| {
                 let c = Rect::from_min_size(
@@ -472,11 +472,14 @@ impl Panel for Search {
         };
         self.pick.clamp(self.items.len(), self.rows());
         let mut list = Rect::from_min_max(
-            pos2(r.left() + 8.0, r.top() + HEAD + 36.0),
+            pos2(
+                r.left() + 8.0,
+                r.top() + HEAD + if self.chips { 0.0 } else { FILTERS },
+            ),
             pos2(r.right() - 8.0, r.bottom() - FOOT),
         );
         // Le pied suit le bord du verre : rien ne saute pendant que le panneau change de hauteur.
-        let foot_at = cx.brim.max(r.top() + HEAD + 36.0 + FOOT);
+        let foot_at = cx.brim.max(r.top() + HEAD + FILTERS + FOOT);
         let (base, clip) = (ui.opacity(), ui.clip_rect());
         ui.set_clip_rect(clip.with_max_y(clip.max.y.min(foot_at - FOOT + 6.0)));
         if self.side() {
@@ -766,13 +769,6 @@ impl Panel for Search {
                 && link(ui, "Tout ce que je sais faire", "?", "catalogue")
             {
                 self.fill("?".into());
-                return;
-            }
-            if self.pick.q.is_empty()
-                && self.kind == Kind::All
-                && link(ui, "Régler la barre", "/", "régler")
-            {
-                self.fill("/".into());
                 return;
             }
         }
@@ -2960,7 +2956,7 @@ mod tests {
         assert!(titles(&b).len() < MAX && titles(&b)[0] == "Fichiers" && b.sh.pieces.search.chips);
         let clic = |b: &mut Bench, i: f32| {
             let r = b.sh.seen(Slot::Pill);
-            let m = pos2(r.left() + 60.0 + i * 220.0, r.top() + HEAD + 51.0);
+            let m = pos2(r.left() + 60.0 + i * 220.0, r.top() + HEAD + 15.0);
             for pressed in [true, false] {
                 b.frame(vec![
                     egui::Event::PointerMoved(m),
@@ -2996,7 +2992,7 @@ mod tests {
         let r = b.sh.seen(Slot::Pill);
         b.frame(vec![egui::Event::PointerMoved(pos2(
             r.center().x,
-            r.top() + HEAD + 51.0,
+            r.top() + HEAD + 15.0,
         ))]);
         let was = b.sh.pieces.search.spun.0;
         for _ in 0..60 {
