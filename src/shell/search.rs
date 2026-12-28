@@ -496,7 +496,7 @@ impl Panel for Search {
             } else if self.pick.q.is_empty() {
                 "Tape pour chercher partout"
             } else if self.hunt.as_ref().is_some_and(|h| h.pending()) {
-                ""
+                "Recherche…"
             } else {
                 "Rien trouvé"
             };
@@ -1643,16 +1643,10 @@ impl Search {
                     ),
                     "Lancer",
                 ),
-                Intent::Event { title, at } => (
+                Intent::Event { title, at, end } => (
                     ic::CALENDAR_PLUS,
                     title.clone(),
-                    format!(
-                        "{} {} {} à {}",
-                        DAYS[at.weekday().num_days_from_monday() as usize],
-                        at.day(),
-                        MONTHS[at.month0() as usize],
-                        at.format("%H:%M")
-                    ),
+                    crate::agendas::when(*at, *end, now),
                     "Ajouter",
                 ),
                 Intent::Todo(x) => (
@@ -2344,11 +2338,21 @@ impl Search {
                 s.act(Action::Save);
             }
             Do::Stash(p) => {
-                let mut d = s.get();
-                if !d.store.stash.contains(&p) {
-                    d.store.stash.insert(0, p);
-                    d.store.stash.truncate(24)
-                }
+                let new = {
+                    let mut d = s.get();
+                    let new = !d.store.stash.contains(&p);
+                    if new {
+                        d.store.stash.insert(0, p);
+                        d.store.stash.truncate(STASH)
+                    }
+                    new
+                };
+                s.act(Action::Save);
+                s.toast(if new {
+                    "Gardé dans la réserve, au centre de la barre"
+                } else {
+                    "Déjà dans la réserve"
+                })
             }
             Do::Forget => {
                 {

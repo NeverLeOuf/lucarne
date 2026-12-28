@@ -153,7 +153,7 @@ fn flush(_: &Path) -> io::Result<()> {
 }
 pub fn transfer(src: &Path, dir: &Path, mv: bool, g: &Prog) -> Result<PathBuf, String> {
     let name = src.file_name().ok_or("nom invalide")?.to_string_lossy();
-    let e = |e: io::Error| format!("{name} : {e}");
+    let e = |e: io::Error| format!("{name} : {}", super::plain(&e));
     let (rs, rd) = (
         src.canonicalize()
             .or_else(|x| {
@@ -289,7 +289,7 @@ fn replace(src: &Path, to: &Path, mv: bool, bin: Bin, g: &Prog, l: &mut Log) -> 
         .unwrap_or_default()
         .to_string_lossy()
         .into_owned();
-    let e = |e: io::Error| format!("{name} : {e}");
+    let e = |e: io::Error| format!("{name} : {}", super::plain(&e));
     apart(src, to)?;
     let out = |l: &mut Log| {
         bin(to)
@@ -414,7 +414,7 @@ fn tar(args: &[&std::ffi::OsStr], g: &Prog) -> Result<(), String> {
         .spawn()
         .map_err(|e| {
             if e.kind() == io::ErrorKind::NotFound {
-                "bsdtar est introuvable (paquet libarchive)".into()
+                "Il manque l'outil qui ouvre les archives : installe « libarchive » (bsdtar)".into()
             } else {
                 e.to_string()
             }

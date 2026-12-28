@@ -338,6 +338,46 @@ pub fn set_line(k: Kind, on: bool) -> Result<(), String> {
     Ok(())
 }
 
+// ---------- outils de Lucarne ----------
+/// Donne à cet assistant les outils de Lucarne. Claude Code s'en charge lui-même ; Antigravity lit un fichier.
+pub fn tools(k: Kind) -> Result<(), String> {
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let exe = exe.to_string_lossy();
+    match k {
+        Kind::Agy => {
+            let p = dirs::home_dir()
+                .unwrap_or_default()
+                .join(".gemini/config/mcp_config.json");
+            let mut m = read(&p)?;
+            serve(&mut m, &exe)?;
+            write(&p, &m)
+        }
+        _ => {
+            let args = [
+                "mcp", "add", "--scope", "user", "lucarne", "--", &exe, "mcp",
+            ];
+            let r = std::process::Command::new(k.id())
+                .args(args)
+                .stdin(std::process::Stdio::null())
+                .output()
+                .map_err(|_| format!("{} ne se lance pas", k.name()))?;
+            if r.status.success() {
+                Ok(())
+            } else {
+                Err(format!("{} a refusé", k.name()))
+            }
+        }
+    }
+}
+fn serve(m: &mut Fields, exe: &str) -> Result<(), String> {
+    m.entry("mcpServers")
+        .or_insert_with(|| json!({}))
+        .as_object_mut()
+        .ok_or("Son fichier est écrit d'une façon que Lucarne ne connaît pas")?
+        .insert("lucarne".into(), json!({"command": exe, "args": ["mcp"]}));
+    Ok(())
+}
+
 // ---------- fichiers des autres ----------
 fn read(p: &Path) -> Result<Fields, String> {
     let bad = || format!("{} est illisible : rien n'a été changé", p.display());
@@ -382,6 +422,16 @@ mod tests {
         v.as_object().unwrap().clone()
     }
     /// Branché puis débranché, le fichier revient mot pour mot, dans le même ordre.
+    #[test]
+    fn outils_sans_toucher_aux_autres() {
+        let mut m: Fields =
+            serde_json::from_str(r#"{"a":1,"mcpServers":{"autre":{"command":"x"}}}"#).unwrap();
+        serve(&mut m, "/bin/lucarne").unwrap();
+        assert!(m["a"] == 1 && m["mcpServers"]["autre"]["command"] == "x");
+        assert_eq!(m["mcpServers"]["lucarne"]["args"][0], "mcp");
+        let mut odd: Fields = serde_json::from_str(r#"{"mcpServers":3}"#).unwrap();
+        assert!(serve(&mut odd, "x").is_err());
+    }
     #[test]
     fn aller_retour() {
         let exe = Path::new("/home/moi/mes applis/lucarne");

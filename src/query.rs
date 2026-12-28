@@ -4,8 +4,15 @@ use chrono::{DateTime, Datelike, Duration, Local, NaiveDate, NaiveTime, TimeZone
 #[derive(Clone, Debug, PartialEq)]
 pub enum Intent {
     Value(String),
-    Timer { secs: u64, focus: bool },
-    Event { title: String, at: DateTime<Local> },
+    Timer {
+        secs: u64,
+        focus: bool,
+    },
+    Event {
+        title: String,
+        at: DateTime<Local>,
+        end: Option<DateTime<Local>>, // dite, elle aussi
+    },
     Todo(String),
 }
 
@@ -540,26 +547,100 @@ fn day(w: &str, today: NaiveDate) -> Option<NaiveDate> {
     }
 }
 fn event(q: &str, now: DateTime<Local>) -> Option<Intent> {
-    let (mut t, mut d, mut title) = (None, None, vec![]);
-    for w in q.split_whitespace() {
-        let l = w.to_lowercase().replace('’', "'");
-        if t.is_none()
-            && let Some(x) = time(&l)
-        {
-            t = Some(x)
-        } else if d.is_none()
-            && let Some(x) = day(&l, now.date_naive())
-        {
-            d = Some(x)
+    let words: Vec<&str> = q.split_whitespace().collect();
+    let low: Vec<String> = words
+        .iter()
+        .map(|w| w.to_lowercase().replace('’', "'"))
+        .collect();
+    let is = |i: usize, v: &[&str]| low.get(i).is_some_and(|w| v.contains(&w.as_str()));
+    // Une durée, sur un mot ou plusieurs : « 2h », « 20 min », « 1 h 30 ». Et combien de mots elle prend.
+    let long = |i: usize| {
+        (1..=4).rev().filter(|n| i + n <= low.len()).find_map(|n| {
+            let s = low[i..i + n].concat();
+            let named = s.contains(|c: char| c.is_alphabetic());
+            duration(&s).filter(|_| named).map(|d| (d, n))
+        })
+    };
+    let hour = |w: &str| {
+        if w == "midi" {
+            NaiveTime::from_hms_opt(12, 0, 0)
         } else {
-            title.push(w)
+            time(w)
         }
+    };
+    let (mut t, mut until, mut lasts, mut d, mut soon) = (None, None, None, None, None);
+    let mut title: Vec<&str> = vec![];
+    let mut i = 0;
+    while i < words.len() {
+        let l = low[i].as_str();
+        // « 14h-16h », d'un seul tenant.
+        let pair = l
+            .split_once(['-', '–'])
+            .and_then(|(a, b)| Some((hour(a)?, hour(b)?)));
+        if let Some((a, b)) = pair.filter(|_| t.is_none()) {
+            (t, until) = (Some(a), Some(b))
+        } else if t.is_none()
+            && let Some(x) = hour(l)
+        {
+            if title.last().is_some_and(|w| w.eq_ignore_ascii_case("de"))
+                && (is(i + 1, &["à", "a", "-", "–"]))
+            {
+                title.pop();
+            }
+            t = Some(x)
+        } else if t.is_some()
+            && until.is_none()
+            && is(i, &["à", "a", "-", "–", "jusqu'à", "jusqu'a"])
+            && let Some(x) = low.get(i + 1).and_then(|w| hour(w))
+        {
+            until = Some(x);
+            i += 1
+        } else if lasts.is_none()
+            && l == "pendant"
+            && let Some((x, n)) = long(i + 1)
+        {
+            lasts = Some(x);
+            i += n
+        } else if soon.is_none()
+            && l == "dans"
+            && let Some((x, n)) = long(i + 1)
+        {
+            soon = Some(x);
+            i += n
+        } else if d.is_none()
+            && let Some(x) = day(l, now.date_naive())
+        {
+            d = Some(x);
+            i += is(i + 1, &["prochain", "prochaine"]) as usize
+        } else if d.is_none()
+            && let Some(m) = low
+                .get(i + 1)
+                .and_then(|w| crate::services::MONTHS.iter().position(|m| m == w))
+            && let Ok(n) = l.trim_end_matches("er").parse::<u32>()
+            && let Some(x) = day(&format!("{n}/{}", m + 1), now.date_naive())
+        {
+            d = Some(x);
+            i += 1
+        } else {
+            title.push(words[i])
+        }
+        i += 1
     }
-    let t = t?;
     title.retain(|w| !["à", "a", "at", "le"].contains(&w.to_lowercase().as_str()));
     if title.is_empty() {
         return None;
     }
+    let title = title.join(" ");
+    let last = |at: DateTime<Local>| lasts.map(|s| at + Duration::seconds(s as i64));
+    if let (Some(s), None, None) = (soon, t, d) {
+        let at = now + Duration::seconds(s as i64);
+        return Some(Intent::Event {
+            title,
+            at,
+            end: last(at),
+        });
+    }
+    let t = t?;
     let mut date = d.unwrap_or(now.date_naive());
     if date.and_time(t) <= now.naive_local() {
         date += Duration::days(if d.is_some() && date == now.date_naive() {
@@ -568,10 +649,15 @@ fn event(q: &str, now: DateTime<Local>) -> Option<Intent> {
             1
         })
     }
-    Some(Intent::Event {
-        title: title.join(" "),
-        at: Local.from_local_datetime(&date.and_time(t)).earliest()?,
-    })
+    let on = |d: NaiveDate, t| Local.from_local_datetime(&d.and_time(t)).earliest();
+    let at = on(date, t)?;
+    let end = match until {
+        // Une fin avant le début : c'est le lendemain.
+        Some(u) if u <= t => on(date + Duration::days(1), u),
+        Some(u) => on(date, u),
+        None => last(at),
+    };
+    Some(Intent::Event { title, at, end })
 }
 
 #[cfg(test)]
@@ -702,7 +788,11 @@ mod tests {
     #[test]
     fn agenda() {
         let e = |q: &str| match parse(q, now()) {
-            Some(Intent::Event { title, at }) => format!("{title}|{}", at.format("%m-%d %H:%M")),
+            Some(Intent::Event { title, at, end }) => format!(
+                "{title}|{}{}",
+                at.format("%m-%d %H:%M"),
+                end.map_or(String::new(), |e| e.format(">%H:%M").to_string())
+            ),
             x => format!("{x:?}"),
         };
         assert_eq!(e("Gym Fri 7am"), "Gym|12-25 07:00");
@@ -712,6 +802,27 @@ mod tests {
         assert_eq!(e("Réunion jeudi 18:15"), "Réunion|12-24 18:15");
         assert_eq!(e("Réunion jeudi 9h"), "Réunion|12-31 09:00");
         assert_eq!(parse("rapport", now()), None);
+        // La fin, comme on la dit.
+        for q in [
+            "Réunion demain 14h-16h",
+            "Réunion demain de 14h à 16h",
+            "Réunion demain 14h - 16h",
+            "Réunion 14h jusqu'à 16h demain",
+            "Réunion demain 14h pendant 2h",
+            "Réunion demain à 14h pendant 1 h 60 min",
+        ] {
+            assert_eq!(e(q), "Réunion|12-25 14:00>16:00", "{q}")
+        }
+        assert_eq!(e("Fête demain 22h-2h"), "Fête|12-25 22:00>02:00");
+        assert_eq!(e("Déjeuner midi"), "Déjeuner|12-24 12:00");
+        assert_eq!(e("Galette le 12 janvier 16h"), "Galette|01-12 16:00");
+        assert_eq!(e("Point lundi prochain 9h"), "Point|12-28 09:00");
+        assert_eq!(e("Appeler Léa dans 20 min"), "Appeler Léa|12-24 10:20");
+        assert_eq!(e("Partir dans 2 heures"), "Partir|12-24 12:00");
+        // Des mots qui y ressemblent restent dans le titre.
+        assert_eq!(e("Retour de Lyon à 18h"), "Retour de Lyon|12-24 18:00");
+        assert_eq!(e("Vol 12 janvier 6h"), "Vol|01-12 06:00");
+        assert_eq!(parse("Ranger les 3 cartons dans la cave", now()), None);
     }
     #[test]
     fn taches() {

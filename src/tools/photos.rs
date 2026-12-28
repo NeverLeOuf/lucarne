@@ -2,7 +2,10 @@
 use super::{Tool, theme};
 use crate::{icons as ic, services::*, state::*, theme::*, ui::*};
 use egui::*;
-use std::path::{Path, PathBuf};
+use std::{
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex},
+};
 
 pub struct Photos {
     s: S,
@@ -13,6 +16,8 @@ pub struct Photos {
     zoom: f32,
     shown: f32,
     pan: Vec2,
+    picked: Arc<Mutex<Option<Result<PathBuf, String>>>>, // choisi dans la fenêtre du bureau
+    said: Option<String>,
 }
 fn ok(p: &Path) -> bool {
     p.extension().and_then(|e| e.to_str()).is_some_and(|e| {
@@ -37,6 +42,8 @@ impl Photos {
             zoom: 1.0,
             shown: 1.0,
             pan: Vec2::ZERO,
+            picked: Default::default(),
+            said: None,
         };
         f.open(&p);
         f
@@ -69,6 +76,15 @@ impl Photos {
         self.cur = 0;
         self.reset();
     }
+    /// Le bureau fait choisir une image ; ses voisines suivent.
+    fn pick(&self, c: &Context) {
+        let (slot, c) = (self.picked.clone(), c.clone());
+        spawn("choisir", move || {
+            let r = crate::sys::pick_file("Ouvrir une image").transpose();
+            *slot.lock().unwrap_or_else(|e| e.into_inner()) = r;
+            c.request_repaint()
+        });
+    }
     fn reset(&mut self) {
         self.zoom = 1.0;
         self.shown = 1.0;
@@ -99,7 +115,34 @@ impl Tool for Photos {
         if let Some(f) = c.input(|i| i.raw.dropped_files.first().map(|f| f.path().to_owned())) {
             self.open(&f)
         }
+        let picked = self.picked.lock().unwrap_or_else(|e| e.into_inner()).take();
+        match picked {
+            Some(Ok(p)) => {
+                self.said = None;
+                self.open(&p)
+            }
+            Some(Err(e)) => self.said = Some(e),
+            None => {}
+        }
+        if c.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::O)) {
+            self.pick(&c)
+        }
         let k = |k| c.input(|i| i.key_pressed(k));
+        if k(Key::Num0) {
+            self.zoom = 1.0
+        }
+        if k(Key::Plus) || k(Key::Equals) {
+            self.zoom = (self.zoom * 1.4).min(24.0)
+        }
+        if k(Key::Minus) {
+            self.zoom = (self.zoom / 1.4).max(1.0)
+        }
+        if k(Key::Home) {
+            self.step(-(self.cur as i32))
+        }
+        if k(Key::End) {
+            self.step(self.list.len() as i32 - 1 - self.cur as i32)
+        }
         if k(Key::ArrowRight) || k(Key::Space) {
             self.step(1)
         }
@@ -115,6 +158,14 @@ impl Tool for Photos {
                 let r = ui.available_rect_before_wrap();
                 let Some(p) = self.list.get(self.cur).cloned() else {
                     if self.around.pending() {
+                        text(
+                            ui.painter(),
+                            r.center(),
+                            Align2::CENTER_CENTER,
+                            "Lecture du dossier…",
+                            regular(13.0),
+                            t.dim,
+                        );
                         return;
                     }
                     text(
@@ -129,10 +180,24 @@ impl Tool for Photos {
                         ui.painter(),
                         r.center() + vec2(0.0, 16.0),
                         Align2::CENTER_CENTER,
-                        "Aucune image ici. Dépose un fichier ou un dossier.",
+                        self.said
+                            .as_deref()
+                            .unwrap_or("Dépose une image ou un dossier ici."),
                         regular(13.0),
-                        t.dim,
+                        if self.said.is_some() { t.warn } else { t.dim },
                     );
+                    let q = Rect::from_center_size(r.center() + vec2(0.0, 56.0), vec2(168.0, 32.0));
+                    let mut u = ui.new_child(
+                        UiBuilder::new()
+                            .max_rect(q)
+                            .layout(Layout::centered_and_justified(Direction::LeftToRight)),
+                    );
+                    if button(&mut u, ic::IMAGE, "Choisir une image", false, &t)
+                        .on_hover_text("Ctrl+O")
+                        .clicked()
+                    {
+                        self.pick(&c)
+                    }
                     return;
                 };
                 let strip = if self.list.len() > 1 { 92.0 } else { 0.0 };
@@ -196,7 +261,11 @@ impl Tool for Photos {
                         ui.painter(),
                         view.center(),
                         Align2::CENTER_CENTER,
-                        "Chargement… ou format non pris en charge",
+                        if self.img.failed(&key(&p)) {
+                            "Cette image ne s'ouvre pas : fichier abîmé, ou format inconnu"
+                        } else {
+                            "Chargement…"
+                        },
                         regular(13.0),
                         t.dim,
                     );

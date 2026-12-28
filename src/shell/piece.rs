@@ -300,7 +300,7 @@ impl Look<'_> {
         });
     }
     pub fn apply(&self, i: Intent) {
-        apply(self.s, i)
+        note::apply(self.s, i)
     }
 }
 
@@ -368,45 +368,4 @@ pub(super) fn title(p: &Painter, pos: Pos2, s: &str, t: &Theme) {
 /// Une touche du panneau, prise avant tout le monde.
 pub(super) fn pressed(ui: &Ui, k: Key) -> bool {
     ui.is_enabled() && ui.input_mut(|i| i.consume_key(Modifiers::NONE, k))
-}
-/// Note une intention écrite : minuteur, rendez-vous, tâche.
-pub(super) fn apply(s: &S, i: Intent) {
-    let mut said = String::new();
-    {
-        let mut d = s.get();
-        match &i {
-            Intent::Timer { secs, focus } => {
-                d.store.timer = Some(Timer {
-                    end: Local::now() + chrono::Duration::seconds(*secs as i64),
-                    total: *secs,
-                    focus: *focus,
-                })
-            }
-            Intent::Event { title, at } => said = crate::agendas::book(&mut d, title, *at),
-            Intent::Todo(t) => d.store.todos.insert(
-                0,
-                Todo {
-                    text: t.clone(),
-                    done: false,
-                },
-            ),
-            Intent::Value(_) => {}
-        }
-    }
-    match i {
-        Intent::Value(v) => {
-            s.act(Action::Copy(v.replace('\u{202f}', "")));
-            s.toast("Résultat copié")
-        }
-        Intent::Event { .. } => {
-            s.save_store();
-            s.poke();
-            s.toast(said)
-        }
-        Intent::Todo(_) => {
-            s.save_store();
-            s.toast("Tâche ajoutée")
-        }
-        _ => s.save_store(),
-    }
 }

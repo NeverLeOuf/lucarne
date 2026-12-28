@@ -625,15 +625,7 @@ fn fold(l: &str, o: &mut String) {
 }
 /// Un nouveau rendez-vous, prêt à partir.
 pub fn write(uid: &str, title: &str, at: DateTime<Local>, end: DateTime<Local>) -> String {
-    let mut name = String::new();
-    for c in title.trim().chars() {
-        match c {
-            '\\' | ';' | ',' => name.extend(['\\', c]),
-            '\n' => name.push_str("\\n"),
-            c if c.is_control() => {}
-            c => name.push(c),
-        }
-    }
+    let name = escaped(title);
     let u = |d: DateTime<Local>| d.with_timezone(&Utc).format(STAMP);
     let mut o = String::new();
     for l in [
@@ -653,11 +645,23 @@ pub fn write(uid: &str, title: &str, at: DateTime<Local>, end: DateTime<Local>) 
     }
     o
 }
-/// La même série, sans la fois qui commence à `at`. Rien : il n'en reste plus une seule, tout le fichier peut partir.
-/// Une erreur si cette fois n'y est pas : mieux vaut ne toucher à rien.
-pub fn without(text: &str, at: DateTime<Local>) -> Result<Option<String>, ()> {
-    let at = at.with_timezone(&Utc);
-    // Chaque ligne, avec le numéro du rendez-vous où elle est, et sa profondeur dedans.
+/// Un texte tel qu'un agenda l'écrit.
+fn escaped(title: &str) -> String {
+    let mut name = String::new();
+    for c in title.trim().chars() {
+        match c {
+            '\\' | ';' | ',' => name.extend(['\\', c]),
+            '\n' => name.push_str("\\n"),
+            c if c.is_control() => {}
+            c => name.push(c),
+        }
+    }
+    name
+}
+/// Une ligne, le numéro du rendez-vous où elle est, et sa profondeur dedans.
+type Row<'a> = (usize, i32, &'a str);
+/// Toutes les lignes, et combien de rendez-vous elles portent.
+fn rows(text: &str) -> (Vec<Row<'_>>, usize) {
     let (mut rows, mut n, mut inside, mut depth) = (vec![], 0usize, false, 0);
     for l in text.lines().map(str::trim_end).filter(|l| !l.is_empty()) {
         let u = l.to_ascii_uppercase();
@@ -679,6 +683,75 @@ pub fn without(text: &str, at: DateTime<Local>) -> Result<Option<String>, ()> {
             }
         }
     }
+    (rows, n)
+}
+/// Le même rendez-vous, avec un autre nom, et d'autres heures si `when` en donne. Le reste (lieu, rappels, invités) ne bouge pas.
+/// Une erreur pour ce qui se répète : en changer une partie se fait sur le site.
+pub fn rewrite(
+    text: &str,
+    title: &str,
+    when: Option<(DateTime<Local>, DateTime<Local>)>,
+) -> Result<String, ()> {
+    let (rows, n) = rows(text);
+    let has = |k: &str| {
+        rows.iter()
+            .filter(|r| r.0 == 1 && r.1 == 0)
+            .filter_map(|r| split(r.2))
+            .find(|x| x.0.eq_ignore_ascii_case(k))
+    };
+    if n != 1
+        || ["RRULE", "RDATE", "RECURRENCE-ID"]
+            .iter()
+            .any(|k| has(k).is_some())
+    {
+        return Err(());
+    }
+    let (_, par, v) = has("DTSTART").ok_or(())?;
+    let start = time(par, v).ok_or(())?;
+    // Le fuseau d'origine reste, quand on le connaît.
+    let name = param(par, "TZID").filter(|_| start.zone.is_some());
+    let stamp = |k: &str, d: DateTime<Local>| match (name, start.zone) {
+        (Some(z), Some(tz)) => format!(
+            "{k};TZID={z}:{}",
+            d.with_timezone(&tz).format("%Y%m%dT%H%M%S")
+        ),
+        _ => format!("{k}:{}", d.with_timezone(&Utc).format(STAMP)),
+    };
+    let turn: u32 = has("SEQUENCE")
+        .and_then(|x| x.2.trim().parse().ok())
+        .unwrap_or(0);
+    let now = Utc::now().format(STAMP);
+    let mut new = vec![
+        format!("SUMMARY:{}", escaped(title)),
+        format!("DTSTAMP:{now}"),
+        format!("LAST-MODIFIED:{now}"),
+        format!("SEQUENCE:{}", turn.saturating_add(1)),
+    ];
+    if let Some((a, b)) = when {
+        new.extend([stamp("DTSTART", a), stamp("DTEND", b)])
+    }
+    let mut old = vec!["SUMMARY", "DTSTAMP", "LAST-MODIFIED", "SEQUENCE"];
+    if when.is_some() {
+        old.extend(["DTSTART", "DTEND", "DURATION"])
+    }
+    let mut o = String::new();
+    for (i, d, l) in rows {
+        let mine = (i, d) == (1, 0);
+        if mine && split(l).is_some_and(|x| old.iter().any(|k| x.0.eq_ignore_ascii_case(k))) {
+            continue;
+        }
+        if mine && l.eq_ignore_ascii_case("END:VEVENT") {
+            new.iter().for_each(|x| fold(x, &mut o))
+        }
+        fold(l, &mut o)
+    }
+    Ok(o)
+}
+/// La même série, sans la fois qui commence à `at`. Rien : il n'en reste plus une seule, tout le fichier peut partir.
+/// Une erreur si cette fois n'y est pas : mieux vaut ne toucher à rien.
+pub fn without(text: &str, at: DateTime<Local>) -> Result<Option<String>, ()> {
+    let at = at.with_timezone(&Utc);
+    let (rows, n) = rows(text);
     let field = |i: usize, k: &str| {
         rows.iter()
             .filter(|r| r.0 == i && r.1 == 0)
@@ -810,6 +883,34 @@ mod tests {
         assert_eq!(span("P1DT2H30M"), Some(Duration::minutes(1590)));
         assert!(Rule::parse("FREQ=MONTHLY;BYDAY=-2147483648MO").is_none());
         assert!(Rule::parse("FREQ=MONTHLY;BYDAY=-1MO").is_some());
+    }
+    /// Changer l'heure ou le nom garde tout le reste, et le fuseau d'origine.
+    #[test]
+    fn modifier() {
+        let one = "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:a\r\nSEQUENCE:2\r\nDTSTART;TZID=Europe/Paris:20260601T100000\r\nDURATION:PT1H\r\nSUMMARY:Point\r\nLOCATION:Lyon\r\nBEGIN:VALARM\r\nTRIGGER:-PT10M\r\nSUMMARY:Rappel\r\nEND:VALARM\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+        let at = |h| {
+            Utc.with_ymd_and_hms(2026, 6, 2, h, 0, 0)
+                .unwrap()
+                .with_timezone(&Local)
+        };
+        let t = rewrite(one, "Point, équipe", Some((at(12), at(14)))).unwrap();
+        for x in [
+            "DTSTART;TZID=Europe/Paris:20260602T140000",
+            "DTEND;TZID=Europe/Paris:20260602T160000",
+            "SUMMARY:Point\\, équipe",
+            "SUMMARY:Rappel",
+            "LOCATION:Lyon",
+            "SEQUENCE:3",
+        ] {
+            assert!(t.contains(x), "{x} dans {t}")
+        }
+        assert!(!t.contains("DURATION") && t.matches("DTSTART").count() == 1);
+        // Seulement le nom : les heures ne bougent pas d'un signe.
+        let t = rewrite(one, "Autre", None).unwrap();
+        assert!(
+            t.contains("DTSTART;TZID=Europe/Paris:20260601T100000") && t.contains("DURATION:PT1H")
+        );
+        assert!(rewrite(&one.replace("SEQUENCE:2", "RRULE:FREQ=DAILY"), "x", None).is_err());
     }
     /// Quand on n'est pas sûr de n'enlever qu'une fois, on ne touche à rien.
     #[test]

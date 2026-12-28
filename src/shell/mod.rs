@@ -29,6 +29,7 @@ mod link;
 mod monitor;
 mod music;
 mod net;
+mod note;
 mod phone;
 mod picker;
 mod power;
@@ -203,6 +204,7 @@ pub(crate) struct View {
     share: Arc<crate::share::Share>,
     timer: Option<Timer>,
     toast: Option<(String, Instant)>,
+    undo: bool, // ce message propose d'annuler
     mcp: Arc<crate::mcp::Mcp>,
     drag: crate::shelf::Drag,
     shelf: Arc<crate::shelf::Shelf>,
@@ -259,6 +261,7 @@ pub struct Shell {
     pub quit: bool,
     /// La barre est appelée par le curseur alors qu'une fenêtre la recouvre.
     vis: Bands,
+    lid: f32,  // place prise au-dessus du contenu par un message, barre en bas
     brim: f32, // bas du verre à cet instant : les pieds de panneau s'y tiennent
     veil: f32, // rien de la ligne d'onglets ne se montre à gauche d'ici
     left: Option<(Open, f64)>, // panneau quitté pour un autre, et quand
@@ -337,6 +340,7 @@ impl Shell {
             focus_seen: false,
             quit: false,
             vis: Default::default(),
+            lid: 0.0,
             brim: 0.0,
             veil: f32::NEG_INFINITY,
             left: None,
@@ -1112,6 +1116,14 @@ impl Shell {
         v.share = d.share.clone();
         follow(&mut v.timer, &d.store.timer);
         follow(&mut v.toast, &d.toast);
+        v.undo = d.regrets();
+        // Passé le délai, ce qui a été effacé l'est vraiment.
+        if d.back
+            .as_ref()
+            .is_some_and(|b| b.0.elapsed() >= crate::state::REGRET)
+        {
+            d.back = None
+        }
         if !Arc::ptr_eq(&v.mcp, &d.mcp) {
             v.mcp = d.mcp.clone()
         }
@@ -1409,6 +1421,14 @@ impl Shell {
             } else {
                 self.set_open(Open::None)
             }
+        }
+        // Ctrl+Z revient sur ce que le message vient de dire, sauf au milieu d'une phrase : là, il corrige la frappe.
+        if self.v.undo
+            && !(self.pieces.hub.writing() || self.pieces.calendar.writing())
+            && self.s.get().undoable()
+            && ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::Z))
+        {
+            self.s.undo();
         }
         if ctx.input(|i| i.key_pressed(Key::Escape))
             && !self.pieces.panel_mut(self.open).is_some_and(|p| p.back())
@@ -2307,7 +2327,10 @@ impl Shell {
             display(20.0),
             self.t.text,
         );
-        let to = pos2(r.left() + 16.0 + g.size().x / 2.0, r.top() + 34.0);
+        let to = pos2(
+            r.left() + 16.0 + g.size().x / 2.0,
+            r.top() + 34.0 + self.lid,
+        );
         if self.v.cfg.clock_in_status() {
             return (to, g.size(), g);
         }
@@ -2321,6 +2344,25 @@ impl Shell {
     /// Contenu d'un panneau. `brim` : bas du verre à cet instant.
     fn panel(&mut self, u: &mut Ui, what: Open, mut full: Rect, brim: f32, clip: Rect) {
         self.brim = brim;
+        let foot = self.tip_h(what);
+        if what == self.open {
+            self.lid = 0.0;
+            let i = what.slot().unwrap_or(Slot::Pill);
+            // Barre en bas : le message vient au-dessus, et rien ne bouge sous la souris.
+            if self.tips.lifts(foot > 0.0, self.now) && self.low(i) && self.body[i].set {
+                let h = full.height() - foot;
+                self.lid = brim - h - full.top();
+                full = Rect::from_min_size(pos2(full.left(), brim - h), vec2(full.width(), h));
+                if foot > 0.0 {
+                    let q = Rect::from_min_size(
+                        full.min - vec2(0.0, tips::TIP),
+                        vec2(full.width(), tips::TIP),
+                    );
+                    self.tip_ui(u, q, q.bottom());
+                    u.set_clip_rect(clip.with_min_y(clip.min.y.max(full.top())));
+                }
+            }
+        }
         if self.has_back(what) {
             if self.see().chip(
                 u,
@@ -2336,13 +2378,12 @@ impl Shell {
             }
             full.min.y += BACK;
         }
-        if self.tip_h(what) > 0.0 {
+        if foot > 0.0 && self.lid == 0.0 {
             full.max.y -= tips::TIP;
             self.brim -= tips::TIP;
-            self.tip_ui(
-                u,
-                Rect::from_min_size(pos2(full.left(), self.brim), vec2(full.width(), tips::TIP)),
-            );
+            let q =
+                Rect::from_min_size(pos2(full.left(), self.brim), vec2(full.width(), tips::TIP));
+            self.tip_ui(u, q, q.top());
             u.set_clip_rect(clip.with_max_y(clip.max.y.min(self.brim)));
         }
         #[cfg(test)]
@@ -2456,6 +2497,18 @@ impl Shell {
     // ---------- îlot d'état ----------
 }
 
+impl View {
+    /// Ce qui vient d'être dit, et si l'on peut revenir dessus.
+    fn said(&self) -> Option<(&str, bool)> {
+        let (s, at) = self.toast.as_ref()?;
+        let life = if self.undo {
+            crate::state::REGRET
+        } else {
+            Duration::from_secs(4)
+        };
+        (at.elapsed() < life).then_some((s.as_str(), self.undo))
+    }
+}
 #[derive(Clone)]
 pub(crate) struct DockItem {
     app: Option<App>,
@@ -3405,6 +3458,9 @@ mod essais {
                 repeat: false,
                 modifiers: Default::default(),
             }]);
+            b.images(4, vec![]);
+            assert!(b.shell.v.undo, "on peut revenir dessus");
+            b.s.get().toast = None;
             b.images(60, vec![]);
         };
         let page = |b: &Banc| {
@@ -5329,7 +5385,8 @@ mod essais {
         };
         for (e, gone) in [(e("Dentiste", false), true), (e("Férié", true), false)] {
             crate::agendas::erase(&b.s, &e, false);
-            assert_eq!(!std::mem::take(&mut b.s.get().gone).is_empty(), gone);
+            assert_eq!(!std::mem::take(&mut b.s.get().store.gone).is_empty(), gone);
+            b.s.get().toast = None;
             b.s.get().agenda = Arc::new(vec![e]);
             b.shell.set_open(Open::Calendar);
             b.images(60, vec![]);
@@ -5345,8 +5402,12 @@ mod essais {
             );
             b.clic(at);
             b.images(20, vec![]);
-            assert!(b.s.get().gone.is_empty(), "rien ne part au premier clic");
-            assert!(b.shell.pieces.calendar.back(), "la ligne pose la question");
+            // Il s'efface tout de suite, et le message propose de le remettre ; en lecture seule, la ligne s'explique.
+            assert_eq!(b.s.get().store.gone.len(), gone as usize);
+            assert_eq!(b.s.undo(), gone);
+            assert!(b.s.get().store.gone.is_empty() && b.s.get().agenda.len() == 1);
+            assert_eq!(b.shell.pieces.calendar.back(), !gone);
+            b.s.get().toast = None;
             b.shell.set_open(Open::None);
             b.images(60, vec![]);
         }

@@ -13,8 +13,9 @@ fn cap(s: &str) -> String {
 pub(super) struct Calendar {
     shift: i32,
     pub day: Option<NaiveDate>,
-    input: String,
+    note: note::Note,
     rdv: rdv::Rdv,
+    seen: Option<NaiveDate>, // jour dont la liste s'est déjà placée
 }
 /// Un rendez-vous écrit comme on le dit. Sans date, il va au jour sélectionné.
 pub(super) fn written(s: &str, sel: NaiveDate, now: DateTime<Local>) -> Option<Intent> {
@@ -30,6 +31,11 @@ pub(super) fn written(s: &str, sel: NaiveDate, now: DateTime<Local>) -> Option<I
     }
     .filter(|i| matches!(i, Intent::Event { .. }))
 }
+impl Calendar {
+    pub fn writing(&self) -> bool {
+        self.note.writing()
+    }
+}
 impl Panel for Calendar {
     fn size(&self, _: &Look) -> Vec2 {
         vec2(344.0, 486.0)
@@ -39,7 +45,7 @@ impl Panel for Calendar {
         crate::agendas::look(cx.s)
     }
     fn back(&mut self) -> bool {
-        self.rdv.close()
+        self.rdv.close() || self.note.close()
     }
     fn draw(&mut self, ui: &mut Ui, r: Rect, cx: &mut Cx) {
         let now = cx.clock;
@@ -217,6 +223,11 @@ impl Panel for Calendar {
             .show(&mut u, |ui| {
                 for (i, e) in ev.iter().enumerate() {
                     let (q, _) = ui.allocate_exact_size(vec2(list.width(), 32.0), Sense::hover());
+                    // Aujourd'hui, la liste s'ouvre sur ce qui vient, pas sur ce qui est passé.
+                    if self.seen != Some(sel) && !e.all_day && sel == today && e.ahead(now) {
+                        self.seen = Some(sel);
+                        ui.scroll_to_rect(q, Some(Align::Max))
+                    }
                     if !ui.is_rect_visible(q) {
                         continue;
                     }
@@ -234,12 +245,15 @@ impl Panel for Calendar {
                         p,
                         q,
                         R_CTRL,
-                        if ongoing {
+                        if self.note.editing(e) {
+                            t.accent.gamma_multiply(0.2)
+                        } else if ongoing {
                             t.accent.gamma_multiply(0.12 + 0.10 * h)
                         } else {
                             t.raised.gamma_multiply(0.7 * h)
                         },
                     );
+                    self.note.glow(p, q, &e.title, cx);
                     let bar_col = e.hue.map_or(t.accent, |h| feed_color(h, &t));
                     rr(
                         p,
@@ -304,52 +318,36 @@ impl Panel for Calendar {
                         );
                     }
                     let end = e.end.filter(|_| !e.all_day);
+                    if r0.clicked() && !self.note.take(e, cx) {
+                        self.rdv.tell(e)
+                    }
                     r0.on_hover_text(format!(
-                        "{}{}",
+                        "{}{}{}",
                         e.title,
                         end.map_or(String::new(), |f| format!(
                             "\n{} à {}",
                             e.at.format("%H:%M"),
                             f.format("%H:%M")
-                        ))
+                        )),
+                        if e.locked {
+                            ""
+                        } else {
+                            "\nClique pour le modifier"
+                        }
                     ));
                 }
             });
         let q = Rect::from_min_size(
-            pos2(r.left() + 16.0, r.bottom() - 50.0),
+            pos2(r.left() + 16.0, r.bottom() - 52.0),
             vec2(r.width() - 32.0, 36.0),
         );
-        rr(&p, q, R_CTRL, t.surface);
-        text(
-            &p,
-            pos2(q.left() + 18.0, q.center().y),
-            Align2::CENTER_CENTER,
-            ic::PLUS,
-            icon(14.0),
-            t.accent,
-        );
-        ui.put(
-            Rect::from_min_max(q.min + vec2(34.0, 4.0), q.max - vec2(10.0, 4.0)),
-            TextEdit::singleline(&mut self.input)
-                .frame(Frame::NONE)
-                .font(regular(13.0))
-                .align(Align2::LEFT_CENTER)
-                .hint_text(RichText::new("Sport 7h, Dentiste 12/01 14h30").color(t.dim)),
-        );
-        if ui.is_enabled()
-            && ui.input(|i| i.key_pressed(Key::Enter))
-            && !self.input.trim().is_empty()
-        {
-            match written(&self.input, sel, now) {
-                Some(i @ Intent::Event { .. }) => {
-                    if let Intent::Event { at, .. } = &i {
-                        self.day = Some(at.date_naive())
-                    }
-                    cx.apply(i);
-                    self.input.clear()
-                }
-                _ => cx.s.toast("Précise une heure, par exemple « Sport 7h »"),
-            }
+        let told = self.note.draw(ui, &p, q, sel, cx);
+        // On va voir le jour où il s'est posé.
+        if let Some(Intent::Event { at, .. }) = told.noted {
+            let d = at.date_naive();
+            self.day = Some(d);
+            self.shift =
+                d.year() * 12 + d.month0() as i32 - today.year() * 12 - today.month0() as i32
         }
     }
 }

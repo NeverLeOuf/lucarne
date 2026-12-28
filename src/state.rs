@@ -112,6 +112,10 @@ impl Rates {
 pub struct Store {
     pub todos: Vec<Todo>,
     pub events: Vec<Event>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub gone: Vec<crate::agendas::Gone>, // suppressions en route vers leur serveur
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub edits: Vec<crate::agendas::Edit>, // changements en route, eux aussi
     pub stash: Vec<PathBuf>,
     pub timer: Option<Timer>,
     pub usage: HashMap<String, u32>,
@@ -125,6 +129,30 @@ pub struct Store {
     pub no_tips: bool,      // ne plus rien proposer d'essayer
     pub opens: u32,         // ouvertures de la recherche, pour varier les propositions
     pub engine: String,     // mot-clé du lien qui cherche sur le web par défaut
+}
+/// De quoi revenir sur ce qui vient d'être fait.
+#[derive(Clone)]
+pub enum Back {
+    Todo(String),  // cochée
+    Added(String), // une tâche notée
+    Clips(Vec<ClipEntry>),
+    Notifs(Vec<Notif>),
+    Stash(Vec<PathBuf>),
+    Bar(Box<Config>), // la barre entière, avant d'être refaite
+    Agenda(crate::agendas::Back),
+}
+/// Le temps de changer d'avis. Rien ne part vers un serveur avant.
+pub const REGRET: std::time::Duration = std::time::Duration::from_secs(7);
+impl Data {
+    /// Le message affiché propose de revenir en arrière.
+    pub fn undoable(&self) -> bool {
+        self.regrets() && self.back.as_ref().is_some_and(|b| b.0.elapsed() < REGRET)
+    }
+    /// Le dernier message parle de ce qui peut s'annuler.
+    pub fn regrets(&self) -> bool {
+        let told = self.toast.as_ref().map(|t| t.1);
+        told.is_some() && told == self.back.as_ref().map(|b| b.0)
+    }
 }
 /// Ce que garde la réserve de l'encoche.
 pub const STASH: usize = 24;
@@ -359,7 +387,7 @@ impl From<&str> for ClipEntry {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(PartialEq, Clone, Debug)]
 pub struct Notif {
     pub title: String,
     pub body: String,
@@ -570,7 +598,6 @@ pub struct Data {
     pub feed_reads: HashMap<u64, crate::agendas::Read>,
     pub feeds_out: u64, // change quand un rendez-vous est à envoyer ou à supprimer
     pub feeds_late: bool, // l'envoi a échoué, il recommencera
-    pub gone: Vec<crate::agendas::Gone>, // suppressions en route vers leur serveur
     pub link: crate::agendas::Link, // où en est la connexion d'un compte
     pub agenda: Arc<Vec<Event>>, // ce qu'ils contiennent, réuni et trié
     pub seed: Seed,
@@ -645,7 +672,8 @@ pub struct Data {
     pub agents: Arc<crate::agents::Agents>,
     pub mcp: Arc<crate::mcp::Mcp>, // ce que les assistants IA ont demandé
     pub toast: Option<(String, Instant)>,
-    pub squeezed: Vec<String>, // demandé dans les réglages, mais sans place à l'écran
+    pub back: Option<(Instant, Back)>, // ce que le dernier message permet d'annuler
+    pub squeezed: Vec<String>,         // demandé dans les réglages, mais sans place à l'écran
     #[cfg_attr(not(windows), allow(dead_code))]
     pub update: crate::update::Update,
 }
@@ -780,6 +808,73 @@ impl Shared {
             d.toast = Some((s, Instant::now()));
             true
         });
+    }
+    /// Dit ce qui vient d'être fait, et laisse quelques secondes pour revenir dessus.
+    pub fn offer(&self, s: impl Into<String>, b: Back) {
+        let s = s.into();
+        self.update(|d| {
+            let now = Instant::now();
+            (d.toast, d.back) = (Some((s, now)), Some((now, b)));
+            true
+        });
+    }
+    /// Revient sur la dernière chose faite, si le message qui le propose est encore là.
+    pub fn undo(self: &Arc<Self>) -> bool {
+        let b = {
+            let mut d = self.get();
+            if !d.undoable() {
+                return false;
+            }
+            d.toast = None;
+            d.back.take()
+        };
+        let Some((_, b)) = b else { return false };
+        match b {
+            Back::Todo(t) => {
+                let mut d = self.get();
+                if let Some(x) = d.store.todos.iter_mut().find(|x| x.done && x.text == t) {
+                    x.done = false
+                }
+            }
+            Back::Added(t) => {
+                let mut d = self.get();
+                if let Some(i) = d.store.todos.iter().position(|x| !x.done && x.text == t) {
+                    d.store.todos.remove(i);
+                }
+            }
+            Back::Clips(v) => {
+                let mut d = self.get();
+                // Ce qui a été copié depuis reste devant.
+                let new: Vec<_> = d.clips.iter().filter(|c| !v.contains(c)).cloned().collect();
+                d.clips = new.into_iter().chain(v).take(60).collect()
+            }
+            Back::Notifs(v) => {
+                let mut d = self.get();
+                let new: Vec<_> = d
+                    .notifs
+                    .iter()
+                    .filter(|c| !v.contains(c))
+                    .cloned()
+                    .collect();
+                d.notifs = new.into_iter().chain(v).collect()
+            }
+            Back::Stash(v) => {
+                let mut d = self.get();
+                let new: Vec<_> = d
+                    .store
+                    .stash
+                    .iter()
+                    .filter(|c| !v.contains(c))
+                    .cloned()
+                    .collect();
+                d.store.stash = new.into_iter().chain(v).take(STASH).collect()
+            }
+            Back::Bar(old) => self.set(|c| *c = *old),
+            Back::Agenda(b) => crate::agendas::undo(self, b),
+        }
+        self.save_store();
+        self.toast("C'est annulé");
+        true
     }
     /// Change des réglages. Seuls ceux qui bougent partent vers le fichier, écrit à part : rien n'attend le disque ici.
     pub fn set(&self, f: impl FnOnce(&mut Config)) {

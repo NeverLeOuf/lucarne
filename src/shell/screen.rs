@@ -62,7 +62,7 @@ impl Panel for Screen {
         let y = r.top() + 72.0;
         if all.is_empty() {
             let active = cx.v.cfg.studio.contains(&Module::ScreenTime);
-            let msg = "Le suivi local tourne déjà en arrière-plan (0 % CPU au repos). Tes catégories (Internet, Code, Messages…) apparaîtront dès la première minute active.";
+            let msg = "Le temps passé sur chaque app est compté sur ce PC, et n'en sort pas. Tes catégories (Internet, Code, Messages…) apparaîtront dès la première minute active.";
             let g = p.layout(msg.into(), regular(12.0), t.dim, w);
             p.galley(pos2(l, y + 4.0), g, t.dim);
             let act_r = Rect::from_min_size(pos2(l, y + 66.0), vec2(w, 32.0));

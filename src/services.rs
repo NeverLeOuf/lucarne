@@ -1491,6 +1491,10 @@ impl Images {
         self.mono.contains(key)
     }
     /// `key` : « icon:nom », « file:chemin » ou une URL http(s)/file. Après « icon:nom », `Win::icon_key` ajoute la fenêtre à interroger si le thème n'a rien.
+    /// Cette image ne s'ouvrira pas : illisible, ou d'un format inconnu.
+    pub fn failed(&self, key: &str) -> bool {
+        matches!(self.map.get(key), Some((Tex::None, _)))
+    }
     pub fn get(&mut self, key: &str, px: u32) -> Option<egui::TextureHandle> {
         if key.is_empty() {
             return None;

@@ -39,6 +39,10 @@ fn small(ui: &Ui, q: Rect, edge: &mut f32, s: &str, warn: bool, cx: &Cx) -> bool
 }
 
 impl Rdv {
+    /// La ligne dit pourquoi ce rendez-vous ne se change pas.
+    pub fn tell(&mut self, e: &Event) {
+        (self.ask, self.away) = (Some(id(e)), None)
+    }
     pub fn close(&mut self) -> bool {
         self.ask.take().is_some()
     }
@@ -119,7 +123,7 @@ impl Rdv {
             if e.guests {
                 "Prévient les invités"
             } else {
-                "Supprimer partout ?"
+                "Il se répète"
             }
         };
         text_clip(
@@ -189,8 +193,8 @@ impl Rdv {
             })
             .clicked();
         if gone {
-            if e.href.is_empty() && !e.locked {
-                // Il n'est que dans Lucarne.
+            // Un message laisse revenir dessus : seul ce qui touche d'autres jours ou d'autres gens se demande avant.
+            if !(e.locked || e.series || e.guests) {
                 crate::agendas::erase(cx.s, e, false)
             } else {
                 (self.ask, self.away) = (Some(id(e)), None)

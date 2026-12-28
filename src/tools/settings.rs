@@ -19,10 +19,13 @@ pub struct Settings {
     key: String,
     wait: Option<Arc<Mutex<Option<Told>>>>,
     msg: Option<(String, bool)>,
+    msg_at: Option<(String, f64)>, // depuis quand il est affiché
+    dir: std::sync::Arc<std::sync::Mutex<Option<std::path::PathBuf>>>, // dossier choisi
     root: String,
     feed: String,
     bar: bool,                        // dans la barre, et non dans une fenêtre à part
     naming: Option<(String, String)>, // l'agenda qu'on renomme : son adresse, son nom
+    aim_name: bool,
     agents: agents::Card,
     brain: super::brain::Brain,
     fonts: Option<super::typo::Picker>, // le choix d'une police, ouvert
@@ -41,10 +44,13 @@ impl Settings {
             key: String::new(),
             wait: None,
             msg: None,
+            msg_at: None,
+            dir: Default::default(),
             root: String::new(),
             feed: String::new(),
             bar: false,
             naming: None,
+            aim_name: false,
             agents: Default::default(),
             brain: Default::default(),
             fonts: None,
@@ -827,6 +833,16 @@ impl Settings {
         {
             self.page = i
         }
+        // Un message ne reste pas : lu, il s'en va.
+        let now = ui.input(|i| i.time);
+        match (&self.msg, &self.msg_at) {
+            (Some((m, _)), Some((x, at))) if m == x && now - at > 6.0 => {
+                (self.msg, self.msg_at) = (None, None)
+            }
+            (Some((m, _)), Some((x, _))) if m == x => ui.ctx().request_repaint_after_secs(1.0),
+            (Some((m, _)), _) => self.msg_at = Some((m.clone(), now)),
+            _ => self.msg_at = None,
+        }
         if let Some((m, bad)) = &self.msg {
             ui.add_space(4.0);
             ui.label(RichText::new(m).color(if *bad { t.warn } else { t.accent }));
@@ -930,7 +946,7 @@ impl Settings {
                 ui,
                 t,
                 "Widget Studio",
-                "Ajoute et réorganise tes modules (média, performances, météo, IA, temps d'écran) en direct.",
+                "Compose ta barre : musique, météo, performances, temps d'écran…",
                 |ui| {
                     if button(ui, ic::SQUARES_FOUR, "Ouvrir", false, t).clicked() {
                         self.s.update(|d| {
@@ -1959,7 +1975,8 @@ impl Settings {
                             .on_hover_text("Renommer")
                             .clicked()
                         {
-                            self.naming = Some((f.url.clone(), f.label().to_owned()))
+                            self.naming = Some((f.url.clone(), f.label().to_owned()));
+                            self.aim_name = true
                         }
                         if toggle(ui, &mut on, t).changed() || gone {
                             if gone {
@@ -1975,7 +1992,7 @@ impl Settings {
                 });
             }
             if let Some((url, name)) = &mut self.naming {
-                let mut end = false;
+                let (mut end, mut quit) = (false, false);
                 ui.horizontal(|ui| {
                     let e = ui.add(
                         TextEdit::singleline(name)
@@ -1985,10 +2002,18 @@ impl Settings {
                             .background_color(t.raised)
                             .hint_text("Perso, Travail, Famille…"),
                     );
+                    if self.aim_name {
+                        self.aim_name = false;
+                        e.request_focus()
+                    }
                     end = button(ui, ic::CHECK, "Renommer", false, t).clicked()
                         || (e.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)));
+                    quit = button(ui, "", "Annuler", false, t).clicked()
+                        || ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape));
                 });
-                if end {
+                if quit {
+                    self.naming = None
+                } else if end {
                     if let Some(x) = s.get().feeds.iter_mut().find(|x| x.url == *url) {
                         x.name = name.trim().into()
                     }
@@ -2292,9 +2317,25 @@ impl Settings {
                         .desired_width(field_w(ui))
                         .margin(Margin::symmetric(8, 8))
                         .background_color(t.raised)
-                        .hint_text("Autre dossier à indexer"),
+                        .hint_text("Un autre dossier où chercher"),
                 );
-                if button(ui, ic::PLUS, "Ajouter", false, t).clicked() {
+                if button(ui, ic::FOLDER, "Choisir…", false, t).clicked() {
+                    let slot = self.dir.clone();
+                    let c = ui.ctx().clone();
+                    crate::services::spawn("choisir", move || {
+                        // Sans fenêtre du bureau, le champ reste là.
+                        if let Ok(Some(p)) = crate::sys::pick_dir("Où chercher tes fichiers") {
+                            *slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(p);
+                            c.request_repaint()
+                        }
+                    });
+                }
+                let chosen = self.dir.lock().unwrap_or_else(|e| e.into_inner()).take();
+                if let Some(p) = &chosen {
+                    self.root = p.display().to_string()
+                }
+                let enter = ui.input(|i| i.key_pressed(Key::Enter)) && !self.root.is_empty();
+                if enter || chosen.is_some() {
                     let p = std::path::PathBuf::from(self.root.trim());
                     if p.is_dir() && p.is_absolute() {
                         let mut v = roots.clone();
@@ -2304,8 +2345,10 @@ impl Settings {
                         self.c.roots = v;
                         self.root.clear()
                     } else {
-                        self.msg =
-                            Some(("Dossier introuvable (chemin complet attendu)".into(), true))
+                        self.msg = Some((
+                            "Dossier introuvable : choisis-le avec le bouton".into(),
+                            true,
+                        ))
                     }
                 }
             });

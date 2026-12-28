@@ -629,6 +629,22 @@ pub fn run(args: &[String]) -> Result<(), String> {
                 modifiers: Default::default(),
             });
         }
+        // Ce qu'on écrit dans le champ cliqué ; « _ » : espace, « ¶ » : Entrée.
+        if f == 46
+            && let Some(x) = opt("--tape=")
+        {
+            raw.events
+                .push(egui::Event::Text(x.trim_end_matches('¶').replace('_', " ")))
+        }
+        if f == 50 && opt("--tape=").is_some_and(|x| x.ends_with('¶')) {
+            raw.events.push(egui::Event::Key {
+                key: Key::Enter,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: Default::default(),
+            })
+        }
         if f == 40
             && tool.is_none()
             && let Some(c) = opt("--puis=")

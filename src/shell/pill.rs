@@ -5,11 +5,12 @@ use crate::vault::{self, Hush, Wanted};
 
 /// Un rappel laisse le temps de le lire et d'y aller.
 const REMIND: Duration = Duration::from_secs(12);
+const UNDO: &str = "Annuler";
 #[derive(Clone, Debug, PartialEq)]
 enum Mode {
     Time,
     Notif,
-    Toast(String),
+    Toast(String, bool), // `true` : un clic l'annule
     Volume,
     Light,
     Flash(&'static str, String),
@@ -144,7 +145,7 @@ impl Pill {
                 self.mode,
                 Mode::Notif
                     | Mode::Done(_)
-                    | Mode::Toast(_)
+                    | Mode::Toast(..)
                     | Mode::Headset(..)
                     | Mode::Agent(_)
                     | Mode::Code(_)
@@ -165,6 +166,7 @@ impl Pill {
                 | Mode::Code(_)
                 | Mode::Key(_)
                 | Mode::Remind(_)
+                | Mode::Toast(_, true)
         )
     }
 
@@ -256,12 +258,8 @@ impl Pill {
             .filter(|_| fresh(self.news.1, 8.0).is_some())
         {
             Mode::Agent(Box::new(n.clone()))
-        } else if let Some((s, _)) = v
-            .toast
-            .as_ref()
-            .filter(|t| t.1.elapsed().as_secs_f32() < 4.0)
-        {
-            Mode::Toast(s.clone())
+        } else if let Some((s, undo)) = v.said() {
+            Mode::Toast(s.into(), undo)
         } else if let Some((s, _)) = self.later.as_ref().filter(|l| l.1.elapsed() < REMIND) {
             Mode::Remind(s.clone())
         } else if let Some((s, _)) = v
@@ -388,7 +386,8 @@ impl Pill {
                     }) + 60.0
                 }
             }
-            Mode::Toast(s) | Mode::Remind(s) => w(s) + 58.0,
+            Mode::Toast(s, true) => w(s) + 58.0 + w(UNDO) + 16.0,
+            Mode::Toast(s, _) | Mode::Remind(s) => w(s) + 58.0,
             Mode::Volume | Mode::Light => 220.0,
             Mode::Flash(_, s) => w(s) + 58.0,
             Mode::Headset(n, _) => w(n) + 110.0,
@@ -490,6 +489,9 @@ impl Island for Pill {
                         cx.s.toast("Code copié");
                     }
                     self.notif_at = None;
+                }
+                Mode::Toast(_, true) => {
+                    cx.s.undo();
                 }
                 Mode::Done(_) => self.done = None,
                 Mode::Agent(n) => {
@@ -633,7 +635,27 @@ impl Pill {
                     }
                 }
             }
-            Mode::Toast(s) | Mode::Remind(s) => {
+            Mode::Toast(s, true) => {
+                ico(ic::CHECK, t.accent);
+                let u = text(
+                    &p,
+                    pos2(r.right() - 16.0, y),
+                    Align2::RIGHT_CENTER,
+                    UNDO,
+                    semi(13.0),
+                    t.accent,
+                );
+                text_clip(
+                    &p,
+                    pos2(tx, y),
+                    Align2::LEFT_CENTER,
+                    s,
+                    semi(13.0),
+                    t.text,
+                    room - u.width() - 16.0,
+                );
+            }
+            Mode::Toast(s, _) | Mode::Remind(s) => {
                 ico(ic::INFO, t.accent);
                 text_clip(
                     &p,

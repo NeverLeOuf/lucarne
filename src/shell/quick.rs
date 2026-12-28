@@ -164,6 +164,16 @@ pub(super) fn tiles(ui: &mut Ui, at: Pos2, w: f32, cols: usize, th: f32, cx: &mu
             t.dim,
             cw - 58.0,
         );
+        let resp = if page.is_empty() || act.is_none() {
+            resp
+        } else {
+            resp.on_hover_text("Clic droit : ses réglages")
+        };
+        // Rien à basculer ici : le clic mène où cela se règle.
+        if resp.clicked() && act.is_none() && !page.is_empty() {
+            cx.s.act(Action::SystemSettings(page));
+            cx.go(Open::None)
+        }
         if resp.clicked()
             && let Some(a) = act
         {

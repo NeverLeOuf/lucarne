@@ -128,7 +128,7 @@ pub fn pick_screen_color() -> Result<PickedColor, String> {
 
 #[cfg(target_os = "linux")]
 fn pick_via_portal() -> Result<PickedColor, String> {
-    let r = crate::sys::portal::ask("org.freedesktop.portal.Screenshot", "PickColor", None)?;
+    let r = crate::sys::portal::ask("org.freedesktop.portal.Screenshot", "PickColor", None, &[])?;
     let (r, g, b) = r
         .and_then(|mut r| r.remove("color"))
         .and_then(|v| <(f64, f64, f64)>::try_from(v).ok())
