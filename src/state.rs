@@ -305,20 +305,72 @@ pub struct Media {
     pub playing: bool,
     pub len: f64,
     pub art: String, // URL ou chemin
+    pub url: String, // ce qui est joué, si le lecteur le dit
 }
 impl Media {
-    /// Au-delà de 24 h (ou durée absente/nulle/négative/infinie), on considère que c'est un direct (Live).
+    /// Plus de 24 h : un compteur qui déborde, pas une durée.
     pub const MAX_VOD_SECS: f64 = 86_400.0;
 
-    /// Vrai pour un flux en direct (YouTube Live, Twitch, radio) dont la durée est absente, nulle, négative ou aberrante (> 24 h).
+    /// Un vrai direct, et seulement s'il y a une raison de le croire. Bien des lecteurs ne disent pas la durée d'un film :
+    /// son absence ne prouve rien.
     pub fn is_live(&self) -> bool {
-        !self.len.is_finite() || self.len <= 0.0 || self.len > Self::MAX_VOD_SECS
+        if self.valid_len().is_some() {
+            return false;
+        }
+        let from = [&self.url, &self.player].map(|x| x.to_lowercase());
+        let title = self.title.to_lowercase();
+        const SITES: [&str; 6] = [
+            "twitch.tv/",
+            "kick.com/",
+            "youtube.com/live/",
+            "radio.garden",
+            "/icecast",
+            "shoutcast",
+        ];
+        const PLAYERS: [&str; 4] = ["twitch", "streamlink", "shortwave", "radio"];
+        SITES.iter().any(|x| from[0].contains(x))
+            || PLAYERS.iter().any(|x| from[1].contains(x))
+            || title.ends_with(" - twitch")
+            || live_word(&self.title)
+            || live_word(&self.artist)
+            // Dans un navigateur, « Radio Nova » est une radio ; dans un lecteur de films, « Radio Days » n'en est pas une.
+            || ["chrom", "firefox", "helium", "brave", "edge", "vivaldi", "opera"]
+                .iter()
+                .any(|x| from[1].contains(x))
+                && title.split(|c: char| !c.is_alphanumeric()).any(|w| w == "radio")
     }
 
-    /// Durée exploitable en secondes pour une barre de progression, `None` pour un direct.
+    /// Durée exploitable en secondes pour une barre de progression, `None` quand le lecteur ne la dit pas.
     pub fn valid_len(&self) -> Option<f64> {
-        (!self.is_live()).then_some(self.len)
+        (self.len.is_finite() && self.len > 0.0 && self.len <= Self::MAX_VOD_SECS)
+            .then_some(self.len)
     }
+}
+/// « LIVE », « [Live] », « En direct : … » : le mot annonce un direct. « Live Free or Die Hard » ou « Contact direct » non.
+fn live_word(s: &str) -> bool {
+    let low = s.to_lowercase();
+    if s.contains('🔴')
+        || ["en direct", "livestream", "live stream"]
+            .iter()
+            .any(|x| low.contains(x))
+    {
+        return true;
+    }
+    let shout = s.chars().any(char::is_lowercase);
+    let words: Vec<&str> = s.split_whitespace().collect();
+    let edge = |w: Option<&&str>| w.is_none_or(|w| !w.chars().any(char::is_alphanumeric));
+    words.iter().enumerate().any(|(i, w)| {
+        let bare = w.trim_matches(|c: char| !c.is_alphanumeric());
+        let b = bare.to_lowercase();
+        if b != "live" && b != "direct" {
+            return false;
+        }
+        // Mis à part par des crochets, une ponctuation, ou crié au milieu d'un titre écrit normalement.
+        let open = w.starts_with(|c: char| !c.is_alphanumeric())
+            || edge(i.checked_sub(1).and_then(|i| words.get(i)));
+        let shut = w.ends_with(|c: char| !c.is_alphanumeric()) || edge(words.get(i + 1));
+        open && shut || shout && bare == b.to_uppercase()
+    })
 }
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Status {
@@ -1115,15 +1167,72 @@ mod tests {
             len,
             ..Default::default()
         };
-        assert!(with_len(0.0).is_live());
-        assert!(with_len(-10.0).is_live());
-        assert!(with_len(f64::NAN).is_live());
-        assert!(with_len(f64::INFINITY).is_live());
-        assert!(with_len(i64::MAX as f64 / 1e6).is_live());
-        assert!(with_len(86_401.0).is_live());
-        assert_eq!(with_len(0.0).valid_len(), None);
-        assert!(!with_len(215.0).is_live());
+        // Un film dont le lecteur tait la durée n'est pas un direct, et n'a pas de barre pour autant.
+        for len in [
+            0.0,
+            -10.0,
+            f64::NAN,
+            f64::INFINITY,
+            i64::MAX as f64 / 1e6,
+            86_401.0,
+        ] {
+            assert!(!with_len(len).is_live() && with_len(len).valid_len().is_none());
+        }
+        let said = |title: &str, player: &str, url: &str, len: f64| {
+            Media {
+                title: title.into(),
+                player: player.into(),
+                url: url.into(),
+                len,
+                ..Default::default()
+            }
+            .is_live()
+        };
+        for t in [
+            "🔴 Lofi",
+            "France 24 – LIVE",
+            "Match [Live]",
+            "Lancement Ariane - En direct",
+            "DIRECT : la cérémonie",
+            "lofi hip hop radio - beats",
+            "Live | Assemblée",
+        ] {
+            assert!(said(t, "chromium", "", 0.0), "{t}");
+            assert!(
+                !said(t, "chromium", "", 300.0),
+                "{t} : une durée, donc pas un direct"
+            );
+        }
+        for t in [
+            "Live Free or Die Hard",
+            "Contact direct",
+            "Dune",
+            "They Live",
+            "Alive",
+            "Le Directeur",
+            "LIVE FREE OR DIE HARD",
+            "Radio Days",
+        ] {
+            assert!(!said(t, "nuvio", "", 0.0), "{t}")
+        }
+        assert!(said(
+            "Partie du soir",
+            "firefox",
+            "https://www.twitch.tv/quelquun",
+            0.0
+        ));
+        assert!(said(
+            "Partie du soir - Twitch",
+            "chromium",
+            "",
+            f64::INFINITY
+        ));
+        assert!(said(
+            "FIP",
+            "org.mpris.MediaPlayer2.de.haeckerfelix.Shortwave",
+            "",
+            0.0
+        ));
         assert_eq!(with_len(215.0).valid_len(), Some(215.0));
-        assert!(!with_len(86_400.0).is_live());
     }
 }

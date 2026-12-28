@@ -1175,7 +1175,12 @@ fn music_strip(ui: &mut Ui, r: Rect, cx: &mut Cx) {
         .map_or(t.fill, |c| pill::vivid(c, t.dark));
     let y = r.center().y;
     let (tx, bx) = (r.left() + 60.0, r.right() - 122.0);
-    let mid = r.left() + r.width() * 0.44;
+    // Durée inconnue : pas de barre, et le titre prend sa place.
+    let mid = if m.valid_len().is_some() || m.is_live() {
+        r.left() + r.width() * 0.44
+    } else {
+        bx
+    };
     let (resp, h) = hot(ui, r.with_max_x(mid), "morceau");
     hrule(&p, r.x_range(), r.top() - 1.0, &t);
     let art = Rect::from_center_size(pos2(r.left() + 30.0, y), Vec2::splat(40.0));
@@ -1240,7 +1245,7 @@ fn music_strip(ui: &mut Ui, r: Rect, cx: &mut Cx) {
         if m.playing {
             ui.ctx().request_repaint_after_secs(1.0)
         }
-    } else {
+    } else if m.is_live() {
         let mid_bar = (mid + bx) * 0.5;
         live_badge(&p, pos2(mid_bar, y), Align2::CENTER_CENTER, &t);
     }

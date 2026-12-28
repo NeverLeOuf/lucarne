@@ -5401,6 +5401,7 @@ mod essais {
             playing: true,
             len: 300.0,
             art: String::new(),
+            url: String::new(),
         });
         b.images(60, vec![]);
         assert!(b.shell.body[Slot::Pill].rect.rect().width() > rest_w + 60.0);

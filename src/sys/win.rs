@@ -1196,6 +1196,7 @@ fn media_loop(s: &S) {
                     playing,
                     len,
                     art: art.1.clone(),
+                    url: String::new(),
                 },
                 pos,
             ))
