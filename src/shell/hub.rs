@@ -900,7 +900,11 @@ impl Hub {
                         &p,
                         pos2(q.left() + 22.0, q.center().y),
                         Align2::CENTER_CENTER,
-                        if n.code.is_some() { ic::KEY } else { ic::BELL },
+                        if n.code.is_some() || n.mail.is_some() {
+                            ic::KEY
+                        } else {
+                            ic::BELL
+                        },
                         icon(18.0),
                         t.accent,
                     );
@@ -958,6 +962,10 @@ impl Hub {
                         cx.s.offer("Notification effacée", Back::Notifs(old));
                         cx.wave = (cx.now, vec2(0.0, 10.0))
                     } else if resp.clicked() {
+                        if let Some(m) = &n.mail {
+                            crate::codes::open(cx.s, m);
+                            return;
+                        }
                         cx.s.act(match &n.code {
                             Some(c) => Action::Secret(crate::vault::Hush::new(c.clone())),
                             None => Action::Copy(n.body.clone()),

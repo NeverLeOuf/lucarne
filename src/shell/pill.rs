@@ -10,6 +10,11 @@ const HOLD: f32 = 7.0;
 const LATE: f32 = 180.0;
 /// Une annonce d'agent reste un peu plus : elle demande souvent un geste.
 const NEWS: f32 = 8.0;
+/// Une phrase copiée peut devenir un rendez-vous : proposé ce temps-là, puis oublié.
+const PLAN: f32 = 10.0;
+const NOTE_IT: &str = "Ajouter à l'agenda";
+const READ_IT: &str = "Ouvrir le mail";
+const IN_MAIL: &str = "Code par mail";
 const UNDO: &str = "Annuler";
 #[derive(Clone, Debug, PartialEq)]
 enum Mode {
@@ -23,8 +28,10 @@ enum Mode {
     Done(bool),
     Agent(Box<News>),
     Code(Wanted),
-    Key(String),    // un lien pour le coffre vient d'être copié
-    Remind(String), // ce qu'on avait remis à plus tard
+    Key(String),                 // un lien pour le coffre vient d'être copié
+    Remind(String),              // ce qu'on avait remis à plus tard
+    Back(String),                // ce qui s'est passé pendant une absence
+    Plan(Box<(String, String)>), // un rendez-vous copié : quoi, et quand
 }
 /// Compartiments de l'encoche : activités vivantes en priorité ; l'heure reste ici seulement si elle n'est pas à droite.
 #[derive(Clone, Copy, Debug, PartialEq, Hash)]
@@ -65,6 +72,7 @@ pub(super) const WIDE: f32 = 440.0;
 
 /// Ce qui entoure l'encoche au moment où elle choisit quoi dire.
 pub(super) struct Around {
+    pub away: bool,   // un jeu, un film, ou la session est verrouillée
     pub busy: bool,   // un panneau est ouvert
     pub seen: bool,   // la barre est à l'écran
     pub blind: bool,  // un panneau ou un plein écran tient sa place
@@ -101,6 +109,8 @@ pub(super) struct Pill {
     code_for: (String, Wanted), // la page qui demande un code, et lequel
     later: Option<(String, Instant)>, // rappel de l'accueil
     code_at: Option<Instant>,
+    trip: away::Away,
+    dated: Option<Instant>, // la proposition de rendez-vous déjà traitée
 }
 impl Default for Pill {
     fn default() -> Self {
@@ -134,6 +144,8 @@ impl Default for Pill {
             code_for: Default::default(),
             code_at: None,
             later: None,
+            trip: Default::default(),
+            dated: None,
         }
     }
 }
@@ -156,6 +168,8 @@ impl Pill {
                     | Mode::Code(_)
                     | Mode::Key(_)
                     | Mode::Remind(_)
+                    | Mode::Back(_)
+                    | Mode::Plan(_)
             )
     }
     /// Le volume, quand le bureau ne le montre plus : même devant un plein écran, c'est la réponse à un geste.
@@ -175,10 +189,16 @@ impl Pill {
                 | Mode::Code(_)
                 | Mode::Key(_)
                 | Mode::Remind(_)
+                | Mode::Back(_)
+                | Mode::Plan(_)
                 | Mode::Toast(_, true)
         )
     }
 
+    #[cfg(test)]
+    pub fn trip(&mut self) -> &mut away::Away {
+        &mut self.trip
+    }
     #[cfg(test)]
     pub fn hush(&mut self) {
         (self.notif_at, self.notif_due, self.flash, self.vol_at) = (None, None, None, None);
@@ -197,6 +217,7 @@ impl Pill {
         Around {
             busy,
             seen,
+            away,
             blind,
             read,
             agents: listed,
@@ -273,7 +294,17 @@ impl Pill {
             self.code_for = (v.asked.clone(), v.wanted.clone());
             self.code_at = (v.wanted != Wanted::Nothing).then(Instant::now)
         }
-        let code = v.notifs.first().is_some_and(|n| n.code.is_some());
+        match self.trip.follow(away, v, &self.seen, now) {
+            away::Then::Nothing => {}
+            away::Then::Alone => (self.notif_at, self.notif_due) = (Some(Instant::now()), None),
+            // Le bilan remplace les annonces une à une.
+            away::Then::Told => {
+                (self.notif_at, self.notif_due) = (None, None);
+                (self.news.1, self.news_due) = (None, None)
+            }
+        }
+        // Un code demandé, ou le mail qui le porte, reste là le temps de s'en servir.
+        let code = (v.notifs.first()).is_some_and(|n| n.code.is_some() || n.mail.is_some());
         let soon = v.events.iter().filter(|e| !e.all_day).any(|e| {
             let m = (e.at - now).num_seconds();
             (-300..=1800).contains(&m)
@@ -302,6 +333,8 @@ impl Pill {
             .filter(|_| fresh(self.news.1, NEWS).is_some())
         {
             Mode::Agent(Box::new(n.clone()))
+        } else if let Some(s) = self.trip.say() {
+            Mode::Back(s.words.clone())
         } else if let Some((s, undo)) = v.said() {
             Mode::Toast(s.into(), undo)
         } else if let Some((s, _)) = self.later.as_ref().filter(|l| l.1.elapsed() < REMIND) {
@@ -312,6 +345,13 @@ impl Pill {
             .filter(|c| c.1.elapsed().as_secs_f32() < CATCH)
         {
             Mode::Key(s.clone())
+        } else if let Some((p, _)) = (v.plan.as_ref())
+            .filter(|p| p.1.elapsed().as_secs_f32() < PLAN && self.dated != Some(p.1))
+        {
+            Mode::Plan(Box::new((
+                p.title.clone(),
+                crate::agendas::when(p.at, p.end, now),
+            )))
         } else if fresh(self.code_at, OFFER).is_some()
             && fresh(self.vol_at, 1.4).is_none()
             && fresh(self.light_at, 1.4).is_none()
@@ -375,7 +415,7 @@ impl Pill {
             Mode::Time if soon => Some(20.0),
             Mode::Time => None,
             Mode::Code(_) => Some(1.0 - vault::now().fract() as f32 + 0.01),
-            Mode::Key(_) => Some(1.0),
+            Mode::Key(_) | Mode::Plan(_) | Mode::Back(_) => Some(1.0),
             _ => Some(0.25),
         };
         if let Some(n) = next {
@@ -415,6 +455,12 @@ impl Pill {
                 let n = cx.v.notifs.first();
                 if n.is_some_and(|n| n.code.is_some()) || cx.v.veil {
                     300.0
+                } else if n.is_some_and(|n| n.mail.is_some()) {
+                    n.map_or(0.0, |n| width(p, &n.title, regular(13.0)))
+                        .min(150.0)
+                        + w(IN_MAIL)
+                        + w(READ_IT)
+                        + 82.0
                 } else {
                     n.map_or(0.0, |n| {
                         w(&n.title)
@@ -428,7 +474,8 @@ impl Pill {
                 }
             }
             Mode::Toast(s, true) => w(s) + 58.0 + w(UNDO) + 16.0,
-            Mode::Toast(s, _) | Mode::Remind(s) => w(s) + 58.0,
+            Mode::Toast(s, _) | Mode::Remind(s) | Mode::Back(s) => w(s) + 58.0,
+            Mode::Plan(x) => w(&x.0).min(170.0) + width(p, &x.1, regular(12.0)) + w(NOTE_IT) + 86.0,
             Mode::Volume | Mode::Light => 220.0,
             Mode::Flash(_, s) => w(s) + 58.0,
             Mode::Headset(n, _) => w(n) + 110.0,
@@ -509,6 +556,8 @@ impl Island for Pill {
                     if let Some(c) = cx.v.notifs.first().and_then(|n| n.code.clone()) {
                         cx.s.act(Action::Secret(Hush::new(c)));
                         cx.s.toast("Code copié");
+                    } else if let Some(m) = cx.v.notifs.first().and_then(|n| n.mail.clone()) {
+                        crate::codes::open(cx.s, &m)
                     } else {
                         // Coupée à la largeur de l'encoche : un clic la montre en entier.
                         cx.ask(Ask::Hub(hub::NOTIFS))
@@ -519,6 +568,26 @@ impl Island for Pill {
                     cx.s.undo();
                 }
                 Mode::Done(_) => self.done = None,
+                Mode::Back(_) => {
+                    let goal = self.trip.say().map(|s| s.goal.clone());
+                    self.trip.done();
+                    match goal {
+                        Some(away::Goal::Agent(id)) => self.seen.go(&id, cx),
+                        Some(away::Goal::Agents) => cx.go(Open::Agents),
+                        Some(away::Goal::Notifs) => cx.ask(Ask::Hub(hub::NOTIFS)),
+                        _ => cx.ask(Ask::Hub(hub::DAY)),
+                    }
+                }
+                Mode::Plan(_) => {
+                    if let Some((p, at)) = cx.v.plan.clone() {
+                        self.dated = Some(at);
+                        cx.apply(crate::query::Intent::Event {
+                            title: p.title,
+                            at: p.at,
+                            end: p.end,
+                        })
+                    }
+                }
                 Mode::Agent(n) => {
                     self.news.1 = None;
                     self.seen.go(&n.from, cx)
@@ -631,6 +700,33 @@ impl Pill {
                         t.text,
                         room,
                     );
+                } else if n.mail.is_some() {
+                    ico(ic::KEY, t.accent);
+                    let b = text(
+                        &p,
+                        pos2(r.right() - 16.0, y),
+                        Align2::RIGHT_CENTER,
+                        READ_IT,
+                        semi(13.0),
+                        t.accent,
+                    );
+                    let a = text(
+                        &p,
+                        pos2(tx, y),
+                        Align2::LEFT_CENTER,
+                        IN_MAIL,
+                        semi(13.0),
+                        t.text,
+                    );
+                    text_clip(
+                        &p,
+                        pos2(a.right() + 8.0, y),
+                        Align2::LEFT_CENTER,
+                        &n.title,
+                        regular(13.0),
+                        t.dim,
+                        b.left() - 24.0 - a.right(),
+                    );
                 } else {
                     ico(ic::BELL, t.accent);
                     let w = text_clip(
@@ -675,8 +771,44 @@ impl Pill {
                     room - u.width() - 16.0,
                 );
             }
-            Mode::Toast(s, _) | Mode::Remind(s) => {
-                ico(ic::INFO, t.accent);
+            Mode::Plan(x) => {
+                ico(ic::CALENDAR_PLUS, t.accent);
+                let b = text(
+                    &p,
+                    pos2(r.right() - 16.0, y),
+                    Align2::RIGHT_CENTER,
+                    NOTE_IT,
+                    semi(13.0),
+                    t.accent,
+                );
+                let at = width(&p, &x.1, regular(12.0));
+                let a = text_clip(
+                    &p,
+                    pos2(tx, y),
+                    Align2::LEFT_CENTER,
+                    if cx.v.veil { piece::HIDDEN } else { &x.0 },
+                    semi(13.0),
+                    t.text,
+                    b.left() - 24.0 - tx - at,
+                );
+                text(
+                    &p,
+                    pos2(a.right() + 8.0, y),
+                    Align2::LEFT_CENTER,
+                    &x.1,
+                    regular(12.0),
+                    t.dim,
+                );
+            }
+            Mode::Toast(s, _) | Mode::Remind(s) | Mode::Back(s) => {
+                ico(
+                    if matches!(m, Mode::Back(_)) {
+                        ic::BELL
+                    } else {
+                        ic::INFO
+                    },
+                    t.accent,
+                );
                 text_clip(
                     &p,
                     pos2(tx, y),

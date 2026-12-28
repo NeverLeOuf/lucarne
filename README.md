@@ -52,9 +52,18 @@ Sur un autre bureau que KDE, associe un raccourci à `lucarne search` et un à `
 « minuteur 10 min ». Chaque ligne se modifie d'un clic, et tout ce qui s'efface s'annule pendant sept secondes. « Calendrier » déplie le mois. La musique, le
 minuteur et les fichiers gardés n'apparaissent que s'il y en a.
 
-**Notifications.** Celles que tu as manquées. Un code reçu se copie d'un clic.
+**Notifications.** Celles que tu as manquées. Un code reçu, en chiffres ou avec des lettres (« K7X-Q2P »), se copie d'un clic. Si un mail annonce un code sans le montrer,
+« Ouvrir le mail » mène à ta boîte.
 
 Une notification descend même quand la barre est cachée. Devant un plein écran, ou quand l'encoche est déjà ouverte, elle attend jusqu'à trois minutes. Un clic la montre en entier.
+
+**Pendant ton absence.** Après une partie, un film ou une session verrouillée d'au moins une minute, une phrase résume : « 2 livrables prêts, 1 notification, rendez-vous dans
+40 min ». Un clic mène au plus pressé. S'il n'y a rien à dire, rien ne s'affiche.
+
+**Copier, c'est planifier.** Copie « jeudi 15h chez le dentiste » : l'encoche propose « Ajouter à l'agenda » pendant dix secondes. Il faut un jour et une heure ; tout se lit sur le PC.
+
+**Une seule chose joue à la fois.** Une vidéo démarre, ta musique se met en pause, puis reprend une dizaine de secondes après la fin. Relancée à la main, elle n'est plus touchée. Une vidéo mise en
+pause au milieu ne relance rien, et la musique attend aussi si ton micro sert.
 
 **Contrôles.** Wi-Fi, Bluetooth, micro, lumière de nuit, veille, silence, son, luminosité, capture, copies, verrouiller, éteindre, et l'état du PC en une phrase
 (un clic ouvre le Moniteur). Le « › » d'un bouton mène à ses détails.
@@ -142,6 +151,8 @@ Pour les versions publiées, ce sont deux secrets du dépôt GitHub, aux mêmes 
 L'encoche suit Claude Code, Codex et Antigravity quand ils travaillent sur le PC : elle prévient quand l'un d'eux t'attend ou a fini, et un clic mène à son terminal. Aucune clé,
 aucun compte. Dans [T3 Code](https://github.com/pingdotgg/t3code), l'annonce dit « Livrable prêt dans T3 Code » ou « En attente de validation », avec un son, même barre cachée ; un clic ramène sa fenêtre,
 ou ouvre sa page si son onglet est derrière un autre. Rien n'est lu de tes conversations. Sous Linux, un agent que Lucarne ne connaît pas y est suivi aussi, sans détail : « À toi dans T3 Code ».
+Quand Claude Code demande un accord dans T3 Code, clique sur l'annonce : tu lis la commande entière, puis « Autoriser » ou « Refuser ». T3 Code garde sa propre demande, et la première réponse vaut.
+Une demande trop longue pour être lue en entier se règle dans T3 Code. Un fil réglé sur l'accès complet ne demande jamais rien.
 À allumer dans les réglages, « Agents IA » : quelques lignes s'ajoutent aux réglages de l'agent, et repartent quand tu coupes.
 Un autre outil peut se signaler avec `lucarne agent start|wait|done|end "Nom" "détail"`.
 
@@ -164,7 +175,13 @@ l'encoche, même devant un plein écran. Réglages de Plasma et barre reviennent
 
 ## Limites connues
 
-**0.25.0, le grand nettoyage** : essayée par tests et rendus hors écran, puis sur un PC KDE. Windows : compilé seulement.
+**0.26.0** : essayée par tests et rendus hors écran, puis sur un PC KDE. Windows : compilé seulement.
+
+- Musique et vidéo dans le même navigateur : il n'annonce qu'un seul lecteur, Lucarne ne peut pas les départager. Il faut une application de musique à part (Spotify, Strawberry…).
+- « Ouvrir le mail » ouvre la boîte, pas le message précis. Boîtes reconnues : Gmail, iCloud, Outlook, Proton et Yahoo sur le web, Thunderbird, KMail, Geary, Evolution, Outlook. Un code qui n'arrive par
+  aucune notification reste inconnu.
+- Accords de Claude Code : seulement dans T3 Code. La demande disparaît de Lucarne quand sa fenêtre passe devant ; si tu réponds depuis un autre appareil, elle peut rester jusqu'à la fin de la commande.
+  La commande demandée est écrite dans un fichier privé en mémoire (`/run/user`), effacé dès la réponse.
 
 - Import 2FA : essayé avec des images et des exports fabriqués, y compris au format d'Apple ; jamais avec une vraie capture d'iPhone ni un vrai export d'Apple. Une image `.heic` n'est
   pas lue (une capture d'écran d'iPhone est en `.png`). Un QR code très dense ou flou peut ne pas se lire : exporte moins de comptes à la fois. Effacer un fichier

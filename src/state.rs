@@ -410,6 +410,7 @@ pub struct Notif {
     pub body: String,
     pub at: DateTime<Local>,
     pub code: Option<String>,
+    pub mail: Option<crate::codes::Mail>, // elle annonce un code sans le montrer : où le lire
 }
 #[derive(Clone, Debug, PartialEq)]
 pub struct App {
@@ -655,8 +656,10 @@ pub struct Data {
     pub clips: VecDeque<ClipEntry>,
     pub caught: Option<crate::vault::Caught>, // lien de double authentification copié, proposé au coffre
     pub share: Arc<crate::share::Share>,      // échanges avec le téléphone
-    pub mirror: Option<Option<String>>,       // l'écran de l'iPhone : absent, éteint ou allumé
-    pub unveil: bool, // « Montrer quand même », jusqu'à la fin de ce partage
+    pub plan: Option<(crate::plan::Plan, Instant)>, // un rendez-vous lu dans ce qui vient d'être copié
+    pub locked: bool,                               // la session est verrouillée
+    pub mirror: Option<Option<String>>, // l'écran de l'iPhone : absent, éteint ou allumé
+    pub unveil: bool,                   // « Montrer quand même », jusqu'à la fin de ce partage
     pub picked_color: Option<(u8, u8, u8)>, // dernière couleur capturée via /couleur
     pub own_copy: Option<String>,
     pub apps: Arc<Vec<App>>,
@@ -781,6 +784,16 @@ impl Shared {
             {
                 return true;
             }
+            // Ce que Lucarne copie elle-même n'est pas une demande, et ce qui est déjà noté n'est plus à noter.
+            d.plan = c
+                .as_text()
+                .filter(|t| d.own_copy.as_deref() != Some(t))
+                .and_then(|t| crate::plan::read(t, Local::now()))
+                .filter(|p| {
+                    let mut all = d.store.events.iter().chain(d.agenda.iter());
+                    !all.any(|e| !e.all_day && e.at == p.at)
+                })
+                .map(|p| (p, Instant::now()));
             d.clips.retain(|x| *x != c);
             d.clips.push_front(c);
             d.clips.truncate(60);
@@ -1006,53 +1019,6 @@ fn replace<T: Serialize>(p: &Path, v: &T, private: bool) -> bool {
     }
     done.is_ok()
 }
-/// Repère un code de connexion (4 à 8 chiffres) si le texte en parle.
-pub fn find_code(text: &str) -> Option<String> {
-    let low = text.to_lowercase();
-    if ![
-        "code",
-        "otp",
-        "vérification",
-        "verification",
-        "passcode",
-        "2fa",
-    ]
-    .iter()
-    .any(|k| low.contains(k))
-    {
-        return None;
-    }
-    let ch: Vec<char> = text.chars().collect();
-    let mut i = 0;
-    while i < ch.len() {
-        if !ch[i].is_ascii_digit() {
-            i += 1;
-            continue;
-        }
-        let st = i;
-        let mut digits = String::new();
-        while i < ch.len()
-            && (ch[i].is_ascii_digit()
-                || ((ch[i] == ' ' || ch[i] == '-')
-                    && digits.len() == 3
-                    && ch.get(i + 1).is_some_and(|c| c.is_ascii_digit())))
-        {
-            if ch[i].is_ascii_digit() {
-                digits.push(ch[i])
-            }
-            i += 1;
-        }
-        let before = st.checked_sub(1).map(|j| ch[j]);
-        let glued = before.is_some_and(|c| c.is_alphanumeric() || "+.,/€$".contains(c))
-            || ch
-                .get(i)
-                .is_some_and(|c| c.is_alphabetic() || "€$%/".contains(*c));
-        if (4..=8).contains(&digits.len()) && !glued {
-            return Some(digits);
-        }
-    }
-    None
-}
 
 #[cfg(test)]
 mod tests {
@@ -1083,21 +1049,6 @@ mod tests {
         assert_eq!(s.with_notes(&f).note.as_deref(), Some(""));
         assert_eq!(std::fs::read_to_string(&f).ok().as_deref(), Some(old));
         let _ = std::fs::remove_file(f);
-    }
-    #[test]
-    fn codes() {
-        assert_eq!(
-            find_code("Votre code est 482913.").as_deref(),
-            Some("482913")
-        );
-        assert_eq!(
-            find_code("G-123456 is your verification code").as_deref(),
-            Some("123456")
-        );
-        assert_eq!(find_code("Code : 123 456").as_deref(), Some("123456"));
-        assert_eq!(find_code("Rendez-vous en 2026"), None);
-        assert_eq!(find_code("code promo : 1500€ offerts"), None);
-        assert_eq!(find_code("aucun code ici"), None);
     }
     #[test]
     fn detection_media_live() {

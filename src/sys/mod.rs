@@ -96,7 +96,7 @@ pub use win::*;
 
 // ---------- notifications ----------
 /// Une notification vient d'arriver sur cet ordinateur.
-fn notified(s: &crate::state::S, title: String, body: String) {
+fn notified(s: &crate::state::S, from: &str, title: String, body: String) {
     s.update(|d| {
         // Sans titre, le texte en tient lieu : rien ne se perd en silence.
         let (title, body) = if title.trim().is_empty() {
@@ -113,11 +113,16 @@ fn notified(s: &crate::state::S, title: String, body: String) {
         if !d.cfg.notifications || title.trim().is_empty() || again {
             return false;
         }
-        let code = crate::state::find_code(&format!("{title} {body}"));
+        let all = format!("{title}\n{body}");
+        let code = crate::codes::find(&all);
+        let mail = match code {
+            None => crate::codes::mail(from, &all),
+            _ => None,
+        };
         // En silence, elle attend dans la liste ; un code demandé reste utile tout de suite.
-        if !d.quiet || code.is_some() {
+        if !d.quiet || code.is_some() || mail.is_some() {
             d.notif_seq += 1;
-            crate::haptic::play(if code.is_some() {
+            crate::haptic::play(if code.is_some() || mail.is_some() {
                 crate::haptic::Cue::Code
             } else {
                 crate::haptic::Cue::Notice
@@ -130,6 +135,7 @@ fn notified(s: &crate::state::S, title: String, body: String) {
                 body,
                 at: chrono::Local::now(),
                 code,
+                mail,
             },
         );
         d.notifs.truncate(30);

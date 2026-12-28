@@ -321,6 +321,8 @@ pub fn start(s: &S) {
     let c = s.clone();
     crate::guard::service("mpris", move || media_loop(&c));
     let c = s.clone();
+    crate::guard::service("verrou", move || lock_loop(&c));
+    let c = s.clone();
     crate::guard::service("notifs", move || {
         // Le bureau peut couper la liaison : on la reprend, sinon plus aucune notification n'arriverait.
         let mut rest = 1;
@@ -1020,6 +1022,36 @@ pub fn still() -> bool {
         .is_some_and(|v| v <= 0.0)
 }
 
+// ---------- session verrouillée ----------
+/// Le bureau le dit de lui-même : rien n'est demandé tant que rien ne change.
+fn lock_loop(s: &S) {
+    const NAME: &str = "org.freedesktop.ScreenSaver";
+    let set = |on: bool| {
+        s.update(|d| std::mem::replace(&mut d.locked, on) != on);
+    };
+    loop {
+        if let Some(c) = session()
+            && let Ok(it) = zbus::blocking::MessageIterator::for_match_rule(
+                "type='signal',interface='org.freedesktop.ScreenSaver',member='ActiveChanged'",
+                c,
+                Some(8),
+            )
+        {
+            if let Some(on) = proxy(c, NAME, "/ScreenSaver", NAME)
+                .and_then(|p| p.call::<_, _, bool>("GetActive", &()).ok())
+            {
+                set(on)
+            }
+            for m in it.flatten() {
+                if let Ok(on) = m.body().deserialize::<bool>() {
+                    set(on)
+                }
+            }
+        }
+        std::thread::sleep(Duration::from_secs(60))
+    }
+}
+
 // ---------- MPRIS ----------
 fn players(c: &Connection) -> Vec<String> {
     zbus::blocking::fdo::DBusProxy::new(c)
@@ -1059,11 +1091,13 @@ fn media_loop(s: &S) {
     }
     let mut names = vec![];
     let mut relist = true;
+    let mut turns = crate::turns::Turns::default();
     loop {
         if relist {
             names = players(c)
         }
         let mut best: Option<(Media, f64)> = None;
+        let mut all = vec![];
         for name in &names {
             let Some(p) = proxy(
                 c,
@@ -1082,14 +1116,14 @@ fn media_loop(s: &S) {
                 .and_then(|v| v.try_into().ok())
                 .unwrap_or_default();
             let g = |k: &str| meta.get(k).and_then(|v| s_of(v)).unwrap_or_default();
+            let state = a.get("PlaybackStatus").and_then(|v| s_of(v));
             let m = Media {
                 player: name.clone(),
                 track_id: g("mpris:trackid"),
                 title: g("xesam:title"),
                 artist: g("xesam:artist"),
                 art: g("mpris:artUrl"),
-                playing: a.get("PlaybackStatus").and_then(|v| s_of(v)).as_deref()
-                    == Some("Playing"),
+                playing: state.as_deref() == Some("Playing"),
                 len: meta
                     .get("mpris:length")
                     .and_then(|v| n_of(v))
@@ -1102,11 +1136,36 @@ fn media_loop(s: &S) {
                 .and_then(|v| n_of(&v))
                 .unwrap_or(0.0)
                 / 1e6;
+            let ended = m.len > 0.0 && pos >= m.len - 1.5;
+            all.push(crate::turns::Player {
+                id: name.clone(),
+                // Un titre seul : un même morceau change parfois d'identifiant en cours de route.
+                track: format!("{}\n{}", m.title, m.artist),
+                playing: m.playing,
+                over: !m.playing && (ended || state.as_deref() == Some("Stopped")),
+            });
             if !m.title.is_empty() && best.as_ref().is_none_or(|b| m.playing && !b.0.playing) {
                 best = Some((m, pos))
             }
         }
         let on = best.as_ref().is_some_and(|b| b.0.playing);
+        let call = !s.get().status.mic_by.is_empty();
+        let (order, soon) = turns.step(&all, call, Instant::now());
+        if let Some(o) = order {
+            use crate::turns::Order;
+            let (id, what) = match &o {
+                Order::Pause(id) => (id, "Pause"),
+                Order::Play(id) => (id, "Play"),
+            };
+            let _ = c.call_method(
+                Some(id.as_str()),
+                "/org/mpris/MediaPlayer2",
+                Some("org.mpris.MediaPlayer2.Player"),
+                what,
+                &(),
+            );
+            crate::turns::tell(s, &o)
+        }
         s.update(|d| {
             let (m, pos) = best.map_or((None, 0.0), |(m, p)| (Some(m), p));
             // Un saut dans le morceau compte aussi comme un changement.
@@ -1120,13 +1179,14 @@ fn media_loop(s: &S) {
             ch
         });
         s.poke();
-        relist = match rx.recv_timeout(Duration::from_secs(if on {
+        let nap = Duration::from_secs(if on {
             5
         } else if names.is_empty() {
             60
         } else {
             10
-        })) {
+        });
+        relist = match rx.recv_timeout(soon.map_or(nap, |x| x.min(nap))) {
             Ok(mut r) => {
                 std::thread::sleep(Duration::from_millis(80));
                 while let Ok(x) = rx.try_recv() {
@@ -1175,11 +1235,11 @@ fn notif_loop(s: &S) -> zbus::Result<()> {
         };
         let (title, body) = (strip_tags(&title), strip_tags(&body));
         let title = if title.is_empty() && body.is_empty() {
-            app
+            app.clone()
         } else {
             title
         };
-        super::notified(s, title, body);
+        super::notified(s, &app, title, body);
     }
     Ok(())
 }

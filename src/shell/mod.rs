@@ -13,6 +13,7 @@ mod status;
 // Les panneaux.
 mod agents;
 mod app;
+mod away;
 mod bar_menu;
 mod bluetooth;
 mod calendar;
@@ -180,6 +181,8 @@ pub(crate) struct View {
     vault: Arc<crate::vault::Vault>,
     wanted: crate::vault::Wanted, // le code que la fenêtre active demande
     asked: String,                // son titre, tel qu'il a été jugé
+    plan: Option<(crate::plan::Plan, Instant)>, // un rendez-vous lu dans ce qui vient d'être copié
+    locked: bool,
     caught: Option<(String, Instant)>, // un lien pour le coffre vient d'être copié : son site, et quand
     weather: Option<Weather>,
     weather_err: Option<String>,
@@ -864,6 +867,8 @@ impl Shell {
             v.vault = d.vault.clone();
             v.wanted = v.vault.wanted(title)
         }
+        follow(&mut v.plan, &d.plan);
+        v.locked = d.locked;
         v.caught = d.caught.as_ref().map(|c| (c.site.clone(), c.at));
         follow(&mut v.weather, &d.weather);
         follow(&mut v.weather_err, &d.weather_err);
@@ -1204,7 +1209,8 @@ impl Shell {
         let around = pill::Around {
             busy: self.open != Open::None,
             seen: !self.vis_of(Slot::Pill).hidden,
-            blind: full || self.v.zen || self.opened() == Some(Slot::Pill),
+            away: full || self.v.locked,
+            blind: full || self.v.locked || self.v.zen || self.opened() == Some(Slot::Pill),
             read: self.open == Open::Hub && self.pieces.hub.tab == hub::NOTIFS,
             agents: self.open == Open::Agents,
         };
@@ -4259,6 +4265,117 @@ mod essais {
             assert!(b.shell.open == left && b.shell.pieces.tray.path.is_empty());
         }
     }
+    /// Un clic au milieu de l'encoche.
+    fn presse(b: &mut Banc, m: Pos2) {
+        for pressed in [true, false] {
+            b.image(vec![
+                egui::Event::PointerMoved(m),
+                egui::Event::PointerButton {
+                    pos: m,
+                    button: PointerButton::Primary,
+                    pressed,
+                    modifiers: Modifiers::NONE,
+                },
+            ]);
+        }
+        b.images(2, vec![egui::Event::PointerGone]);
+    }
+    /// Une partie d'une minute : au retour, une phrase dit tout, et un clic mène au plus pressé.
+    #[test]
+    fn retour_d_une_partie() {
+        let mut b = Banc::au_calme();
+        b.images(30, vec![]);
+        b.s.get().toast = None;
+        b.shell.pieces.pill.hush();
+        b.s.get().windows[0].fullscreen = true;
+        b.images(5, vec![]);
+        b.shell.pieces.pill.trip().long_ago();
+        for i in 0..2 {
+            let mut d = b.s.get();
+            d.notif_seq += 1;
+            d.notifs.insert(
+                0,
+                crate::state::Notif {
+                    title: format!("Message {i}"),
+                    body: String::new(),
+                    at: Local::now(),
+                    code: None,
+                    mail: None,
+                },
+            );
+        }
+        b.images(30, vec![]);
+        assert!(
+            b.shell.pieces.pill.trip().say().is_none(),
+            "rien pendant le jeu"
+        );
+        b.s.get().windows[0].fullscreen = false;
+        b.images(60, vec![]);
+        let say = b.shell.pieces.pill.trip().say().map(|s| s.words.clone());
+        assert_eq!(say.as_deref(), Some("2 notifications"));
+        assert!(b.shell.pieces.pill.alert());
+        let m = b.shell.seen(Slot::Pill).center();
+        presse(&mut b, m);
+        assert!(b.shell.open == Open::Hub && b.shell.pieces.hub.tab == hub::NOTIFS);
+        assert!(b.shell.pieces.pill.trip().say().is_none());
+    }
+    /// Une phrase copiée : l'encoche propose, un clic la range dans l'agenda, et Annuler la retire.
+    #[test]
+    fn copier_c_est_planifier() {
+        let mut b = Banc::au_calme();
+        b.images(30, vec![]);
+        b.s.get().toast = None;
+        b.shell.pieces.pill.hush();
+        let n = b.s.get().store.events.len();
+        b.s.copied("Déjeuner avec Paul demain à 12h17".into());
+        b.images(40, vec![]);
+        assert!(b.shell.pieces.pill.alert(), "proposé");
+        assert_eq!(b.s.get().store.events.len(), n, "rien sans un oui");
+        let m = b.shell.seen(Slot::Pill).center();
+        presse(&mut b, m);
+        assert_eq!(b.s.get().store.events.len(), n + 1);
+        assert!(b.s.get().undoable());
+        assert!(b.s.undo() && b.s.get().store.events.len() == n);
+        // Déjà noté : la même phrase ne demande plus rien.
+        presse(&mut b, m);
+        b.s.copied("une phrase sans date".into());
+        assert!(b.s.get().plan.is_none());
+    }
+    /// Un accord demandé s'ouvre d'un clic ; ses boutons ne prennent pas un clic arrivé trop tôt.
+    #[test]
+    fn accord_depuis_l_encoche() {
+        let mut b = Banc::au_calme();
+        let ask = crate::agents::ask::Ask::sample();
+        let now = Local::now();
+        b.s.get().agents = Arc::new(crate::agents::Agents {
+            list: vec![crate::agents::Agent {
+                id: ask.from.clone(),
+                who: "Claude Code".into(),
+                place: "/x/lucarne".into(),
+                phase: crate::agents::Phase::Waits,
+                note: String::new(),
+                since: now,
+                at: now,
+                pid: None,
+                pids: vec![],
+                tab: None,
+                t3: true,
+            }],
+            asks: vec![ask],
+            ..Default::default()
+        });
+        b.shell.set_open(Open::Agents);
+        b.images(20, vec![]);
+        assert_eq!(b.shell.open, Open::Agents);
+        let r = b.shell.seen(Slot::Pill);
+        // Le bouton « Autoriser », dans la moitié droite de la carte.
+        let yes = pos2(r.center().x + 100.0, r.top() + 56.0 + 100.0);
+        presse(&mut b, yes);
+        assert_eq!(b.shell.open, Open::Agents, "trop tôt");
+        b.images(60, vec![]);
+        presse(&mut b, yes);
+        assert_eq!(b.shell.open, Open::None, "répondu");
+    }
     /// Barre cachée par une fenêtre : une notification descend quand même, se lit, puis repart. Pas devant un jeu ni en silence.
     #[test]
     fn notification_barre_cachee() {
@@ -4272,6 +4389,7 @@ mod essais {
                     body: "Tu rentres quand ?".into(),
                     at: chrono::Local::now(),
                     code: None,
+                    mail: None,
                 },
             );
         };

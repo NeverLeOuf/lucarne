@@ -151,7 +151,7 @@ fn agents(kind: &str) -> crate::agents::Agents {
         pid: None,
         pids: vec![],
         tab: None,
-        t3: kind == "t3",
+        t3: matches!(kind, "t3" | "demande"),
     };
     let works = agent("Codex", "/x/site-web", Phase::Works, "", 12);
     let waits = agent(
@@ -164,7 +164,7 @@ fn agents(kind: &str) -> crate::agents::Agents {
     let done = agent("Antigravity", "/x/notes", Phase::Done, "", 3);
     let list = match kind {
         "travaille" => vec![works],
-        "attend" => vec![waits],
+        "attend" | "demande" => vec![waits],
         "fini" => vec![done],
         "t3" => vec![agent("Claude Code", "/x/lucarne", Phase::Done, "", 0)],
         _ => vec![works, done, waits],
@@ -186,6 +186,11 @@ fn agents(kind: &str) -> crate::agents::Agents {
             from: from.into(),
         }),
         seq: matches!(kind, "fini" | "t3") as u64,
+        asks: if kind == "demande" {
+            vec![crate::agents::ask::Ask::sample()]
+        } else {
+            vec![]
+        },
         list,
         awake: true,
     }
@@ -193,7 +198,7 @@ fn agents(kind: &str) -> crate::agents::Agents {
 
 /// `scene` : nom de panneau (search, hub…), « welcome:fait » (gestes accomplis), « welcome:1 » à « 3 » (étapes de la suite), « welcome:vrai » (toute l'entrée en scène), « search:texte », « media », « files », « tasks:demo »…
 /// Options : `--cfg={"split":true}` (réglages), `--mouse=x,y` (curseur posé dès la trentième image), `--film`,
-/// `--taille=largeur,hauteur`, `--scroll=pixels`, `--agendas` (deux agendas en ligne), `--foule` (120 notifications), `--zone` (icônes de notification), `--bureaux` (quatre bureaux), `--agents=travaille|attend|fini|t3|tout` (agents IA), `--flou` (imite le flou du compositeur), `--fenetre=x,y,largeur,hauteur` (une fenêtre derrière la barre).
+/// `--taille=largeur,hauteur`, `--scroll=pixels`, `--agendas` (deux agendas en ligne), `--foule` (120 notifications), `--zone` (icônes de notification), `--bureaux` (quatre bureaux), `--agents=travaille|attend|fini|t3|demande|tout` (agents IA), `--dit=plan|mail` (ce que propose l'encoche), `--flou` (imite le flou du compositeur), `--fenetre=x,y,largeur,hauteur` (une fenêtre derrière la barre).
 pub fn run(args: &[String]) -> Result<(), String> {
     let scene = args.first().map_or("bar", |s| s.as_str());
     let out = args.get(1).cloned().unwrap_or("lucarne.png".into());
@@ -279,6 +284,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
                 body: String::new(),
                 at: chrono::Local::now(),
                 code: None,
+                mail: None,
             })
             .collect()
     }
@@ -341,6 +347,24 @@ pub fn run(args: &[String]) -> Result<(), String> {
             d.feeds.push(f);
         }
     }
+    match opt("--dit=") {
+        Some("plan") => s.copied("Jeudi 15h chez le dentiste".into()),
+        Some("mail") => {
+            let mut d = s.get();
+            d.notif_seq += 1;
+            d.notifs.insert(
+                0,
+                state::Notif {
+                    title: "Notion".into(),
+                    body: "mail.google.com\nVotre code de connexion".into(),
+                    at: chrono::Local::now(),
+                    code: None,
+                    mail: Some(crate::codes::Mail::App("thunderbird".into())),
+                },
+            )
+        }
+        _ => {}
+    }
     if let Some(n) = opt("--agents=") {
         s.get().agents = std::sync::Arc::new(agents(n))
     }
@@ -380,6 +404,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
                 body: "Un contenu privé".into(),
                 at: chrono::Local::now(),
                 code: None,
+                mail: None,
             })
             .into();
         d.notif_seq = 3
@@ -426,6 +451,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
             body: "Votre code est 482913".into(),
             at: chrono::Local::now(),
             code: Some("482913".into()),
+            mail: None,
         });
         d.notif_seq = 1
     }

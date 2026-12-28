@@ -68,7 +68,11 @@ pub(super) fn notif_loop(s: &S) {
             .filter(|n| n.Id().is_ok_and(|i| !seen.contains(&i)))
         {
             if let Ok((title, body)) = read(n) {
-                super::notified(s, title, body)
+                let from = n
+                    .AppInfo()
+                    .and_then(|a| a.DisplayInfo()?.DisplayName())
+                    .map_or(String::new(), |x| x.to_string_lossy());
+                super::notified(s, &from, title, body)
             }
         }
         seen = v.iter().filter_map(|n| n.Id().ok()).collect();

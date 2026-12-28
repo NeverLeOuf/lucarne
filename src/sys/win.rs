@@ -170,6 +170,17 @@ unsafe extern "system" fn wndproc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRES
                 RADIOS.ring()
             }
         }
+        WM_WTSSESSION_CHANGE => {
+            if let Some(s) = STATE.get()
+                && let Some(on) = match w.0 as u32 {
+                    WTS_SESSION_LOCK => Some(true),
+                    WTS_SESSION_UNLOCK => Some(false),
+                    _ => None,
+                }
+            {
+                s.update(|d| std::mem::replace(&mut d.locked, on) != on)
+            }
+        }
         // Écran branché, ou barre des tâches relancée : à revoir tout de suite.
         WM_DISPLAYCHANGE => {
             SCREENS.lock().unwrap_or_else(|e| e.into_inner()).clear();
@@ -297,6 +308,10 @@ fn keys() {
             None,
         ) {
             let _ = AddClipboardFormatListener(h);
+            let _ = windows::Win32::System::RemoteDesktop::WTSRegisterSessionNotification(
+                h,
+                windows::Win32::System::RemoteDesktop::NOTIFY_FOR_THIS_SESSION,
+            );
             // GUID_BATTERY_PERCENTAGE_REMAINING : chaque pour cent, pas seulement les seuils.
             let _ = RegisterPowerSettingNotification(
                 HANDLE(h.0),
@@ -903,6 +918,48 @@ fn set_radio(k: RadioKind, on: bool) -> Result<(), String> {
 fn manager() -> windows::core::Result<Manager> {
     Manager::RequestAsync()?.join()
 }
+/// Une vidéo démarre : la musique attend. Rend l'instant où revenir voir.
+fn one_at_a_time(s: &S, m: &Manager, turns: &mut crate::turns::Turns) -> Option<Duration> {
+    use crate::turns::{Order, Player};
+    let all: Vec<_> = m.GetSessions().ok()?.into_iter().collect();
+    let read = |x: &windows::Media::Control::GlobalSystemMediaTransportControlsSession| {
+        let st = x.GetPlaybackInfo()?.PlaybackStatus()?;
+        let t = x.GetTimelineProperties()?;
+        let (end, pos) = (t.EndTime()?.duration, t.Position()?.duration);
+        let p = x.TryGetMediaPropertiesAsync()?.join()?;
+        let playing = st == Playback::Playing;
+        windows::core::Result::Ok(Player {
+            id: x.SourceAppUserModelId()?.to_string_lossy(),
+            track: format!(
+                "{}\n{}",
+                p.Title()?.to_string_lossy(),
+                p.Artist()?.to_string_lossy()
+            ),
+            playing,
+            over: !playing && (st == Playback::Stopped || end > 0 && pos >= end - 15_000_000),
+        })
+    };
+    let list: Vec<Player> = all.iter().filter_map(|x| read(x).ok()).collect();
+    let call = !s.get().status.mic_by.is_empty();
+    let (order, soon) = turns.step(&list, call, Instant::now());
+    if let Some(o) = order {
+        let id = match &o {
+            Order::Pause(id) | Order::Play(id) => id,
+        };
+        let x = all.iter().find(|x| {
+            x.SourceAppUserModelId()
+                .is_ok_and(|i| i.to_string_lossy() == *id)
+        });
+        if let Some(x) = x {
+            let _ = match &o {
+                Order::Pause(_) => x.TryPauseAsync(),
+                Order::Play(_) => x.TryPlayAsync(),
+            };
+            crate::turns::tell(s, &o)
+        }
+    }
+    soon
+}
 fn media_loop(s: &S) {
     let Ok(m) = manager() else { return };
     let mut art = (String::new(), String::new());
@@ -914,6 +971,7 @@ fn media_loop(s: &S) {
         Ok(())
     }));
     let mut told = None;
+    let mut turns = crate::turns::Turns::default();
     loop {
         // Un autre lecteur prend la main : c'est lui qu'on écoute.
         if OTHER.wait(Duration::ZERO) {
@@ -1015,7 +1073,8 @@ fn media_loop(s: &S) {
             d.media = m;
             c
         });
-        MEDIA.wait(Duration::from_secs(300));
+        let soon = one_at_a_time(s, &m, &mut turns);
+        MEDIA.wait(soon.unwrap_or(Duration::from_secs(300)));
         std::thread::sleep(Duration::from_millis(60)); // titre, pochette et position arrivent ensemble
     }
 }

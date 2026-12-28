@@ -1,6 +1,7 @@
 //! Les agents de code (Claude Code, Codex, Antigravity) : qui travaille, qui attend, qui a fini.
 //! L'agent prévient lui-même : son « hook » lance `lucarne agent …`, qui pose un petit fichier d'état, puis sonne la barre.
 //! Rien n'est sondé tant qu'aucun agent ne tourne, et aucun texte échangé avec l'agent n'est gardé.
+pub mod ask;
 pub mod link;
 pub mod t3;
 use crate::state::*;
@@ -102,7 +103,8 @@ pub struct News {
 #[derive(Default, Clone, PartialEq, Debug)]
 pub struct Agents {
     pub list: Vec<Agent>,
-    pub awake: bool, // le PC est tenu éveillé pour un agent
+    pub asks: Vec<ask::Ask>, // accords demandés, auxquels on peut répondre d'ici
+    pub awake: bool,         // le PC est tenu éveillé pour un agent
     pub news: Option<News>,
     pub seq: u64,
 }
@@ -218,6 +220,9 @@ pub fn run(s: &S) {
             held = Some(crate::sys::stay(want) && want)
         }
         let (busy, any) = (list.iter().any(|a| a.busy(now)), !list.is_empty());
+        let wins = s.get().windows.clone();
+        let asks = ask::pending(&dir(), &mut procs, &list, &wins);
+        let open = !asks.is_empty();
         let mut told = false;
         change(s, |a, d| {
             let seq = a.seq;
@@ -226,7 +231,7 @@ pub fn run(s: &S) {
                     a.tell(n, d.quiet)
                 }
             }
-            (a.list, a.awake) = (list, held == Some(true));
+            (a.list, a.asks, a.awake) = (list, asks, held == Some(true));
             told = a.seq != seq
         });
         if told {
@@ -235,6 +240,8 @@ pub fn run(s: &S) {
         first = false;
         // Un agent au travail : un coup d'œil de temps en temps, au cas où il disparaîtrait sans prévenir.
         let nap = match (busy, any) {
+            // Une demande est ouverte : la voir se fermer aussitôt, si T3 Code passe devant ou si le hook s'en va.
+            _ if open => 1,
             _ if polite => 2,
             (true, _) => 15,
             (_, true) => 60,
@@ -379,7 +386,10 @@ pub fn command(a: &[String]) -> Result<(), String> {
         let mut stop = false;
         if let Some(v) = stdin().and_then(|b| serde_json::from_slice::<Value>(&b).ok()) {
             stop = v["hookEventName"] == "Stop";
-            hook(k, &v)
+            if let Some(yes) = hook(k, &v) {
+                say(&ask::decision(yes));
+                return Ok(());
+            }
         }
         // Codex et Antigravity attendent une réponse, même vide.
         match k {
@@ -471,16 +481,14 @@ fn step(k: Kind, v: &Value) -> Result<Option<(Phase, String)>, ()> {
         _ => Err(()),
     }
 }
-fn hook(k: Kind, v: &Value) {
+/// Une réponse, si l'évènement en demandait une et qu'elle est venue de la barre.
+fn hook(k: Kind, v: &Value) -> Option<bool> {
     let start = Local::now();
-    let Some(id) = v["session_id"]
+    let id = v["session_id"]
         .as_str()
         .or(v["conversationId"].as_str())
-        .filter(|i| !i.is_empty())
-    else {
-        return;
-    };
-    let Ok(what) = step(k, v) else { return };
+        .filter(|i| !i.is_empty())?;
+    let Ok(what) = step(k, v) else { return None };
     let place = v["cwd"]
         .as_str()
         .or(v["workspacePaths"][0].as_str())
@@ -499,6 +507,8 @@ fn hook(k: Kind, v: &Value) {
         start,
         echo,
     );
+    let asks = k == Kind::Claude && v["hook_event_name"] == "PermissionRequest";
+    asks.then(|| ask::wait(&dir(), &id, v)).flatten()
 }
 /// Écrit l'état d'un agent, et sonne la barre si quelque chose a changé.
 #[allow(clippy::too_many_arguments)]
@@ -517,7 +527,7 @@ fn note(
     let Some(phase) = phase else {
         if old.is_some() {
             let _ = std::fs::remove_file(p);
-            ring();
+            let _ = ring();
         }
         return;
     };
@@ -565,21 +575,20 @@ fn note(
     let quiet = same.is_some();
     save_private(&p, &a);
     if !quiet {
-        ring()
+        ring();
     }
 }
 /// La barre relit les états tout de suite. Fermée, elle les lira en s'ouvrant.
-pub fn ring() {
-    if !cfg!(test) {
-        crate::sys::send("stir");
-    }
+/// Faux si elle n'est pas là.
+pub fn ring() -> bool {
+    !cfg!(test) && crate::sys::send("stir")
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
-    fn agent(id: &str, phase: Phase) -> Agent {
+    pub(super) fn agent(id: &str, phase: Phase) -> Agent {
         let now = Local::now();
         Agent {
             id: id.into(),
