@@ -298,6 +298,7 @@ impl Store {
         self.aliases.retain(|_, k| k != key);
         self.picks.retain(|_, k| k != key);
         self.usage.remove(key);
+        self.recent.retain(|r| r.0 != key);
     }
 }
 

@@ -4,6 +4,7 @@ use crate::{
     services::{detach, spawn},
     state::*,
 };
+use chrono::{DateTime, Local};
 use serde_json::json;
 use std::{
     collections::{HashMap, HashSet},
@@ -532,6 +533,7 @@ const CTRL: i32 = 0x0400_0000;
 const SPACE: i32 = 0x20;
 const TAB: i32 = 0x0100_0001;
 const V: i32 = 0x56;
+pub(super) const META_KEY: i32 = 16_777_250; // la touche Meta seule
 /// Meta+chiffre appartient à la barre de KDE tant qu'on ne l'a pas remplacée.
 pub(super) fn app_fallback(n: i32) -> i32 {
     META | ALT | digit_row()[n as usize - 1]
@@ -574,6 +576,8 @@ fn hotkeys(s: &S) -> Option<()> {
             "Rechercher".to_owned(),
             vec![ALT | SPACE, META | SPACE],
         ),
+        // La touche Meta seule appartient au menu de KDE tant qu'on n'a pas remplacé sa barre (tray.rs).
+        ("launcher".into(), "Lanceur".into(), vec![META_KEY]),
         (
             "switch".into(),
             "Changer de fenêtre".into(),
@@ -1921,20 +1925,45 @@ pub fn recents(a: &App) -> Vec<PathBuf> {
     v.sort_by(|a, b| b.0.cmp(&a.0));
     v.into_iter().map(|x| x.1).take(4).collect()
 }
+/// Derniers fichiers ouverts sur ce bureau, toutes applications confondues.
+pub fn latest() -> Vec<(DateTime<Local>, PathBuf)> {
+    let t = dirs::data_dir()
+        .and_then(|d| std::fs::read_to_string(d.join("recently-used.xbel")).ok())
+        .unwrap_or_default();
+    let mut v = parse_latest(&t);
+    v.sort_by_key(|x| std::cmp::Reverse(x.0));
+    v.truncate(60);
+    v
+}
+fn parse_latest(t: &str) -> Vec<(DateTime<Local>, PathBuf)> {
+    t.split("<bookmark ")
+        .skip(1)
+        // Une application peut marquer un fichier comme privé : il reste chez elle.
+        .filter(|b| !b.contains("<bookmark:private"))
+        .filter_map(|b| {
+            let at = ["modified", "visited"]
+                .iter()
+                .filter_map(|k| DateTime::parse_from_rfc3339(&attr(b, k)).ok())
+                .max()?;
+            let p = crate::services::unescape(attr(b, "href").strip_prefix("file://")?);
+            Some((at.with_timezone(&Local), PathBuf::from(p)))
+        })
+        .collect()
+}
+fn attr(s: &str, k: &str) -> String {
+    s.split_once(&format!("{k}=\""))
+        .and_then(|x| x.1.split('"').next())
+        .unwrap_or("")
+        .replace("&apos;", "'")
+        .replace("&quot;", "\"")
+        .replace("&amp;", "&")
+}
 fn parse_recents(t: &str, a: &App) -> Vec<(String, PathBuf)> {
     let bin = |e: &str| {
         split_exec(e.trim_matches('\''))
             .first()
             .and_then(|c| c.rsplit('/').next().map(str::to_lowercase))
             .unwrap_or_default()
-    };
-    let attr = |s: &str, k: &str| {
-        s.split_once(&format!("{k}=\""))
-            .and_then(|x| x.1.split('"').next())
-            .unwrap_or("")
-            .replace("&apos;", "'")
-            .replace("&quot;", "\"")
-            .replace("&amp;", "&")
     };
     let me = bin(&a.exec);
     t.split("<bookmark ")
@@ -2435,6 +2464,14 @@ mod tests {
         assert_eq!(
             parse_recents(x, &a),
             [("2026-01-02".to_owned(), PathBuf::from("/tmp/a b.txt"))]
+        );
+        // Toutes applications confondues : le privé et le mal daté restent dehors.
+        let x = "<xbel><bookmark href=\"file:///tmp/a%20b.txt\" added=\"x\" modified=\"2026-01-02T10:00:00Z\" visited=\"2026-01-03T10:00:00.5Z\"></bookmark><bookmark href=\"file:///tmp/c\" modified=\"2026-01-01T10:00:00Z\"><metadata><bookmark:private/></metadata></bookmark><bookmark href=\"https://a.fr\" modified=\"2026-01-01T10:00:00Z\"/><bookmark href=\"file:///tmp/d\" modified=\"hier\"/></xbel>";
+        let v = parse_latest(x);
+        assert_eq!(v.len(), 1);
+        assert_eq!(
+            (v[0].0.timestamp(), v[0].1.as_path()),
+            (1_767_434_400, Path::new("/tmp/a b.txt"))
         );
         assert_eq!(
             split_exec(&a.with_files(&[PathBuf::from("/tmp/a \"b\" 100%.txt")]).exec),

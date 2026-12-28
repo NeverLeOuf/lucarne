@@ -5,6 +5,7 @@ use crate::{
     state::*,
     theme::Seed,
 };
+use chrono::{DateTime, Local};
 use std::{
     collections::{HashMap, HashSet},
     os::windows::ffi::OsStrExt,
@@ -248,7 +249,7 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                     WIN.store(false, Relaxed);
                     if ALONE.swap(false, Relaxed) {
                         mask();
-                        push(Cmd::Search)
+                        push(Cmd::Launcher)
                     }
                 }
             } else if down {
@@ -1454,6 +1455,12 @@ pub fn act(s: &S, a: Action) -> Result<(), String> {
             Ok(())
         }
         Action::Tray(id, how) => super::tray_win::act(&id, how),
+        // Déjà confirmé dans le lanceur. Sans /f, une application qui a du travail à enregistrer peut encore retenir Windows.
+        Action::Power(n @ ("reboot" | "shutdown")) => {
+            let mut c = Command::new("shutdown.exe");
+            c.args([if n == "reboot" { "/r" } else { "/s" }, "/t", "0"]);
+            detach(c)
+        }
         Action::Power(_) => power(),
         Action::Kwin(n) => gesture(n),
         // Windows n'offre pas de voie publique pour ceux-là : le dire vaut mieux que ne rien faire.
@@ -1495,6 +1502,23 @@ pub fn terminal(dir: &Path) -> Result<(), String> {
         c.args(["/c", "start", "powershell.exe"]).current_dir(dir);
         detach(c)
     })
+}
+/// La liste des récents de Windows : un raccourci par fichier, daté de sa dernière ouverture.
+pub fn latest() -> Vec<(DateTime<Local>, PathBuf)> {
+    let Some(d) = dirs::config_dir() else {
+        return vec![];
+    };
+    let mut v: Vec<(DateTime<Local>, PathBuf)> =
+        std::fs::read_dir(d.join("Microsoft\\Windows\\Recent"))
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter(|e| e.path().extension().is_some_and(|x| x == "lnk"))
+            .filter_map(|e| Some((e.metadata().ok()?.modified().ok()?.into(), e.path())))
+            .collect();
+    v.sort_by_key(|x| std::cmp::Reverse(x.0));
+    v.truncate(60);
+    v
 }
 pub fn recents(_: &App) -> Vec<PathBuf> {
     vec![]

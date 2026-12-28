@@ -1746,7 +1746,7 @@ impl Settings {
                     ui,
                     t,
                     "Remplacer la barre de KDE",
-                    "Elle se range, et Lucarne reprend la touche Meta et Meta+1 à 9. Tout revient si tu coupes ce réglage ou fermes Lucarne.",
+                    "Elle se range, et Lucarne reprend la touche Meta (le lanceur) et Meta+1 à 9. Tout revient si tu coupes ce réglage ou fermes Lucarne.",
                     |ui| {
                         toggle(ui, &mut self.c.hide_taskbar, t);
                     },

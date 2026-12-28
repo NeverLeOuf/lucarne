@@ -34,7 +34,8 @@ mod update;
 mod vault;
 
 const HELP: &str = "lucarne                     lance la barre
-lucarne search|switch|clip|hub|quick|calendar|monitor|desks|agents|codes|phone|prefs|close|quit
+lucarne search|launcher|switch|clip|hub|quick|calendar|monitor|desks|agents|codes
+                   |phone|prefs|close|quit
                             pilote la barre en cours
 lucarne files [dossier]     explorateur (« files --rendre » rend sa place à celui d'avant)
 lucarne tasks               moniteur
