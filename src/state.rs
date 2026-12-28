@@ -109,13 +109,15 @@ pub struct Store {
     pub opens: u32,         // ouvertures de la recherche, pour varier les propositions
     pub engine: String,     // mot-clé du lien qui cherche sur le web par défaut
 }
+/// Ce que garde la réserve de l'encoche.
+pub const STASH: usize = 24;
 impl Store {
     /// Garde un fichier dans la réserve, le plus récent devant.
     pub fn keep(&mut self, f: PathBuf) {
         if !self.stash.contains(&f) {
             self.stash.insert(0, f)
         }
-        self.stash.truncate(24);
+        self.stash.truncate(STASH);
     }
     /// Vient de s'ouvrir : le lanceur le montre dans ses récents.
     pub fn opened(&mut self, key: String, at: i64) {
@@ -416,8 +418,9 @@ pub enum Cmd {
     Agents,
     Stir, // un agent IA a changé d'état : ne concerne que son service
     Studio,
-    Do(char),   // lettre du guide
-    App(usize), // n-ième icône de la barre
+    Send(Vec<PathBuf>), // le panneau Téléphone, avec ces fichiers
+    Do(char),           // lettre du guide
+    App(usize),         // n-ième icône de la barre
 }
 impl Cmd {
     pub const ALL: [(&'static str, Cmd); 20] = [
@@ -499,7 +502,9 @@ pub enum Action {
     Terminal(PathBuf), // dans ce dossier
     Save,              // écrit les données personnelles
     Tool(Vec<String>),
+    Monitor(crate::tools::mesures::Page), // le Moniteur, à cette page
     Copy(String),
+    Note(String), // devient un brouillon de Notes
     CopyImage(PathBuf),
     Secret(crate::vault::Hush), // copie qui ne laisse pas de trace
     CopyFiles(Vec<PathBuf>),
@@ -580,12 +585,14 @@ pub struct Data {
     pub vault: Arc<crate::vault::Vault>,   // codes à 6 chiffres
     pub mail: Arc<crate::mail::MailState>, // codes de connexion reçus par e-mail
     pub clips: VecDeque<ClipEntry>,
-    pub share: Arc<crate::share::Share>, // échanges avec le téléphone
-    pub picked_color: Option<(u8, u8, u8)>, // dernière couleur capturée via /couleur
+    pub caught: Option<crate::vault::Caught>, // lien de double authentification copié, proposé au coffre
+    pub share: Arc<crate::share::Share>,      // échanges avec le téléphone
+    pub picked_color: Option<(u8, u8, u8)>,   // dernière couleur capturée via /couleur
     pub own_copy: Option<String>,
     pub apps: Arc<Vec<App>>,
     pub index: Arc<Index>,
     pub index_at: Option<Instant>,
+    pub index_used: Option<Instant>, // dernière recherche : sans elle, l'index finit par retourner sur le disque
     pub known: Arc<HashMap<PathBuf, Option<bool>>>, // fichiers familiers : dossier ou non, None s'il a disparu
     pub cmds: Vec<Cmd>,
     pub drag: crate::shelf::Drag,
@@ -684,6 +691,20 @@ impl Shared {
             true
         })
     }
+    /// Une copie faite n'importe où entre dans l'historique, sauf une clé de connexion.
+    pub fn copied(self: &Arc<Self>, c: ClipEntry) {
+        self.update(|d| {
+            if let ClipEntry::Text(t) = &c
+                && crate::vault::catch(self, d, t)
+            {
+                return true;
+            }
+            d.clips.retain(|x| *x != c);
+            d.clips.push_front(c);
+            d.clips.truncate(60);
+            true
+        })
+    }
     pub fn act(&self, a: Action) {
         if let Some(tx) = self.tx.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
             let _ = tx.send(a);
@@ -746,6 +767,10 @@ impl Shared {
         }
     }
     pub fn save_store(&self) {
+        // Une démonstration ou un essai ne touche jamais aux vraies données.
+        if self.file.is_none() {
+            return;
+        }
         let s = self.get().store.clone();
         save(&store_path(), &s);
     }

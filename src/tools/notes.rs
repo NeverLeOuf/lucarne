@@ -56,6 +56,29 @@ struct Session {
 pub fn drafts() -> (Vec<String>, usize) {
     drafts_in(&data_dir().join("notes.json"))
 }
+/// Garde ce texte dans un nouveau brouillon. Une fenêtre de Notes ouverte le montre dès qu'on y revient.
+pub fn add(text: &str) -> bool {
+    add_in(&data_dir().join("notes.json"), text)
+}
+fn add_in(p: &Path, text: &str) -> bool {
+    let mut st: Session = crate::state::load(p);
+    let text = text.trim_end().replace("\r\n", "\n");
+    // Deux fois le même texte ne fait pas deux notes : la première revient devant.
+    st.cur = match st
+        .docs
+        .iter()
+        .position(|d| d.path.is_none() && d.text.trim_end() == text)
+    {
+        Some(i) => i,
+        None => {
+            st.docs
+                .retain(|d| d.path.is_some() || !d.text.trim().is_empty());
+            st.docs.push(Doc { text, ..blank() });
+            st.docs.len() - 1
+        }
+    };
+    save(p, &st)
+}
 fn drafts_in(p: &Path) -> (Vec<String>, usize) {
     let st: Session = std::fs::read(p)
         .ok()
@@ -597,6 +620,15 @@ impl Tool for Notes {
         if z != 0.0 {
             self.st.size = (self.st.size + z * 0.02).clamp(9.0, 40.0)
         }
+        // On revient à la fenêtre : une note gardée entre-temps depuis la barre y est déjà.
+        let back = c.input(|i| {
+            i.events
+                .iter()
+                .any(|e| matches!(e, egui::Event::WindowFocused(true)))
+        });
+        if back && stamp(&self.file) != self.seen {
+            self.session()
+        }
         // Brouillon enregistré au plus toutes les deux secondes.
         if self.pending {
             if self.saved.elapsed().as_secs() >= 2 {
@@ -663,6 +695,28 @@ mod tests {
         std::thread::sleep(std::time::Duration::from_millis(20));
         b.session();
         assert_eq!(textes(&open()), ["commun, suite", "de B"]);
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+    /// Une copie gardée depuis la barre rejoint les brouillons, une seule fois, même si Notes est ouvert.
+    #[test]
+    fn note_depuis_la_barre() {
+        let d = std::env::temp_dir().join(format!("lucarne-notes4-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let f = d.join("s.json");
+        let (c, s) = (Context::default(), Shared::demo());
+        let mut a = Notes::with(&c, &s, "", f.clone());
+        note(&mut a, "déjà là");
+        a.session();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        assert!(add_in(&f, "copié\r\nailleurs\n") && add_in(&f, "copié\nailleurs"));
+        // Fermé, Notes s'ouvrira dessus.
+        let b = Notes::with(&c, &s, "", f.clone());
+        assert_eq!(textes(&b), ["copié\nailleurs", "déjà là"]);
+        assert_eq!(b.st.docs[b.st.cur].text, "copié\nailleurs");
+        // Ouvert, il la reçoit sans quitter la note qu'on écrit.
+        a.session();
+        assert_eq!(textes(&a), ["copié\nailleurs", "déjà là"]);
+        assert_eq!(a.st.docs[a.st.cur].text, "déjà là");
         std::fs::remove_dir_all(&d).unwrap();
     }
     #[test]

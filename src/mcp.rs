@@ -347,6 +347,7 @@ fn files(s: &S, args: &Value) -> Result<String, String> {
                 .1
         }
     };
+    crate::services::rouse(s);
     let ix = s.get().index.clone();
     if ix.len() == 0 {
         return Err("L'index des fichiers se prépare. Réessaie dans un instant.".into());

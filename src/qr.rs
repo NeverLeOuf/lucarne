@@ -935,7 +935,10 @@ fn capture_qr_text() -> Result<String, String> {
     let stamp = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_millis());
-    let tmp = std::env::temp_dir().join(format!("lucarne-qr-{stamp}.png"));
+    // L'image montre une clé secrète : dans le dossier de la session, que les autres comptes ne lisent pas.
+    let tmp = dirs::runtime_dir()
+        .unwrap_or_else(std::env::temp_dir)
+        .join(format!("lucarne-qr-{stamp}.png"));
     let have = |cmd: &str| {
         std::env::var_os("PATH")
             .is_some_and(|p| std::env::split_paths(&p).any(|d| d.join(cmd).is_file()))

@@ -499,6 +499,13 @@ impl Panel for Launcher {
             s.update(|_| true)
         });
     }
+    fn shut(&mut self) {
+        // Les derniers récents restent : quelques lignes, et le lanceur s'ouvre d'emblée à sa taille.
+        *self = Launcher {
+            slot: self.slot.clone(),
+            ..Default::default()
+        }
+    }
     fn back(&mut self) -> bool {
         if self.menu.take().is_some() {
             return true;

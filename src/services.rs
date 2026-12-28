@@ -199,11 +199,31 @@ pub fn start(s: &S) {
     sys::start(s);
 }
 
+/// La fenêtre du Moniteur, s'il est ouvert.
+fn monitor_window(w: &[Win]) -> Option<String> {
+    #[cfg(target_os = "linux")]
+    let ours = |w: &&Win| w.app == "lucarne-tasks";
+    // Windows ne donne que l'exécutable, le même pour tous nos outils : le titre les distingue.
+    #[cfg(windows)]
+    let me = std::env::current_exe().unwrap_or_default();
+    #[cfg(windows)]
+    let ours = |w: &&Win| w.title == "Moniteur" && Path::new(&w.app) == me;
+    w.iter().find(ours).map(|w| w.id.clone())
+}
+
 fn run(s: &S, a: Action) {
     let r = match a {
         Action::Copy(t) => {
             s.get().own_copy = Some(t.clone());
             sys::copy(&t)
+        }
+        Action::Note(t) => {
+            s.toast(if crate::tools::notes::add(&t) {
+                "Gardé dans Notes"
+            } else {
+                "La note n'a pas pu être enregistrée"
+            });
+            Ok(())
         }
         Action::CopyImage(p) => sys::copy_image(&p),
         Action::Secret(t) => crate::vault::copy(t),
@@ -260,6 +280,14 @@ fn run(s: &S, a: Action) {
             Ok(())
         }
         Action::Tool(v) => tool(&v),
+        // Déjà ouvert : la même fenêtre revient devant, à la bonne page.
+        Action::Monitor(p) => match monitor_window(&s.get().windows) {
+            Some(id) => {
+                p.leave();
+                sys::act(s, Action::Focus(id))
+            }
+            None => tool(&["tasks".into(), p.arg()]),
+        },
         a => sys::act(s, a),
     };
     if let Err(e) = r {
@@ -480,9 +508,59 @@ fn merge(
         .collect()
 }
 
+/// Sans recherche pendant ce temps, l'index des fichiers retourne sur le disque.
+const NAP: Duration = Duration::from_secs(300);
+/// L'index sert : il reste, ou revient du disque s'il y était.
+pub fn rouse(s: &S) {
+    let gone = {
+        let mut d = s.get();
+        let gone = d.index_used.is_none() && d.index.len() == 0;
+        if !gone {
+            d.index_used = Some(Instant::now())
+        }
+        gone
+    };
+    if gone {
+        reindex(s)
+    }
+}
+/// Range l'index dont personne ne se sert. Les dates des dossiers rattrapent, au réveil, ce qui a changé entre-temps.
+fn doze(s: &S) {
+    let idle = |d: &crate::state::Data| {
+        d.index.len() > 0 && d.index_used.is_some_and(|t| t.elapsed() > NAP)
+    };
+    if !idle(&s.get()) {
+        return;
+    }
+    spawn("index", {
+        let s = s.clone();
+        move || {
+            let mut saved = SAVED.lock().unwrap_or_else(|e| e.into_inner());
+            let old = s.get().index.clone();
+            // Pas écrit, il ne se retrouverait pas : on le garde.
+            if !old.save() {
+                s.get().index_used = Some(Instant::now());
+                return;
+            }
+            *saved = Some(Instant::now());
+            {
+                let mut d = s.get();
+                if !idle(&d) || !Arc::ptr_eq(&d.index, &old) {
+                    return;
+                }
+                d.index = Default::default();
+                (d.index_at, d.index_used) = (None, None);
+            }
+            drop(old);
+            tidy()
+        }
+    })
+}
+
 pub fn reindex(s: &S) {
     {
         let mut d = s.get();
+        d.index_used = Some(Instant::now());
         if d.index_at
             .is_some_and(|t| t.elapsed() < Duration::from_secs(20))
         {
@@ -512,10 +590,11 @@ fn show(s: &S, i: Index) -> Arc<Index> {
     i
 }
 static FOLLOW: std::sync::OnceLock<Option<sys::Follow>> = std::sync::OnceLock::new();
+/// Un changement d'index à la fois, et quand il a été écrit sur le disque.
+static SAVED: Mutex<Option<Instant>> = Mutex::new(None);
 /// Remplace l'index, un changement à la fois, et le garde sur disque : au plus toutes les dix minutes, les dates rattrapent le reste.
 fn renew(s: &S, roots: &[PathBuf], f: impl FnOnce(Arc<Index>) -> Option<Index>) {
-    static ONE: Mutex<Option<Instant>> = Mutex::new(None);
-    let mut saved = ONE.lock().unwrap_or_else(|e| e.into_inner());
+    let mut saved = SAVED.lock().unwrap_or_else(|e| e.into_inner());
     let old = s.get().index.clone();
     if let Some(i) = f(old) {
         let i = show(s, i);
@@ -538,6 +617,10 @@ fn follow(s: &S) {
     reindex(s);
     loop {
         let (dirs, t) = (w.wait(), Instant::now());
+        // Rangé sur le disque : ce qui change se verra à la prochaine recherche.
+        if s.get().index_used.is_none() {
+            continue;
+        }
         let roots = s.get().cfg.roots();
         renew(s, &roots, |old| {
             if !old.covers(&roots) {
@@ -562,6 +645,20 @@ pub fn tidy() {
     unsafe {
         libc::malloc_trim(0);
     }
+}
+
+/// La même chose dans un instant, sur un thread à part : l'interface n'attend pas.
+pub fn tidy_soon() {
+    use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+    static DUE: AtomicBool = AtomicBool::new(false);
+    if cfg!(test) || DUE.swap(true, SeqCst) {
+        return;
+    }
+    spawn("ménage", || {
+        std::thread::sleep(Duration::from_millis(300));
+        DUE.store(false, SeqCst);
+        tidy()
+    })
 }
 
 /// Un souci qui dure : (quoi, valeur). Un seuil pour l'annoncer, un plus bas pour l'oublier.
@@ -597,6 +694,7 @@ fn stats(s: &S) {
             _ => 10_000,
         };
         s.pause(Duration::from_millis(nap), |d| d.want != level);
+        doze(s);
         let want = s.get().want;
         fresh = want == 2 && level != 2;
         let left = level == 2 && want != 2;
@@ -1228,6 +1326,9 @@ pub struct Images {
     q: Arc<Queue>,
     rx: std::sync::mpsc::Receiver<(String, Option<egui::ColorImage>, Option<Hues>)>,
     map: HashMap<String, (Tex, u64)>,
+    bar: HashSet<String>, // celles que la barre montre d'elle-même, sans panneau
+    /// Ce qui se dessine est un panneau : ses images partent avec lui.
+    pub guest: bool,
     frame: u64,
     mono: HashSet<String>,
     tint: HashMap<String, Hues>,
@@ -1273,6 +1374,8 @@ impl Images {
             q,
             rx,
             map: HashMap::new(),
+            bar: HashSet::new(),
+            guest: false,
             frame: 0,
             mono: HashSet::new(),
             tint: HashMap::new(),
@@ -1353,15 +1456,19 @@ impl Images {
             }
         }
     }
-    /// Libère les textures temporaires lourdes (captures, aperçus de fichiers, presse-papiers) dès que les panneaux se ferment.
-    pub fn prune_transient(&mut self) {
-        self.map.retain(|k, _| {
-            !(k.starts_with("file:") || k.starts_with("grand:") || k.starts_with("clip:"))
+    /// Plus aucun panneau : seules restent les images de la barre. Une pochette passée s'en va aussi.
+    pub fn rest(&mut self) {
+        let (bar, now) = (&self.bar, self.frame);
+        self.map.retain(|k, v| {
+            matches!(v.0, Tex::Pending)
+                || bar.contains(k)
+                    && (v.1 + 600 >= now
+                        || ["icon:", "fen:", "tray:"].iter().any(|p| k.starts_with(p)))
         });
-        let mut g = self.q.0.lock().unwrap_or_else(|e| e.into_inner());
-        g.v.retain(|(k, _)| {
-            !(k.starts_with("file:") || k.starts_with("grand:") || k.starts_with("clip:"))
-        });
+        self.map.shrink_to_fit();
+        let map = &self.map;
+        self.bar.retain(|k| map.contains_key(k));
+        self.tint.retain(|k, _| map.contains_key(k));
     }
     /// Libère tout le cache de textures à la fermeture d'un outil autonome (Fichiers, Photos).
     pub fn clear_all(&mut self) {
@@ -1398,6 +1505,9 @@ impl Images {
                     None
                 }
             });
+        }
+        if !self.guest && !self.bar.contains(key) {
+            self.bar.insert(key.into());
         }
         // L'ancienne réponse reste en place pendant le nouvel essai : rien ne clignote.
         if let Some(x) = self.lost.get_mut(key).filter(|x| x.1 <= Instant::now()) {
@@ -1786,6 +1896,75 @@ mod tests {
                 ("plan.odt", false)
             ]
         );
+    }
+    /// Panneau refermé : ses images partent, celles de la barre restent.
+    #[test]
+    fn images_rendues_au_repos() {
+        let c = egui::Context::default();
+        let mut i = Images::new(&c);
+        let d = std::env::temp_dir().join(format!("lucarne-repos-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let key = |n: &str| {
+            let p = d.join(n);
+            image::RgbImage::from_pixel(8, 8, image::Rgb([200, 40, 40]))
+                .save(&p)
+                .unwrap();
+            format!("file:{}", p.display())
+        };
+        let (bar, guest) = (key("barre.png"), key("panneau.png"));
+        for _ in 0..500 {
+            i.poll(&c);
+            let a = i.get(&bar, 16).is_some();
+            i.guest = true;
+            let b = i.get(&guest, 16).is_some();
+            i.guest = false;
+            if a && b {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10))
+        }
+        assert!(i.map.len() == 2 && i.map.values().all(|v| v.0.bytes() > 0));
+        i.rest();
+        assert!(i.map.contains_key(&bar) && !i.map.contains_key(&guest));
+        // Une pochette que la barre ne montre plus depuis longtemps s'en va aussi.
+        i.frame += 1000;
+        i.rest();
+        assert!(i.map.is_empty());
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+    /// Sans recherche, l'index retourne sur le disque ; la recherche suivante le retrouve entier.
+    #[test]
+    fn index_au_repos() {
+        let s = crate::state::Shared::demo();
+        let d = std::env::temp_dir().join(format!("lucarne-somme-{}", std::process::id()));
+        std::fs::create_dir_all(d.join("dossier")).unwrap();
+        std::fs::write(d.join("dossier/devis.txt"), "x").unwrap();
+        s.get().cfg.roots = vec![d.clone()];
+        reindex(&s);
+        let n = s.get().index.len();
+        assert!(n > 0);
+        doze(&s);
+        std::thread::sleep(Duration::from_millis(50));
+        assert_eq!(s.get().index.len(), n, "il vient de servir");
+        s.get().index_used = Instant::now().checked_sub(NAP * 2);
+        doze(&s);
+        let wait = |ok: &dyn Fn() -> bool| {
+            for _ in 0..300 {
+                if ok() {
+                    return true;
+                }
+                std::thread::sleep(Duration::from_millis(10))
+            }
+            false
+        };
+        assert!(wait(&|| s.get().index.len() == 0), "il dort");
+        rouse(&s);
+        let hit = s
+            .get()
+            .index
+            .search("devis", crate::index::Kind::All, None, 5, &|_| 0);
+        assert_eq!(hit.len(), 1);
+        std::fs::remove_dir_all(&d).unwrap();
     }
     #[test]
     fn couleurs_de_pochette() {

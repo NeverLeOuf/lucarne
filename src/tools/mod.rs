@@ -2,7 +2,7 @@
 mod brain;
 mod calc;
 mod files;
-mod mesures;
+pub mod mesures;
 pub mod notes;
 mod ops;
 mod photos;

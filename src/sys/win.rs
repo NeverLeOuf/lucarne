@@ -1029,12 +1029,7 @@ fn clip_loop(s: &S) {
                 None
             };
             if let Some(entry) = entry {
-                s.update(|d| {
-                    d.clips.retain(|x| *x != entry);
-                    d.clips.push_front(entry);
-                    d.clips.truncate(60);
-                    true
-                });
+                s.copied(entry)
             }
         }
     }
@@ -1485,6 +1480,8 @@ pub fn act(s: &S, a: Action) -> Result<(), String> {
         | Action::Terminal(_)
         | Action::Save
         | Action::Tool(_)
+        | Action::Monitor(_)
+        | Action::Note(_)
         | Action::Copy(_)
         | Action::CopyImage(_)
         | Action::Secret(_)

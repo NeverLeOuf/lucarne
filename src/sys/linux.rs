@@ -146,7 +146,7 @@ impl Bus {
         let (slot, s) = (Slot::default(), self.0.clone());
         let out = slot.clone();
         spawn("demande", move || {
-            let r = crate::mcp::answer(&s, &line);
+            let r = crate::errand::answer(&s, &line);
             let w = {
                 let mut g = out.lock().unwrap_or_else(|e| e.into_inner());
                 g.0 = Some(r);

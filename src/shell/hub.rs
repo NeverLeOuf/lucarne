@@ -1,9 +1,12 @@
 //! Le panneau central : un sujet par onglet.
 use super::*;
 use crate::query::Intent;
+use crate::tools::mesures::{Kind, Page};
 
 /// Bande de musique de la Journée, écart compris.
 const STRIP: f32 = 66.0;
+/// Le détail qu'ouvre chaque repère de l'onglet Système, dans leur ordre.
+const PAGES: [Kind; 4] = [Kind::Cpu, Kind::Ram, Kind::Disk, Kind::Net];
 /// Minuteur de la Journée, écart compris.
 const QUICK: f32 = 48.0;
 
@@ -721,10 +724,10 @@ impl Hub {
                 }
             }
             if resp.clicked() {
-                cx.s.act(Action::Tool(match &disk {
-                    Some(d) if i == 2 => vec!["files".into(), d.0.clone()],
-                    _ => vec!["tasks".into()],
-                }));
+                cx.s.act(match &disk {
+                    Some(d) if i == 2 => Action::Tool(vec!["files".into(), d.0.clone()]),
+                    _ => Action::Monitor(Page::One(PAGES[i])),
+                });
                 cx.go(Open::None);
             }
         }
@@ -839,8 +842,7 @@ impl Hub {
             "Moniteur complet",
             "complet",
         ) {
-            cx.s.act(Action::Tool(vec!["tasks".into()]));
-            cx.go(Open::None)
+            meters::watch(Page::All, cx)
         }
     }
     fn music(ui: &mut Ui, b: Rect, cx: &mut Cx) {
