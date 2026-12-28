@@ -59,7 +59,8 @@ impl Shell {
                 let c = &self.s.get().cfg;
                 c.tip_due(tip)
             }
-            && !(o == Open::Clip && self.s.get().clips.is_empty());
+            // Sans fenêtre où coller, Entrée copie : l'astuce mentirait.
+            && !(o == Open::Clip && (!self.v.pastes() || self.s.get().clips.is_empty()));
         if due {
             self.tips.foot = Some(tip);
             self.s.set(|c| c.tip_seen(tip))

@@ -2178,6 +2178,10 @@ impl Shell {
 }
 
 impl View {
+    /// Une fenêtre attend là où l'on était, et peut recevoir la copie.
+    fn pastes(&self) -> bool {
+        !self.desktop && crate::paste::target(self.can_paste, &self.front, &self.windows).is_some()
+    }
     /// Ce qui vient d'être dit, et si l'on peut revenir dessus.
     fn said(&self) -> Option<(&str, bool)> {
         let (s, at) = self.toast.as_ref()?;

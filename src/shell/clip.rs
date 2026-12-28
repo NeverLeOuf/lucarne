@@ -276,8 +276,7 @@ impl Panel for Clip {
         let mut go = self
             .pick
             .list(ui, list, all.len(), rows, |_, row| row as f32 * ROW, cx);
-        let into = crate::paste::target(cx.v.can_paste, &cx.v.front, &cx.v.windows).is_some()
-            && !cx.v.desktop;
+        let into = cx.v.pastes();
         if enter && ui.is_enabled() && self.due.is_none() {
             go = Some(self.pick.sel as usize)
         }
