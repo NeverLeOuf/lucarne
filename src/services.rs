@@ -214,11 +214,9 @@ fn run(s: &S, a: Action) {
             sys::copy(&t)
         }
         Action::Note(t) => {
-            s.toast(if crate::tools::notes::add(&t) {
-                "Gardé dans Notes"
-            } else {
-                "La note n'a pas pu être enregistrée"
-            });
+            s.get().store.jot(&t);
+            s.save_store();
+            s.toast("Ajouté à ta note, dans la Journée");
             Ok(())
         }
         Action::CopyImage(p) => sys::copy_image(&p),

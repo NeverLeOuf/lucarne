@@ -25,23 +25,13 @@ impl Panel for BarMenu {
         let mut y = r.top() + 12.0;
 
         let actions = [
-            (
-                ic::APP_WINDOW,
-                "Toutes les applications",
-                Open::Launcher,
-                "menu-lanceur",
-            ),
-            (
-                ic::SLIDERS_HORIZONTAL,
-                "Contrôles rapides",
-                Open::Quick,
-                "menu-rapide",
-            ),
-            (ic::GEAR_SIX, "Réglages", Open::Prefs, "menu-reglages"),
+            (ic::SQUARES_FOUR, "Tes applications"),
+            (ic::SLIDERS_HORIZONTAL, "Contrôles"),
+            (ic::GEAR_SIX, "Réglages"),
         ];
-        for (g, label, target, id) in actions {
+        for (i, (g, label)) in actions.into_iter().enumerate() {
             let mut row = Rect::from_min_size(pos2(l, y), vec2(w, 36.0));
-            let (resp, h) = tap(ui, &mut row, id);
+            let (resp, h) = tap(ui, &mut row, label);
             rr(&p, row, R_CTRL, t.raised.gamma_multiply(0.7 * h));
             text(
                 &p,
@@ -60,7 +50,11 @@ impl Panel for BarMenu {
                 t.text,
             );
             if resp.clicked() {
-                cx.go(target);
+                match i {
+                    0 => cx.ask(Ask::Apps),
+                    1 => cx.ask(Ask::Hub(hub::CONTROLS)),
+                    _ => cx.go(Open::Prefs),
+                }
             }
             y += 36.0;
         }

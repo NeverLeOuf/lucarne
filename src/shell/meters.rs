@@ -187,7 +187,7 @@ fn go(n: Meter, cx: &mut Cx) {
     match n {
         Meter::Cpu => watch(Page::One(Kind::Cpu), cx),
         Meter::Ram => watch(Page::One(Kind::Ram), cx),
-        Meter::Weather => cx.toggle(Open::Calendar),
+        Meter::Weather => cx.ask(Ask::Hub(hub::DAY)),
     }
 }
 /// Ce que fait le clic, dit au survol.

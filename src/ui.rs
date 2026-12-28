@@ -927,53 +927,6 @@ pub fn unmutes(ui: &Ui, old: f32, new: f32) -> bool {
     new > old || ui.input(|i| i.pointer.any_down() || i.pointer.any_released()) && new > 0.0
 }
 
-/// Curseur fin, pour une ligne parmi d'autres : la piste s'épaissit et le bouton sort au survol.
-pub fn fader(ui: &Ui, r: Rect, v: f32, off: bool, t: &Theme, id: &str) -> Option<f32> {
-    let resp = ui.interact(
-        r.expand2(vec2(6.0, 0.0)),
-        ui.scope_id().with(("fin", id)),
-        Sense::click_and_drag(),
-    );
-    let h = fade(
-        ui.ctx(),
-        resp.id.with("h"),
-        resp.hovered() || resp.dragged(),
-        0.12,
-    );
-    let shown = glide(
-        ui.ctx(),
-        resp.id.with("v"),
-        v.clamp(0.0, 1.0),
-        if resp.dragged() { 0.0 } else { 0.12 },
-    );
-    let (p, c) = (
-        ui.painter(),
-        if off {
-            t.dim.gamma_multiply(0.6)
-        } else {
-            t.fill
-        },
-    );
-    let b = Rect::from_center_size(r.center(), vec2(r.width(), 5.0 + 2.0 * h));
-    let x = egui::lerp(b.left()..=b.right(), shown);
-    rr(p, b, FULL, t.raised);
-    rr(p, b.with_max_x(x), FULL, c);
-    p.circle(
-        pos2(x, b.center().y),
-        5.0 + 3.0 * h,
-        Color32::WHITE,
-        Stroke::new(1.0, Color32::from_black_alpha(40)),
-    );
-    if resp.hovered() {
-        ui.ctx().set_cursor_icon(CursorIcon::PointingHand)
-    }
-    if (resp.dragged() || resp.clicked())
-        && let Some(m) = resp.interact_pointer_pos()
-    {
-        return Some(felt(v, (m.x - b.left()) / b.width()));
-    }
-    if resp.hovered() { rolled(ui, v) } else { None }
-}
 pub fn toggle(ui: &mut Ui, on: &mut bool, t: &Theme) -> Response {
     let (r, mut resp) = ui.allocate_exact_size(vec2(42.0, 24.0), Sense::click());
     if resp.clicked() {

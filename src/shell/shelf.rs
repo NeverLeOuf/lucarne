@@ -60,6 +60,7 @@ fn job(j: Job) -> &'static str {
         Job::Read => "Copier le texte",
         Job::Blur => "Flouter",
         Job::Agenda => "Ajouter à mes rendez-vous",
+        Job::Accounts => "Ajouter les codes 2FA",
     }
 }
 
@@ -87,6 +88,7 @@ impl Panel for Shelf {
             (_, Some(Out::Files(..))) => 48.0 + ROW,
             (_, Some(Out::Text(..))) => TEXT + ROW,
             (_, Some(Out::Done(_))) => 48.0 + ROW,
+            (_, Some(Out::Keys(_))) => 72.0, // les clés sont au coffre : il n'y a plus qu'à choisir le sort de l'image
             (_, Some(Out::Bad(_))) => 56.0,
             _ => 0.0,
         };
@@ -479,7 +481,13 @@ impl Shelf {
             let hit = acts(
                 ui,
                 row(y),
-                &jobs.iter().map(|j| job(*j)).collect::<Vec<_>>(),
+                &jobs
+                    .iter()
+                    .map(|j| match j {
+                        Job::Accounts if x.about.starts_with("1 ") => "Ajouter le code 2FA",
+                        j => job(*j),
+                    })
+                    .collect::<Vec<_>>(),
                 x.busy.is_none(),
                 cx,
             );
@@ -494,7 +502,9 @@ impl Shelf {
             y += ROW;
         }
         // Ce qui vaut pour tout.
-        if let Some(f) = first {
+        if matches!(x.out, Some(Out::Keys(_))) {
+            y -= ROW
+        } else if let Some(f) = first {
             match acts(ui, row(y), &["Copier", "Ouvrir", "Montrer"], false, cx) {
                 Some(0) => copy_files(&x.files, cx),
                 Some(1) => cx.s.act(Action::Open(f.clone())),
@@ -580,7 +590,69 @@ impl Shelf {
                     b.width() - 28.0,
                 );
                 if acts(ui, row(y + 40.0), &["Voir mes rendez-vous"], true, cx).is_some() {
-                    cx.go(Open::Calendar)
+                    cx.ask(Ask::Day(cx.clock.date_naive()))
+                }
+            }
+            Some(Out::Keys(say)) => {
+                text(
+                    &p,
+                    pos2(b.left() + 9.0, y + 16.0),
+                    Align2::CENTER_CENTER,
+                    ic::CHECK,
+                    icon(18.0),
+                    t.accent,
+                );
+                text_clip(
+                    &p,
+                    pos2(b.left() + 28.0, y + 16.0),
+                    Align2::LEFT_CENTER,
+                    say,
+                    semi(13.0),
+                    t.text,
+                    b.width() - 28.0,
+                );
+                let one = x.keys.len() < 2;
+                let image = x.keys.iter().all(|f| desk::picture(f));
+                let (why, drop) = match (image, one) {
+                    (true, true) => (
+                        "Cette image montre encore tes clés à qui l'ouvre.",
+                        "Supprimer l'image",
+                    ),
+                    (true, false) => (
+                        "Ces images montrent encore tes clés à qui les ouvre.",
+                        "Supprimer les images",
+                    ),
+                    (false, true) => (
+                        "Ce fichier montre encore tes clés à qui l'ouvre.",
+                        "Supprimer le fichier",
+                    ),
+                    _ => (
+                        "Ces fichiers montrent encore tes clés à qui les ouvre.",
+                        "Supprimer les fichiers",
+                    ),
+                };
+                text_clip(
+                    &p,
+                    pos2(b.left() + 28.0, y + 36.0),
+                    Align2::LEFT_CENTER,
+                    why,
+                    regular(12.0),
+                    t.dim,
+                    b.width() - 28.0,
+                );
+                match acts(
+                    ui,
+                    row(y + 60.0),
+                    &[drop, if one { "Garder" } else { "Tout garder" }],
+                    true,
+                    cx,
+                ) {
+                    Some(0) => {
+                        desk::erase(cx.s);
+                        cx.go(Open::None)
+                    }
+                    Some(1) => cx.go(Open::None),
+                    _ => {}
                 }
             }
             Some(Out::Files(v, say)) => {
@@ -780,7 +852,7 @@ impl Shell {
             self.pieces.shelf.leave = None;
             return;
         }
-        let wait = if self.v.shelf.out.is_some() {
+        let wait = if self.v.shelf.out.is_some() || !self.v.shelf.keys.is_empty() {
             20.0
         } else {
             4.0

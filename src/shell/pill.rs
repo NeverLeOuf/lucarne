@@ -33,22 +33,18 @@ pub(crate) enum Cell {
     Controls,
     Live,
     Phone,
-    Guide,
     Agent,
 }
 impl Cell {
     /// Un clic y fait quelque chose de précis : le survol n'ouvre pas le panneau central à sa place.
     pub fn direct(self) -> bool {
-        matches!(self, Cell::Guide | Cell::Agent)
+        matches!(self, Cell::Agent)
     }
     /// Onglet du panneau central qui détaille ce compartiment.
     pub fn tab(self) -> usize {
         match self {
-            Cell::Quiet | Cell::Clock | Cell::Soon => 0,
-            Cell::Media => 1,
-            Cell::Timer => 2,
-            Cell::Alert => 3,
-            Cell::Controls | Cell::Live | Cell::Phone | Cell::Guide | Cell::Agent => 5,
+            Cell::Quiet | Cell::Clock | Cell::Soon | Cell::Media | Cell::Timer => hub::DAY,
+            _ => hub::CONTROLS,
         }
     }
 }
@@ -481,19 +477,16 @@ impl Island for Pill {
                     cx.ask(Ask::Setup)
                 }
                 _ => match self.cell {
-                    Some(Cell::Guide) if cx.touring => cx.go(Open::Guide),
                     Some(Cell::Agent) => match self.seen.say(cx.v).and_then(|s| s.one) {
                         Some(id) => self.seen.go(&id, cx),
                         None => cx.go(Open::Agents),
                     },
                     Some(Cell::Media) => cx.go(Open::Music),
                     Some(Cell::Phone) => cx.go(Open::Phone),
-                    Some(Cell::Alert) => cx.ask(Ask::Page(3)),
-                    Some(Cell::Timer) => cx.ask(Ask::Page(2)),
-                    Some(Cell::Controls | Cell::Live) => cx.ask(Ask::Page(5)),
-                    // Là où l'on coupe, et où se lisent les dernières demandes.
-                    Some(Cell::Quiet) => cx.ask(Ask::Hub(0)),
-                    _ => cx.go(Open::Calendar),
+                    Some(Cell::Alert) => cx.ask(Ask::Hub(hub::CONTROLS)),
+                    Some(Cell::Timer) => cx.ask(Ask::Hub(hub::DAY)),
+                    Some(Cell::Controls | Cell::Live) => cx.ask(Ask::Hub(hub::CONTROLS)),
+                    _ => cx.ask(Ask::Hub(hub::DAY)),
                 },
             }
         }
@@ -900,16 +893,6 @@ impl Pill {
                         t.text,
                     );
                 }
-                Cell::Guide => {
-                    text(
-                        &p,
-                        q.center(),
-                        Align2::CENTER_CENTER,
-                        "‹  Guide",
-                        semi(13.0),
-                        t.accent.lerp_to_gamma(t.text, h),
-                    );
-                }
                 Cell::Controls => {
                     let muted = cx.v.st.muted;
                     for (x, g, warn) in [
@@ -1172,9 +1155,6 @@ fn cells(p: &Painter, cx: &Look, seen: &agents::Seen) -> Vec<(Cell, f32)> {
     if !c.clock_in_status() {
         let date = width(p, &date_label(now), regular(13.0)) + 8.0;
         v.push((Cell::Clock, date + width(p, "00:00", semi(13.0)) + 32.0));
-    }
-    if cx.touring {
-        v.push((Cell::Guide, width(p, "‹  Guide", semi(13.0)) + 32.0))
     }
     if let Some(t) = &cx.v.timer {
         v.push((

@@ -138,6 +138,14 @@ fn begin(s: &S, j: Job) {
     })
 }
 fn stage(s: &S, id: u64, to: Stage) {
+    let got = (to == Stage::Done).then(|| {
+        let d = s.get();
+        let j = d.share.jobs.iter().find(|j| j.id == id && !j.out);
+        j.map(|j| j.files.clone()).unwrap_or_default()
+    });
+    if let Some(f) = got.filter(|f| !f.is_empty()) {
+        crate::shelf::arrived(s, f)
+    }
     change(s, |x| {
         if let Some(j) = x.jobs.iter_mut().find(|j| j.id == id && j.stage.live()) {
             j.stage = to
@@ -389,6 +397,9 @@ pub fn kde_peers(s: &S, now: &[(String, String, Kind)]) {
 pub fn kde_got(s: &S, who: &str, url: &str) {
     let file = crate::sys::desk::from_uri(url);
     let size = file.as_ref().and_then(|p| std::fs::metadata(p).ok());
+    if let Some(f) = &file {
+        crate::shelf::arrived(s, vec![f.clone()])
+    }
     begin(
         s,
         Job {

@@ -507,6 +507,19 @@ pub fn open(s: &S, ask: bool) {
     }
     work(s, move |s| read(s, ask))
 }
+/// Attend un trousseau ouvert, en demandant de l'ouvrir s'il le faut. Jamais depuis l'interface.
+fn ready(s: &S) -> Result<(), String> {
+    open(s, true);
+    let t = Instant::now();
+    while s.get().vault.state == State::Opening && t.elapsed() < Duration::from_secs(180) {
+        std::thread::sleep(Duration::from_millis(50))
+    }
+    match &s.get().vault.state {
+        State::Ready => Ok(()),
+        State::Bad(e) => Err(e.clone()),
+        _ => Err("Le trousseau est resté fermé : réessaie, puis réponds à sa fenêtre".into()),
+    }
+}
 fn read(s: &S, ask: bool) {
     // Les essais n'ouvrent jamais le trousseau de la personne qui les lance.
     let r = if cfg!(test) {

@@ -28,6 +28,62 @@ pub fn uri(p: &Path) -> String {
             }
         })
 }
+/// Retire les miniatures que le bureau a faites d'un fichier. Elles portent l'empreinte MD5 de son adresse.
+pub fn forget_thumbs(cache: &Path, p: &Path) {
+    // GNOME et KDE ne laissent pas les mêmes signes en clair.
+    let plain = uri(p);
+    let loose = "!$&'()*+,;=:@".chars().fold(plain.clone(), |s, c| {
+        s.replace(&format!("%{:02X}", c as u32), &c.to_string())
+    });
+    for u in [plain, loose] {
+        let name = format!("{}.png", md5(u.as_bytes()));
+        for size in ["normal", "large", "x-large", "xx-large"] {
+            let _ = std::fs::remove_file(cache.join(size).join(&name));
+        }
+    }
+}
+/// MD5, pour ce seul nom de fichier : jamais pour protéger quoi que ce soit.
+fn md5(b: &[u8]) -> String {
+    const R: [[u32; 4]; 4] = [
+        [7, 12, 17, 22],
+        [5, 9, 14, 20],
+        [4, 11, 16, 23],
+        [6, 10, 15, 21],
+    ];
+    let mut m = b.to_vec();
+    m.push(0x80);
+    while m.len() % 64 != 56 {
+        m.push(0)
+    }
+    m.extend((b.len() as u64 * 8).to_le_bytes());
+    let mut h = [0x67452301u32, 0xefcdab89, 0x98badcfe, 0x10325476];
+    for block in m.as_chunks::<64>().0 {
+        let w = block.as_chunks::<4>().0;
+        let [mut a, mut b, mut c, mut d] = h;
+        for i in 0..64 {
+            let (f, g) = match i / 16 {
+                0 => (b & c | !b & d, i),
+                1 => (d & b | !d & c, 5 * i + 1),
+                2 => (b ^ c ^ d, 3 * i + 5),
+                _ => (c ^ (b | !d), 7 * i),
+            };
+            let k = (((i + 1) as f64).sin().abs() * 4294967296.0) as u32;
+            let x = a
+                .wrapping_add(f)
+                .wrapping_add(k)
+                .wrapping_add(u32::from_le_bytes(w[g % 16]));
+            (a, d, c) = (d, c, b);
+            b = b.wrapping_add(x.rotate_left(R[i / 16][i % 4]));
+        }
+        for (h, x) in h.iter_mut().zip([a, b, c, d]) {
+            *h = h.wrapping_add(x)
+        }
+    }
+    h.iter()
+        .flat_map(|x| x.to_le_bytes())
+        .map(|x| format!("{x:02x}"))
+        .collect()
+}
 /// « file:///a%20b » ou « file://machine/a » : le chemin. Les autres adresses ne sont pas des fichiers d'ici.
 pub fn from_uri(u: &str) -> Option<PathBuf> {
     let p = u.trim().strip_prefix("file://")?;
@@ -160,6 +216,21 @@ pub fn hand_back() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn miniatures_oubliees() {
+        assert_eq!(md5(b""), "d41d8cd98f00b204e9800998ecf8427e");
+        assert_eq!(md5(&[b'a'; 200]), "887f30b43b2867f4a9accceee7d16e6c");
+        let d = std::env::temp_dir().join(format!("lucarne-mini-{}", std::process::id()));
+        std::fs::create_dir_all(d.join("large")).unwrap();
+        // L'adresse telle que KDE l'écrit : parenthèses en clair, espace codée.
+        let mini = d
+            .join("large")
+            .join(format!("{}.png", md5(b"file:///x/a%20(1).png")));
+        std::fs::write(&mini, "x").unwrap();
+        forget_thumbs(&d, Path::new("/x/a (1).png"));
+        assert!(!mini.exists());
+        let _ = std::fs::remove_dir_all(d);
+    }
     #[test]
     fn adresses_de_fichiers() {
         let p = Path::new("/a b/été #1%.txt");

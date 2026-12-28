@@ -68,23 +68,17 @@ panels! {
     Search search: search::Search, Pill;
     Clip clip: clip::Clip, Pill;
     Hub hub: hub::Hub, Pill;
-    Calendar calendar: calendar::Calendar, Pill;
     Music music: music::Music, Pill;
-    Guide guide: guide::Guide, Pill;
     Codes codes: vault::Codes, Pill;
     Shelf shelf: shelf::Shelf, Pill;
     Card headset: headset::Card, Pill;
-    Quick quick: quick::Quick, Under(Slot::Status);
     Net net: net::Net, Under(Slot::Status);
     Bluetooth bluetooth: bluetooth::Bluetooth, Under(Slot::Status);
-    Power power: power::Power, Under(Slot::Status);
     Sound sound: sound::Sound, Under(Slot::Status);
     BarMenu bar_menu: bar_menu::BarMenu, Under(Slot::Pill);
     Tray tray: tray::TrayMenu, Under(Slot::Status);
-    Monitor monitor: monitor::Monitor, Under(Slot::Meters);
     App app: app::AppMenu, Under(Slot::Dock);
     Desks desks: desks::Desks, Under(Slot::Dock);
-    Launcher launcher: launcher::Launcher, Under(Slot::Dock);
     Phone phone: phone::Phone, Pill;
     Prefs prefs: prefs::Prefs, Center;
     Welcome welcome: welcome::Welcome, Pill;
@@ -111,18 +105,17 @@ pub(super) const HIDDEN: &str = "••• •••";
 pub(super) enum Ask {
     Open(Open),
     Toggle(Open),
-    Hub(usize), // l'encoche sur un onglet, sans attendre la souris ; une seconde fois la referme
-    Page(usize), // l'encoche sur un onglet, et elle suit la souris
-    Day(NaiveDate), // le calendrier sur un jour
+    Apps,                   // la grille des applications, depuis le dock
+    Hub(usize),             // l'encoche sur un onglet ; une seconde fois la referme
+    Day(NaiveDate),         // la Journée, son mois déplié sur ce jour
     Settings(&'static str), // les réglages à une page
-    Link(link::Way), // relier un agenda, par ce chemin
-    App(String), // le menu d'une application de la barre
-    BarMenu(Slot), // menu clic droit sur un îlot ou la pilule
-    Front,      // celui de l'application au premier plan
-    Menu(String), // celui d'une icône de notification
-    Fill(String), // la recherche, déjà remplie
-    Key(char),  // une fonction du guide
-    Try(char),  // la même, à l'essai : on revient au guide ensuite
+    Link(link::Way),        // relier un agenda, par ce chemin
+    App(String),            // le menu d'une application de la barre
+    BarMenu(Slot),          // menu clic droit sur un îlot ou la pilule
+    Front,                  // celui de l'application au premier plan
+    Menu(String),           // celui d'une icône de notification
+    Fill(String),           // la recherche, déjà remplie
+    Key(char),              // ce que fait un raccourci
     Learn(Tip),
     Welcomed,
     Setup, // les étapes de l'accueil remises à plus tard
@@ -142,7 +135,6 @@ pub(super) struct Scene {
     pub veil: f32,       // rien de la ligne d'onglets ne se montre à gauche d'ici
     pub hub: bool,       // le panneau central sort de la pilule
     pub lead: bool,      // les ordres sont pour cette barre
-    pub touring: bool,   // une fonction du guide est à l'essai
     pub notched: bool,   // encoche soudée au bord
     pub low: [bool; 5],  // îlots du bord bas
     pub shut: [bool; 5], // îlots sans panneau

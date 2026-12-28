@@ -2184,7 +2184,7 @@ dependencies = [
 
 [[package]]
 name = "lucarne"
-version = "0.23.0"
+version = "0.25.0"
 dependencies = [
  "arboard",
  "aws-lc-rs",
@@ -2221,7 +2221,6 @@ dependencies = [
  "wayland-protocols",
  "wayland-protocols-plasma",
  "wayland-protocols-wlr",
- "webpki-roots",
  "windows 0.101.0",
  "windows-core 0.101.0",
  "winit",

@@ -17,22 +17,20 @@ mod bar_menu;
 mod bluetooth;
 mod calendar;
 mod clip;
+mod controls;
 mod desks;
-pub(crate) mod guide;
+mod grid;
 mod headset;
 mod hours;
 mod hub;
-mod launcher;
+pub(crate) mod keys;
 mod link;
-mod monitor;
 mod music;
 mod net;
 mod note;
 mod phone;
 mod picker;
-mod power;
 mod prefs;
-mod quick;
 mod rdv;
 pub(crate) mod search;
 mod setup;
@@ -62,7 +60,6 @@ use std::{
 use {
     picker::Picker,
     piece::{Anchor, Ask, Cx, Island, Look, Panel, Pieces, Scene, pressed, title},
-    sound::Outs,
 };
 
 pub const HEIGHT: f32 = 720.0;
@@ -255,13 +252,12 @@ pub struct Shell {
     peek: extras::Peek,
     tips: tips::Tips,
     now: f64,
-    back: Open,       // panneau qui offre un retour
-    trail: Vec<Open>, // par où il est passé : l'encoche, le guide
-    tour: f64, // essai en cours depuis le guide : l'encoche propose d'y revenir jusqu'à cet instant
-    trying: bool,
+    back: Open,        // panneau qui offre un retour
+    from_dock: bool,   // la recherche demandée sort de la barre, pas de l'encoche
+    within: bool,      // réseau, Bluetooth ou son ouverts depuis l'encoche : ils y restent
     wave: (f64, Vec2), // début de l'arrivée des cartes, et d'où elles viennent
     width: f32,
-    want: u8,
+    want: (u8, bool),
     pub panes: Vec<(Rect, f32)>, // verres de cette image : le compositeur floute derrière
     by_key: bool,                // panneau central ouvert au clavier : il attend la souris ou Échap
     beat: pill::Beat,            // les barres de musique, à la hauteur où on les voit
@@ -334,12 +330,11 @@ impl Shell {
             tips: Default::default(),
             now: 0.0,
             back: Open::None,
-            trail: vec![],
-            tour: 0.0,
-            trying: false,
+            from_dock: false,
+            within: false,
             wave: (-9.0, Vec2::ZERO),
             width: 1280.0,
-            want: 0,
+            want: (0, false),
             panes: vec![],
             by_key: false,
             beat: Default::default(),
@@ -520,11 +515,6 @@ impl Shell {
                 .status
                 .x_of("son")
                 .unwrap_or_else(|| self.body[self.anchor(o)].rect.rect().center().x),
-            Open::Power => self
-                .pieces
-                .status
-                .x_of("batterie")
-                .unwrap_or_else(|| self.body[self.anchor(o)].rect.rect().center().x),
             _ => self.body[self.anchor(o)].rect.rect().center().x,
         }
     }
@@ -546,7 +536,7 @@ impl Shell {
     #[cfg(windows)]
     pub fn private(&self) -> bool {
         matches!(self.open, Open::Codes | Open::Phone | Open::Net)
-            || self.open == Open::Hub && self.pieces.hub.tab == 4
+            || self.open == Open::Hub && self.pieces.hub.tab == hub::NOTIFS
             || self.pieces.pill.private()
     }
     pub fn reserves(&self) -> (bool, bool) {
@@ -568,19 +558,18 @@ impl Shell {
         if o == self.open {
             return;
         }
-        if o != Open::None {
-            // On revient là d'où l'on vient : le guide garde sous lui l'encoche qui l'a ouvert.
-            match self.open {
-                _ if o == Open::Hub => self.trail.clear(),
-                Open::Hub => self.trail = vec![Open::Hub],
-                Open::Guide => self.trail.push(Open::Guide),
-                _ if o == Open::Music => self.trail = vec![Open::Hub],
-                _ => self.trail.clear(),
-            }
-            self.back = if self.trail.is_empty() { Open::None } else { o };
+        if o == Open::Search {
+            self.pieces.search.dock = std::mem::take(&mut self.from_dock)
         }
-        if o == Open::Guide || (o == Open::None && self.open == Open::Guide && !self.trying) {
-            self.tour = 0.0
+        let deep = |o| matches!(o, Open::Net | Open::Bluetooth | Open::Sound);
+        if deep(o) {
+            self.within = self.open == Open::Hub || self.within && deep(self.open)
+        }
+        if o != Open::None {
+            // On revient là d'où l'on vient.
+            let home = o != Open::Hub
+                && (self.open == Open::Hub || o == Open::Music || deep(o) && self.within);
+            self.back = if home { o } else { Open::None };
         }
         self.open = o;
         if o != Open::None {
@@ -596,7 +585,13 @@ impl Shell {
         if o != Open::None {
             self.greet(o)
         }
-        if let Some(i) = o.slot() {
+        if let Some(i) = self.slot_of(o) {
+            // Le même panneau, sorti d'ailleurs : l'ancien ne le montre plus.
+            for j in [Slot::Pill, Slot::Bubble] {
+                if j != i && self.body[j].shown == o {
+                    self.body[j].shown = Open::None
+                }
+            }
             // La recherche, le presse-papiers et les fenêtres repartent de zéro : ce qu'ils montraient n'existe déjà plus.
             let was = self.body[i].shown;
             self.left = (was != Open::None
@@ -612,7 +607,6 @@ impl Shell {
                 p.open(cx)
             }
         });
-        self.s.get().look(self.id, |l| l.1 = o == Open::Quick);
         self.s.poke();
     }
     fn set_tab(&mut self, i: usize) {
@@ -627,20 +621,27 @@ impl Shell {
         self.toggle(Open::Hub);
         self.by_key = self.open == Open::Hub;
     }
-    /// Retour au panneau d'avant : l'encoche, sur l'onglet quitté, ou le guide, sur la fonction essayée.
+    /// Retour à l'encoche, sur l'onglet quitté.
     fn go_back(&mut self) {
-        let (day, mut trail) = (self.pieces.hub.day, std::mem::take(&mut self.trail));
-        let to = trail.pop().unwrap_or(Open::Hub);
-        self.set_open(to);
-        if to == Open::Hub {
-            (self.by_key, self.pieces.hub.day) = (true, day)
-        }
-        self.back = if trail.is_empty() { Open::None } else { to };
-        self.trail = trail;
+        let (day, month) = (self.pieces.hub.day, self.pieces.hub.month);
+        self.set_open(Open::Hub);
+        (self.by_key, self.pieces.hub.day, self.pieces.hub.month) = (true, day, month)
     }
-    /// Une fonction du guide est à l'essai, guide refermé.
-    fn touring(&self) -> bool {
-        self.open == Open::None && self.now < self.tour
+    /// L'îlot qui porte un panneau.
+    fn slot_of(&self, o: Open) -> Option<Slot> {
+        match o {
+            Open::Search if self.pieces.search.dock => Some(Slot::Bubble),
+            Open::Net | Open::Bluetooth | Open::Sound if self.within => Some(Slot::Pill),
+            _ => o.slot(),
+        }
+    }
+    /// La grille des applications, depuis la barre ; une seconde fois la referme.
+    fn apps(&mut self) {
+        if self.open == Open::Search {
+            return self.set_open(Open::None);
+        }
+        self.from_dock = true;
+        self.set_open(Open::Search)
     }
     fn has_back(&self, o: Open) -> bool {
         o != Open::None && self.back == o
@@ -651,7 +652,7 @@ impl Shell {
 
     /// Îlot dont un panneau est ouvert.
     fn opened(&self) -> Option<Slot> {
-        self.open.slot()
+        self.slot_of(self.open)
     }
 
     /// Ce que la barre montre d'elle-même à ses pièces.
@@ -676,7 +677,6 @@ impl Shell {
             veil: self.veil,
             hub: pill.prog > 0.0 && pill.shown == Open::Hub,
             lead: self.lead,
-            touring: self.touring(),
             notched: self.notched(),
             low: Slot::ALL.map(|i| self.low(i)),
             shut: Slot::ALL.map(|i| self.body[i].prog == 0.0),
@@ -708,11 +708,19 @@ impl Shell {
         }
         r
     }
+    /// La Journée, son mois déplié sur ce jour.
+    fn day(&mut self, d: NaiveDate) {
+        if self.open != Open::Hub || self.pieces.hub.tab != hub::DAY {
+            self.hub_at(hub::DAY)
+        }
+        self.lend(|p, cx| p.hub.show(d, true, cx))
+    }
     fn obey(&mut self, a: Ask) {
         match a {
             Ask::Open(o) => self.set_open(o),
             Ask::Toggle(o) => self.toggle(o),
-            Ask::Hub(tab) | Ask::Page(tab) => self.hub_at(tab),
+            Ask::Hub(tab) => self.hub_at(tab),
+            Ask::Apps => self.apps(),
             Ask::BarMenu(slot) => {
                 if self.open == Open::BarMenu && self.pieces.bar_menu.anchor == slot {
                     self.set_open(Open::None);
@@ -722,10 +730,7 @@ impl Shell {
                     self.set_open(Open::BarMenu);
                 }
             }
-            Ask::Day(d) => {
-                self.set_open(Open::Calendar);
-                self.pieces.calendar.day = Some(d)
-            }
+            Ask::Day(d) => self.day(d),
             Ask::Settings(page) => {
                 self.set_open(Open::Prefs);
                 self.pieces.prefs.page = Some(crate::tools::Prefs::at(&self.s, page))
@@ -745,8 +750,7 @@ impl Shell {
                 self.set_open(Open::Search);
                 self.pieces.search.fill(q)
             }
-            Ask::Key(c) => self.guide_do(c),
-            Ask::Try(c) => self.guide_try(c),
+            Ask::Key(c) => self.key_do(c),
             Ask::Learn(t) => self.learn(t),
             Ask::Welcomed => self.welcome_end(),
             Ask::Setup => self.setup_again(),
@@ -936,7 +940,8 @@ impl Shell {
             });
             if let Some(to) = aim.filter(|_| !files.is_empty()) {
                 send = Some((to, files))
-            } else if matches!(self.open, Open::Link | Open::Prefs | Open::Calendar)
+            } else if (matches!(self.open, Open::Link | Open::Prefs)
+                || self.open == Open::Hub && self.pieces.hub.month.is_some())
                 && crate::agendas::likely(&files)
             {
                 // Lâché là où l'on range ses agendas : il n'y a rien à demander de plus.
@@ -956,6 +961,10 @@ impl Shell {
         } else {
             Default::default()
         };
+        if self.lead && d.shelf.call {
+            std::sync::Arc::make_mut(&mut d.shelf).call = false;
+            self.pieces.shelf.landed = true
+        }
         v.shelf = d.shelf.clone();
         let saved = v.stash.len();
         drop(d);
@@ -1001,14 +1010,17 @@ impl Shell {
         for c in cmds {
             match c {
                 Cmd::Search => self.toggle(Open::Search),
-                Cmd::Launcher => self.toggle(Open::Launcher),
+                Cmd::Launcher => self.apps(),
                 Cmd::Clip => self.toggle(Open::Clip),
                 Cmd::Hub => {
                     self.toggle(Open::Hub);
                     self.by_key = self.open == Open::Hub
                 }
-                Cmd::Quick => self.toggle(Open::Quick),
-                Cmd::Calendar => self.toggle(Open::Calendar),
+                Cmd::Quick => self.hub_at(hub::CONTROLS),
+                Cmd::Calendar if self.open == Open::Hub && self.pieces.hub.month.is_some() => {
+                    self.set_open(Open::None)
+                }
+                Cmd::Calendar => self.day(self.clock.date_naive()),
                 Cmd::Monitor => self
                     .s
                     .act(Action::Monitor(crate::tools::mesures::Page::All)),
@@ -1017,11 +1029,12 @@ impl Shell {
                 Cmd::Prefs => self.toggle(Open::Prefs),
                 Cmd::Sound => self.toggle(Open::Sound),
                 Cmd::Music => self.toggle(Open::Music),
-                Cmd::Guide => self.toggle(Open::Guide),
+                Cmd::Guide => self.obey(Ask::Fill("?".into())),
                 Cmd::Desks => self.toggle(Open::Desks),
                 Cmd::Agents => self.toggle(Open::Agents),
                 Cmd::Stir => {}
                 Cmd::Codes => self.toggle(Open::Codes),
+                Cmd::Scanned => self.set_open(Open::Codes),
                 // Descendu tout seul, il prend le clavier au lieu de se refermer.
                 Cmd::Phone if self.open == Open::Phone && self.pieces.phone.auto => {
                     self.pieces.phone.auto = false
@@ -1032,7 +1045,7 @@ impl Shell {
                     self.set_open(Open::Phone);
                     self.pieces.phone.give(v)
                 }
-                Cmd::Do(c) => self.guide_do(c),
+                Cmd::Do(c) => self.key_do(c),
                 Cmd::App(n) => {
                     if let Some(it) = self.v.dock(self.v.cfg.labels()).get(n - 1).cloned() {
                         self.lend(|p, cx| p.dock.activate(&it, cx))
@@ -1136,10 +1149,7 @@ impl Shell {
             .find(|w| w.active)
             .map(|w| w.id.clone());
         if act != self.active {
-            if self.modal()
-                && act.is_some()
-                && !matches!(self.open, Open::Search | Open::Launcher | Open::App)
-            {
+            if self.modal() && act.is_some() && !matches!(self.open, Open::Search | Open::App) {
                 self.set_open(Open::None)
             }
             self.active = act;
@@ -1219,7 +1229,7 @@ impl Shell {
         self.visibility(&ctx, Band::Main);
         self.visibility(&ctx, Band::Top);
         // Les îlots glissent hors de l'écran ; une alerte peut laisser la pilule seule.
-        let keep = !self.v.zen && (self.pieces.pill.alert() || self.touring());
+        let keep = !self.v.zen && self.pieces.pill.alert();
         let leaves = Slot::ALL.map(|i| self.vis_of(i).hidden && !(i == Slot::Pill && keep));
         for (r, away) in closed.0.iter_mut().zip(leaves) {
             if away {
@@ -1415,20 +1425,21 @@ impl Shell {
         self.img.guest = false;
         self.pieces.dock.items = dock;
         // Les mesures ne tournent vraiment que si quelqu'un les regarde.
-        let want =
-            if self.open == Open::Monitor || (self.open == Open::Hub && self.pieces.hub.tab == 3) {
-                2
-            } else if matches!(self.open, Open::Net)
-                || (self.pieces.meters.shown.iter().any(|w| w.0 != Word::Front)
-                    && !self.vis_of(Slot::Meters).hidden)
-            {
-                1
-            } else {
-                0
-            };
+        let controls = self.open == Open::Hub && self.pieces.hub.tab == hub::CONTROLS;
+        let want = if controls {
+            2
+        } else if matches!(self.open, Open::Net)
+            || (self.pieces.meters.shown.iter().any(|w| w.0 != Word::Front)
+                && !self.vis_of(Slot::Meters).hidden)
+        {
+            1
+        } else {
+            0
+        };
+        let want = (want, controls || self.open == Open::Net);
         if want != self.want {
             self.want = want;
-            self.s.get().look(self.id, |l| l.0 = want);
+            self.s.get().look(self.id, |l| *l = want);
             self.s.poke()
         }
         // Le son non plus n'est écouté que si des barres de musique se voient.
@@ -1839,7 +1850,7 @@ impl Shell {
             let mut b = b;
             if let Some((old, at)) = self
                 .left
-                .filter(|l| l.0.slot() == Some(i) && self.open == what)
+                .filter(|l| self.slot_of(l.0) == Some(i) && self.open == what)
             {
                 let out = self.see().leaving(root, at);
                 if out < 1.0 {
@@ -1956,7 +1967,7 @@ impl Shell {
             self.lid = 0.0
         }
         if what == self.open {
-            let i = what.slot().unwrap_or(Slot::Pill);
+            let i = self.slot_of(what).unwrap_or(Slot::Pill);
             // Barre en bas : le message vient au-dessus, et rien ne bouge sous la souris.
             if self.tips.lifts(foot > 0.0, self.now) && self.low(i) && self.body[i].set {
                 let h = full.height() - foot;
@@ -1976,12 +1987,8 @@ impl Shell {
         if self.has_back(what) {
             if self.see().chip(
                 u,
-                Rect::from_min_size(full.min + vec2(16.0, 12.0), vec2(92.0, 28.0)),
-                if self.trail.last() == Some(&Open::Guide) {
-                    "‹  Guide"
-                } else {
-                    "‹  Encoche"
-                },
+                Rect::from_min_size(full.min + vec2(16.0, 12.0), vec2(112.0, 28.0)),
+                &format!("‹  {}", hub::TABS[self.pieces.hub.tab]),
                 "retour",
             ) {
                 self.go_back()
@@ -2348,7 +2355,7 @@ mod tests {
                                 }
                             }
                             // Chaque bulle s'ouvre du côté de son bouton, sans sortir de l'écran ; les réglages, au centre.
-                            for o in [Open::Quick, Open::Sound, Open::Prefs, Open::Monitor] {
+                            for o in [Open::Sound, Open::Prefs] {
                                 let sh = run(sh.v.cfg.clone(), size, o);
                                 let r = sh.seen(Slot::Bubble);
                                 places += &format!(
@@ -2513,16 +2520,16 @@ mod mouvement {
     /// D'un onglet ou d'un panneau à l'autre, le verre n'est jamais vide plus de trois images.
     #[test]
     fn jamais_vide() {
-        for to in 0..7 {
+        for to in 0..4 {
             let mut f = Film::new(Moves::Lively);
             f.sh.hub_at(0);
             for _ in 0..60 {
                 f.next();
             }
             if to == 0 {
-                f.sh.set_open(Open::Calendar)
+                f.sh.day(Local::now().date_naive() + chrono::Duration::days(40))
             } else {
-                f.sh.set_tab(to % 6)
+                f.sh.set_tab(to % 3)
             }
             let mut void = 0;
             for step in 0..40 {
@@ -2566,7 +2573,7 @@ mod mouvement {
             match act {
                 0 => f.sh.hub_at(0),
                 1 => f.sh.set_tab(1),
-                2 => f.sh.set_open(Open::Calendar),
+                2 => f.sh.day(Local::now().date_naive()),
                 _ => f.sh.set_open(Open::None),
             }
             f.next();
@@ -2965,7 +2972,7 @@ mod essais {
         assert_eq!(b.shell.open, Open::Welcome);
         assert_eq!(b.shell.pieces.welcome.setup.plan, [Step::Phone]);
     }
-    /// Les six onglets tiennent toujours, avec cent notifications et la date devant.
+    /// Les onglets tiennent toujours, avec cent notifications et la date devant.
     #[test]
     fn onglets_entiers() {
         let mut b = Banc::new();
@@ -2976,10 +2983,14 @@ mod essais {
         for n in [0, 9, 99, 100, 5000] {
             let count = hub::tally(n);
             let v = hub::tabs(&p, bar, &count);
-            assert!((v[5].right() - bar.right()).abs() < 0.1);
+            assert!((v[2].right() - bar.right()).abs() < 0.1);
             for (i, q) in v.iter().enumerate() {
                 let w = width(&p, hub::TABS[i], semi(13.0))
-                    + if i == 4 { hub::chip(&p, &count) } else { 0.0 };
+                    + if i == hub::NOTIFS {
+                        hub::chip(&p, &count)
+                    } else {
+                        0.0
+                    };
                 assert!(q.width() - w >= 16.0, "{n} : {} serré", hub::TABS[i]);
             }
         }
@@ -3457,16 +3468,16 @@ mod essais {
         b.images(90, vec![]);
         assert!(b.shell.pieces.shelf.aims.is_empty());
     }
-    /// L'onglet Outils mène au téléphone, et l'allume.
+    /// Les contrôles mènent au téléphone, et l'allument.
     #[test]
-    fn telephone_depuis_les_outils() {
+    fn telephone_depuis_les_controles() {
         let mut b = Banc::new();
         b.s.get().cfg.tip_done(Tip::Hub);
         b.s.get().share = Default::default();
         b.s.get().cfg.share = false;
         b.shell.hub_at(2);
         b.images(60, vec![]);
-        let m = b.shell.seen(Slot::Pill).center_bottom() - vec2(0.0, 40.0);
+        let m = b.shell.seen(Slot::Pill).right_bottom() - vec2(150.0, 16.0 + 32.0 + 16.0 + 28.0);
         for pressed in [true, false] {
             b.image(vec![
                 egui::Event::PointerMoved(m),
@@ -3835,8 +3846,8 @@ mod essais {
             Open::Music,
             Open::Prefs,
             Open::Sound,
-            Open::Guide,
-            Open::Calendar,
+            Open::Net,
+            Open::Bluetooth,
         ] {
             b.shell.set_open(Open::None);
             b.shell.hub_at(1);
@@ -3846,6 +3857,11 @@ mod essais {
             assert!(
                 b.shell.open == o && b.shell.has_back(o),
                 "{o:?} offre un retour"
+            );
+            // Ouvert depuis l'encoche, il y reste ; seuls les réglages ont leur place à eux.
+            assert!(
+                o == Open::Prefs || b.shell.opened() == Some(Slot::Pill),
+                "{o:?}"
             );
             b.shell.go_back();
             b.images(60, vec![]);
@@ -3875,7 +3891,7 @@ mod essais {
         };
         let undo = || key(Key::Z, Modifiers::COMMAND);
         b.s.get().store.todos.clear();
-        b.shell.set_open(Open::Calendar);
+        b.shell.hub_at(hub::DAY);
         b.images(60, vec![]);
         let field = Id::unique("à noter");
         let n = |b: &Banc| b.s.get().store.todos.len();
@@ -3894,55 +3910,48 @@ mod essais {
         b.images(5, vec![undo()]);
         assert_eq!(n(&b), 1, "une phrase est commencée");
     }
-    /// On lit, on essaie, on revient au même endroit, sans repasser par les menus.
+    /// Meta ouvre la grille depuis la barre ; Alt+Espace ouvre la même recherche dans l'encoche. Un seul panneau à la fois.
     #[test]
-    fn essayer_depuis_le_guide() {
+    fn une_recherche_deux_portes() {
         let mut b = Banc::new();
-        let key = |k| egui::Event::Key {
-            key: k,
+        for (cmd, slot, other) in [
+            (Cmd::Launcher, Slot::Bubble, Slot::Pill),
+            (Cmd::Search, Slot::Pill, Slot::Bubble),
+            (Cmd::Launcher, Slot::Bubble, Slot::Pill),
+        ] {
+            b.s.get().cmds.push(cmd.clone());
+            b.images(60, vec![]);
+            assert!(b.shell.open == Open::Search && b.shell.opened() == Some(slot));
+            assert_eq!(b.shell.body[other].prog, 0.0);
+            // La même touche referme, d'où qu'elle vienne.
+            b.s.get().cmds.push(cmd);
+            b.images(5, vec![]);
+            assert_eq!(b.shell.open, Open::None);
+        }
+    }
+    /// Le mois se déplie dans la Journée, sur le bon jour, et Échap le replie avant de fermer.
+    #[test]
+    fn mois_dans_la_journee() {
+        let mut b = Banc::new();
+        let far = Local::now().date_naive() + chrono::Duration::days(80);
+        b.shell.obey(Ask::Day(far));
+        b.images(60, vec![]);
+        let h = &b.shell.pieces.hub;
+        assert!(b.shell.open == Open::Hub && h.tab == hub::DAY && h.day == Some(far));
+        assert!(h.month.is_some_and(|m| m >= 2));
+        let tall = b.shell.seen(Slot::Pill).height();
+        let esc = || egui::Event::Key {
+            key: Key::Escape,
             physical_key: None,
             pressed: true,
             repeat: false,
             modifiers: Modifiers::NONE,
         };
-        b.shell.hub_at(5);
-        b.images(5, vec![]);
-        b.shell.set_open(Open::Guide);
-        b.images(60, vec![]);
-        // Un panneau essayé porte un retour au guide, et le guide garde le sien vers l'encoche.
-        b.images(60, vec![key(Key::S)]);
-        assert!(b.shell.open == Open::Sound && b.shell.has_back(Open::Sound));
-        b.images(60, vec![key(Key::Escape)]);
-        assert!(b.shell.open == Open::Guide && guide::KEYS[b.shell.pieces.guide.sel].0 == 'S');
-        // Un simple interrupteur s'essaie sur place, et se défait de même.
-        b.images(30, vec![key(Key::Z)]);
-        assert!(b.shell.open == Open::Guide);
-        b.images(30, vec![key(Key::K)]);
-        assert!(b.shell.open == Open::Guide && b.s.get().store.timer.is_some());
-        b.images(30, vec![key(Key::K)]);
-        assert!(b.s.get().store.timer.is_none());
-        // Un essai qui prend l'écran laisse un retour dans l'encoche, même barre cachée.
-        b.shell.pieces.guide.sel = 0;
-        b.images(60, vec![key(Key::V)]);
-        b.shell.set_open(Open::None);
-        {
-            let mut d = b.s.get();
-            (d.cfg.mode, d.cfg.pill_mode) = (Show::Dodge, Show::Dodge);
-            (d.windows[0].top, d.windows[0].low) = (true, true);
-        }
-        b.images(400, vec![]);
-        assert!(
-            b.shell.touring() && b.shell.body[Slot::Pill].rect.rect().bottom() > 10.0,
-            "le retour reste à portée"
-        );
-        b.shell.set_open(Open::Guide);
-        b.images(60, vec![]);
-        assert!(guide::KEYS[b.shell.pieces.guide.sel].0 == 'V');
-        // Quitté pour de bon, il ne laisse rien derrière lui.
-        b.s.get().toast = None;
-        b.shell.set_open(Open::None);
-        b.images(200, vec![]);
-        assert!(!b.shell.touring() && b.shell.body[Slot::Pill].rect.rect().bottom() < 1.0);
+        b.images(60, vec![esc()]);
+        assert!(b.shell.open == Open::Hub && b.shell.pieces.hub.month.is_none());
+        assert!(b.shell.seen(Slot::Pill).height() < tall);
+        b.images(5, vec![esc()]);
+        assert_eq!(b.shell.open, Open::None);
     }
     /// Un panneau ou un îlot en faute ne fait tomber ni la barre ni ses voisins.
     #[test]
@@ -3962,17 +3971,17 @@ mod essais {
                 .as_ref()
                 .is_some_and(|t| t.0.contains("souci"))
         );
-        b.shell.set_open(Open::Quick);
+        b.shell.set_open(Open::Net);
         b.images(60, vec![]);
         assert!(
-            b.shell.open == Open::Quick && b.shell.body[Slot::Bubble].prog == 1.0,
+            b.shell.open == Open::Net && b.shell.body[Slot::Bubble].prog == 1.0,
             "les autres s'ouvrent toujours"
         );
         // Un autre panneau prend sa place pendant qu'il est encore à l'écran : celui qui s'en va retombe, sans plus de dégâts.
         ON.set("");
-        b.shell.set_open(Open::Quick);
+        b.shell.set_open(Open::Net);
         b.images(60, vec![]);
-        ON.set("Quick");
+        ON.set("Net");
         b.shell.set_open(Open::Sound);
         b.images(60, vec![]);
         assert!(b.shell.open == Open::Sound, "celui qui arrive reste ouvert");
@@ -4245,7 +4254,7 @@ mod essais {
         }
         b.images(60, vec![]);
         assert!(b.shell.vis[Band::Main].hidden, "rien à l'écran au repos");
-        b.shell.set_open(Open::Quick);
+        b.shell.set_open(Open::Sound);
         b.images(60, vec![]);
         assert!(!b.shell.vis_of(Slot::Bubble).hidden);
         b.shell.set_open(Open::None);
@@ -4356,10 +4365,12 @@ mod essais {
     fn emporte_un_fichier() {
         let mut b = Banc::new();
         b.s.get().store.stash = vec!["/tmp/a.txt".into()];
-        b.shell.hub_at(2);
+        b.s.get().cfg.tip_done(Tip::Hub);
+        b.shell.hub_at(hub::DAY);
         b.images(60, vec![]);
         let r = b.shell.seen(Slot::Pill);
-        let at = pos2(r.right() - 220.0, r.top() + 112.0);
+        // La bande des fichiers, juste au-dessus du minuteur.
+        let at = pos2(r.left() + 100.0, r.bottom() - 16.0 - 48.0 - 24.0);
         let press = |pos, pressed| egui::Event::PointerButton {
             pos,
             button: PointerButton::Primary,
@@ -4407,7 +4418,7 @@ mod essais {
         b.images(40, vec![]);
         let at = b.shell.seen(Slot::Pill).center();
         let on = || vec![egui::Event::PointerMoved(at)];
-        b.shell.set_open(Open::Calendar);
+        b.shell.set_open(Open::Clip);
         b.images(40, on());
         b.images(
             1,
@@ -4704,7 +4715,7 @@ mod essais {
         b.images(60, vec![]);
         assert!((b.shell.body[Slot::Pill].rect.rect().width() - rest_w).abs() < 1.0);
         // Chaque mini-panneau dédié s'ouvre et s'ancre sans erreur.
-        for o in [Open::Net, Open::Bluetooth, Open::Power, Open::Sound] {
+        for o in [Open::Net, Open::Bluetooth, Open::Sound] {
             b.shell.set_open(o);
             b.images(40, vec![]);
             assert_eq!(b.shell.open, o);
@@ -4810,17 +4821,13 @@ mod essais {
             assert_eq!(!std::mem::take(&mut b.s.get().store.gone).is_empty(), gone);
             b.s.get().toast = None;
             b.s.get().agenda = Arc::new(vec![e]);
-            b.shell.set_open(Open::Calendar);
+            b.shell.day(day);
             b.images(60, vec![]);
             let r = b.shell.body[Slot::Pill].rect.rect();
             // La corbeille, ou le cadenas, au bout de la première ligne.
-            let weeks = {
-                let (lead, n) = month_days(day.year(), day.month());
-                (lead + n).div_ceil(7) as f32
-            };
             let at = pos2(
-                r.right() - 30.0,
-                r.top() + 84.0 + 38.0 * weeks + 36.0 + 16.0,
+                r.right() - 16.0 - 4.0 - 14.0,
+                r.top() + 60.0 + hours::tall(1.0) + 12.0 + 34.0 + 14.0,
             );
             b.clic(at);
             b.images(20, vec![]);
@@ -4828,7 +4835,9 @@ mod essais {
             assert_eq!(b.s.get().store.gone.len(), gone as usize);
             assert_eq!(b.s.undo(), gone);
             assert!(b.s.get().store.gone.is_empty() && b.s.get().agenda.len() == 1);
-            assert_eq!(b.shell.pieces.calendar.back(), !gone);
+            // Une question posée se referme avant le mois.
+            b.shell.pieces.hub.back();
+            assert_eq!(b.shell.pieces.hub.month.is_some(), !gone);
             b.s.get().toast = None;
             b.shell.set_open(Open::None);
             b.images(60, vec![]);

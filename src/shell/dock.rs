@@ -13,7 +13,7 @@ pub(crate) struct Anim {
 
 /// Ces panneaux gardent le clavier : choisir une fenêtre dans la barre les referme.
 fn covers(o: Open) -> bool {
-    matches!(o, Open::App | Open::Search | Open::Launcher)
+    matches!(o, Open::App | Open::Search)
 }
 #[derive(Default)]
 pub(super) struct Dock {

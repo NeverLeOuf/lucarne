@@ -495,7 +495,6 @@ const META: i32 = 0x1000_0000;
 const SHIFT: i32 = 0x0200_0000;
 const CTRL: i32 = 0x0400_0000;
 const SPACE: i32 = 0x20;
-const TAB: i32 = 0x0100_0001;
 const V: i32 = 0x56;
 pub(super) const META_KEY: i32 = 16_777_250; // la touche Meta seule
 /// Meta+chiffre appartient à la barre de KDE tant qu'on ne l'a pas remplacée.
@@ -543,11 +542,6 @@ fn hotkeys(s: &S) -> Option<()> {
         // La touche Meta seule appartient au menu de KDE tant qu'on n'a pas remplacé sa barre (tray.rs).
         ("launcher".into(), "Lanceur".into(), vec![META_KEY]),
         (
-            "switch".into(),
-            "Changer de fenêtre".into(),
-            vec![META | TAB],
-        ),
-        (
             "clip".into(),
             "Presse-papiers".into(),
             vec![META | V, META | SHIFT | V],
@@ -556,7 +550,7 @@ fn hotkeys(s: &S) -> Option<()> {
     let row = digit_row();
     all.push((
         "guide".into(),
-        "Guide des raccourcis".into(),
+        "Aide et raccourcis".into(),
         vec![META | SPACE, META | ALT | SPACE],
     ));
     all.extend((1..=9).map(|n| {
@@ -566,7 +560,7 @@ fn hotkeys(s: &S) -> Option<()> {
             vec![META | row[n - 1], META | ALT | row[n - 1]],
         )
     }));
-    all.extend(crate::shell::guide::KEYS.iter().map(|k| {
+    all.extend(crate::shell::keys::KEYS.iter().map(|k| {
         (
             format!("do-{}", k.0.to_ascii_lowercase()),
             k.1.to_owned(),
@@ -610,14 +604,6 @@ fn hotkeys(s: &S) -> Option<()> {
                 format!("Meta+Alt+{n}")
             };
             s.get().app_keys.insert(n, k);
-        }
-        if name == "guide" {
-            s.get().guide_key = match free.first() {
-                Some(k) if k & ALT == 0 => "Meta+Espace",
-                Some(_) => "Meta+Alt+Espace",
-                None => "",
-            }
-            .into()
         }
         if free.is_empty() {
             eprintln!("lucarne : aucun raccourci libre pour « {label} »")
@@ -1370,23 +1356,6 @@ pub fn act(s: &S, a: Action) -> Result<(), String> {
             s.update(|d| {
                 d.quiet = on;
                 true
-            });
-            Ok(())
-        }
-        Action::Pick => {
-            let s = s.clone();
-            // À part : KWin ne répond qu'une fois la couleur choisie.
-            spawn("pipette", move || {
-                let n = "org.kde.kwin.ColorPicker";
-                let Some(c) = session() else { return };
-                if let Ok(m) =
-                    c.call_method(Some("org.kde.KWin"), "/ColorPicker", Some(n), "pick", &())
-                    && let Ok((v,)) = m.body().deserialize::<(u32,)>()
-                {
-                    let h = format!("#{:06X}", v & 0xff_ffff);
-                    s.act(Action::Copy(h.clone()));
-                    s.toast(format!("{h} copié"));
-                }
             });
             Ok(())
         }

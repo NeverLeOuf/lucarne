@@ -1302,16 +1302,6 @@ pub fn pick_dir(title: &str) -> Result<Option<PathBuf>, String> {
         shown(&d, title)
     }
 }
-/// Fait choisir où enregistrer ; Windows demande lui-même avant de remplacer un fichier.
-pub fn pick_save(title: &str, name: &str) -> Result<Option<PathBuf>, String> {
-    unsafe {
-        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
-        let d: IFileSaveDialog = CoCreateInstance(&FileSaveDialog, None, CLSCTX_ALL)
-            .map_err(|e| e.message().to_string())?;
-        let _ = d.SetFileName(&HSTRING::from(name));
-        shown(&d, title)
-    }
-}
 fn shown(d: &IFileDialog, title: &str) -> Result<Option<PathBuf>, String> {
     unsafe {
         let _ = d.SetTitle(&HSTRING::from(title));
@@ -1541,7 +1531,6 @@ pub fn act(s: &S, a: Action) -> Result<(), String> {
         Action::Output(id) => {
             super::headset::output(&id).or_else(|_| shell_open("ms-settings:sound", None))
         }
-        Action::Pick => Err("Pas de pipette sous Windows pour l'instant".into()),
         Action::Shots(_) => Err("Pas d'aperçu des fenêtres sous Windows pour l'instant".into()),
         Action::TrayScroll(..) | Action::TrayMenu(..) | Action::TrayPick(..) => {
             Err("Sous Windows, ces icônes n'ont que des clics".into())

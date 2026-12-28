@@ -330,7 +330,7 @@ impl Shell {
         }
         self.first_pins();
         self.pieces.welcome.day |= self.open == Open::Hub;
-        self.pieces.welcome.found |= matches!(self.open, Open::Search | Open::Launcher);
+        self.pieces.welcome.found |= self.open == Open::Search;
         if self.open == Open::None || (fresh && self.open == Open::Prefs) {
             self.set_open(Open::Welcome)
         }

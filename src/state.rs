@@ -120,6 +120,8 @@ pub struct Store {
     pub timer: Option<Timer>,
     pub usage: HashMap<String, u32>,
     pub recent: Vec<(String, i64)>, // « app:… », « file:… », et quand ; le dernier devant
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>, // la note libre de la Journée
     pub picks: HashMap<String, String>, // début de frappe -> dernier élément choisi
 }
 /// De quoi revenir sur ce qui vient d'être fait.
@@ -148,6 +150,49 @@ impl Data {
 /// Ce que garde la réserve de l'encoche.
 pub const STASH: usize = 24;
 impl Store {
+    /// L'ancien bloc-notes à onglets, repris une fois dans la note de la Journée. Son fichier reste où il est.
+    fn with_notes(mut self, old: &Path) -> Store {
+        #[derive(Deserialize, Default)]
+        #[serde(default)]
+        struct Doc {
+            path: Option<PathBuf>,
+            text: String,
+            dirty: bool,
+        }
+        #[derive(Deserialize, Default)]
+        #[serde(default)]
+        struct Notes {
+            docs: Vec<Doc>,
+        }
+        if self.note.is_none()
+            && let Ok(b) = std::fs::read(old)
+            && let Ok(n) = serde_json::from_slice::<Notes>(&b)
+        {
+            // Un vrai fichier déjà enregistré est à sa place : seuls les brouillons viennent.
+            let v: Vec<&str> = n
+                .docs
+                .iter()
+                .filter(|d| d.path.is_none() || d.dirty)
+                .map(|d| d.text.trim())
+                .filter(|t| !t.is_empty())
+                .collect();
+            if !v.is_empty() {
+                self.note = Some(v.join("\n\n"))
+            }
+        }
+        self
+    }
+    /// Ajoute un texte au bout de la note, une seule fois.
+    pub fn jot(&mut self, s: &str) {
+        let s = s.trim_end().replace("\r\n", "\n");
+        let n = self.note.get_or_insert_default();
+        if !n.contains(&s) {
+            if !n.trim().is_empty() {
+                n.push_str("\n\n")
+            }
+            n.push_str(&s)
+        }
+    }
     /// Garde un fichier dans la réserve, le plus récent devant.
     pub fn keep(&mut self, f: PathBuf) {
         if !self.stash.contains(&f) {
@@ -438,13 +483,14 @@ pub enum Cmd {
     Music,
     Desks,
     Codes,
+    Scanned, // un QR code lu à l'écran laisse une suite : la page des codes revient
     Phone,
     Link, // l'assistant qui relie un agenda
     Guide,
     Agents,
     Stir,               // un agent IA a changé d'état : ne concerne que son service
     Send(Vec<PathBuf>), // le panneau Téléphone, avec ces fichiers
-    Do(char),           // lettre du guide
+    Do(char),           // un raccourci, par sa lettre
     App(usize),         // n-ième icône de la barre
 }
 impl Cmd {
@@ -508,7 +554,6 @@ pub enum Action {
     Seek(f64),           // secondes
     Awake(bool),         // ni veille ni verrouillage automatiques
     Quiet(bool),         // ne pas déranger
-    Pick,                // pipette
     Wifi(bool),
     Bluetooth(bool),
     Brightness(f32),
@@ -588,7 +633,6 @@ pub struct Data {
     pub media_pos: (f64, Option<Instant>),
     pub lyrics: Arc<Vec<(f64, String)>>,
     pub lyric_state: u8, // 1 recherche, 2 introuvables, 3 pas de réponse
-    pub guide_key: String,
     pub status: Status,
     pub streams: Vec<Stream>,
     pub outputs: Vec<(String, String, bool)>, // identifiant, nom, en cours
@@ -597,7 +641,7 @@ pub struct Data {
     pub want: u8, // qui regarde les mesures : 0 personne, 1 la barre, 2 un panneau détaillé
     pub blur: bool, // le compositeur sait flouter ce qu'il y a derrière
     pub looks: HashMap<usize, (u8, bool)>, // la même chose, barre par barre
-    pub want_net: bool, // panneau rapide ouvert
+    pub want_net: bool, // les contrôles sont ouverts
     pub weather: Option<Weather>,
     pub weather_err: Option<String>,
     pub rates: Rates,
@@ -607,6 +651,7 @@ pub struct Data {
     pub clips: VecDeque<ClipEntry>,
     pub caught: Option<crate::vault::Caught>, // lien de double authentification copié, proposé au coffre
     pub share: Arc<crate::share::Share>,      // échanges avec le téléphone
+    pub mirror: Option<bool>,                 // l'écran de l'iPhone : absent, éteint ou allumé
     pub unveil: bool, // « Montrer quand même », jusqu'à la fin de ce partage
     pub picked_color: Option<(u8, u8, u8)>, // dernière couleur capturée via /couleur
     pub own_copy: Option<String>,
@@ -666,7 +711,7 @@ impl Shared {
         let file = File::open(crate::config::path());
         let d = Data {
             cfg: file.first(),
-            store: load(&store_path()),
+            store: load::<Store>(&store_path()).with_notes(&data_dir().join("notes.json")),
             feeds: crate::agendas::load_feeds(),
             prefers_dark: None,
             ..Default::default()
@@ -1008,6 +1053,27 @@ pub fn find_code(text: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// Les brouillons de l'ancien bloc-notes deviennent la note, une fois ; les vrais fichiers restent des fichiers.
+    #[test]
+    fn notes_reprises() {
+        let f = std::env::temp_dir().join(format!("lucarne-notes-{}.json", std::process::id()));
+        let old = r#"{"docs":[{"path":null,"text":"Courses\n- lait"},{"path":"/a.txt","text":"déjà rangé"},{"path":"/b.txt","text":"pas enregistré","dirty":true},{"text":"  "}],"cur":0}"#;
+        assert!(std::fs::write(&f, old).is_ok());
+        let mut s = Store::default().with_notes(&f);
+        assert_eq!(s.note.as_deref(), Some("Courses\n- lait\n\npas enregistré"));
+        s.jot("Une idée\n");
+        s.jot("Une idée");
+        assert!(
+            s.note
+                .as_deref()
+                .is_some_and(|n| n.ends_with("enregistré\n\nUne idée"))
+        );
+        // Vidée exprès, elle ne revient pas.
+        s.note = Some(String::new());
+        assert_eq!(s.with_notes(&f).note.as_deref(), Some(""));
+        assert_eq!(std::fs::read_to_string(&f).ok().as_deref(), Some(old));
+        let _ = std::fs::remove_file(f);
+    }
     #[test]
     fn codes() {
         assert_eq!(

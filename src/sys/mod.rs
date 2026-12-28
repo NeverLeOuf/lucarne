@@ -53,7 +53,7 @@ pub use tray::{replace_panel, tray_icon};
 #[cfg(target_os = "linux")]
 pub mod portal;
 #[cfg(target_os = "linux")]
-pub use portal::{pick_dir, pick_file, pick_save};
+pub use portal::{pick_dir, pick_file};
 #[cfg(windows)]
 #[path = "desk_win.rs"]
 pub mod desk;

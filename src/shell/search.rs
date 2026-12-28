@@ -1,4 +1,4 @@
-//! Recherche (Alt+Espace).
+//! La recherche : tes applications tant que rien n'est tapé, les réponses ensuite. Alt+Espace l'ouvre dans l'encoche, Meta depuis la barre.
 use super::{
     picker::{HEAD, ROW},
     *,
@@ -34,6 +34,7 @@ enum Do {
     Act(Action),
     Intent(Intent),
     Go(Open),
+    Day,
     Many(Vec<Action>),
     Key(char),    // une fonction du guide
     Fill(String), // complète la frappe
@@ -180,7 +181,8 @@ pub(super) struct Search {
     kind: Kind,
     items: Vec<Item>,
     sub: Option<Sub>,
-    bare: bool, // rien de tapé : pas encore de filtres
+    pub dock: bool, // appelée depuis la barre : elle en sort
+    pub grid: grid::Grid,
     tune: bool, // « / » : la liste des réglages de la barre
     rank: f32,
     turn: f64,
@@ -189,15 +191,19 @@ pub(super) struct Search {
     facts: Option<(PathBuf, Arc<std::sync::Mutex<Option<Facts>>>)>,
 }
 impl Search {
-    fn height(&self) -> f32 {
-        HEAD + if self.bare { 0.0 } else { FILTERS }
-            + self
-                .items
-                .len()
-                .clamp(if self.side() { 7 } else { 1 }, self.rows()) as f32
-                * ROW
+    /// Toujours la même taille, grille ou réponses : rien ne bouge pendant qu'on tape.
+    fn height(&self, cx: &Look) -> f32 {
+        let fix = HEAD + FILTERS + MAX as f32 * ROW + FOOT;
+        let need = HEAD
+            + FILTERS
+            + self.items.len().min(self.rows()) as f32 * ROW
             + self.heads() as f32 * TITLE
-            + FOOT
+            + FOOT;
+        fix.max(need).min(cx.high.min(HEIGHT) - cx.band - 24.0)
+    }
+    /// Rien de tapé, rien de filtré : la grille.
+    fn home(&self) -> bool {
+        self.pick.q.trim().is_empty() && self.sub.is_none() && self.kind == Kind::All
     }
     /// Titres visibles en même temps, au plus : la place à leur garder ne change pas en défilant.
     fn heads(&self) -> usize {
@@ -272,14 +278,13 @@ impl Search {
     }
 }
 
-pub(super) const TOOLS: [(&str, &str, &str, &str); 3] = [
+pub(super) const TOOLS: [(&str, &str, &str, &str); 2] = [
     (
         "tasks",
         "Moniteur",
         "Ce qui tourne et ce qui ralentit",
         ic::GAUGE,
     ),
-    ("notes", "Notes", "Bloc-notes à onglets", ic::NOTE_PENCIL),
     (
         "settings",
         "Réglages de Lucarne",
@@ -289,14 +294,20 @@ pub(super) const TOOLS: [(&str, &str, &str, &str); 3] = [
 ];
 
 impl Panel for Search {
-    fn size(&self, _: &Look) -> Vec2 {
-        vec2(680.0, self.height())
+    fn from(&self) -> Option<Slot> {
+        self.dock.then_some(Slot::Dock)
+    }
+    fn size(&self, cx: &Look) -> Vec2 {
+        vec2(680.0, self.height(cx))
     }
     fn open(&mut self, cx: &mut Cx) {
         *self = Search {
             hunt: self.hunt.take(),
+            grid: std::mem::take(&mut self.grid),
+            dock: self.dock,
             ..Default::default()
         };
+        self.grid.open(cx);
         let s = cx.s.clone();
         spawn("index", move || reindex(&s));
         let s = cx.s.clone();
@@ -304,10 +315,15 @@ impl Panel for Search {
     }
     /// Résultats, index emprunté et thread de recherche s'en vont.
     fn shut(&mut self) {
-        *self = Default::default()
+        self.grid.shut();
+        *self = Search {
+            grid: std::mem::take(&mut self.grid),
+            dock: self.dock,
+            ..Default::default()
+        }
     }
     fn back(&mut self) -> bool {
-        self.back_up()
+        self.back_up() || self.home() && self.grid.back()
     }
     fn draw(&mut self, ui: &mut Ui, r: Rect, cx: &mut Cx) {
         let t = cx.t;
@@ -322,7 +338,11 @@ impl Panel for Search {
         // Pris avant le champ, qui y verrait « effacer jusqu'au bout ».
         let more = ui.is_enabled() && ui.input_mut(|i| { let n = i.events.len(); i.events.retain(|e| !matches!(e, egui::Event::Key { key: Key::K, pressed: true, modifiers, .. } if modifiers.ctrl)); i.events.len() < n });
         if more && !self.back() {
-            self.open_actions(self.pick.sel.max(0) as usize, cx)
+            if self.home() {
+                self.grid.more(cx)
+            } else {
+                self.open_actions(self.pick.sel.max(0) as usize, cx)
+            }
         }
         let sub = self.sub.as_ref().map(|s| s.title.clone());
         if ui.is_enabled() && sub.is_none() {
@@ -335,12 +355,17 @@ impl Panel for Search {
                 self.kind = KINDS[(i + d).rem_euclid(6) as usize].0
             }
         }
+        let step = if self.home() {
+            self.grid.steps(ui)
+        } else {
+            [false; 4]
+        };
         let enter = self.pick.field(
             ui,
             Rect::from_min_size(r.min, vec2(r.width(), HEAD)),
             match &sub {
                 Some(_) => "Que faire ?",
-                None => "Chercher, calculer, lancer, ranger…",
+                None => "Chercher, calculer, noter… « ? » dit tout",
             },
             match &sub {
                 Some(_) => ic::LIST,
@@ -348,6 +373,11 @@ impl Panel for Search {
             },
             cx,
         );
+        if self.home() {
+            (self.last, self.tune) = (None, false);
+            self.items.clear();
+            return self.grid.draw(ui, r, step, enter && ui.is_enabled(), cx);
+        }
         self.build_items(ui.ctx(), Duration::ZERO, cx);
         // Entrée suit la frappe de près : on attend alors les fichiers, pour ouvrir le bon.
         if enter {
@@ -381,7 +411,7 @@ impl Panel for Search {
                 t.dim,
             );
         }
-        if sub.is_none() && !self.tune && !self.bare {
+        if sub.is_none() && !self.tune {
             // La sélection passe d'un filtre à l'autre sous les mots, sans disparaître.
             let cells = KINDS.map(|(k, name)| {
                 let c = Rect::from_min_size(
@@ -437,10 +467,7 @@ impl Panel for Search {
         };
         self.pick.clamp(self.items.len(), self.rows());
         let mut list = Rect::from_min_max(
-            pos2(
-                r.left() + 8.0,
-                r.top() + HEAD + if self.bare { 0.0 } else { FILTERS },
-            ),
+            pos2(r.left() + 8.0, r.top() + HEAD + FILTERS),
             pos2(r.right() - 8.0, r.bottom() - FOOT),
         );
         // Le pied suit le bord du verre : rien ne saute pendant que le panneau change de hauteur.
@@ -702,13 +729,6 @@ impl Panel for Search {
                 self.open_actions(self.pick.sel as usize, cx);
                 return;
             }
-            if self.pick.q.is_empty()
-                && self.kind == Kind::All
-                && link(ui, "Tout ce que je sais faire", "?", "catalogue")
-            {
-                self.fill("?".into());
-                return;
-            }
         }
         if let Some(i) = self.pick.asked.take() {
             self.open_actions(i, cx);
@@ -731,39 +751,6 @@ impl Panel for Search {
     }
 }
 impl Search {
-    /// L'élément derrière une clé, s'il existe encore.
-    fn resolve(cx: &Look, key: &str) -> Option<Item> {
-        let (kind, id) = key.split_once(':')?;
-        match kind {
-            "app" => {
-                cx.v.apps
-                    .iter()
-                    .find(|a| a.id == id)
-                    .map(|a| Self::app_row(a, 0))
-            }
-            "file" => {
-                let p = PathBuf::from(id);
-                let dir = cx.known(&p)?;
-                Some(Self::file_row(p, dir, 0))
-            }
-            "tool" => TOOLS
-                .iter()
-                .find(|t| t.0 == id)
-                .map(|t| Self::tool_row(t, 0)),
-            "knob" => {
-                let c = cx.s.get().cfg.clone();
-                knobs::all(&c)
-                    .iter()
-                    .find(|k| k.id == id)
-                    .map(|k| Self::knob_row(k, 0))
-            }
-            "cmd" => commands()
-                .into_iter()
-                .find(|c| c.0 == id)
-                .map(|c| Item::new(c.2, c.0, "", "Action", c.3, 0).key(key)),
-            _ => None,
-        }
-    }
     fn app_row(a: &App, score: i32) -> Item {
         let mut i = Item::new(
             ic::APP_WINDOW,
@@ -1023,18 +1010,12 @@ impl Search {
             self.pick.sel = 0;
             self.pick.scroll = 0
         }
-        (self.tune, self.bare) = (false, false);
+        self.tune = false;
         if self.sub.is_some() {
             self.items = self.sub_items(cx);
             return;
         }
-        let (store, clip) = {
-            let d = cx.s.get();
-            (
-                d.store.clone(),
-                d.clips.front().and_then(|c| c.as_text()).map(str::to_owned),
-            )
-        };
+        let store = cx.s.get().store.clone();
         let q = self.pick.q.trim().to_owned();
         let all = self.kind == Kind::All;
         let mut v: Vec<Item> = vec![];
@@ -1107,19 +1088,35 @@ impl Search {
             self.tune = true;
             v = tune;
         } else if all && let Some(f) = q.strip_prefix('?') {
-            // Le catalogue : ce qui se tape, puis tout ce qui se lance.
+            // Le catalogue : les raccourcis, ce qui se tape, puis tout ce qui se lance.
             let f = f.trim();
-            v = launch::skills()
-                .filter(|s| {
-                    launch::command(s.what, &format!("{} {} {}", s.group, s.more, s.ask), f)
-                        .is_some()
-                })
-                .map(|s| {
-                    let mut i = Self::skill_row(s, 0);
-                    i.tag = s.group;
-                    i
-                })
+            v = keys::KEYS
+                .iter()
+                .map(|(c, what, g)| (*what, format!("Meta+Ctrl+{c}"), *g, Do::Key(*c)))
+                .chain(
+                    keys::GESTURES
+                        .iter()
+                        .map(|(what, k, g)| (*what, (*k).to_owned(), *g, Do::Fill("?".into()))),
+                )
+                .filter(|(what, k, ..)| launch::command(what, k, f).is_some())
+                .map(|(what, k, g, run)| Item::new(g, what, k, "Raccourci", run, 0))
                 .collect();
+            let learn = v.len();
+            v.extend(
+                launch::skills()
+                    .filter(|s| {
+                        launch::command(s.what, &format!("{} {} {}", s.group, s.more, s.ask), f)
+                            .is_some()
+                    })
+                    .map(|s| {
+                        let mut i = Self::skill_row(s, 0);
+                        i.tag = s.group;
+                        i
+                    }),
+            );
+            if f.is_empty() {
+                (v[0].head, v[learn].head) = ("Au clavier", "Ce que tu peux taper ici")
+            }
             v.extend(
                 TOOLS
                     .iter()
@@ -1132,9 +1129,6 @@ impl Search {
                     .filter(|c| launch::command(c.0, c.1, f).is_some())
                     .map(|c| Item::new(c.2, c.0, "", "Action", c.3, 0).key(format!("cmd:{}", c.0))),
             );
-        } else if all && q.is_empty() {
-            self.bare = true;
-            v = Self::home(&store, clip.as_deref(), cx);
         } else {
             if all {
                 Self::named(&q, &store, &web, &mut v, cx)
@@ -1189,113 +1183,6 @@ impl Search {
             }
         }
         self.items = v;
-    }
-    /// Sans frappe : ce qui sert le plus, ce qui se passe maintenant, et les outils.
-    fn home(store: &Store, clip: Option<&str>, cx: &Look) -> Vec<Item> {
-        let now = cx.clock;
-        let n = |k: &str| store.usage.get(k).copied().unwrap_or(0);
-        let mut used: Vec<(u32, Item)> =
-            cx.v.apps
-                .iter()
-                .map(|a| (n(&a.id), Self::app_row(a, 0)))
-                .filter(|x| x.0 > 0)
-                .collect();
-        let mut files: Vec<(&String, u32)> = store
-            .usage
-            .iter()
-            .filter(|(k, _)| {
-                std::path::Path::new(k).is_absolute() && !cx.v.apps.iter().any(|a| a.id == **k)
-            })
-            .map(|(k, n)| (k, *n))
-            .collect();
-        files.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(b.0)));
-        used.extend(
-            files
-                .into_iter()
-                .take(6)
-                .filter_map(|(k, n)| Self::resolve(cx, &format!("file:{k}")).map(|i| (n, i))),
-        );
-        used.sort_by_key(|x| std::cmp::Reverse(x.0));
-        let mut live = vec![];
-        if let Some(t) = &store.timer
-            && t.end > now
-        {
-            live.push(Item::new(
-                ic::TIMER,
-                if t.focus {
-                    "Arrêter la concentration"
-                } else {
-                    "Arrêter le minuteur"
-                },
-                format!("Se termine à {}", t.end.format("%H:%M")),
-                "",
-                Do::StopTimer,
-                0,
-            ))
-        }
-        if let Some(e) =
-            cx.v.events
-                .iter()
-                .filter(|e| !e.all_day && e.at > now && e.at - now < chrono::Duration::hours(3))
-                .min_by_key(|e| e.at)
-        {
-            live.push(Item::new(
-                ic::CALENDAR_BLANK,
-                &e.title,
-                format!("À {}, ouvrir le calendrier", e.at.format("%H:%M")),
-                "",
-                Do::Go(Open::Calendar),
-                0,
-            ))
-        }
-        if let Some(u) = clip.and_then(launch::url) {
-            live.push(Item::new(
-                ic::LINK,
-                "Ouvrir le lien copié",
-                u.clone(),
-                "Web",
-                Do::Act(Action::Url(u)),
-                0,
-            ))
-        }
-        if let Some(m) = cx.v.media.as_ref().filter(|m| !m.title.is_empty()) {
-            live.push(Item::new(
-                if m.playing { ic::PAUSE } else { ic::PLAY },
-                if m.playing {
-                    "Mettre en pause"
-                } else {
-                    "Reprendre la musique"
-                },
-                &m.title,
-                "",
-                Do::Act(Action::Media("PlayPause")),
-                0,
-            ))
-        }
-        live.truncate(2);
-        // Huit lignes en tout : rien à faire défiler.
-        let often: Vec<Item> = used.into_iter().map(|x| x.1).take(4).collect();
-        let left = (MAX - 1).saturating_sub(often.len() + live.len());
-        let tools: Vec<Item> = TOOLS
-            .iter()
-            .map(|t| Self::tool_row(t, 0))
-            .take(left)
-            .collect();
-        let mut v = vec![];
-        // Entrée sans rien taper ne doit pas ouvrir un lien ou couper la musique par surprise.
-        let (live, tools) = (("En ce moment", live), ("Outils de Lucarne", tools));
-        let (a, b) = if often.is_empty() {
-            (tools, live)
-        } else {
-            (live, tools)
-        };
-        for (head, mut g) in [("Souvent", often), a, b] {
-            if let Some(i) = g.first_mut() {
-                i.head = head
-            }
-            v.append(&mut g);
-        }
-        v
     }
     /// Tout ce qui se trouve par son nom ou par un mot-clé, hors fichiers.
     fn named(
@@ -1460,6 +1347,18 @@ impl Search {
             if let Some(s) = launch::command(t.1, t.2, q) {
                 v.push(Self::tool_row(t, s + 90))
             }
+        }
+        if cx.v.timer.is_some()
+            && let Some(s) = launch::command("Arrêter le minuteur", "stop fin focus chrono", q)
+        {
+            v.push(Item::new(
+                ic::TIMER,
+                "Arrêter le minuteur",
+                "",
+                "Action",
+                Do::StopTimer,
+                s + 60,
+            ))
         }
         for (name, more, glyph, run) in commands() {
             if let Some(s) = launch::command(name, more, q) {
@@ -1784,6 +1683,7 @@ impl Search {
             Do::Many(v) => v.into_iter().for_each(|a| s.act(a)),
             Do::Intent(i) => cx.apply(i),
             Do::Go(o) => cx.go(o),
+            Do::Day => cx.ask(Ask::Day(cx.clock.date_naive())),
             Do::Key(c) => cx.key(c),
             Do::Pin(id) => cx.pin(&id),
             Do::Stash(p) => {
@@ -1972,12 +1872,6 @@ fn commands() -> Vec<(&'static str, &'static str, &'static str, Do)> {
             act(Action::Media("Previous")),
         ),
         (
-            "Lanceur d'applications",
-            "menu démarrer grille toutes les applications récents super windows launchpad",
-            ic::SQUARES_FOUR,
-            Do::Go(Open::Launcher),
-        ),
-        (
             "Presse-papiers",
             "copies historique collé",
             ic::CLIPBOARD_TEXT,
@@ -1993,13 +1887,7 @@ fn commands() -> Vec<(&'static str, &'static str, &'static str, Do)> {
             "Calendrier",
             "agenda rendez-vous",
             ic::CALENDAR_BLANK,
-            Do::Go(Open::Calendar),
-        ),
-        (
-            "Guide des raccourcis",
-            "aide touches clavier",
-            ic::INFO,
-            Do::Go(Open::Guide),
+            Do::Day,
         ),
         (
             "Wi-Fi et réseau",
@@ -2063,10 +1951,10 @@ fn commands() -> Vec<(&'static str, &'static str, &'static str, Do)> {
             Do::Key('B'),
         ),
         (
-            "Changer la disposition",
-            "barre haut bas encoche",
-            ic::LAYOUT,
-            Do::Key('J'),
+            "Contrôles",
+            "wi-fi bluetooth volume luminosité éteindre rapide",
+            ic::SLIDERS_HORIZONTAL,
+            Do::Key('P'),
         ),
         ("Place nette", "bureau vide", ic::SPARKLE, Do::Key('Q')),
         (
@@ -2332,18 +2220,9 @@ mod tests {
         );
     }
     #[test]
-    fn accueil_qui_apprend() {
+    fn reponses_justes() {
         let mut b = Bench::new();
-        let titles = |b: &Bench| {
-            b.sh.pieces
-                .search
-                .items
-                .iter()
-                .map(|i| i.title.clone())
-                .collect::<Vec<_>>()
-        };
-        // Rien d'utilisé : les outils, sans rien à lire de plus.
-        assert!(titles(&b).len() < MAX && titles(&b)[0] == "Moniteur" && b.sh.pieces.search.bare);
+        assert!(b.sh.pieces.search.home() && b.sh.pieces.search.items.is_empty());
         b.sh.s.get().apps = Arc::new(vec![App {
             name: "Google Chrome".into(),
             ..b.sh.v.apps[0].clone()

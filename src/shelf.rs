@@ -63,6 +63,7 @@ pub enum Job {
     Read,
     Blur,
     Agenda,
+    Accounts,
 }
 impl Job {
     pub fn doing(self) -> &'static str {
@@ -72,6 +73,7 @@ impl Job {
             Job::Read => "Lecture du texte…",
             Job::Blur => "Floutage de la zone…",
             Job::Agenda => "Ajout de tes rendez-vous…",
+            Job::Accounts => "Ajout au coffre…",
         }
     }
 }
@@ -80,6 +82,7 @@ impl Job {
 pub enum Out {
     Files(Vec<PathBuf>, String),
     Text(&'static str, Arc<str>),
+    Keys(String), // des comptes 2FA sont au coffre : reste à effacer ce qui les montrait
     Done(String), // c'est fait, il n'y a rien à emporter
     Bad(String),
 }
@@ -90,7 +93,9 @@ pub struct Shelf {
     pub files: Vec<PathBuf>,
     pub text: Option<Arc<str>>,
     pub about: String,
-    pub dates: bool, // il y a un agenda là-dedans
+    pub dates: bool,        // il y a un agenda là-dedans
+    pub keys: Vec<PathBuf>, // ceux qui montrent des clés de connexion, en clair
+    pub call: bool,         // venu tout seul : l'encoche s'ouvre pour le dire
     pub busy: Option<Job>,
     pub last: Option<Job>, // le dernier lancé, à refaire s'il a échoué
     pub out: Option<Out>,
@@ -113,6 +118,10 @@ impl Shelf {
     pub fn jobs(&self) -> Vec<Job> {
         match self.what() {
             _ if self.is_empty() => vec![],
+            _ if !self.keys.is_empty() => match self.out {
+                Some(Out::Keys(_)) => vec![],
+                _ => vec![Job::Accounts],
+            },
             _ if self.dates => vec![Job::Agenda],
             What::Files | What::Text => vec![],
             What::Images => {
@@ -184,8 +193,102 @@ pub fn put(s: &S, d: &mut Data, files: Vec<PathBuf>, text: Option<String>) {
         let about = describe(&files);
         // Une archive ne dit ce qu'elle contient qu'une fois ouverte.
         let dates = files.iter().all(|f| crate::agendas::calendar(f));
-        change(&s, n, |x| (x.about, x.dates) = (about, dates))
+        change(&s, n, |x| (x.about, x.dates) = (about, dates));
+        if !dates {
+            let (keys, many) = crate::vault::import::bearing(&files);
+            if !keys.is_empty() {
+                change(&s, n, |x| (x.about, x.keys) = (accounts(many), keys))
+            }
+        }
+        crate::services::tidy()
     });
+}
+fn accounts(n: usize) -> String {
+    format!("{n} compte{0} 2FA trouvé{0}", if n > 1 { "s" } else { "" })
+}
+/// Des fichiers viennent d'arriver du téléphone. Une image de QR code 2FA se propose tout de suite ; le reste ne dérange pas.
+pub fn arrived(s: &S, files: Vec<PathBuf>) {
+    let s = s.clone();
+    spawn("arrivee", move || {
+        let (keys, many) = crate::vault::import::bearing(&files);
+        crate::services::tidy();
+        if !keys.is_empty() {
+            show(&s, keys, accounts(many), None)
+        }
+    })
+}
+/// Un fichier choisi à la main vient d'être importé : même fin que s'il avait été déposé.
+pub fn imported(s: &S, file: PathBuf, say: String) {
+    show(s, vec![file], String::new(), Some(Out::Keys(say)))
+}
+fn show(s: &S, keys: Vec<PathBuf>, about: String, out: Option<Out>) {
+    s.update(|d| {
+        for f in &keys {
+            d.store.keep(f.clone())
+        }
+        d.shelf = Arc::new(Shelf {
+            n: d.shelf.n + 1,
+            files: keys.clone(),
+            keys,
+            about,
+            out,
+            call: true,
+            ..Default::default()
+        });
+        true
+    });
+    s.save_soon()
+}
+/// Efface pour de bon ce qui montrait des clés : la corbeille les garderait lisibles, et les miniatures du bureau aussi.
+pub fn erase(s: &S) {
+    let (n, keys) = {
+        let d = s.get();
+        (d.shelf.n, d.shelf.keys.clone())
+    };
+    let s = s.clone();
+    spawn("effacer", move || {
+        let mut gone = vec![];
+        let mut bad = None;
+        for f in keys {
+            match std::fs::remove_file(&f) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => bad = Some(f),
+                _ => {
+                    #[cfg(target_os = "linux")]
+                    if let Some(c) = dirs::cache_dir() {
+                        crate::sys::desk::forget_thumbs(&c.join("thumbnails"), &f)
+                    }
+                    gone.push(f)
+                }
+            }
+        }
+        s.update(|d| {
+            d.store.stash.retain(|f| !gone.contains(f));
+            let jobs = |j: &crate::share::Job| {
+                !j.files.is_empty() && j.files.iter().all(|f| gone.contains(f))
+            };
+            if d.share.jobs.iter().any(jobs) {
+                Arc::make_mut(&mut d.share).jobs.retain(|j| !jobs(j))
+            }
+            if d.shelf.n == n {
+                let x = Arc::make_mut(&mut d.shelf);
+                x.files.retain(|f| !gone.contains(f));
+                x.keys.retain(|f| !gone.contains(f));
+                if x.files.is_empty() || x.keys.is_empty() {
+                    x.out = None
+                }
+            }
+            true
+        });
+        s.save_soon();
+        s.toast(match (bad, gone.len()) {
+            (Some(f), _) => format!(
+                "« {} » n'a pas pu être supprimé : efface-le toi-même",
+                f.file_name().unwrap_or_default().to_string_lossy()
+            ),
+            (_, 1) => "Supprimé de ce PC. Pense à l'effacer aussi de ton téléphone".into(),
+            _ => "Supprimés de ce PC. Pense à les effacer aussi de ton téléphone".into(),
+        })
+    })
 }
 /// « 4032 × 3024, 12,4 Mo », ou « 3 fichiers, 20 Mo ».
 fn describe(v: &[PathBuf]) -> String {
@@ -231,17 +334,28 @@ fn change(s: &S, n: u64, f: impl FnOnce(&mut Shelf)) {
 pub fn start(s: &S, job: Job) {
     let (n, files) = {
         let mut d = s.get();
-        if d.shelf.busy.is_some() || d.shelf.is_empty() {
+        // Un travail qui n'est pas proposé (un second clic, un dépôt qui vient de changer) ne part pas.
+        if d.shelf.busy.is_some() || !d.shelf.jobs().contains(&job) {
             return;
         }
         let x = Arc::make_mut(&mut d.shelf);
         (x.busy, x.last, x.out) = (Some(job), Some(job), None);
-        (x.n, x.files.clone())
+        (
+            x.n,
+            if job == Job::Accounts {
+                x.keys.clone()
+            } else {
+                x.files.clone()
+            },
+        )
     };
     let s = s.clone();
     spawn("aimant", move || {
         let out = crate::guard::catch(|| match job {
             Job::Agenda => crate::agendas::import(&s, &files).map(|d| Out::Done(d.say)),
+            Job::Accounts => crate::vault::import::files(&files)
+                .and_then(|h| crate::vault::import::keep(&s, h))
+                .map(Out::Keys),
             _ => work(job, &files),
         })
         .unwrap_or_else(|| Err("Cette action a eu un souci".into()));
@@ -368,7 +482,7 @@ pub(crate) fn apply_mosaic_blur(img: &mut image::RgbaImage, norm: [f32; 4]) {
 }
 fn work(job: Job, files: &[PathBuf]) -> Result<Out, String> {
     match job {
-        Job::Agenda => Err("Rien à faire ici".into()),
+        Job::Agenda | Job::Accounts => Err("Rien à faire ici".into()),
         Job::Light => {
             let (mut made, mut was, mut now, mut err) = (vec![], 0, 0, None);
             for f in files {
@@ -756,6 +870,46 @@ mod tests {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.0);
         }
+    }
+    /// D'une capture reçue du téléphone jusqu'au coffre, puis plus rien qui la montre.
+    #[test]
+    fn capture_2fa_importee_puis_effacee() {
+        let s = Shared::demo();
+        s.get().vault = Default::default();
+        let dir = Dir::new("2fa");
+        let (f, other) = (dir.0.join("Capture.png"), dir.0.join("plage.png"));
+        std::fs::rename(crate::vault::import::sample(), &f).unwrap();
+        noise(40, 40, false).save(&other).unwrap();
+        let wait = |ok: &dyn Fn(&Data) -> bool| {
+            for _ in 0..500 {
+                if ok(&s.get()) {
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(20))
+            }
+            panic!("rien ne vient")
+        };
+        put(&s, &mut s.get(), vec![other.clone()], None);
+        wait(&|d| !d.shelf.about.is_empty());
+        arrived(&s, vec![other.clone(), f.clone()]);
+        wait(&|d| !d.shelf.keys.is_empty());
+        {
+            let d = s.get();
+            assert!(
+                d.shelf.call && d.shelf.files == [f.clone()] && d.shelf.jobs() == [Job::Accounts]
+            );
+            assert!(d.store.stash.contains(&f));
+        }
+        start(&s, Job::Accounts);
+        wait(&|d| d.shelf.out.is_some());
+        assert_eq!(
+            s.get().shelf.out,
+            Some(Out::Keys("1 compte ajouté au coffre".into()))
+        );
+        assert!(s.get().shelf.jobs().is_empty() && f.exists());
+        erase(&s);
+        wait(&|d| d.shelf.is_empty());
+        assert!(!f.exists() && other.exists() && !s.get().store.stash.contains(&f));
     }
     /// Du bruit : ce qui se compresse le plus mal.
     fn noise(w: u32, h: u32, alpha: bool) -> DynamicImage {

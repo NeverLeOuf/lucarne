@@ -15,6 +15,7 @@ mod ics;
 mod index;
 mod knobs;
 mod launch;
+mod mirror;
 mod qr;
 mod query;
 mod services;
@@ -34,11 +35,10 @@ mod vault;
 mod wifi;
 
 const HELP: &str = "lucarne                     lance la barre
-lucarne search|launcher|switch|clip|hub|quick|calendar|monitor|desks|agents|codes
-                   |phone|prefs|close|quit
+lucarne search|launcher|hub|quick|calendar|clip|desks|agents|codes|phone|prefs
+                   |close|quit
                             pilote la barre en cours
 lucarne tasks               moniteur (« tasks carte:memoire » : à cette page)
-lucarne notes [fichier]     bloc-notes
 lucarne settings            réglages
 lucarne agent …             suit un agent IA (détail : lucarne agent)
 lucarne hotkey [restore]    donne Alt+Espace à Lucarne, ou le rend
@@ -83,9 +83,7 @@ fn main() {
         }
         Some("agent") => agents::command(&a[1..]),
         Some("settings") if sys::send("prefs") => Ok(()),
-        Some(t @ ("tasks" | "notes" | "settings")) => {
-            tools::run(t, a.get(1).map_or("", String::as_str))
-        }
+        Some(t @ ("tasks" | "settings")) => tools::run(t, a.get(1).map_or("", String::as_str)),
         #[cfg(target_os = "linux")]
         Some("kde") => sys::replace_panel(false),
         Some("hotkey") => sys::alt_space(a.get(1).is_none_or(|x| x != "restore")),

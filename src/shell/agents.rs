@@ -286,7 +286,7 @@ impl Panel for Agents {
         ui.set_opacity(base);
         let q = Rect::from_min_size(pos2(l + 4.0, cx.brim - 48.0), vec2(w - 8.0, 36.0));
         if cx.chip(ui, q, "Choisir les agents à suivre", "brancher") {
-            cx.ask(Ask::Settings("IA"))
+            cx.ask(Ask::Settings("Services"))
         }
         if let Some(f) = go {
             Seen::default().go(&f, cx)

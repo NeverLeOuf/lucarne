@@ -1,6 +1,5 @@
 //! Les outils : une fenêtre chacun, même binaire, même thème que la barre.
 pub mod mesures;
-pub mod notes;
 mod settings;
 mod tasks;
 use crate::{state::*, theme::*};
@@ -17,7 +16,6 @@ pub trait Tool {
 pub fn make(name: &str, arg: &str, ctx: &egui::Context, s: &S) -> Option<Box<dyn Tool>> {
     Some(match name {
         "tasks" => Box::new(tasks::Tasks::new(ctx, s, arg)),
-        "notes" => Box::new(notes::Notes::new(ctx, s, arg)),
         "settings" => Box::new(settings::Settings::at(s, arg)),
         _ => return None,
     })
@@ -36,11 +34,7 @@ pub fn theme(s: &S) -> Theme {
     }
 }
 
-pub const TITLES: [(&str, &str); 3] = [
-    ("tasks", "Moniteur"),
-    ("notes", "Notes"),
-    ("settings", "Réglages de Lucarne"),
-];
+pub const TITLES: [(&str, &str); 2] = [("tasks", "Moniteur"), ("settings", "Réglages de Lucarne")];
 pub fn icon() -> egui::IconData {
     let i =
         crate::services::svg(include_bytes!("../../assets/lucarne.svg"), 128).unwrap_or_default();
@@ -63,8 +57,6 @@ struct Win {
     t: Theme,
     z: f32,
     worn: crate::fonts::Worn,
-    #[cfg(windows)]
-    private: bool, // des notes : jamais dans un partage d'écran
     paste: crate::services::Paste,
 }
 impl eframe::App for Win {
@@ -89,7 +81,7 @@ impl eframe::App for Win {
             self.worn.follow(ui.ctx(), f)
         }
         #[cfg(windows)]
-        crate::sys::shield(_frame, self.private);
+        crate::sys::shield(_frame, false);
         if crate::guard::catch(|| self.tool.ui(ui)).is_none() {
             self.fell(ui.ctx())
         }
@@ -109,7 +101,7 @@ impl eframe::App for Win {
     }
 }
 impl Win {
-    /// L'outil est tombé : il garde ce qu'il peut (notes, onglets), puis repart à neuf dans la même fenêtre. Trop de fois de suite, elle se ferme.
+    /// L'outil est tombé : il garde ce qu'il peut, puis repart à neuf dans la même fenêtre. Trop de fois de suite, elle se ferme.
     fn fell(&mut self, c: &egui::Context) {
         crate::guard::catch(|| self.tool.close());
         self.falls.fell();
@@ -135,7 +127,6 @@ pub fn run(name: &str, arg: &str) -> Result<(), String> {
         .1;
     let size = match name {
         "tasks" => [980.0, 700.0],
-        "notes" => [900.0, 640.0],
         _ => [720.0, 720.0],
     };
     crate::guard::install(|| {});
@@ -172,13 +163,6 @@ pub fn run(name: &str, arg: &str) -> Result<(), String> {
             let _ = look.wake.set(Box::new(move || ctx.request_repaint()));
             let l = look.clone();
             crate::guard::service("look", move || crate::services::look(&l));
-            #[cfg(windows)]
-            let private = name == "notes";
-            #[cfg(target_os = "linux")]
-            if name == "notes" {
-                let l = look.clone();
-                crate::guard::service("ecran-vu", move || crate::sys::cast_loop(&l))
-            }
             let t = theme(&look);
             t.apply(&cc.egui_ctx);
             let (c, l) = (cc.egui_ctx.clone(), look.clone());
@@ -192,26 +176,9 @@ pub fn run(name: &str, arg: &str) -> Result<(), String> {
                 t,
                 z: 0.0,
                 worn,
-                #[cfg(windows)]
-                private,
                 paste: Default::default(),
             }))
         }),
     )
     .map_err(|e| e.to_string())
-}
-
-/// Une erreur du disque, dite pour qu'on sache quoi faire.
-pub fn plain(e: &std::io::Error) -> String {
-    use std::io::ErrorKind as K;
-    match e.kind() {
-        K::PermissionDenied => "accès refusé, tu n'as pas les droits ici",
-        K::NotFound => "introuvable, déplacé ou supprimé entre-temps",
-        K::StorageFull => "le disque est plein, libère de la place",
-        K::ReadOnlyFilesystem => "ce disque est en lecture seule",
-        K::AlreadyExists => "ce nom est déjà pris",
-        K::ResourceBusy => "encore utilisé par une autre application",
-        _ => return e.to_string(),
-    }
-    .into()
 }

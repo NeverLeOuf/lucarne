@@ -1,10 +1,9 @@
-//! Le lanceur (touche Super) : les applications en grille, ce qui vient de servir, et de quoi éteindre.
-//! La recherche (Alt+Espace) calcule, convertit et règle ; ici, on regarde et on choisit.
+//! Les applications en grille, ce qui vient de servir, et de quoi éteindre : la recherche avant qu'on y tape.
 use super::{
     picker::{HEAD, ROW},
     *,
 };
-use crate::{index::fuzzy, state::Recent};
+use crate::state::Recent;
 use std::sync::Mutex;
 
 const WIDE: f32 = 680.0;
@@ -14,8 +13,8 @@ const TILE: f32 = 96.0;
 const CAP: f32 = 32.0; // titre d'un groupe
 const GAP: f32 = 8.0;
 const FOOT: f32 = 48.0;
-/// Récents montrés à l'accueil ; la frappe, elle, cherche dans tous.
-const NEAR: usize = 6;
+/// Récents montrés.
+const NEAR: usize = 8;
 /// Le temps de confirmer, là où le système ne demande rien.
 const SURE: f64 = 4.0;
 
@@ -24,8 +23,7 @@ const SURE: f64 = 4.0;
 enum What {
     App(usize),
     Recent(usize),
-    All(bool),  // toutes les applications, ou retour aux épinglées
-    Everywhere, // la même frappe, dans la recherche
+    All(bool), // toutes les applications, ou retour aux épinglées
     Power(usize),
 }
 /// Une case et sa place depuis le haut du contenu ; le pied, lui, ne défile pas.
@@ -60,15 +58,14 @@ enum Pick {
     Do(Action),
     Pin(String),
 }
-struct Menu {
+pub(super) struct Menu {
     at: Pos2,
     rows: Vec<(&'static str, String, Pick)>,
     sel: i32,
 }
 
 #[derive(Default)]
-pub(super) struct Launcher {
-    pick: Picker,
+pub(super) struct Grid {
     all: bool,
     list: Vec<App>,
     near: Vec<Recent>,
@@ -76,25 +73,25 @@ pub(super) struct Launcher {
     slot: Arc<Mutex<Arc<Vec<Recent>>>>, // rempli à part : un disque muet ne fige rien
     cells: Vec<Cell>,
     sel: usize,
+    from: Pos2, // haut de la première case, à l'écran
     scroll: f32,
     at: Option<Spring>,     // le défilement, tel qu'il se voit
     hl: Option<SpringRect>, // la case choisie glisse de l'une à l'autre
     turn: f64,              // la liste a changé de nature
     mouse: Option<Pos2>, // rien à l'ouverture : la case sous une souris immobile n'est pas choisie
-    menu: Option<Menu>,
+    pub menu: Option<Menu>,
     sure: Option<(usize, f64)>,
 }
 /// Ce qui a servi à composer la liste : tant que rien n'a bougé, elle reste.
 #[derive(PartialEq)]
 struct Made {
-    q: String,
     all: bool,
     apps: usize,
     pinned: Vec<String>,
     near: usize,
 }
 
-impl Launcher {
+impl Grid {
     fn recents(&self) -> Arc<Vec<Recent>> {
         self.slot.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
@@ -105,12 +102,10 @@ impl Launcher {
         v
     }
     fn compose(&mut self, cx: &Look) {
-        let q = self.pick.q.trim().to_owned();
         let (pinned, seen) = (Self::pinned(cx), self.recents());
         // Rien d'épinglé : la grille montre tout, plutôt qu'une page vide.
         let all = self.all || pinned.is_empty();
         let made = Made {
-            q,
             all,
             apps: Arc::as_ptr(&cx.v.apps) as usize,
             pinned,
@@ -119,32 +114,8 @@ impl Launcher {
         if self.made.as_ref() == Some(&made) {
             return;
         }
-        let fresh = self
-            .made
-            .as_ref()
-            .is_none_or(|m| m.q != made.q || m.all != made.all);
-        if !made.q.is_empty() {
-            let mut v: Vec<(i32, &App)> = {
-                let d = cx.s.get();
-                cx.v.apps
-                    .iter()
-                    .filter_map(|a| {
-                        let used = d.store.usage.get(&a.id).copied().unwrap_or(0).min(200) as i32
-                            + d.store.learned(&made.q, &format!("app:{}", a.id));
-                        fuzzy(&a.name, &made.q).map(|n| (n + used, a))
-                    })
-                    .collect()
-            };
-            v.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.name.cmp(&b.1.name)));
-            self.list = v.into_iter().map(|x| x.1.clone()).collect();
-            let mut v: Vec<(i32, &Recent)> = seen
-                .iter()
-                .filter(|r| r.path.is_some())
-                .filter_map(|r| fuzzy(&r.name, &made.q).map(|n| (n, r)))
-                .collect();
-            v.sort_by_key(|x| std::cmp::Reverse(x.0));
-            self.near = v.into_iter().take(NEAR).map(|x| x.1.clone()).collect()
-        } else {
+        let fresh = self.made.as_ref().is_none_or(|m| m.all != made.all);
+        {
             self.list = if made.all {
                 let mut v: Vec<App> = cx.v.apps.to_vec();
                 v.sort_by_cached_key(|a| crate::index::fold(&a.name));
@@ -180,11 +151,11 @@ impl Launcher {
     /// Place chaque case et renvoie la hauteur du contenu.
     fn lay(&mut self) -> f32 {
         self.cells.clear();
-        let (typed, inner) = (!self.pick.q.trim().is_empty(), WIDE - 2.0 * PAD);
+        let inner = WIDE - 2.0 * PAD;
         let w = inner / COLS as f32;
         let mut y = 0.0;
         // Rien d'épinglé : pas d'autre page où aller.
-        let turn = !typed && self.made.as_ref().is_some_and(|m| !m.pinned.is_empty());
+        let turn = self.made.as_ref().is_some_and(|m| !m.pinned.is_empty());
         if turn {
             self.cells.push((
                 Rect::from_min_max(pos2(inner - 184.0, 0.0), pos2(inner, CAP)),
@@ -217,35 +188,7 @@ impl Launcher {
             }
             y += self.near.len().div_ceil(2) as f32 * ROW + GAP;
         }
-        if typed {
-            if self.list.is_empty() && self.near.is_empty() {
-                y += CAP
-            }
-            self.cells.push((
-                Rect::from_min_size(pos2(0.0, y), vec2(inner, ROW)),
-                What::Everywhere,
-            ));
-            y += ROW + GAP
-        }
         y
-    }
-    /// Hauteur du contenu à l'écran : celle de l'accueil, qui ne bouge plus pendant qu'on tape.
-    fn body(&self, cx: &Look) -> f32 {
-        let pins = Self::pinned(cx).len();
-        let grid = |n: usize| CAP + n as f32 * TILE + GAP;
-        let near = self.recents().len().min(NEAR).div_ceil(2);
-        let near = if near > 0 {
-            CAP + near as f32 * ROW + GAP
-        } else {
-            0.0
-        };
-        let want = if pins == 0 {
-            grid(3) + near
-        } else {
-            (grid(pins.div_ceil(COLS).min(3)) + near).max(grid(2))
-        };
-        want.min(cx.high.min(HEIGHT) - cx.band - 24.0 - HEAD - FOOT)
-            .max(CAP + TILE)
     }
     /// La case voisine dans une direction : la rangée la plus proche d'abord, puis la colonne la plus proche.
     fn next(cells: &[Cell], from: usize, down: bool) -> usize {
@@ -345,10 +288,6 @@ impl Launcher {
                 if ctrl {
                     return cx.pin(&a.id);
                 }
-                {
-                    let q = self.pick.q.clone();
-                    cx.s.get().store.learn(&q, &format!("app:{}", a.id));
-                }
                 cx.go(Open::None);
                 cx.s.act(Action::Launch(Box::new(a)))
             }
@@ -368,7 +307,6 @@ impl Launcher {
                 }
             }
             What::All(on) => (self.all, self.turn) = (on, cx.now),
-            What::Everywhere => cx.ask(Ask::Fill(self.pick.q.trim().into())),
             What::Power(i) => {
                 let (act, ask) = power(i);
                 if ask && self.sure.is_none_or(|s| s.0 != i || cx.now - s.1 > SURE) {
@@ -386,8 +324,6 @@ impl Launcher {
             return;
         };
         let n = m.rows.len() as i32;
-        let d = pressed(ui, Key::ArrowDown) as i32 - pressed(ui, Key::ArrowUp) as i32;
-        m.sel = (m.sel + d).rem_euclid(n);
         // Un clic à côté le ferme, sans rien lancer dessous.
         let out = ui.interact(r, ui.scope_id().with("hors menu"), Sense::click());
         let size = vec2(240.0, n as f32 * 32.0 + 16.0);
@@ -468,13 +404,10 @@ fn label(p: &Painter, at: Pos2, s: &str, w: f32, c: Color32) {
     p.galley(at, g, c);
 }
 
-impl Panel for Launcher {
-    fn size(&self, cx: &Look) -> Vec2 {
-        vec2(WIDE, HEAD + self.body(cx) + FOOT)
-    }
-    fn open(&mut self, cx: &mut Cx) {
+impl Grid {
+    pub fn open(&mut self, cx: &Cx) {
         // Les derniers récents connus restent sous les yeux pendant qu'on les relit.
-        *self = Launcher {
+        *self = Grid {
             slot: self.slot.clone(),
             turn: f64::MIN,
             ..Default::default()
@@ -492,59 +425,41 @@ impl Panel for Launcher {
             s.update(|_| true)
         });
     }
-    fn shut(&mut self) {
+    pub fn shut(&mut self) {
         // Les derniers récents restent : quelques lignes, et le lanceur s'ouvre d'emblée à sa taille.
-        *self = Launcher {
+        *self = Grid {
             slot: self.slot.clone(),
             ..Default::default()
         }
     }
-    fn back(&mut self) -> bool {
-        if self.menu.take().is_some() {
-            return true;
-        }
-        if !self.pick.q.is_empty() {
-            self.pick.q.clear();
-            return true;
-        }
-        std::mem::take(&mut self.all)
+    pub fn back(&mut self) -> bool {
+        self.menu.take().is_some() || std::mem::take(&mut self.all)
     }
-    fn draw(&mut self, ui: &mut Ui, r: Rect, cx: &mut Cx) {
-        let t = cx.t;
-        let held = self.menu.is_some();
-        // Les flèches vont à la grille, ou au menu quand il est là : jamais au champ.
-        let step = [
+    /// Le menu de la case choisie, au clavier.
+    pub fn more(&mut self, cx: &Look) {
+        if let Some((c, what)) = self.cells.get(self.sel).copied() {
+            self.open_menu(what, self.from + c.center().to_vec2(), cx)
+        }
+    }
+    /// Gauche, droite, haut, bas : pour la grille, ou pour le menu quand il est là. Jamais pour le champ.
+    pub fn steps(&mut self, ui: &Ui) -> [bool; 4] {
+        // Le menu ouvert les prend toutes, avant le champ de recherche.
+        if let Some(m) = &mut self.menu {
+            let d = pressed(ui, Key::ArrowDown) as i32 - pressed(ui, Key::ArrowUp) as i32;
+            m.sel = (m.sel + d).rem_euclid(m.rows.len().max(1) as i32);
+            return [false; 4];
+        }
+        [
             Key::ArrowLeft,
             Key::ArrowRight,
             Key::ArrowUp,
             Key::ArrowDown,
         ]
-        .map(|k| !held && pressed(ui, k));
-        let head = Rect::from_min_size(r.min, vec2(r.width(), HEAD));
-        // Pendant que le menu est ouvert, le champ garde sa frappe et attend.
-        let enter = if held {
-            text(
-                ui.painter(),
-                pos2(head.left() + 30.0, head.center().y),
-                Align2::CENTER_CENTER,
-                ic::MAGNIFYING_GLASS,
-                icon(22.0),
-                t.accent,
-            );
-            let none = self.pick.q.is_empty();
-            text_clip(
-                ui.painter(),
-                pos2(head.left() + 54.0, head.center().y),
-                Align2::LEFT_CENTER,
-                if none { HINT } else { &self.pick.q },
-                regular(20.0),
-                if none { t.dim } else { t.text },
-                head.width() - 80.0,
-            );
-            pressed(ui, Key::Enter)
-        } else {
-            self.pick.field(ui, head, HINT, ic::MAGNIFYING_GLASS, cx) && ui.is_enabled()
-        };
+        .map(|k| pressed(ui, k))
+    }
+    pub fn draw(&mut self, ui: &mut Ui, r: Rect, step: [bool; 4], enter: bool, cx: &mut Cx) {
+        let t = cx.t;
+        let held = self.menu.is_some();
         self.compose(cx);
         let tall = self.lay();
         let foot = cx.brim.max(r.top() + HEAD + FOOT);
@@ -638,23 +553,18 @@ impl Panel for Launcher {
         ui.set_clip_rect(shut);
         ui.set_opacity(base * new);
         let from = body.min - vec2(0.0, at);
-        let typed = !self.pick.q.trim().is_empty();
+        self.from = from;
         let p = ui.painter().clone();
         let mut run = None;
 
         // Les titres, chacun au-dessus de sa première case.
         for (r, what) in &self.cells {
             let s = match what {
-                What::App(0) if typed => "Applications",
                 What::App(0) if self.made.as_ref().is_some_and(|m| m.all) => {
                     "Toutes les applications"
                 }
                 What::App(0) => "Épinglées",
-                What::Recent(0) if typed => "Fichiers récents",
                 What::Recent(0) => "Récents",
-                What::Everywhere if self.list.is_empty() && self.near.is_empty() => {
-                    "Aucune application de ce nom"
-                }
                 _ => continue,
             };
             title(&p, from + vec2(12.0, r.top() - CAP / 2.0), s, &t);
@@ -785,25 +695,6 @@ impl Panel for Launcher {
                         c,
                     );
                 }
-                What::Everywhere => {
-                    text(
-                        &p,
-                        pos2(q.left() + 28.0, q.center().y),
-                        Align2::CENTER_CENTER,
-                        ic::MAGNIFYING_GLASS,
-                        icon(18.0),
-                        t.dim,
-                    );
-                    text_clip(
-                        &p,
-                        pos2(q.left() + 52.0, q.center().y),
-                        Align2::LEFT_CENTER,
-                        &format!("Chercher « {} » partout", self.pick.q.trim()),
-                        semi(13.0),
-                        t.text,
-                        q.width() - 64.0,
-                    );
-                }
                 What::Power(_) => {}
             }
         }
@@ -903,8 +794,6 @@ impl Panel for Launcher {
         }
     }
 }
-const HINT: &str = "Filtrer les applications et les fichiers récents";
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -963,7 +852,7 @@ mod tests {
             b.images(60, vec![]);
             // Posés après l'ouverture : la vraie liste de ce PC ne doit pas les remplacer.
             std::thread::sleep(Duration::from_millis(100));
-            *b.sh.pieces.launcher.slot.lock().unwrap() = Arc::new(vec![
+            *b.sh.pieces.search.grid.slot.lock().unwrap() = Arc::new(vec![
                 near("app:a20", "Outil 20", None),
                 near("app:a1", "Outil 01", None),
                 near("file:/x/Rapport.odt", "Rapport.odt", Some("/x/Rapport.odt")),
@@ -1008,8 +897,8 @@ mod tests {
         fn write(&mut self, s: &str) {
             self.images(3, vec![egui::Event::Text(s.into())])
         }
-        fn l(&self) -> &Launcher {
-            &self.sh.pieces.launcher
+        fn l(&self) -> &Grid {
+            &self.sh.pieces.search.grid
         }
         fn on(&self) -> What {
             self.l().cells[self.l().sel].1
@@ -1022,9 +911,8 @@ mod tests {
         }
         /// Clic droit au milieu de la case choisie.
         fn menu(&mut self) {
-            let r = self.sh.seen(Slot::Bubble);
             let c = self.l().cells[self.l().sel].0;
-            let at = r.min + vec2(PAD, HEAD) + c.center().to_vec2();
+            let at = self.l().from + c.center().to_vec2();
             let click = |pressed| egui::Event::PointerButton {
                 pos: at,
                 button: PointerButton::Secondary,
@@ -1040,7 +928,7 @@ mod tests {
     #[test]
     fn super_ouvre_et_les_fleches_choisissent() {
         let mut b = Banc::new();
-        assert!(b.sh.open == Open::Launcher && b.sh.keyboard());
+        assert!(b.sh.open == Open::Search && b.sh.keyboard());
         assert_eq!((b.l().list.len(), b.on()), (7, What::App(0)));
         // Une application épinglée ne revient pas dans les récents, juste en dessous.
         assert_eq!(b.l().near.len(), 2);
@@ -1069,51 +957,28 @@ mod tests {
         let at = c(&b, 4);
         b.sh.set_open(Open::None);
         b.images(60, vec![egui::Event::PointerMoved(at)]);
-        b.sh.set_open(Open::Launcher);
+        b.sh.apps();
         b.images(60, vec![]);
         assert_eq!(b.on(), What::App(0));
         b.images(3, vec![egui::Event::PointerMoved(at + vec2(4.0, 0.0))]);
         assert!(b.on() != What::App(0));
     }
+    /// La première lettre remplace la grille par les réponses, sans que le panneau bouge ; tout effacer la ramène.
     #[test]
-    fn filtrer_puis_ouvrir() {
+    fn taper_puis_effacer() {
         let mut b = Banc::new();
-        let size = b.sh.panel_size(Open::Launcher);
-        b.write("outil 23");
-        assert_eq!(b.l().list[0].name, "Outil 23");
-        assert_eq!(
-            b.sh.panel_size(Open::Launcher),
-            size,
-            "rien ne bouge pendant qu'on tape"
-        );
-        b.press(Key::Enter);
-        assert!(matches!(&b.asked()[..], [Action::Launch(a)] if a.id == "a23"));
-        assert!(b.sh.open == Open::None);
-        // Un fichier récent se trouve aussi par son nom.
-        b.sh.set_open(Open::Launcher);
-        b.images(40, vec![]);
-        *b.sh.pieces.launcher.slot.lock().unwrap() = Arc::new(vec![Recent {
-            key: "file:/x/Rapport.odt".into(),
-            name: "Rapport.odt".into(),
-            at: Local::now(),
-            path: Some("/x/Rapport.odt".into()),
-            dir: false,
-        }]);
-        b.write("rapp");
-        assert_eq!(b.on(), What::Recent(0));
-        b.press(Key::Enter);
-        assert!(matches!(&b.asked()[..], [Action::Open(p)] if p.ends_with("Rapport.odt")));
-    }
-    /// Sans réponse ici, la frappe passe à la recherche, qui sait calculer.
-    #[test]
-    fn sans_reponse_la_recherche_prend_la_suite() {
-        let mut b = Banc::new();
+        let r = b.sh.seen(Slot::Bubble);
         b.write("12*12");
-        assert_eq!(b.on(), What::Everywhere);
-        b.press(Key::Enter);
-        b.images(5, vec![]);
-        assert!(b.sh.open == Open::Search);
+        b.images(40, vec![]);
+        assert_eq!(b.sh.seen(Slot::Bubble), r);
         assert!(b.asked().is_empty());
+        for _ in 0..5 {
+            b.press(Key::Backspace)
+        }
+        assert_eq!(b.on(), What::App(0));
+        b.press(Key::Enter);
+        assert!(matches!(&b.asked()[..], [Action::Launch(a)] if a.id == "a0"));
+        assert!(b.sh.open == Open::None);
     }
     /// Échap recule d'un pas : le menu, la frappe, la page, puis le lanceur.
     #[test]
@@ -1127,30 +992,31 @@ mod tests {
             b.press(Key::ArrowDown)
         }
         assert!(b.l().scroll > 0.0, "la grille suit la case choisie");
-        b.write("outil");
-        assert_eq!(b.l().scroll, 0.0);
         b.menu();
         assert!(b.l().menu.is_some());
         b.press(Key::Escape);
-        assert!(b.l().menu.is_none() && b.l().pick.q == "outil");
+        assert!(b.l().menu.is_none() && b.l().all);
         b.press(Key::Escape);
-        assert!(b.l().pick.q.is_empty() && b.l().all);
-        b.press(Key::Escape);
-        assert!(!b.l().all && b.sh.open == Open::Launcher);
+        assert!(!b.l().all && b.sh.open == Open::Search);
         b.press(Key::Escape);
         assert!(b.sh.open == Open::None && b.asked().is_empty());
     }
     #[test]
     fn epingler_au_clavier_et_au_clic_droit() {
         let mut b = Banc::new();
-        b.write("outil 31");
+        b.press(Key::ArrowLeft);
+        b.press(Key::Enter); // toutes les applications
+        for _ in 0..31 {
+            b.press(Key::ArrowRight)
+        }
+        assert_eq!(b.on(), What::App(31));
         b.key(Key::Enter, Modifiers::CTRL);
         assert!(b.sh.s.get().cfg.pinned.contains(&"a31".into()));
         b.menu();
         assert_eq!(b.l().menu.as_ref().unwrap().rows.len(), 3);
         b.press(Key::ArrowDown);
         b.press(Key::Enter);
-        assert!(b.l().menu.is_none() && b.sh.open == Open::Launcher);
+        assert!(b.l().menu.is_none() && b.sh.open == Open::Search);
         assert!(!b.sh.s.get().cfg.pinned.contains(&"a31".into()));
         // La dernière ligne est l'action propre à l'application.
         b.menu();

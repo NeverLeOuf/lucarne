@@ -522,6 +522,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
         if f == 2 && name == "depot" {
             let (files, text) = match arg {
                 "image" => (vec!["assets/essai-lecture.png".into()], None),
+                "2fa" | "2fa-fait" => (vec![crate::vault::import::sample()], None),
                 _ => (vec![], Some("Bonjour, on se retrouve pour déjeuner demain à 13 h 30 ? Paul apporte les plans du salon, et il faudra choisir la couleur des murs avant vendredi.".to_owned())),
             };
             let mut d = s.get();
@@ -547,6 +548,10 @@ pub fn run(args: &[String]) -> Result<(), String> {
                 o.2 = (o.0 == "a") == here
             }
             seen(&s, None, if f == 2 { vec![] } else { heads })
+        }
+        if f == 24 && name == "depot" && arg == "2fa-fait" {
+            std::sync::Arc::make_mut(&mut s.get().shelf).out =
+                Some(crate::shelf::Out::Keys("1 compte ajouté au coffre".into()))
         }
         if f == 10 && name == "depot" && arg == "resume" {
             let said = "- Déjeuner demain à 13 h 30, avec Paul et ses plans du salon.\n- Couleur des murs à choisir avant vendredi.";

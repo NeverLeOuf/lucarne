@@ -218,7 +218,7 @@ impl Panel for Net {
             "Tous les contrôles",
             "wifi rapide",
         ) {
-            cx.go(Open::Quick);
+            cx.ask(Ask::Hub(hub::CONTROLS));
         }
     }
 }

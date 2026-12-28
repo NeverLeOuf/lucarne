@@ -91,11 +91,11 @@ impl Island for Status {
                 match what {
                     "reseau" => cx.toggle(Open::Net),
                     "bluetooth" => cx.toggle(Open::Bluetooth),
-                    "batterie" => cx.toggle(Open::Power),
-                    "heure" => cx.toggle(Open::Calendar),
-                    "notifs" => cx.ask(Ask::Hub(4)),
+                    "batterie" => cx.ask(Ask::Hub(hub::CONTROLS)),
+                    "heure" => cx.ask(Ask::Hub(hub::DAY)),
+                    "notifs" => cx.ask(Ask::Hub(hub::NOTIFS)),
                     "son" => cx.toggle(Open::Sound),
-                    _ => cx.toggle(Open::Quick),
+                    _ => cx.ask(Ask::Hub(hub::CONTROLS)),
                 }
             }
             if resp.secondary_clicked() {
@@ -149,7 +149,7 @@ fn zones(p: &Painter, cx: &Look) -> Vec<(&'static str, &'static str, String, Str
             "rapide",
             ic::COFFEE,
             String::new(),
-            "Le PC reste éveillé\nClic : contrôles rapides".into(),
+            "Le PC reste éveillé\nClic : les contrôles".into(),
             28.0,
         ))
     }
@@ -158,7 +158,7 @@ fn zones(p: &Painter, cx: &Look) -> Vec<(&'static str, &'static str, String, Str
             "rapide",
             ic::MICROPHONE_SLASH,
             String::new(),
-            "Micro coupé\nClic : contrôles rapides".into(),
+            "Micro coupé\nClic : les contrôles".into(),
             28.0,
         ))
     }
@@ -174,7 +174,7 @@ fn zones(p: &Painter, cx: &Look) -> Vec<(&'static str, &'static str, String, Str
             },
             format!("{:.0} %", b * 100.0),
             format!(
-                "{}\nClic : Énergie et autonomie",
+                "{}\nClic : les contrôles",
                 if ch { "Batterie en charge" } else { "Batterie" }
             ),
             66.0,

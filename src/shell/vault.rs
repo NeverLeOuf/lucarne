@@ -18,6 +18,8 @@ fn tell(s: &S, h: import::Haul) -> Result<bool, String> {
     s.toast(import::keep(s, h)?);
     Ok(more)
 }
+/// Le temps que l'encoche soit rentrée et que l'écran se redessine sans elle.
+const AWAY: std::time::Duration = std::time::Duration::from_millis(260);
 #[derive(Default)]
 struct ScanSlot {
     busy: bool,
@@ -64,6 +66,7 @@ impl Codes {
         self.adding = false;
         self.importing = false;
     }
+    /// Lit le QR code affiché. L'encoche rentre d'abord : elle ne doit jamais le cacher. Elle ne revient que s'il reste à faire.
     fn start_scan(&mut self, cx: &mut Cx) {
         {
             let mut st = self.scan.lock().unwrap_or_else(|e| e.into_inner());
@@ -73,18 +76,31 @@ impl Codes {
             st.busy = true;
             st.done = None;
         }
-        self.err = None;
         let slot = self.scan.clone();
         let s = cx.s.clone();
-        cx.s.toast("Encadre le QR code à lire");
+        cx.go(Open::None);
+        if cfg!(test) {
+            return;
+        }
         spawn("qr-2fa", move || {
-            let r = crate::qr::scan_screen()
-                .and_then(import::codes)
-                .and_then(|h| tell(&s, h));
-            let mut st = slot.lock().unwrap_or_else(|e| e.into_inner());
-            (st.busy, st.done) = (false, Some(r));
-            drop(st);
-            s.wake();
+            std::thread::sleep(AWAY);
+            let r = match crate::qr::scan_screen(vault::is_key) {
+                Ok(None) => {
+                    slot.lock().unwrap_or_else(|e| e.into_inner()).busy = false;
+                    return s.toast("Lecture annulée");
+                }
+                Ok(Some(all)) => import::codes(all).and_then(|h| tell(&s, h)),
+                Err(e) => Err(e),
+            };
+            crate::services::tidy();
+            let back = !matches!(r, Ok(false));
+            {
+                let mut st = slot.lock().unwrap_or_else(|e| e.into_inner());
+                (st.busy, st.done) = (false, Some(r));
+            }
+            if back {
+                s.order(Cmd::Scanned)
+            }
         });
     }
     fn poll_scan(&mut self) -> bool {
@@ -94,13 +110,15 @@ impl Codes {
         };
         if let Some(res) = done {
             match res {
-                // La suite de l'export attend : on reste là où l'on en était.
+                // La suite de l'export attend.
                 Ok(more) => {
-                    if !(more && self.importing) {
-                        self.clear()
-                    }
+                    self.clear();
+                    self.importing = more
                 }
-                Err(e) => self.err = Some(e),
+                Err(e) => {
+                    self.clear();
+                    (self.adding, self.err) = (true, Some(e))
+                }
             }
         }
         busy
@@ -186,7 +204,7 @@ impl Panel for Codes {
                     "Réglages",
                     "reglages trousseau",
                 ) {
-                    cx.ask(Ask::Settings("Données"))
+                    cx.ask(Ask::Settings("Services"))
                 }
             }
             return;
@@ -304,7 +322,11 @@ impl Panel for Codes {
             ui,
             scan_r,
             ic::CAMERA,
-            if scanning { "Scan…" } else { "Scanner un QR" },
+            if scanning {
+                "Lecture…"
+            } else {
+                "Lire un QR code"
+            },
             true,
             "coffre-scan-qr",
             &t,
@@ -387,7 +409,7 @@ impl Codes {
             wide(top_y),
             ic::CAMERA,
             if scanning {
-                "Encadre le QR code…"
+                "Lecture de l'écran…"
             } else {
                 "Lire le QR code affiché à l'écran"
             },
@@ -566,9 +588,9 @@ impl Codes {
             action_pill(ui, q, ico, name, first, name, &t)
         };
         let shot = if scanning {
-            "Encadre le QR code…"
+            "Lecture de l'écran…"
         } else {
-            "Capturer le QR code à l'écran"
+            "Lire le QR code affiché à l'écran"
         };
         if wide(ui, ic::CAMERA, shot, true) && !scanning {
             self.start_scan(cx)
@@ -583,13 +605,13 @@ impl Codes {
             let s = cx.s.clone();
             spawn("import-2fa", move || {
                 let r = crate::sys::pick_file("Importer des comptes").and_then(|p| match p {
-                    Some(p) => import::file(&p).and_then(|h| import::keep(&s, h)).map(Some),
+                    Some(p) => import::file(&p)
+                        .and_then(|h| import::keep(&s, h))
+                        .map(|say| Some((p, say))),
                     None => Ok(None),
                 });
                 match r {
-                    Ok(Some(say)) => {
-                        s.toast(format!("{say}. Supprime ce fichier, il contient tes clés"))
-                    }
+                    Ok(Some((p, say))) => crate::shelf::imported(&s, p, say),
                     Ok(None) => {}
                     Err(e) => s.toast(e),
                 }
@@ -599,7 +621,7 @@ impl Codes {
         let y = say(
             ui,
             y + 4.0,
-            "Accepte l'export sans mot de passe de 2FAS, Aegis, Bitwarden ou Proton Pass.",
+            "Accepte aussi l'export de Mots de passe (Apple), 2FAS, Aegis, Bitwarden ou Proton Pass.",
             t.dim,
         );
         say(
