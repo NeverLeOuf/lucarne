@@ -11,6 +11,10 @@ pub(crate) struct Anim {
     pub seen: u64,
 }
 
+/// Ces panneaux gardent le clavier : choisir une fenêtre dans la barre les referme.
+fn covers(o: Open) -> bool {
+    matches!(o, Open::App | Open::Search | Open::Launcher)
+}
 #[derive(Default)]
 pub(super) struct Dock {
     pub items: Vec<DockItem>, // ce qu'il montre à cette image
@@ -19,7 +23,6 @@ pub(super) struct Dock {
     glide: Option<SpringRect>,
     vol_ring: Option<(String, f64)>, // volume réglé à la molette sur une icône : anneau montré un instant
     drag_app: Option<(String, f64)>,
-    spin: f32,
 }
 impl Island for Dock {
     fn want(&mut self, _: &Painter, cx: &Look, w: &mut place::Want) {
@@ -403,18 +406,15 @@ impl Dock {
                 self.vol_ring = Some((it.key.clone(), now));
             }
             // Sans son à régler, la molette passe d'une fenêtre à l'autre.
-            if resp.hovered() && d != 0.0 && ids.is_empty() && it.wins.len() > 1 {
-                self.spin += d;
-                if self.spin.abs() > 40.0 {
+            if resp.hovered() && ids.is_empty() && it.wins.len() > 1 {
+                let k = notch(ui);
+                if k != 0 {
                     let n = it.wins.len();
-                    let i = it.wins.iter().position(|w| w.active).map_or(0, |i| {
-                        if self.spin < 0.0 {
-                            (i + 1) % n
-                        } else {
-                            (i + n - 1) % n
-                        }
-                    });
-                    self.spin = 0.0;
+                    let i = it
+                        .wins
+                        .iter()
+                        .position(|w| w.active)
+                        .map_or(0, |i| if k < 0 { (i + 1) % n } else { (i + n - 1) % n });
                     cx.s.act(Action::Focus(it.wins[i].id.clone()));
                 }
             }
@@ -460,7 +460,7 @@ impl Dock {
             if resp.clicked() {
                 glow(ui, &resp, cell.shrink2(vec2(2.0, 3.0)), 10.0);
                 cx.peek.dismiss();
-                if cx.open == Open::App {
+                if covers(cx.open) {
                     cx.go(Open::None)
                 }
                 self.activate(it, cx)
@@ -546,6 +546,9 @@ fn desks(ui: &mut Ui, right: f32, y: f32, cx: &mut Cx) {
                 .lerp_to_gamma(t.accent, k),
         );
         if resp.clicked() {
+            if covers(cx.open) {
+                cx.go(Open::None)
+            }
             go = Some(i)
         }
         if resp.secondary_clicked() {

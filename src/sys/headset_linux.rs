@@ -140,12 +140,10 @@ fn headsets(o: &Objects) -> Vec<Headset> {
 }
 fn read(s: &S) {
     let o = bluez();
-    let bt = o
-        .values()
-        .find_map(|i| i.get(RADIO))
-        .map(|p| yes(p, "Powered"))
-        // La puce est là mais personne ne s'en occupe : éteint, et un clic suffit à l'allumer.
-        .or_else(|| radio().then_some(false));
+    let chip = o.values().find_map(|i| i.get(RADIO));
+    // La puce est là mais personne ne s'en occupe : éteint, et un clic suffit à l'allumer.
+    let off = chip.is_none() && radio();
+    let bt = chip.map(|p| yes(p, "Powered")).or(off.then_some(false));
     let heads = headsets(&o);
     let dev = heads
         .first()
@@ -162,8 +160,8 @@ fn read(s: &S) {
                 .min()
         });
     s.update(|d| {
-        let c = d.status.bt != bt;
-        d.status.bt = bt;
+        let c = (d.status.bt, d.status.bt_off) != (bt, off);
+        (d.status.bt, d.status.bt_off) = (bt, off);
         c
     });
     seen(s, dev, heads)

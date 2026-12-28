@@ -496,20 +496,21 @@ pub struct Config {
     pub zoom: f32,        // taille de toute l'interface
     pub motion: Moves,
     pub pace: f32,                     // vitesse des animations
-    pub live: bool,                    // micro et caméra en service signalés dans la pilule
-    pub gauges: bool,                  // courbe et anneaux à côté des mesures
-    pub welcomed: bool,                // l'accueil du premier lancement est passé
+    pub discreet: bool, // cache codes, notifications et notes pendant un partage d'écran
+    pub live: bool,     // micro et caméra en service signalés dans la pilule
+    pub gauges: bool,   // courbe et anneaux à côté des mesures
+    pub welcomed: bool, // l'accueil du premier lancement est passé
     pub setup: BTreeMap<Step, Answer>, // réponses au parcours de l'accueil
-    pub expert: bool,                  // tous les réglages, au lieu de l'essentiel
-    pub hints: bool,                   // astuces à la première utilisation
-    pub learned: BTreeMap<Tip, u8>,    // combien de fois chacune a été vue, ou `Tip::DONE`
-    pub tried: String,                 // lettres du guide déjà essayées
-    pub screens: bool,                 // une barre sur chaque écran (Linux)
-    pub notch: bool,                   // pilule en forme d'encoche
-    pub tray: bool,                    // icônes de notification
-    pub app_menu: bool,                // nom et menus de l'application active dans la barre
-    pub previews: bool,                // miniatures au survol
-    pub middle_close: bool,            // clic du milieu : ferme au lieu de rouvrir
+    pub expert: bool,   // tous les réglages, au lieu de l'essentiel
+    pub hints: bool,    // astuces à la première utilisation
+    pub learned: BTreeMap<Tip, u8>, // combien de fois chacune a été vue, ou `Tip::DONE`
+    pub tried: String,  // lettres du guide déjà essayées
+    pub screens: bool,  // une barre sur chaque écran (Linux)
+    pub notch: bool,    // pilule en forme d'encoche
+    pub tray: bool,     // icônes de notification
+    pub app_menu: bool, // nom et menus de l'application active dans la barre
+    pub previews: bool, // miniatures au survol
+    pub middle_close: bool, // clic du milieu : ferme au lieu de rouvrir
     pub files_preview: bool,
     pub files_sizes: bool,
     pub files_grid: bool,
@@ -1131,6 +1132,7 @@ impl Config {
             screens: true,
             motion: Moves::Auto,
             pace: 1.0,
+            discreet: true,
             live: true,
             gauges: true,
             welcomed: false,

@@ -108,6 +108,9 @@ impl Pieces {
     }
 }
 
+/// Un code pendant un partage d'écran : il se copie toujours d'un clic.
+pub(super) const HIDDEN: &str = "••• •••";
+
 /// Ce qu'une pièce demande à la barre, exécuté dans l'ordre une fois son dessin fini.
 pub(super) enum Ask {
     Open(Open),
@@ -123,13 +126,13 @@ pub(super) enum Ask {
     EditWidgets(bool), // mode réorganisation directe sur la barre
     DragWidget(Option<(Module, Pos2)>), // glisser-déposer d'un widget sur la barre
     MoveWidget(Module, Side, Option<Module>), // déplace un widget sur un côté ou avant un voisin
-    CycleWidget(Side, Module, i8), // molette Smart Stack : fait tourner la carte active d'un emplacement
-    Front,                         // celui de l'application au premier plan
-    Menu(String),                  // celui d'une icône de notification
-    Fill(String),                  // la recherche, déjà remplie
-    Name(String),                  // une copie à garder sous un nom
-    Key(char),                     // une fonction du guide
-    Try(char),                     // la même, à l'essai : on revient au guide ensuite
+    CycleWidget(Side, Module, i32), // molette Smart Stack : fait tourner la carte active d'un emplacement
+    Front,                          // celui de l'application au premier plan
+    Menu(String),                   // celui d'une icône de notification
+    Fill(String),                   // la recherche, déjà remplie
+    Name(String),                   // une copie à garder sous un nom
+    Key(char),                      // une fonction du guide
+    Try(char),                      // la même, à l'essai : on revient au guide ensuite
     Learn(Tip),
     Welcomed,
     Setup, // les étapes de l'accueil remises à plus tard
@@ -217,6 +220,23 @@ impl Look<'_> {
             ui.ctx().request_repaint()
         }
         k
+    }
+    /// Tirer une ligne emporte ses fichiers vers une autre application. Le clic simple garde son sens.
+    pub fn carry(&self, ui: &Ui, resp: &Response, files: &[std::path::PathBuf]) {
+        let far = ui.input(|i| {
+            i.pointer.primary_down()
+                && i.pointer
+                    .press_origin()
+                    .zip(i.pointer.latest_pos())
+                    .is_some_and(|(a, b)| resp.interact_rect.contains(a) && a.distance(b) > 8.0)
+        });
+        // Passé le seuil d'un clic, egui ne dit plus sur quoi on appuie : seul le point d'appui compte.
+        if far && !files.is_empty() {
+            let mut d = self.s.get();
+            if !d.drag.mine {
+                d.drag.out = files.to_vec()
+            }
+        }
     }
     pub fn chip(&self, ui: &Ui, mut r: Rect, s: &str, id: &str) -> bool {
         let (resp, h) = tap(ui, &mut r, id);

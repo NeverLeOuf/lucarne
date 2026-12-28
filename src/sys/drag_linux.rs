@@ -46,6 +46,9 @@ pub fn watch(s: &S) {
 }
 pub(super) fn begin(s: &S) {
     s.update(|d| {
+        if d.drag.mine {
+            return false;
+        }
         d.drag.away = Some(Instant::now());
         true
     })

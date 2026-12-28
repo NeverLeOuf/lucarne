@@ -169,7 +169,7 @@ pub(super) fn stream_row(
         &t,
         id,
     ) {
-        let unmute = (muted && v > 0.0).then_some(false);
+        let unmute = (muted && unmutes(ui, vol, v)).then_some(false);
         cx.set_streams(ids.clone(), Some(v), unmute)
     }
     let m = Rect::from_min_size(
@@ -258,7 +258,7 @@ impl Panel for Sound {
         if let Some(v) = v {
             cx.s.get().status.vol = v;
             cx.s.act(Action::Volume(v));
-            if muted && v > 0.0 {
+            if muted && unmutes(ui, vol, v) {
                 cx.s.get().status.muted = false;
                 cx.s.act(Action::Mute);
             }
@@ -305,7 +305,7 @@ impl Panel for Sound {
                         if let Some(v) =
                             v.or((me && step != 0.0).then(|| (vol + step).clamp(0.0, 1.0)))
                         {
-                            let unmute = (muted && v > 0.0).then_some(false);
+                            let unmute = (muted && unmutes(ui, vol, v)).then_some(false);
                             cx.set_streams(ids.clone(), Some(v), unmute)
                         }
                         if m || (me && mute) {

@@ -886,6 +886,24 @@ pub fn slider_muted(
     t: &Theme,
     id: &str,
 ) -> Option<f32> {
+    let (new, on) = thick(ui, r, v, muted, glyph, t, id);
+    new.or_else(|| on.then(|| rolled(ui, v)).flatten())
+}
+/// Dans une page qui défile, la molette fait défiler : la traverser ne dérègle rien au passage.
+pub fn slider_page(ui: &Ui, r: Rect, v: f32, glyph: &str, t: &Theme, id: &str) -> Option<f32> {
+    thick(ui, r, v, false, glyph, t, id).0
+}
+/// Le curseur épais : sa nouvelle valeur s'il est tiré, et si la souris est dessus.
+#[allow(clippy::too_many_arguments)]
+fn thick(
+    ui: &Ui,
+    r: Rect,
+    v: f32,
+    muted: bool,
+    glyph: &str,
+    t: &Theme,
+    id: &str,
+) -> (Option<f32>, bool) {
     let id = ui.scope_id().with(id);
     let resp = ui.interact(r, id, Sense::click_and_drag());
     let shown = glide(
@@ -929,15 +947,19 @@ pub fn slider_muted(
     if (resp.dragged() || resp.clicked())
         && let Some(m) = resp.interact_pointer_pos()
     {
-        return Some(felt(v, (m.x - r.left()) / r.width()));
+        return (Some(felt(v, (m.x - r.left()) / r.width())), false);
     }
-    if resp.hovered() {
-        let d = ui.input(|i| i.smooth_scroll_delta().y);
-        if d != 0.0 {
-            return Some(felt(v, v + d / 900.0));
-        }
-    }
-    None
+    (None, resp.hovered())
+}
+/// La molette sur un curseur ne règle que lui : la liste qui le porte ne défile pas en même temps. En butée, rien à dire.
+fn rolled(ui: &Ui, v: f32) -> Option<f32> {
+    let d = ui.input_mut(|i| std::mem::take(&mut i.smooth_scroll_delta.y));
+    let new = (v + d / 900.0).clamp(0.0, 1.0);
+    ((new - v).abs() > 1e-4).then(|| felt(v, new))
+}
+/// Régler un son coupé le rétablit, sauf si la molette ne fait que le baisser.
+pub fn unmutes(ui: &Ui, old: f32, new: f32) -> bool {
+    new > old || ui.input(|i| i.pointer.any_down() || i.pointer.any_released()) && new > 0.0
 }
 
 /// Curseur fin, pour une ligne parmi d'autres : la piste s'épaissit et le bouton sort au survol.
@@ -985,12 +1007,7 @@ pub fn fader(ui: &Ui, r: Rect, v: f32, off: bool, t: &Theme, id: &str) -> Option
     {
         return Some(felt(v, (m.x - b.left()) / b.width()));
     }
-    let d = if resp.hovered() {
-        ui.input(|i| i.smooth_scroll_delta().y)
-    } else {
-        0.0
-    };
-    (d != 0.0).then(|| felt(v, v + d / 900.0))
+    if resp.hovered() { rolled(ui, v) } else { None }
 }
 pub fn toggle(ui: &mut Ui, on: &mut bool, t: &Theme) -> Response {
     let (r, mut resp) = ui.allocate_exact_size(vec2(42.0, 24.0), Sense::click());

@@ -151,6 +151,11 @@ impl Phone {
         );
         let y = r.top() + 72.0;
         if let Some(m) = &o.text {
+            let m = if cx.v.veil {
+                "Masqué pendant le partage d'écran"
+            } else {
+                m
+            };
             for (i, l) in m.trim().lines().take(2).enumerate() {
                 text_clip(
                     &p,
@@ -241,6 +246,21 @@ impl Phone {
     fn job(&self, ui: &mut Ui, r: Rect, j: &Job, cx: &mut Cx) {
         let t = cx.t;
         let p = ui.painter().clone();
+        // Un fichier arrivé se tire tel quel vers une conversation, un dossier, un montage.
+        if !j.out && j.stage == Stage::Done && !j.files.is_empty() {
+            let grip = r.with_max_x(r.right() - 96.0);
+            let resp = ui.interact(grip, ui.scope_id().with(("tirer", j.id)), Sense::click());
+            rr(
+                &p,
+                grip,
+                R_CTRL,
+                t.raised
+                    .gamma_multiply(if resp.hovered() { 0.7 } else { 0.0 }),
+            );
+            cx.carry(ui, &resp, &j.files);
+            resp.on_hover_cursor(CursorIcon::Grab)
+                .on_hover_text("Glisse-le vers une autre application");
+        }
         let c = pos2(r.left() + 24.0, r.center().y);
         let one = j.files.first().filter(|_| !j.out && j.stage == Stage::Done);
         let thumb = one
@@ -271,6 +291,7 @@ impl Phone {
             text(&p, c, Align2::CENTER_CENTER, g, icon(22.0), t.accent);
         }
         let head = match (&j.text, &j.files[..]) {
+            (Some(_), _) if cx.v.veil => "Message masqué au partage".into(),
             (Some(m), _) => m.trim().lines().next().unwrap_or_default().to_owned(),
             (_, [f]) => name(f),
             _ => count(j.count, j.size),

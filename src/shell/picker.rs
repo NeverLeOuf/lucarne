@@ -38,7 +38,11 @@ impl Picker {
         );
         let id = Id::unique("recherche");
         // Les flèches et Tab pilotent la liste, pas le champ.
+        let on = ui.is_enabled(); // un panneau qui s'en va ne prend plus de touches
         let (dn, up, pd, pu) = ui.input_mut(|i| {
+            if !on {
+                return (0, 0, 0, 0);
+            }
             (
                 i.count_and_consume_key(Modifiers::NONE, Key::ArrowDown) as i32,
                 i.count_and_consume_key(Modifiers::NONE, Key::ArrowUp) as i32,

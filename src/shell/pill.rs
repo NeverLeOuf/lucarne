@@ -132,6 +132,11 @@ impl Default for Pill {
     }
 }
 impl Pill {
+    /// Elle montre un code ou un message, pas l'heure.
+    #[cfg(windows)]
+    pub fn private(&self) -> bool {
+        matches!(self.mode, Mode::Notif | Mode::Code(_) | Mode::Key(_))
+    }
     /// Mérite d'apparaître même quand la barre est cachée.
     pub fn alert(&self) -> bool {
         self.read
@@ -369,7 +374,7 @@ impl Pill {
             Mode::Time => cells(p, cx, &self.seen).iter().map(|c| c.1).sum(),
             Mode::Notif => {
                 let n = cx.v.notifs.first();
-                if n.is_some_and(|n| n.code.is_some()) {
+                if n.is_some_and(|n| n.code.is_some()) || cx.v.veil {
                     300.0
                 } else {
                     n.map_or(0.0, |n| {
@@ -581,7 +586,7 @@ impl Pill {
                         &p,
                         pos2(tx, y),
                         Align2::LEFT_CENTER,
-                        c,
+                        if cx.v.veil { piece::HIDDEN } else { c },
                         display(15.0),
                         t.text,
                     );
@@ -592,6 +597,17 @@ impl Pill {
                         "Cliquer pour copier",
                         regular(12.0),
                         t.dim,
+                    );
+                } else if cx.v.veil {
+                    ico(ic::EYE_SLASH, t.accent);
+                    text_clip(
+                        &p,
+                        pos2(tx, y),
+                        Align2::LEFT_CENTER,
+                        "Notification, masquée au partage",
+                        semi(13.0),
+                        t.text,
+                        room,
                     );
                 } else {
                     ico(ic::BELL, t.accent);
@@ -724,7 +740,11 @@ impl Pill {
                     &p,
                     pos2(tx, y),
                     Align2::LEFT_CENTER,
-                    vault::spaced(&a.code(at as u64)),
+                    if cx.v.veil {
+                        piece::HIDDEN.into()
+                    } else {
+                        vault::spaced(&a.code(at as u64))
+                    },
                     display(15.0),
                     t.text,
                 );

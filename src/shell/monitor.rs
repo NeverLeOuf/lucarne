@@ -39,7 +39,12 @@ impl Panel for Monitor {
             (
                 "Mémoire",
                 format!("{:.0} %", last(&cx.v.ram) * 100.0),
-                format!("{} sur {}", human(used), human(total)),
+                {
+                    // La même unité n'est dite qu'une fois : la ligne est étroite.
+                    let (a, b) = (human(used), human(total));
+                    let unit = b.rsplit(' ').next().unwrap_or_default();
+                    format!("{} sur {b}", a.strip_suffix(unit).unwrap_or(&a).trim_end())
+                },
                 cx.v.ram.clone(),
             ),
             (

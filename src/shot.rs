@@ -377,6 +377,14 @@ pub fn run(args: &[String]) -> Result<(), String> {
             focus: true,
         })
     }
+    // « --vu » : quelqu'un reçoit l'écran. « bluetooth:arret » : la puce sans son service.
+    if args.iter().any(|a| a == "--vu") {
+        s.get().status.seen_by = vec!["obs".into()]
+    }
+    if name == "bluetooth" && arg == "arret" {
+        let mut d = s.get();
+        (d.status.bt, d.status.bt_off, d.status.bt_dev) = (Some(false), true, None)
+    }
     if name == "micro" {
         s.get().status.mic_by = vec!["Discord".into()]
     }
@@ -494,6 +502,9 @@ pub fn run(args: &[String]) -> Result<(), String> {
                 modifiers: Default::default(),
             })
         }
+        if f == 2 && tool.is_none() {
+            shell.pose(name, arg == "qr")
+        }
         if f == 2
             && tool.is_none()
             && let Some(c) = Cmd::parse(name)
@@ -567,7 +578,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
         if f == 30
             && name != "aimant"
             && name != "depot"
-            && name != "casque"
+            && !matches!(name, "casque" | "net" | "bluetooth")
             && tool.is_none()
             && !arg.is_empty()
             && arg != "media"

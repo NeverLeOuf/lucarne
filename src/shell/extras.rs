@@ -490,7 +490,7 @@ pub(super) fn notch(ui: &Ui) -> i32 {
     } else {
         0
     };
-    ui.data_mut(|x| x.insert_temp(id, (if k != 0 { 0.0 } else { acc }, t)));
+    ui.data_mut(|x| x.insert_temp(id, (acc - 45.0 * k as f32, t)));
     k
 }
 

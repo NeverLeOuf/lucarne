@@ -208,7 +208,9 @@ impl View {
             return None;
         }
         // La caméra passe avant : elle suppose presque toujours le micro, et l'inverse surprend plus.
-        let (g, what, by) = if !s.cam_by.is_empty() {
+        let (g, what, by) = if !s.seen_by.is_empty() {
+            (ic::MONITOR, "Écran partagé", &s.seen_by)
+        } else if !s.cam_by.is_empty() {
             (ic::VIDEO_CAMERA, "Caméra", &s.cam_by)
         } else if !s.mic_by.is_empty() && !s.mic_muted {
             (ic::MICROPHONE, "Micro", &s.mic_by)

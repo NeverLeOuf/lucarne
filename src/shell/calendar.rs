@@ -14,7 +14,6 @@ pub(super) struct Calendar {
     shift: i32,
     pub day: Option<NaiveDate>,
     input: String,
-    wheel: f32,
 }
 /// Un rendez-vous écrit comme on le dit. Sans date, il va au jour sélectionné.
 pub(super) fn written(s: &str, sel: NaiveDate, now: DateTime<Local>) -> Option<Intent> {
@@ -120,14 +119,7 @@ impl Panel for Calendar {
             vec2(r.width() - 24.0, 32.0 + weeks as f32 * 38.0),
         );
         if ui.rect_contains_pointer(grid_r) {
-            let dy = ui.input(|i| i.smooth_scroll_delta().y);
-            if dy.abs() > 0.5 {
-                self.wheel += dy;
-                if self.wheel.abs() >= 38.0 {
-                    self.shift += if self.wheel < 0.0 { 1 } else { -1 };
-                    self.wheel = 0.0;
-                }
-            }
+            self.shift -= notch(ui);
         }
         for d in 1..=n {
             let k = lead + d - 1;

@@ -35,6 +35,8 @@ pub struct Drag {
     pub pos: Option<egui::Pos2>,
     pub drop: Option<egui::Pos2>, // où il a été lâché
     pub due: Option<Instant>,     // lâché, contenu en route
+    pub out: Vec<PathBuf>, // à emporter d'ici vers une autre application : l'hôte s'en charge
+    pub mine: bool,        // ce glisser part de la barre : elle ne se propose pas de le recevoir
     pub files: Vec<PathBuf>,
     pub text: Option<String>,
 }

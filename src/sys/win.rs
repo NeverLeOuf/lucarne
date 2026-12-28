@@ -51,7 +51,7 @@ use windows::{
 const CLASS: PCWSTR = w!("LucarneHost");
 const MSG: u32 = WM_APP + 7;
 pub(super) static STATE: OnceLock<S> = OnceLock::new();
-static HWND_BAR: AtomicIsize = AtomicIsize::new(0);
+pub(super) static HWND_BAR: AtomicIsize = AtomicIsize::new(0);
 static PREV: AtomicIsize = AtomicIsize::new(0);
 static HIDDEN: AtomicBool = AtomicBool::new(false);
 static STOPPING: AtomicBool = AtomicBool::new(false);
@@ -331,6 +331,22 @@ pub fn alt_space(_: bool) -> Result<(), String> {
 }
 pub fn search_key() -> String {
     "Alt+Espace".into()
+}
+/// La fenêtre se voit à l'écran, mais aucun partage ni enregistrement ne la reçoit. Demande Windows 10 2004 ; avant, sans effet.
+pub fn shield(f: &eframe::Frame, on: bool) {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    static NOW: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if NOW.load(Relaxed) == on {
+        return;
+    }
+    let Ok(RawWindowHandle::Win32(h)) = f.window_handle().map(|h| h.as_raw()) else {
+        return;
+    };
+    let how = if on { WDA_EXCLUDEFROMCAPTURE } else { WDA_NONE };
+    unsafe {
+        let _ = SetWindowDisplayAffinity(hw(h.hwnd.get()), how);
+    }
+    NOW.store(on, Relaxed)
 }
 
 // ---------- fenêtre de la barre ----------

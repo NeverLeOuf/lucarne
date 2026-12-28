@@ -623,6 +623,16 @@ pub fn all(c: &Config) -> Vec<Knob> {
         flip(|c| &mut c.headset),
     );
     add(
+        true,
+        Flip,
+        U,
+        "discreet",
+        "Discrète quand on partage l'écran",
+        "anti-fuite confidentialité masquer cacher codes notes notifications obs discord zoom meet partage enregistrement",
+        ic::EYE_SLASH,
+        flip(|c| &mut c.discreet),
+    );
+    add(
         linux,
         Flip,
         U,

@@ -83,10 +83,12 @@ struct Win {
     t: Theme,
     z: f32,
     worn: crate::fonts::Worn,
+    #[cfg(windows)]
+    private: bool, // des notes : jamais dans un partage d'écran
     paste: crate::services::Paste,
 }
 impl eframe::App for Win {
-    fn ui(&mut self, ui: &mut egui::Ui, _: &mut eframe::Frame) {
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let t = theme(&self.s);
         if t != self.t {
             self.t = t;
@@ -106,6 +108,8 @@ impl eframe::App for Win {
             drop(d);
             self.worn.follow(ui.ctx(), &f)
         }
+        #[cfg(windows)]
+        crate::sys::shield(_frame, self.private && self.s.get().cfg.discreet);
         if crate::guard::catch(|| self.tool.ui(ui)).is_none() {
             self.fell(ui.ctx())
         }
@@ -194,6 +198,13 @@ pub fn run(name: &str, arg: &str) -> Result<(), String> {
             if matches!(&*name, "files" | "photos") {
                 crate::services::spawn("vignettes", || crate::services::trim_thumbs(100 << 20))
             }
+            #[cfg(windows)]
+            let private = name == "notes";
+            #[cfg(target_os = "linux")]
+            if name == "notes" {
+                let l = look.clone();
+                crate::guard::service("ecran-vu", move || crate::sys::cast_loop(&l))
+            }
             let t = theme(&look);
             t.apply(&cc.egui_ctx);
             let (c, l) = (cc.egui_ctx.clone(), look.clone());
@@ -207,6 +218,8 @@ pub fn run(name: &str, arg: &str) -> Result<(), String> {
                 t,
                 z: 0.0,
                 worn,
+                #[cfg(windows)]
+                private,
                 paste: Default::default(),
             }))
         }),
