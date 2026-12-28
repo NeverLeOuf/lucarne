@@ -53,6 +53,10 @@ mod sound;
 mod tray;
 #[cfg(target_os = "linux")]
 pub use tray::{replace_panel, tray_icon};
+#[cfg(target_os = "linux")]
+pub mod portal;
+#[cfg(target_os = "linux")]
+pub use portal::pick_file;
 #[cfg(windows)]
 mod ask_win;
 #[cfg(windows)]

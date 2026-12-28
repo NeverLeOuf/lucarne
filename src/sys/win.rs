@@ -1274,6 +1274,26 @@ fn shell_open(what: &str, args: Option<&str>) -> Result<(), String> {
         Err(format!("Impossible d'ouvrir {what}"))
     }
 }
+/// Fait choisir un fichier. Rien : renoncé. Attend la personne : jamais depuis l'interface.
+pub fn pick_file(title: &str) -> Result<Option<PathBuf>, String> {
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        let d: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_ALL)
+            .map_err(|e| e.message().to_string())?;
+        let _ = d.SetTitle(&HSTRING::from(title));
+        // Fermée sans choix, elle rend une erreur : ce n'en est pas une.
+        if d.Show(None).is_err() {
+            return Ok(None);
+        }
+        let p = d
+            .GetResult()
+            .and_then(|i| i.GetDisplayName(SIGDN_FILESYSPATH))
+            .map_err(|e| e.message().to_string())?;
+        let s = p.to_string();
+        CoTaskMemFree(Some(p.0 as *const _));
+        Ok(s.ok().map(PathBuf::from))
+    }
+}
 /// La fenêtre « Arrêter Windows », celle d'Alt+F4 sur le bureau : elle demande avant d'éteindre.
 fn power() -> Result<(), String> {
     unsafe {

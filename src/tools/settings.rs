@@ -402,6 +402,10 @@ fn tile(
     );
     resp
 }
+/// Largeur d'un champ où l'on colle une adresse, son bouton « Ajouter » à côté.
+fn field_w(ui: &Ui) -> f32 {
+    (ui.available_width() - 124.0).clamp(180.0, 440.0)
+}
 /// Les barres toutes prêtes, en images ; ce que chacune fait s'écrit dessous. `big` : seules sur leur page, par deux.
 fn preset_tiles(ui: &mut Ui, t: &Theme, art: &Theme, c: &mut Config, big: bool) {
     let now = c.preset_now();
@@ -1864,7 +1868,7 @@ impl Settings {
                     let e = ui.add(
                         TextEdit::singleline(name)
                             .char_limit(40)
-                            .desired_width(300.0)
+                            .desired_width(field_w(ui))
                             .margin(Margin::symmetric(8, 8))
                             .background_color(t.raised)
                             .hint_text("Perso, Travail, Famille…"),
@@ -1884,7 +1888,7 @@ impl Settings {
                 let e = ui.add(
                     TextEdit::singleline(&mut self.feed)
                         .password(true)
-                        .desired_width(300.0)
+                        .desired_width(field_w(ui))
                         .margin(Margin::symmetric(8, 8))
                         .background_color(t.raised)
                         .hint_text("Colle ici l'adresse iCal"),
@@ -2148,11 +2152,10 @@ impl Settings {
                     }
                 });
             }
-            let field_w = (ui.available_width() - 110.0).clamp(180.0, 320.0);
             ui.horizontal(|ui| {
                 ui.add(
                     TextEdit::singleline(&mut self.root)
-                        .desired_width(field_w)
+                        .desired_width(field_w(ui))
                         .margin(Margin::symmetric(8, 8))
                         .background_color(t.raised)
                         .hint_text("Autre dossier à indexer"),
@@ -2215,7 +2218,7 @@ impl Settings {
             if self.c.weather {
                 ui.add(
                     TextEdit::singleline(&mut self.c.city)
-                        .desired_width((ui.available_width() - 24.0).clamp(180.0, 320.0))
+                        .desired_width(field_w(ui))
                         .margin(Margin::symmetric(8, 8))
                         .background_color(t.raised)
                         .hint_text("Ta ville"),

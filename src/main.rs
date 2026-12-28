@@ -33,6 +33,8 @@ mod tools;
 mod ui;
 mod update;
 mod vault;
+#[cfg(target_os = "linux")]
+mod webcam;
 
 const HELP: &str = "lucarne                     lance la barre
 lucarne search|launcher|switch|clip|hub|quick|calendar|monitor|desks|agents|codes

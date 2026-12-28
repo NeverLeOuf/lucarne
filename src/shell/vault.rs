@@ -2,7 +2,7 @@
 use super::*;
 use crate::{
     mail::{self, MailConfig, MailProvider},
-    vault::{self, Hush, State, Wanted},
+    vault::{self, Hush, State, Wanted, import},
 };
 use std::sync::{Arc, Mutex};
 use zeroize::Zeroizing;
@@ -16,14 +16,26 @@ const SMS: &str = if cfg!(windows) {
     "Codes par SMS : relie un Android avec KDE Connect, ils s'affichent dans l'encoche. Un iPhone ne les donne pas à Linux."
 };
 
+/// Range ce qui vient d'être lu, le dit, et répond s'il reste des QR codes au même export.
+fn tell(s: &S, h: import::Haul) -> Result<bool, String> {
+    let more = h.part.is_some_and(|(_, i, n)| i + 1 < n);
+    s.toast(import::keep(s, h)?);
+    Ok(more)
+}
 #[derive(Default)]
 struct ScanSlot {
     busy: bool,
-    done: Option<Result<String, String>>,
+    /// Lu, et s'il manque encore des QR codes au même export.
+    done: Option<Result<bool, String>>,
+    /// Une webcam lisible est branchée.
+    cam: bool,
 }
 
 pub(super) struct Codes {
     adding: bool,
+    importing: bool, // depuis une autre application
+    #[cfg(target_os = "linux")]
+    cam: Option<(crate::webcam::Cam, Option<TextureHandle>)>,
     mail_wizard: bool,
     site: String,
     key: String,
@@ -43,6 +55,9 @@ impl Default for Codes {
     fn default() -> Self {
         Self {
             adding: false,
+            importing: false,
+            #[cfg(target_os = "linux")]
+            cam: None,
             mail_wizard: false,
             site: String::new(),
             key: String::new(),
@@ -61,7 +76,9 @@ impl Default for Codes {
 }
 impl Codes {
     fn form(&self, v: &vault::Vault) -> bool {
-        !self.mail_wizard && (self.adding || (v.state == State::Ready && v.list.is_empty()))
+        !self.mail_wizard
+            && !self.importing
+            && (self.adding || (v.state == State::Ready && v.list.is_empty()))
     }
     fn clear(&mut self) {
         zeroize::Zeroize::zeroize(&mut self.key);
@@ -69,7 +86,27 @@ impl Codes {
         self.site.clear();
         self.err = None;
         self.adding = false;
+        self.importing = false;
+        #[cfg(target_os = "linux")]
+        {
+            self.cam = None
+        }
         self.mail_wizard = false;
+    }
+    fn open_import(&mut self, cx: &Look) {
+        self.clear();
+        self.importing = true;
+        #[cfg(target_os = "linux")]
+        {
+            let (slot, s) = (self.scan.clone(), cx.s.clone());
+            spawn("webcams", move || {
+                let on = !crate::webcam::list().is_empty();
+                slot.lock().unwrap_or_else(|e| e.into_inner()).cam = on;
+                s.wake()
+            })
+        }
+        #[cfg(windows)]
+        let _ = cx;
     }
     fn open_mail_wizard(&mut self, cx: &Look) {
         self.clear();
@@ -93,31 +130,14 @@ impl Codes {
         self.err = None;
         let slot = self.scan.clone();
         let s = cx.s.clone();
-        cx.s.toast("Encadre le QR code affiché par le site");
+        cx.s.toast("Encadre le QR code à lire");
         spawn("qr-2fa", move || {
-            let res = crate::qr::scan_screen_otp();
-            if let Ok(uri) = &res {
-                match vault::add(&s, "", uri) {
-                    Ok(()) => {
-                        let site = vault::parse("", uri)
-                            .map(|a| a.site)
-                            .unwrap_or_else(|_| "compte".into());
-                        s.toast(format!("Compte 2FA ajouté : {site}"));
-                        let mut st = slot.lock().unwrap_or_else(|e| e.into_inner());
-                        st.busy = false;
-                        st.done = Some(Ok(site));
-                    }
-                    Err(e) => {
-                        let mut st = slot.lock().unwrap_or_else(|e| e.into_inner());
-                        st.busy = false;
-                        st.done = Some(Err(e));
-                    }
-                }
-            } else {
-                let mut st = slot.lock().unwrap_or_else(|e| e.into_inner());
-                st.busy = false;
-                st.done = Some(res);
-            }
+            let r = crate::qr::scan_screen()
+                .and_then(import::codes)
+                .and_then(|h| tell(&s, h));
+            let mut st = slot.lock().unwrap_or_else(|e| e.into_inner());
+            (st.busy, st.done) = (false, Some(r));
+            drop(st);
             s.wake();
         });
     }
@@ -128,7 +148,12 @@ impl Codes {
         };
         if let Some(res) = done {
             match res {
-                Ok(_) => self.clear(),
+                // La suite de l'export attend : on reste là où l'on en était.
+                Ok(more) => {
+                    if !(more && self.importing) {
+                        self.clear()
+                    }
+                }
                 Err(e) => self.err = Some(e),
             }
         }
@@ -150,8 +175,15 @@ impl Panel for Codes {
                 _ => 16.0,
             };
             378.0 + extra
+        } else if self.importing {
+            #[cfg(target_os = "linux")]
+            if self.cam.is_some() {
+                return vec2(464.0, 420.0f32.min(cx.high - 2.0 * cx.band - BACK));
+            }
+            let cam = self.scan.lock().unwrap_or_else(|e| e.into_inner()).cam;
+            if cam { 392.0 } else { 348.0 }
         } else if self.form(v) {
-            444.0
+            488.0
         } else if v.state != State::Ready {
             176.0
         } else {
@@ -179,7 +211,7 @@ impl Panel for Codes {
         self.clear()
     }
     fn back(&mut self) -> bool {
-        let had = self.adding || self.mail_wizard || self.gone.is_some();
+        let had = self.adding || self.importing || self.mail_wizard || self.gone.is_some();
         self.clear();
         self.gone = None;
         had
@@ -195,6 +227,8 @@ impl Panel for Codes {
             Align2::LEFT_CENTER,
             if self.mail_wizard {
                 "Codes reçus par e-mail"
+            } else if self.importing {
+                "Importer mes comptes"
             } else {
                 "Codes de connexion"
             },
@@ -203,6 +237,9 @@ impl Panel for Codes {
         );
         if self.mail_wizard {
             return self.draw_mail_wizard(ui, r, cx);
+        }
+        if self.importing && v.state == State::Ready {
+            return self.draw_import(ui, r, scanning, cx);
         }
         if self.form(&v) {
             return self.draw_form(ui, r, !v.list.is_empty(), scanning, cx);
@@ -374,7 +411,7 @@ impl Panel for Codes {
                 StrokeKind::Outside,
             );
         }
-        if cx.chip(ui, plus, "Saisir une clé", "ajouter") || self.sel == n && enter {
+        if cx.chip(ui, plus, "Ajouter…", "ajouter") || self.sel == n && enter {
             self.clear();
             (self.adding, self.focus) = (true, true)
         }
@@ -579,8 +616,20 @@ impl Codes {
             self.open_mail_wizard(cx);
             return;
         }
-        say(ui, top_y + 92.0, SMS, t.dim);
-        top_y += 88.0;
+        if action_pill(
+            ui,
+            wide(top_y + 88.0),
+            ic::DOWNLOAD_SIMPLE,
+            "Importer depuis Google Authenticator / Authy",
+            false,
+            "form-import",
+            &t,
+        ) {
+            self.open_import(cx);
+            return;
+        }
+        say(ui, top_y + 136.0, SMS, t.dim);
+        top_y += 132.0;
         say(
             ui,
             top_y + 44.0,
@@ -637,24 +686,8 @@ impl Codes {
                 t.dim,
             ),
         }
-        let q = Rect::from_min_size(pos2(l, cx.brim - 48.0), vec2(96.0, 32.0));
-        let enter = ui.is_enabled() && ui.input(|i| i.key_pressed(Key::Enter));
-        if cx.chip(ui, q, "Ajouter", "garder") || enter && !self.key.trim().is_empty() {
-            match vault::add(cx.s, &self.site, &self.key) {
-                Ok(()) => self.clear(),
-                Err(e) => self.err = Some(e),
-            }
-        }
-        let mut next_x = q.right() + 8.0;
-        if back {
-            let cancel_r = Rect::from_min_size(pos2(next_x, cx.brim - 48.0), vec2(92.0, 32.0));
-            if cx.chip(ui, cancel_r, "Annuler", "annuler") {
-                self.clear()
-            }
-            next_x = cancel_r.right() + 8.0;
-        }
-        // Action directe sur l'état vide : coller la dernière copie texte déjà en mémoire (zéro blocage UI).
-        let clip_hint =
+        // La dernière copie texte, déjà en mémoire : la coller ne fait rien attendre.
+        let clip =
             cx.s.get()
                 .clips
                 .front()
@@ -662,40 +695,207 @@ impl Codes {
                 .map(str::trim)
                 .filter(|s| !s.is_empty() && s.len() <= 512)
                 .map(str::to_owned);
+        #[derive(Clone, Copy, PartialEq)]
+        enum Do {
+            Add,
+            Leave,
+            Link,
+            Paste,
+            Show,
+        }
+        let mut all = vec![(Do::Add, "Ajouter")];
         if self.key.is_empty() && cx.v.caught.is_some() {
-            let wide = (r.right() - 16.0 - next_x).min(168.0);
-            let q = Rect::from_min_size(pos2(next_x, cx.brim - 48.0), vec2(wide, 32.0));
-            if cx.chip(ui, q, "Ajouter le lien copié", "lien-copie") {
+            all.push((Do::Link, "Ajouter le lien copié"))
+        } else if self.key.is_empty() && clip.is_some() {
+            all.push((Do::Paste, "Coller la copie"))
+        } else if !back && !cx.v.cfg.vault {
+            all.push((Do::Show, "Activer dans l'encoche"))
+        }
+        if back {
+            all.push((Do::Leave, "Annuler"))
+        }
+        let enter = ui.is_enabled() && ui.input(|i| i.key_pressed(Key::Enter));
+        let mut run = (enter && !self.key.trim().is_empty()).then_some(Do::Add);
+        // Parts égales, sur toute la largeur.
+        let part = (w - 8.0 * (all.len() - 1) as f32) / all.len() as f32;
+        for (i, (what, name)) in all.into_iter().enumerate() {
+            let q = Rect::from_min_size(
+                pos2(l + i as f32 * (part + 8.0), cx.brim - 48.0),
+                vec2(part, 32.0),
+            );
+            if cx.chip(ui, q, name, name) {
+                run = Some(what)
+            }
+        }
+        match run {
+            Some(Do::Add) => match vault::add(cx.s, &self.site, &self.key) {
+                Ok(()) => self.clear(),
+                Err(e) => self.err = Some(e),
+            },
+            Some(Do::Leave) => self.clear(),
+            Some(Do::Link) => {
                 vault::accept(cx.s);
                 self.clear()
             }
-        } else if self.key.is_empty()
-            && let Some(clip) = clip_hint
-        {
-            let paste_w = (r.right() - 16.0 - next_x).min(156.0);
-            if paste_w >= 110.0
-                && cx.chip(
-                    ui,
-                    Rect::from_min_size(pos2(next_x, cx.brim - 48.0), vec2(paste_w, 32.0)),
-                    "Coller la copie",
-                    "coller-cle",
-                )
-            {
-                self.key = clip;
-                self.err = None;
+            Some(Do::Paste) => {
+                self.key = clip.unwrap_or_default();
+                self.err = None
             }
-        } else if !back && !cx.v.cfg.vault {
-            let on_w = (r.right() - 16.0 - next_x).min(188.0);
-            if on_w >= 120.0
-                && cx.chip(
-                    ui,
-                    Rect::from_min_size(pos2(next_x, cx.brim - 48.0), vec2(on_w, 32.0)),
-                    "Activer dans l'encoche",
-                    "activer-coffre",
-                )
-            {
-                cx.s.set(|c| c.vault = true);
+            Some(Do::Show) => cx.s.set(|c| c.vault = true),
+            None => {}
+        }
+    }
+    /// Ses comptes, d'un coup, depuis une autre application.
+    fn draw_import(&mut self, ui: &mut Ui, r: Rect, scanning: bool, cx: &mut Cx) {
+        let t = cx.t;
+        let (l, w) = (r.left() + 16.0, r.width() - 32.0);
+        let say = |ui: &Ui, y: f32, s: &str, c: Color32| {
+            let g = ui.painter().layout(s.to_owned(), regular(12.0), c, w - 8.0);
+            let h = g.size().y;
+            ui.painter().galley(pos2(l + 4.0, y), g, c);
+            y + h
+        };
+        // Le signe du menu vient de la police d'icônes : celle du texte ne l'a pas toujours.
+        let mut job = egui::text::LayoutJob::default();
+        job.wrap.max_width = w - 8.0;
+        for (s, f) in [
+            ("Sur Google Authenticator : Menu ", regular(12.0)),
+            (ic::LIST, icon(12.0)),
+            (
+                if cfg!(windows) {
+                    " → Transférer des comptes → Exporter.\nPrends le QR code en photo, puis choisis cette photo ci-dessous."
+                } else {
+                    " → Transférer des comptes → Exporter.\nScanne le QR code avec ta webcam ou une capture."
+                },
+                regular(12.0),
+            ),
+        ] {
+            job.append(s, 0.0, egui::TextFormat::simple(f, t.text));
+        }
+        let g = ui.painter().layout_job(job);
+        let mut y = r.top() + 52.0 + g.size().y + 12.0;
+        ui.painter()
+            .galley(pos2(l + 4.0, r.top() + 52.0), g, t.text);
+        let leave = Rect::from_min_size(pos2(l, cx.brim - 48.0), vec2(w, 32.0));
+        #[cfg(target_os = "linux")]
+        if let Some((cam, tex)) = &mut self.cam {
+            let (image, line, over) = {
+                let mut v = cam.view();
+                (v.image.take(), v.say.clone(), v.over.take())
+            };
+            if let Some(i) = image {
+                match tex {
+                    Some(x) => x.set(i, Default::default()),
+                    None => *tex = Some(ui.ctx().load_texture("webcam", i, Default::default())),
+                }
             }
+            let q = Rect::from_min_size(pos2(l, y), vec2(w, (w * 9.0 / 16.0).min(220.0)));
+            rr(ui.painter(), q, R_CARD, t.raised);
+            match tex {
+                Some(x) => cover(ui.painter(), q, R_CARD, x, 1.0),
+                None => {
+                    text(
+                        ui.painter(),
+                        q.center(),
+                        Align2::CENTER_CENTER,
+                        "Ouverture de la webcam…",
+                        regular(12.0),
+                        t.dim,
+                    );
+                }
+            }
+            say(
+                ui,
+                q.bottom() + 8.0,
+                if line.is_empty() {
+                    "Montre le QR code à la webcam, bien en face."
+                } else {
+                    &line
+                },
+                t.dim,
+            );
+            match over {
+                Some(Ok(())) => return self.clear(),
+                Some(Err(e)) => (self.cam, self.err) = (None, Some(e)),
+                None => {
+                    if cx.chip(ui, leave, "Arrêter la webcam", "webcam non") {
+                        self.cam = None
+                    }
+                }
+            }
+            return;
+        }
+        let mut wide = |ui: &Ui, ico: &str, name: &str, first: bool| {
+            let q = Rect::from_min_size(pos2(l, y), vec2(w, 36.0));
+            y += 44.0;
+            action_pill(ui, q, ico, name, first, name, &t)
+        };
+        #[cfg(target_os = "linux")]
+        let cam = self.scan.lock().unwrap_or_else(|e| e.into_inner()).cam;
+        #[cfg(windows)]
+        let cam = false;
+        #[cfg(target_os = "linux")]
+        if cam && wide(ui, ic::VIDEO_CAMERA, "Scanner avec ma webcam", true) {
+            let (s, w) = (cx.s.clone(), cx.s.clone());
+            self.err = None;
+            let open = crate::webcam::Cam::open(
+                move || w.wake(),
+                move |c| {
+                    let more = tell(&s, import::codes(c)?)?;
+                    Ok(("Lu. Passe au QR code suivant.".into(), more))
+                },
+            );
+            self.cam = Some((open, None));
+            return;
+        }
+        let shot = if scanning {
+            "Encadre le QR code…"
+        } else {
+            "Capturer le QR code à l'écran"
+        };
+        if wide(ui, ic::CAMERA, shot, !cam) && !scanning {
+            self.start_scan(cx)
+        }
+        if wide(
+            ui,
+            ic::FOLDER_OPEN,
+            "Choisir un fichier ou une photo…",
+            false,
+        ) {
+            // La fenêtre du bureau doit pouvoir passer devant : le panneau lui laisse la place, et le résultat vient dans l'encoche.
+            let s = cx.s.clone();
+            spawn("import-2fa", move || {
+                let r = crate::sys::pick_file("Importer des comptes 2FA").and_then(|p| match p {
+                    Some(p) => import::file(&p).and_then(|h| import::keep(&s, h)).map(Some),
+                    None => Ok(None),
+                });
+                match r {
+                    Ok(Some(say)) => {
+                        s.toast(format!("{say}. Supprime ce fichier, il contient tes clés"))
+                    }
+                    Ok(None) => {}
+                    Err(e) => s.toast(e),
+                }
+            });
+            cx.go(Open::None)
+        }
+        let y = say(
+            ui,
+            y + 4.0,
+            "Fichiers acceptés, sans mot de passe : 2FAS, Aegis, Bitwarden, Proton Pass (.json), ou une liste de liens otpauth:// (.txt).",
+            t.dim,
+        );
+        say(
+            ui,
+            y + 8.0,
+            "Authy ne sait pas exporter : sur chaque site, affiche de nouveau le QR code de la connexion en deux étapes, puis capture-le ici.",
+            t.dim,
+        );
+        if let Some(e) = &self.err {
+            say(ui, cx.brim - 76.0, e, t.warn);
+        }
+        if cx.chip(ui, leave, "Retour", "import retour") {
+            self.clear()
         }
     }
     fn draw_mail_wizard(&mut self, ui: &mut Ui, r: Rect, cx: &mut Cx) {
