@@ -502,6 +502,41 @@ pub fn stop() {
     }
 }
 
+/// Les programmes reliés à ce port de ce PC.
+pub fn peers(port: u16) -> Vec<u32> {
+    // Adresse distante 127.0.0.1, et liaison établie.
+    let to = format!("0100007F:{port:04X}");
+    let socks: HashSet<String> = read("/proc/net/tcp")
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|l| {
+            let v: Vec<&str> = l.split_whitespace().collect();
+            let on = v.get(2) == Some(&to.as_str()) && v.get(3) == Some(&"01");
+            v.get(9)
+                .filter(|_| on)
+                .map(|inode| format!("socket:[{inode}]"))
+        })
+        .collect();
+    if socks.is_empty() {
+        return vec![];
+    }
+    std::fs::read_dir("/proc")
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| e.file_name().to_str()?.parse::<u32>().ok())
+        .filter(|p| {
+            // Les programmes des autres comptes ne se lisent pas : ils n'ont rien à faire ici.
+            std::fs::read_dir(format!("/proc/{p}/fd"))
+                .into_iter()
+                .flatten()
+                .flatten()
+                .filter_map(|f| std::fs::read_link(f.path()).ok())
+                .any(|l| l.to_str().is_some_and(|l| socks.contains(l)))
+        })
+        .collect()
+}
+
 // ---------- raccourcis globaux ----------
 const ALT: i32 = 0x0800_0000;
 const META: i32 = 0x1000_0000;

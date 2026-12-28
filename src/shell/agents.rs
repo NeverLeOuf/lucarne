@@ -29,6 +29,9 @@ impl Seen {
     }
     pub fn look(&mut self, v: &View) {
         let list = &v.agents.list;
+        if list.iter().any(|a| a.t3) {
+            crate::agents::t3::note(&v.windows)
+        }
         self.0.retain(|x| list.iter().any(|a| a.id == x.0));
         for a in list
             .iter()

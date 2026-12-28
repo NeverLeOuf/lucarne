@@ -1251,6 +1251,36 @@ fn follow(root: &Path, tx: &std::sync::mpsc::Sender<Option<PathBuf>>) {
     }
 }
 
+/// Les programmes reliés à ce port de ce PC.
+pub fn peers(port: u16) -> Vec<u32> {
+    use windows::Win32::NetworkManagement::IpHelper::*;
+    unsafe {
+        let ask = |b: Option<*mut core::ffi::c_void>, n: &mut u32| {
+            GetExtendedTcpTable(b, n, false, 2, TCP_TABLE_OWNER_PID_CONNECTIONS, 0) // 2 : IPv4
+        };
+        let mut n = 0;
+        ask(None, &mut n);
+        n += 4096; // il peut s'en ouvrir entre les deux
+        let mut buf = vec![0u32; n as usize / 4 + 1];
+        if ask(Some(buf.as_mut_ptr().cast()), &mut n) != 0 {
+            return vec![];
+        }
+        // Un compte, puis six nombres par liaison : état, adresse et port d'ici, adresse et port de là-bas, programme.
+        let rows = buf.first().copied().unwrap_or(0) as usize;
+        buf[1..]
+            .as_chunks::<6>()
+            .0
+            .iter()
+            .take(rows)
+            .filter(|r| {
+                r[0] == 5
+                    && r[3] == u32::from_ne_bytes([127, 0, 0, 1])
+                    && (r[4] as u16).swap_bytes() == port
+            })
+            .map(|r| r[5])
+            .collect()
+    }
+}
 /// Chaque changement de nom dans ce dossier : ce qui s'est passé (2 parti, 4 ancien nom, 5 nouveau nom), et le nom.
 pub fn names(dir: &Path, mut f: impl FnMut(Vec<(u32, String)>)) {
     unsafe {

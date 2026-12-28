@@ -24,18 +24,48 @@ pub fn window<'a>(folder: &str, wins: &'a [Win]) -> Option<&'a Win> {
 pub fn on(folder: &str, w: &Win) -> bool {
     folder.is_empty() || w.title.to_lowercase().contains(&folder.to_lowercase())
 }
-/// Son adresse sur ce PC, si elle répond.
-pub fn address() -> Option<String> {
-    let p = dirs::home_dir()?.join(".t3/userdata/server-runtime.json");
-    let o = local(&peek::<Value>(&p)?)?;
-    let at = o.trim_start_matches("http://").parse().ok()?;
-    std::net::TcpStream::connect_timeout(&at, Duration::from_millis(500)).ok()?;
-    Some(o)
+/// La fenêtre où on l'a vue pour la dernière fois.
+static LAST: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+pub fn note(wins: &[Win]) {
+    if let Some(w) = window("", wins) {
+        let mut l = LAST.lock().unwrap_or_else(|e| e.into_inner());
+        if *l != w.id {
+            l.clone_from(&w.id)
+        }
+    }
 }
-/// Toujours ce PC : l'adresse écrite dans le fichier ne peut mener ailleurs.
-fn local(v: &Value) -> Option<String> {
-    let port = u16::try_from(v["port"].as_u64()?).ok().filter(|p| *p > 0)?;
-    Some(format!("http://127.0.0.1:{port}"))
+/// Son onglet est derrière un autre, et aucun titre ne la nomme : la fenêtre du navigateur qui lui parle.
+/// À appeler hors de l'interface : cela interroge le système.
+pub fn behind(wins: &[Win]) -> Option<String> {
+    let v: Value = peek(&dirs::home_dir()?.join(".t3/userdata/server-runtime.json"))?;
+    let port = port(&v)?;
+    let server = v["pid"].as_u64().unwrap_or(0) as u32;
+    let mut procs = Procs::default();
+    let owners: Vec<u32> = crate::sys::peers(port)
+        .into_iter()
+        .filter_map(|p| {
+            let up = procs.above(p);
+            // Un agent qu'elle a lancé lui parle aussi : il vit dans son terminal, pas dans un navigateur.
+            (server == 0 || !up.contains(&server)).then_some(up)
+        })
+        .filter_map(|up| up.into_iter().find(|p| wins.iter().any(|w| w.pid == *p)))
+        .collect();
+    pick(
+        &owners,
+        &LAST.lock().unwrap_or_else(|e| e.into_inner()),
+        wins,
+    )
+}
+/// Un navigateur ouvre souvent plusieurs fenêtres : celle où on l'a vue, sinon la première.
+fn pick(owners: &[u32], last: &str, wins: &[Win]) -> Option<String> {
+    let mine = || wins.iter().filter(|w| owners.contains(&w.pid));
+    mine()
+        .find(|w| w.id == last)
+        .or_else(|| mine().next())
+        .map(|w| w.id.clone())
+}
+fn port(v: &Value) -> Option<u16> {
+    u16::try_from(v["port"].as_u64()?).ok().filter(|p| *p > 0)
 }
 
 /// Depuis quand elle dit travailler, en secondes ; 0 : elle se repose.
@@ -171,11 +201,42 @@ mod tests {
         assert_eq!(t("inconnu", &wins).as_deref(), Some(&*wins[1].title));
         assert_eq!(t("lucarne", &wins[..1]), None, "pas son terminal");
     }
+    /// Jamais un nouvel onglet : la fenêtre du navigateur qui lui parle, même si son titre dit autre chose.
     #[test]
-    fn adresse_locale() {
-        let v = serde_json::json!({"port": 3773, "origin": "http://ailleurs.example"});
-        assert_eq!(local(&v).as_deref(), Some("http://127.0.0.1:3773"));
-        assert_eq!(local(&serde_json::json!({"port": 99999})), None);
+    fn onglet_derriere() {
+        let of = |id: &str, pid| Win {
+            pid,
+            ..win(id, "helium")
+        };
+        let wins = [of("Météo", 5), of("Vidéo", 7), of("Courrier", 7)];
+        let p = |o: &[u32], last| pick(o, last, &wins);
+        assert_eq!(p(&[7], "").as_deref(), Some("Vidéo"));
+        assert_eq!(p(&[7], "Courrier").as_deref(), Some("Courrier"));
+        assert_eq!(
+            p(&[7], "Météo").as_deref(),
+            Some("Vidéo"),
+            "pas le bon programme"
+        );
+        assert_eq!(p(&[], "Courrier"), None, "fermé depuis");
+        assert_eq!(port(&serde_json::json!({"port": 3773})), Some(3773));
+        assert_eq!(port(&serde_json::json!({"port": 99999})), None);
+    }
+    /// Sur ce PC : à lancer à la main, T3 Code ouvert.
+    #[test]
+    #[ignore = "demande T3 Code ouvert"]
+    fn navigateur_reel() {
+        let v: Value = peek(
+            &dirs::home_dir()
+                .unwrap()
+                .join(".t3/userdata/server-runtime.json"),
+        )
+        .unwrap();
+        let t = std::time::Instant::now();
+        let mut procs = Procs::default();
+        for p in crate::sys::peers(port(&v).unwrap()) {
+            println!("{p} : {:?}", procs.above(p))
+        }
+        println!("{:?}", t.elapsed());
     }
     #[test]
     fn t3_parle_pour_les_muets() {
