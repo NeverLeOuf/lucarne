@@ -206,7 +206,7 @@ Si rien ne peut recevoir le texte, il reste copié et l'encoche le dit. Une appl
 - Les images reçues ou déposées sont lues sur place pour y chercher un QR code 2FA. Rien ne quitte le PC.
 - Mots de passe pour application et clés 2FA : dans le trousseau du système. Adresses d'agenda : dans `~/.config/lucarne/agendas.json`, lisible par toi seul.
 - Tâches, notes et récents : `~/.local/share/lucarne/store.json`, en clair ; n'y garde pas de mot de passe. L'historique du presse-papiers reste en mémoire vive ; ce que les gestionnaires de mots de passe marquent n'y entre pas.
-- Pour coller à ta place, Lucarne demande à KDE le droit d'appuyer sur des touches. Elle n'envoie que Ctrl+V ou Ctrl+Maj+V, après ton Entrée.
+- Pour coller à ta place, Lucarne demande à KDE le droit d'appuyer sur des touches. Elle n'envoie que Ctrl+V ou Ctrl+Maj+V, quand tu choisis une ligne.
 - La liste des noms de fichiers, sans leur contenu, est gardée dans `~/.cache/lucarne`.
 
 ## Limites connues

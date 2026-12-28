@@ -184,7 +184,7 @@ unsafe extern "system" fn wndproc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRES
         // Une fenêtre demande qu'on la regarde : son icône clignoterait dans la barre des tâches.
         m if m == CALLS.load(Relaxed) && w.0 as u32 == HSHELL_REDRAW | HSHELL_HIGHBIT => {
             let top = unsafe { GetAncestor(hw(l.0), GA_ROOTOWNER) };
-            let new = top != unsafe { GetForegroundWindow() }
+            let new = top != unsafe { GetAncestor(GetForegroundWindow(), GA_ROOTOWNER) }
                 && ASKING
                     .lock()
                     .unwrap_or_else(|e| e.into_inner())
@@ -267,7 +267,11 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
             let alt = k.flags.contains(LLKHF_ALTDOWN) || w.0 as u32 == WM_SYSKEYDOWN;
             if vk == VK_LWIN || vk == VK_RWIN {
                 if down {
-                    if !WIN.swap(true, Relaxed) {
+                    // Le verrouillage a pu avaler le relâchement d'avant : si aucune n'était tenue, c'est un nouvel appui.
+                    let fresh = ![VK_LWIN, VK_RWIN]
+                        .iter()
+                        .any(|k| unsafe { GetAsyncKeyState(k.0 as i32) } < 0);
+                    if !WIN.swap(true, Relaxed) || fresh {
                         ALONE.store(true, Relaxed)
                     }
                 } else {
@@ -732,7 +736,7 @@ impl Bubble {
     pub(super) fn volume(&self) {
         let mut b = self.0.lock().unwrap_or_else(|e| e.into_inner());
         b.0 = Some(Instant::now());
-        let seen = b.1.filter(|w| w.0.elapsed() < Self::NEAR);
+        let seen = b.1.take().filter(|w| w.0.elapsed() < Self::NEAR);
         drop(b);
         if let Some((_, h)) = seen {
             Self::hide(h)
@@ -866,10 +870,18 @@ fn win_loop(s: &S) {
             let _ = EnumWindows(Some(each), LPARAM(&mut v as *mut _ as isize));
             GetForegroundWindow()
         };
+        // Un clic sur la barre lui donne la main avant que le panneau ne s'ouvre : la fenêtre d'avant se retient ici.
+        if v.contains(&fg) && fg.0 as isize != HWND_BAR.load(Relaxed) {
+            PREV.store(fg.0 as isize, Relaxed)
+        }
         // Regardée ou fermée, elle ne demande plus rien.
         let asking = {
             let mut a = ASKING.lock().unwrap_or_else(|e| e.into_inner());
-            a.retain(|i| *i != fg.0 as isize && unsafe { IsWindow(Some(hw(*i))) }.as_bool());
+            // Une boîte de dialogue compte pour la fenêtre qui l'a ouverte.
+            let seen = unsafe { GetAncestor(fg, GA_ROOTOWNER) }.0 as isize;
+            a.retain(|i| {
+                *i != fg.0 as isize && *i != seen && unsafe { IsWindow(Some(hw(*i))) }.as_bool()
+            });
             a.clone()
         };
         let all = screens();
@@ -1233,7 +1245,12 @@ fn refused(f: u32) -> bool {
         let no = GetClipboardData(f).map_or(true, |h| {
             let g = HGLOBAL(h.0);
             let p = GlobalLock(g).cast::<u8>();
-            let no = p.is_null() || GlobalSize(g) == 0 || *p == 0;
+            if p.is_null() {
+                return true;
+            }
+            let no = std::slice::from_raw_parts(p, GlobalSize(g).min(4))
+                .iter()
+                .all(|b| *b == 0);
             let _ = GlobalUnlock(g);
             no
         });

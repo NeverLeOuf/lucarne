@@ -29,36 +29,40 @@ fn hidden() -> bool {
 /// Le corps de la sentinelle.
 pub fn watch(pid: u32) {
     let code = unsafe {
-        let Ok(p) = OpenProcess(
+        // Introuvable : déjà partie, et sans doute mal.
+        let mut code = 1;
+        if let Ok(p) = OpenProcess(
             PROCESS_SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION,
             false,
             pid,
-        ) else {
-            return;
-        };
-        // Pendant l'attente, elle ne garde presque rien en mémoire.
-        let _ = SetProcessWorkingSetSize(GetCurrentProcess(), usize::MAX, usize::MAX);
-        let mut code = 0;
-        let _ = WaitForSingleObject(p, INFINITE);
-        let _ = GetExitCodeProcess(p, &mut code);
-        let _ = CloseHandle(p);
+        ) {
+            // Pendant l'attente, elle ne garde presque rien en mémoire.
+            let _ = SetProcessWorkingSetSize(GetCurrentProcess(), usize::MAX, usize::MAX);
+            let _ = WaitForSingleObject(p, INFINITE);
+            let _ = GetExitCodeProcess(p, &mut code);
+            let _ = CloseHandle(p);
+        }
         code
     };
-    // Une relance, ou une mise à jour, prend un instant : elle passe avant. Un départ propre a déjà tout rendu.
+    // Un départ propre a déjà tout rendu : s'en aller tout de suite, l'installateur attend peut-être le fichier.
+    if code == 0 && !hidden() {
+        return;
+    }
+    // Une relance, ou une mise à jour, prend un instant : elle passe avant.
     for _ in 0..8 {
         std::thread::sleep(Duration::from_millis(250));
         if running() {
             return;
         }
     }
-    if code == 0 && !hidden() {
-        return;
-    }
     // L'explorateur est peut-être tombé avec elle : on attend qu'il y ait une barre à rendre.
     for _ in 0..600 {
+        if running() {
+            return;
+        }
         show_all();
         std::thread::sleep(Duration::from_secs(1));
-        if running() || !hidden() {
+        if !hidden() {
             return;
         }
     }

@@ -22,8 +22,15 @@ pub(super) fn post() {
             .stdin(null())
             .stdout(null())
             .process_group(0);
-        if let Err(e) = c.spawn() {
-            eprintln!("lucarne : pas de sentinelle ({e})")
+        match c.spawn() {
+            // Celle qui est de trop finit aussitôt : on la laisse partir.
+            Ok(mut x) => {
+                let _ = std::thread::Builder::new()
+                    .name("sentinelle".into())
+                    .stack_size(64 * 1024)
+                    .spawn(move || x.wait());
+            }
+            Err(e) => eprintln!("lucarne : pas de sentinelle ({e})"),
         }
     });
 }
@@ -45,13 +52,18 @@ fn taken() -> bool {
         })
         .unwrap_or(false)
 }
+/// La session se ferme, ou le bureau arrête tout : faire vite.
+static HURRY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+extern "C" fn hurry(_: libc::c_int) {
+    HURRY.store(true, std::sync::atomic::Ordering::Relaxed)
+}
 /// Le corps de la sentinelle.
 pub fn watch(pid: i32) {
     unsafe {
         libc::prctl(libc::PR_SET_NAME, c"lucarne-garde".as_ptr());
         // Le bureau arrête tout le groupe d'un coup : elle finit d'abord son travail, qui est court.
         for s in [libc::SIGTERM, libc::SIGINT, libc::SIGHUP, libc::SIGQUIT] {
-            libc::signal(s, libc::SIG_IGN);
+            libc::signal(s, hurry as *const () as libc::sighandler_t);
         }
     }
     let Some(_lock) = alone(pid) else { return };
@@ -68,15 +80,25 @@ pub fn watch(pid: i32) {
         }
     }
     // Plasma est peut-être tombé avec elle : il lui faut quelques secondes pour revenir.
-    for _ in 0..15 {
-        if super::replace_panel(false).is_ok() && !super::tray::away() {
-            super::kwin::stop();
-            return tell();
-        }
-        std::thread::sleep(Duration::from_secs(1));
-        if taken() || !super::tray::away() {
+    for i in 0..15 {
+        // Plus de bureau à qui parler, ou une session qui se ferme : inutile de la retenir.
+        if session().is_none()
+            || i > 1 && HURRY.load(std::sync::atomic::Ordering::Relaxed)
+            || taken()
+            || !super::tray::away()
+        {
             return;
         }
+        let done = super::tray::replace_panel_if(false, || !taken()).is_ok();
+        if done && !super::tray::away() {
+            // Relancée à l'instant même, Lucarne a déjà repris la main sur KWin.
+            if !taken() {
+                super::kwin::stop();
+                tell()
+            }
+            return;
+        }
+        std::thread::sleep(Duration::from_secs(1));
     }
 }
 /// Dort jusqu'à la fin de ce programme, sans un seul réveil. Le numéro ne peut pas désigner un autre entre-temps.

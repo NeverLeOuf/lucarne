@@ -203,7 +203,7 @@ impl Dock {
             // Lancement : l'icône rebondit jusqu'à ce que la fenêtre arrive.
             let (mut dy, mut squash) = (0.0, 0.0);
             if pace().kind == Motion::Off {
-                a.jump = None
+                (a.jump, a.hop) = (None, None)
             }
             let is = (it.wins.len(), calls(it, cx));
             let was = std::mem::replace(&mut a.was, is);

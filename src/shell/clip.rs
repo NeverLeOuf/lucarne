@@ -11,17 +11,26 @@ fn offer(v: &View) -> f32 {
 
 /// La recherche, le nombre de copies, et l'empreinte de la première.
 type Asked = (String, usize, ClipEntry);
+/// Une touche tenue avec Entrée ou le clic. Lue aussi dans la frappe même : elle peut être déjà relâchée quand l'image se dessine.
+fn with(ui: &Ui, f: impl Fn(&Modifiers) -> bool) -> bool {
+    ui.input(|i| {
+        f(&i.modifiers)
+            || i.events.iter().any(|e| {
+                matches!(e, egui::Event::Key { key: Key::Enter, pressed: true, modifiers, .. } if f(modifiers))
+            })
+    })
+}
 #[derive(Default)]
 pub(super) struct Clip {
     pick: Picker,
     found: Option<(Asked, Arc<Vec<ClipEntry>>)>,
-    due: Option<(ClipEntry, bool, f64)>, // choisie au clavier : à coller ou à copier, dès les touches relâchées
+    due: Option<(ClipEntry, Option<String>, f64)>, // choisie : à coller dans cette fenêtre ou à copier, dès les touches relâchées
 }
 impl Clip {
     /// Colle dans la fenêtre d'où l'on vient, ou copie seulement ; puis le panneau se range.
-    fn give(entry: ClipEntry, paste: bool, cx: &mut Cx) {
-        if paste {
-            cx.s.act(Action::Paste(entry, cx.v.front.clone()))
+    fn give(entry: ClipEntry, to: Option<String>, cx: &mut Cx) {
+        if let Some(w) = to {
+            cx.s.act(Action::Paste(entry, w))
         } else {
             match entry {
                 ClipEntry::Text(x) => {
@@ -288,7 +297,7 @@ impl Panel for Clip {
             .map(str::to_owned);
         let mut plain_copy: Option<String> = None;
         if go.is_some()
-            && ui.input(|i| i.modifiers.shift)
+            && with(ui, |m| m.shift)
             && let Some(ClipEntry::Text(c)) = go.and_then(|i| all.get(i))
         {
             plain_copy = Some(clean_plain_text(c));
@@ -561,28 +570,22 @@ impl Panel for Clip {
             .or_else(|| go.and_then(|i| all.get(i)).cloned());
         if let Some(entry) = chosen {
             cx.learn(Tip::Clip);
-            // Celles de la frappe même : Ctrl peut être déjà relâché quand l'image se dessine.
-            let ctrl = ui.input(|i| {
-                i.modifiers.ctrl
-                    || i.events.iter().any(|e| {
-                        matches!(e, egui::Event::Key { key: Key::Enter, pressed: true, modifiers, .. } if modifiers.ctrl)
-                    })
-            });
-            let paste = into && !ctrl;
-            if enter {
-                self.due = Some((entry, paste, cx.now))
-            } else {
-                return Self::give(entry, paste, cx);
-            }
+            let to = (into && !with(ui, |m| m.ctrl)).then(|| cx.v.front.clone());
+            self.due = Some((entry, to, cx.now))
+        }
+        // Échap, ou un clic ailleurs : on a changé d'avis.
+        if !ui.is_enabled() {
+            self.due = None
         }
         // Les touches de la frappe se relâchent ici : encore tenues, elles se mêleraient à celles du collage.
-        if let Some((entry, paste, at)) = self.due.take() {
+        if let Some((entry, to, at)) = self.due.take() {
             let held = ui.input(|i| i.key_down(Key::Enter) || i.modifiers.any());
             if held && cx.now - at < 0.6 {
-                self.due = Some((entry, paste, at));
+                self.due = Some((entry, to, at));
                 ui.ctx().request_repaint_after_secs(0.02)
             } else {
-                Self::give(entry, paste, cx)
+                // Toujours tenues : coller serait hasardeux, la copie suffit.
+                Self::give(entry, to.filter(|_| !held), cx)
             }
         }
     }

@@ -4379,6 +4379,51 @@ mod essais {
             "sans autorisation, elle copie"
         );
     }
+    /// Échap pendant l'attente : rien n'est collé. Entrée gardée enfoncée : la copie suffit.
+    #[test]
+    fn coller_change_d_avis() {
+        let mut b = Banc::new();
+        let (tx, rx) = std::sync::mpsc::channel();
+        *b.s.tx.lock().unwrap() = Some(tx);
+        {
+            let mut d = b.s.get();
+            (d.cfg.clipboard, d.can_paste) = (true, true);
+            d.clips = ["un"].map(ClipEntry::from).into();
+            d.windows[0].active = true;
+        }
+        let entree = egui::Event::Key {
+            key: Key::Enter,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::NONE,
+        };
+        let sorties = |b: &mut Banc, annule: bool| {
+            b.images(5, vec![]);
+            b.shell.set_open(Open::Clip);
+            b.images(40, vec![]);
+            b.images(2, vec![entree.clone()]);
+            if annule {
+                b.shell.set_open(Open::None);
+            }
+            b.images(80, vec![]);
+            rx.try_iter()
+                .filter(|a| matches!(a, Action::Paste(..) | Action::Copy(_)))
+                .collect::<Vec<_>>()
+        };
+        assert!(sorties(&mut b, true).is_empty(), "annulé");
+        b.images(
+            2,
+            vec![egui::Event::Key {
+                key: Key::Enter,
+                physical_key: None,
+                pressed: false,
+                repeat: false,
+                modifiers: Modifiers::NONE,
+            }],
+        );
+        assert!(matches!(&sorties(&mut b, false)[..], [Action::Copy(_)]));
+    }
     /// L'icône saute une fois quand on l'appelle, s'affaisse quand une fenêtre se ferme, puis tout se repose.
     #[test]
     fn gestes_des_icones() {

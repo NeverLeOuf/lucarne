@@ -2226,6 +2226,7 @@ dependencies = [
  "winit",
  "wl-clipboard-rs",
  "x11rb",
+ "xkbcommon",
  "zbus",
  "zeroize",
  "zip",

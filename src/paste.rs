@@ -16,7 +16,9 @@ pub fn how(app: &str) -> How {
     let name = name.trim_end_matches(".exe").trim_end_matches(".desktop");
     let name = name.rsplit('.').next().unwrap_or(name);
     match name {
-        "mintty" | "xterm" | "urxvt" | "st" | "conhost" | "cmd" => How::No,
+        "mintty" | "xterm" | "uxterm" | "urxvt" | "st" | "st-256color" | "conhost" | "cmd" => {
+            How::No
+        }
         // Celui de Windows accepte Ctrl+V.
         "windowsterminal" => How::CtrlV,
         "konsole"
@@ -30,6 +32,7 @@ pub fn how(app: &str) -> How {
         | "wezterm-gui"
         | "ptyxis"
         | "console"
+        | "terminal"
         | "gnome-terminal"
         | "gnome-terminal-server"
         | "terminator"
@@ -68,13 +71,17 @@ pub fn run(s: &S, what: ClipEntry, to: String) -> Result<(), String> {
         let app = |s: &S| {
             let d = s.get();
             let w = d.windows.iter().find(|w| w.id == to)?;
-            Some((w.app.clone(), w.active))
+            Some((w.app.clone(), w.active && !d.desktop))
         };
         while t0.elapsed() < Duration::from_millis(1500) {
-            let Some((app, active)) = app(&s) else { break };
+            let Some((name, active)) = app(&s) else { break };
             if sys::paste::there(&to, active) {
                 std::thread::sleep(Duration::from_millis(40));
-                if sys::paste::press(&to, how(&app) == How::CtrlShiftV) {
+                // Une autre fenêtre a pu passer devant entre-temps.
+                if !app(&s).is_some_and(|(_, active)| sys::paste::there(&to, active)) {
+                    break;
+                }
+                if sys::paste::press(&to, how(&name) == How::CtrlShiftV) {
                     return;
                 }
                 break;
@@ -98,6 +105,8 @@ mod tests {
             (r"C:\Program Files\Alacritty\alacritty.exe", How::CtrlShiftV),
             (r"C:\x\WindowsTerminal.exe", How::CtrlV),
             ("xterm", How::No),
+            ("org.gnome.Terminal", How::CtrlShiftV),
+            ("org.xfce.terminal", How::CtrlShiftV),
             ("org.kde.kate", How::CtrlV),
         ] {
             assert_eq!(how(app), h, "{app}")
