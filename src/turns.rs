@@ -20,6 +20,7 @@ struct Held {
     track: String,
     at: Instant,
     idle: Option<Instant>, // la vidéo ne joue plus depuis
+    over: Option<Instant>, // elle est finie ou fermée depuis
     by: Vec<String>, // les lecteurs qui ont joué entre-temps : un vieil onglet en pause ne compte pas
 }
 #[derive(Default)]
@@ -45,8 +46,19 @@ enum Sort {
 fn sort(id: &str) -> Sort {
     let id = id.to_lowercase();
     let has = |v: &[&str]| v.iter().any(|x| id.contains(x));
-    if has(&["kdeconnect", "playerctld"]) {
-        // La musique du téléphone, et un simple relais.
+    if has(&[
+        "kdeconnect",
+        "playerctld",
+        "discord",
+        "vesktop",
+        "telegram",
+        "slack",
+        "teams",
+        "signal",
+        "whatsapp",
+        "zoom",
+    ]) {
+        // La musique du téléphone, un simple relais, et les messageries : un appel n'est pas un morceau.
         Sort::Other
     } else if has(&[
         "chrom",
@@ -101,7 +113,7 @@ impl Turns {
                 return (None, None);
             }
             if video {
-                h.idle = None;
+                (h.idle, h.over) = (None, None);
                 for p in of(Sort::Video).filter(|p| p.playing) {
                     if !h.by.contains(&p.id) {
                         h.by.push(p.id.clone())
@@ -119,10 +131,15 @@ impl Turns {
                     self.held = None;
                     return (None, None);
                 }
-                _ => return (None, Some(FORGET)),
+                _ => {
+                    h.over = None;
+                    return (None, Some(FORGET));
+                }
             };
-            if idle < wait {
-                return (None, Some(wait - idle));
+            // Laissée en pause un quart d'heure puis fermée : on compte depuis la fermeture.
+            let over = now - *h.over.get_or_insert(now);
+            if over < wait {
+                return (None, Some(wait - over));
             }
             let id = h.id.clone();
             self.held = None;
@@ -134,6 +151,7 @@ impl Turns {
                 track: p.track.clone(),
                 at: now,
                 idle: None,
+                over: None,
                 by: (of(Sort::Video).filter(|p| p.playing))
                     .map(|p| p.id.clone())
                     .collect(),
@@ -214,8 +232,10 @@ mod tests {
         let off = p(SPOT, false, false);
         assert_eq!(b.at(10, &[off.clone(), p(WEB, false, false)]), None);
         assert_eq!(b.at(300, &[off.clone(), p(WEB, false, false)]), None);
+        // Une page qui se recharge ferme l'onglet un instant : on compte depuis là.
+        assert_eq!(b.at(301, std::slice::from_ref(&off)), None);
         assert_eq!(
-            b.at(301, std::slice::from_ref(&off)),
+            b.at(306, std::slice::from_ref(&off)),
             Some(Order::Play(SPOT.into()))
         );
         // Un autre lecteur, en pause depuis le matin, ne retient pas la musique.

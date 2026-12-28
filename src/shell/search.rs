@@ -1,4 +1,5 @@
-//! La recherche : tes applications tant que rien n'est tapé, les réponses ensuite. Alt+Espace l'ouvre dans l'encoche, Meta depuis la barre.
+//! La recherche, sous deux visages. Alt+Espace ouvre dans l'encoche une palette où l'on tape : actions, calculs, réglages.
+//! Meta ouvre depuis la barre la grille des applications. Une fois qu'on tape, les deux répondent à tout.
 use super::{
     picker::{HEAD, ROW},
     *,
@@ -183,7 +184,8 @@ pub(super) struct Search {
     sub: Option<Sub>,
     pub dock: bool, // appelée depuis la barre : elle en sort
     pub grid: grid::Grid,
-    tune: bool, // « / » : la liste des réglages de la barre
+    tune: bool,  // « / » : les actions et les réglages
+    tall: usize, // palette : le plus de lignes montrées depuis qu'on tape
     rank: f32,
     turn: f64,
     from: f32, // filtre en place, depuis quand, et de quel côté il vient
@@ -191,8 +193,18 @@ pub(super) struct Search {
     facts: Option<(PathBuf, Arc<std::sync::Mutex<Option<Facts>>>)>,
 }
 impl Search {
-    /// Toujours la même taille, grille ou réponses : rien ne bouge pendant qu'on tape.
+    /// Le lanceur garde sa taille, grille ou réponses. La palette, compacte au repos, ne fait que grandir pendant qu'on tape.
     fn height(&self, cx: &Look) -> f32 {
+        if !self.dock && self.sub.is_none() {
+            let n = self.items.len().min(self.rows());
+            let n = if self.rest() {
+                n
+            } else {
+                n.max(self.tall).max(2)
+            };
+            let h = HEAD + self.filters() + n as f32 * ROW + self.heads() as f32 * TITLE + FOOT;
+            return h.min(cx.high.min(HEIGHT) - cx.band - 24.0);
+        }
         let fix = HEAD + FILTERS + MAX as f32 * ROW + FOOT;
         let need = HEAD
             + FILTERS
@@ -201,9 +213,83 @@ impl Search {
             + FOOT;
         fix.max(need).min(cx.high.min(HEIGHT) - cx.band - 24.0)
     }
-    /// Rien de tapé, rien de filtré : la grille.
-    fn home(&self) -> bool {
+    /// Rien de tapé, rien de filtré.
+    fn blank(&self) -> bool {
         self.pick.q.trim().is_empty() && self.sub.is_none() && self.kind == Kind::All
+    }
+    /// Le lanceur au repos : la grille.
+    fn home(&self) -> bool {
+        self.dock && self.blank()
+    }
+    /// La palette au repos : de quoi commencer à taper.
+    fn rest(&self) -> bool {
+        !self.dock && self.blank()
+    }
+    fn filters(&self) -> f32 {
+        if self.rest() { 0.0 } else { FILTERS }
+    }
+    /// Ce que la palette propose avant la première lettre : les dernières actions, puis ce qui se tape.
+    fn start(store: &Store, cx: &Look) -> Vec<Item> {
+        const FIRST: [&str; 3] = [
+            "cmd:Capture d'écran",
+            "cmd:Presse-papiers",
+            "cmd:Couper le son",
+        ];
+        let c = cx.s.get().cfg.clone();
+        let (all, knobs) = (commands(), knobs::all(&c));
+        let of = |k: &str| {
+            let (sort, id) = k.split_once(':')?;
+            match sort {
+                "cmd" => all
+                    .iter()
+                    .find(|c| c.0 == id)
+                    .map(|c| Item::new(c.2, c.0, "", "", c.3.clone(), 0).key(k)),
+                "knob" => knobs
+                    .iter()
+                    .find(|k| k.id == id)
+                    .map(|k| Self::knob_row(k, 0)),
+                _ => TOOLS
+                    .iter()
+                    .find(|t| t.0 == id)
+                    .map(|t| Self::tool_row(t, 0)),
+            }
+        };
+        let mut v: Vec<Item> = store.did.iter().filter_map(|k| of(k)).take(3).collect();
+        let mine = !v.is_empty();
+        if !mine {
+            v.extend(FIRST.iter().filter_map(|k| of(k)))
+        }
+        if let Some(i) = v.first_mut() {
+            i.head = if mine {
+                "Récemment"
+            } else {
+                "À portée de main"
+            }
+        }
+        let n = v.len();
+        v.extend(
+            [
+                (
+                    ic::CALCULATOR,
+                    "Calculer et convertir",
+                    "18% de 240, 5 km en miles, 50 € en USD",
+                    "Essayer",
+                    "18% de 240",
+                ),
+                (
+                    ic::TIMER,
+                    "Minuteur, rendez-vous, tâche",
+                    "minuteur 10 min, dentiste mardi 14h",
+                    "Essayer",
+                    "minuteur 10 min",
+                ),
+                (ic::SLIDERS_HORIZONTAL, "Actions et réglages", "", "/", "/"),
+                (ic::SPARKLE, "Tout ce que Lucarne sait faire", "", "?", "?"),
+            ]
+            .map(|(g, what, how, tag, q)| Item::new(g, what, how, tag, Do::Fill(q.into()), 0)),
+        );
+        v[n].head = "Tape directement";
+        v
     }
     /// Titres visibles en même temps, au plus : la place à leur garder ne change pas en défilant.
     fn heads(&self) -> usize {
@@ -365,7 +451,8 @@ impl Panel for Search {
             Rect::from_min_size(r.min, vec2(r.width(), HEAD)),
             match &sub {
                 Some(_) => "Que faire ?",
-                None => "Chercher, calculer, noter… « ? » dit tout",
+                None if self.dock => "Chercher une application, un fichier…",
+                None => "Calculer, régler, lancer une action…",
             },
             match &sub {
                 Some(_) => ic::LIST,
@@ -384,6 +471,12 @@ impl Panel for Search {
         if enter {
             self.build_items(ui.ctx(), Duration::from_millis(250), cx)
         }
+        let (rest, filters) = (self.rest(), self.filters());
+        self.tall = if rest {
+            0
+        } else {
+            self.tall.max(self.items.len().min(self.rows()))
+        };
         // Filtres
         let mut x = r.left() + 16.0;
         if let Some(title) = &sub {
@@ -407,12 +500,12 @@ impl Panel for Search {
                 ui.painter(),
                 pos2(x + 6.0, r.top() + HEAD + 13.0),
                 Align2::LEFT_CENTER,
-                "Régler Lucarne. Entrée change, et la barre suit sous tes yeux.",
+                "Actions et réglages. Entrée lance, ou change sous tes yeux.",
                 regular(13.0),
                 t.dim,
             );
         }
-        if sub.is_none() && !self.tune {
+        if sub.is_none() && !self.tune && !rest {
             // La sélection passe d'un filtre à l'autre sous les mots, sans disparaître.
             let cells = KINDS.map(|(k, name)| {
                 let c = Rect::from_min_size(
@@ -468,11 +561,11 @@ impl Panel for Search {
         };
         self.pick.clamp(self.items.len(), self.rows());
         let mut list = Rect::from_min_max(
-            pos2(r.left() + 8.0, r.top() + HEAD + FILTERS),
+            pos2(r.left() + 8.0, r.top() + HEAD + filters),
             pos2(r.right() - 8.0, r.bottom() - FOOT),
         );
         // Le pied suit le bord du verre : rien ne saute pendant que le panneau change de hauteur.
-        let foot_at = cx.brim.max(r.top() + HEAD + FILTERS + FOOT);
+        let foot_at = cx.brim.max(r.top() + HEAD + filters + FOOT);
         let (base, clip) = (ui.opacity(), ui.clip_rect());
         ui.set_clip_rect(clip.with_max_y(clip.max.y.min(foot_at - FOOT + 6.0)));
         if self.side() {
@@ -685,6 +778,7 @@ impl Panel for Search {
             ],
             Some(i) if matches!(i.run, Do::Try(_)) => &[("Entrée", "Essayer"), ("Tab", "Filtrer")],
             _ if self.tune => &[("Entrée", "Valider")],
+            _ if rest => &[("Entrée", "Valider"), ("Tab", "Fichiers")],
             _ if self.pick.q.is_empty() => &[("Entrée", "Valider"), ("Tab", "Filtrer")],
             _ => &[
                 ("Entrée", "Valider"),
@@ -693,7 +787,7 @@ impl Panel for Search {
             ],
         };
         keys(ui.painter(), r.left() + 16.0, fy, foot, &t);
-        if sub.is_none() && n > 0 {
+        if sub.is_none() && n > 0 && !rest {
             // Les actions, puis le catalogue : des mots, la touche dessinée à côté.
             let mut right = r.right() - 8.0;
             let mut link = |ui: &Ui, s: &str, k: &str, id: &str| {
@@ -886,14 +980,32 @@ impl Search {
                 .collect(),
             "L'application devant toi",
         );
+        let row = |c: (&'static str, _, &'static str, Do), n| {
+            Item::new(c.2, c.0, "", "Action", c.3, n).key(format!("cmd:{}", c.0))
+        };
         if !q.is_empty() {
             let mut v = Self::knob_rows(cx, q);
+            // « /home » est un dossier : seule une vraie correspondance fait une action.
+            v.extend(commands().into_iter().filter_map(|c| {
+                let n = launch::command(c.0, c.1, q).filter(|n| *n > 100)?;
+                Some(row(c, n + 40))
+            }));
             v.extend(front);
             v.sort_by_key(|i| std::cmp::Reverse(i.score));
             return v;
         }
         let c = cx.s.get().cfg.clone();
         let mut v = front;
+        v.extend(head(
+            commands()
+                .into_iter()
+                .map(|c| Item {
+                    tag: "",
+                    ..row(c, 0)
+                })
+                .collect(),
+            "Actions",
+        ));
         let mut last = "";
         for k in knobs::all(&c) {
             let mut i = Self::knob_row(&k, 0);
@@ -1020,6 +1132,10 @@ impl Search {
         let q = self.pick.q.trim().to_owned();
         let all = self.kind == Kind::All;
         let mut v: Vec<Item> = vec![];
+        if self.rest() {
+            self.items = Self::start(&store, cx);
+            return;
+        }
         let web = |l: &launch::Link, q: &str, score| {
             Item::new(
                 ic::GLOBE,
@@ -1615,7 +1731,14 @@ impl Search {
                 Do::Fill(_) | Do::Forget | Do::Act(Action::Suspend | Action::Power(_))
             )
         {
-            s.get().store.learn(&self.pick.q, k);
+            {
+                let (mut d, rest) = (s.get(), self.rest());
+                d.store.learn(&self.pick.q, k);
+                // Un réglage changé depuis « Récemment » ne file pas sous la souris.
+                if !(rest && d.store.did.contains(k)) {
+                    d.store.done(k)
+                }
+            }
             s.act(Action::Save)
         }
         // Éteindre ou mettre en veille ne doit jamais remonter tout seul sous la touche Entrée.
@@ -1716,6 +1839,7 @@ impl Search {
                 {
                     let mut d = s.get();
                     d.store.picks.clear();
+                    d.store.did.clear();
                     d.store.usage.clear();
                     d.store.recent.clear()
                 }
@@ -2186,6 +2310,51 @@ mod tests {
         b.enter();
         assert!(b.asked()[0].starts_with("Launch"));
     }
+    /// Au repos, la palette ne montre aucune application : des actions, et de quoi taper. Elle retient ce qu'on lance.
+    #[test]
+    fn palette_au_repos() {
+        let mut b = Bench::new();
+        let l = |b: &Bench| {
+            let v = b.sh.pieces.search.items.iter();
+            v.map(|i| (i.tag, i.title.clone())).collect::<Vec<_>>()
+        };
+        assert!(l(&b).iter().all(|i| i.0 != "Application") && l(&b).len() == 7);
+        let small = b.sh.seen(Slot::Pill).height();
+        b.write("presse");
+        for _ in 0..40 {
+            b.frame(vec![])
+        }
+        assert_eq!(b.first(), "Presse-papiers");
+        b.enter();
+        assert_eq!(b.sh.open, Open::Clip);
+        b.open();
+        assert_eq!(l(&b)[0].1, "Presse-papiers");
+        assert_eq!(l(&b).len(), 5, "une action récente, quatre invitations");
+        // « / » montre les actions et les réglages ; un dossier reste un dossier.
+        b.write("/verr");
+        assert_eq!(b.first(), "Verrouiller");
+        b.sh.set_open(Open::None);
+        b.open();
+        b.write("/home/x");
+        assert!(l(&b).iter().all(|i| i.0 != "Action"));
+        // Alt+Espace et Meta passent de l'un à l'autre ; la même touche referme.
+        b.sh.set_open(Open::None);
+        for (c, dock) in [
+            (Cmd::Launcher, true),
+            (Cmd::Search, false),
+            (Cmd::Launcher, true),
+        ] {
+            b.sh.s.get().cmds.push(c);
+            for _ in 0..40 {
+                b.frame(vec![])
+            }
+            assert!(b.sh.open == Open::Search && b.sh.pieces.search.dock == dock)
+        }
+        b.sh.s.get().cmds.push(Cmd::Launcher);
+        b.frame(vec![]);
+        assert_eq!(b.sh.open, Open::None);
+        assert!(small < 520.0, "{small}");
+    }
     #[test]
     fn web_et_aide() {
         let mut b = Bench::new();
@@ -2231,7 +2400,7 @@ mod tests {
     #[test]
     fn reponses_justes() {
         let mut b = Bench::new();
-        assert!(b.sh.pieces.search.home() && b.sh.pieces.search.items.is_empty());
+        assert!(b.sh.pieces.search.rest());
         b.sh.s.get().apps = Arc::new(vec![App {
             name: "Google Chrome".into(),
             ..b.sh.v.apps[0].clone()

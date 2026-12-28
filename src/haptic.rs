@@ -151,9 +151,23 @@ pub fn slide(a: f32, b: f32) {
     if step(a) == step(b) || MUSIC.load(Relaxed) {
         return;
     }
-    if l.0.is_none_or(|t| t.elapsed() >= APART) {
-        l.0 = Some(Instant::now());
+    notch(&mut l.0)
+}
+fn notch(last: &mut Option<Instant>) {
+    if last.is_none_or(|t| t.elapsed() >= APART) {
+        *last = Some(Instant::now());
         play(Cue::Tick)
+    }
+}
+/// Lucarne elle-même met le volume du PC à `v` : curseur, molette, flèches ou recherche. Même sous de la musique, on entend
+/// ce qu'on règle, comme avec les touches du clavier.
+pub fn turn(v: f32) {
+    let step = |x: f32| (x * 20.0).round() as i32;
+    let was = f32::from_bits(LEVEL.swap(v.to_bits(), Relaxed));
+    let mut l = LAST.lock().unwrap_or_else(|e| e.into_inner());
+    l.1 = Some(Instant::now());
+    if step(was) != step(v) {
+        notch(&mut l.0)
     }
 }
 /// Le volume du PC vient de passer à `v`. Si c'est un curseur de Lucarne, il s'est déjà fait entendre.
@@ -193,11 +207,22 @@ fn start(o: &mut Option<Sender<Vec<f32>>>, first: Vec<f32>) {
     let _ = tx.send(first);
     *o = Some(tx);
     crate::services::spawn("toucher", move || {
-        if let Err(e) = crate::sys::play(&mut Mix::new(rx)) {
-            eprintln!("lucarne : {e}")
+        let mut mix = Mix::new(rx);
+        // Casque débranché, serveur de son relancé, réveil du PC : la sortie est rouverte, et le son en cours repris.
+        for rest in RETRY {
+            let Err(e) = crate::sys::play(&mut mix) else {
+                return;
+            };
+            eprintln!("lucarne : {e}");
+            std::thread::sleep(Duration::from_millis(rest));
+            if !mix.again() {
+                return;
+            }
         }
     })
 }
+/// Attente avant chaque réouverture, en millisecondes. Environ cinq secondes en tout : plus tard, un son ne dirait plus rien.
+const RETRY: [u64; 6] = [60, 200, 500, 1000, 1500, 2000];
 
 /// Ce qui sonne en ce moment, mélangé à la demande de la sortie.
 pub struct Mix {
@@ -212,6 +237,16 @@ impl Mix {
             on: vec![],
             last: Instant::now(),
         }
+    }
+    /// La sortie s'est coupée. Ce qui n'a pas pu s'entendre repart du début, sauf les crans, qui n'ont de sens que sur le
+    /// moment. Faux : plus rien à jouer.
+    fn again(&mut self) -> bool {
+        self.on.extend(self.rx.try_iter().map(|v| (v, 0)));
+        self.on
+            .retain(|(v, at)| v.len() > TICK && *at < v.len() / 2);
+        self.on.iter_mut().for_each(|x| x.1 = 0);
+        self.last = Instant::now();
+        !self.on.is_empty()
     }
     /// Remplit `out`. Faux : plus rien à dire depuis un moment, la sortie peut se fermer.
     pub fn fill(&mut self, out: &mut [f32]) -> bool {
@@ -310,6 +345,23 @@ mod tests {
         crate::sys::play(&mut Mix::new(rx)).unwrap();
         let s = t.elapsed().as_secs_f32();
         assert!((1.5..6.0).contains(&s), "refermée après {s} s");
+    }
+    /// Après une coupure, une notification est rejouée en entier ; un cran, jamais.
+    #[test]
+    fn reprise_apres_coupure() {
+        let (tx, rx) = channel();
+        let mut m = Mix::new(rx);
+        tx.send(synth(Cue::Tick)).unwrap();
+        tx.send(synth(Cue::Notice)).unwrap();
+        m.fill(&mut [0.0; 960]);
+        assert!(m.again());
+        assert_eq!((m.on.len(), m.on[0].1), (1, 0));
+        // Déjà presque finie : on ne la répète pas.
+        let n = m.on[0].0.len();
+        m.on[0].1 = n - 10;
+        assert!(!m.again());
+        tx.send(synth(Cue::Tick)).unwrap();
+        assert!(!m.again());
     }
     #[test]
     fn melange_borne_puis_se_ferme() {

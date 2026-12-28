@@ -112,7 +112,7 @@ impl Dock {
         if resp.hovered() {
             cx.peek.hover = Some((
                 "loupe".into(),
-                "Rechercher\nApplications, fichiers, calculs · Alt+Espace".into(),
+                "Palette\nActions, calculs, réglages · Alt+Espace".into(),
                 c.x,
             ))
         }

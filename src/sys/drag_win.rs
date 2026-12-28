@@ -284,12 +284,15 @@ impl IDropTarget_Impl for Target_Impl {
             let got = if v.is_empty() {
                 page(&url, &html, text)
             } else {
-                (v, None)
+                (v, None, None)
             };
             s.update(|d| {
                 d.drag.land(got.0, got.1);
                 true
             });
+            if let Some(why) = got.2 {
+                s.toast(why)
+            }
         });
         Ok(())
     }

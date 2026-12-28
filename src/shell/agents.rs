@@ -170,7 +170,13 @@ impl Agents {
         let v = cx.v;
         let Some((a, rows)) = asked(v) else { return };
         let (t, p) = (cx.t, ui.painter().clone());
-        if self.since.is_none_or(|s| s.0 != a.pid) {
+        // Une ligne plus large que la carte ne se lirait pas en entier.
+        let fits = |s: &String| width(&p, s, FontId::monospace(12.0)) <= q.width() - 32.0;
+        let rows = rows.filter(|r| r.iter().all(fits));
+        // Compté depuis que la commande se lit : ni un partage d'écran qui finit, ni une carte rouverte n'abrègent ce temps.
+        if rows.is_none() {
+            self.since = None
+        } else if self.since.is_none_or(|s| s.0 != a.pid) {
             self.since = Some((a.pid, cx.now))
         }
         let ready = self.since.is_some_and(|s| cx.now - s.1 >= CALM);
@@ -183,6 +189,23 @@ impl Agents {
             a.title(),
             semi(13.0),
             t.text,
+        );
+        // De quel projet, et combien d'autres attendent : deux agents peuvent demander en même temps.
+        let from = v.agents.list.iter().find(|x| x.id == a.from);
+        let place = from.map_or_else(String::new, |x| x.folder());
+        let n = v.agents.asks.len();
+        let place = match n {
+            0 | 1 => place,
+            _ => format!("{place} · 1 sur {n}"),
+        };
+        text_clip(
+            &p,
+            pos2(q.right() - 16.0, q.top() + 24.0),
+            Align2::RIGHT_CENTER,
+            &place,
+            regular(12.0),
+            t.dim,
+            q.width() - 48.0 - width(&p, &a.title(), semi(13.0)),
         );
         let top = q.top() + 44.0;
         for (i, s) in rows.iter().flatten().enumerate() {
@@ -234,7 +257,11 @@ impl Agents {
         );
         if ready && (no || yes.clicked()) {
             crate::agents::ask::answer(cx.s, a, yes.clicked());
-            cx.go(Open::None)
+            // Une autre attend : elle prend la place, avec le même temps pour la lire.
+            self.since = None;
+            if n < 2 {
+                cx.go(Open::None)
+            }
         }
     }
 }
@@ -304,6 +331,9 @@ fn row(
     resp
 }
 impl Panel for Agents {
+    fn open(&mut self, _: &mut Cx) {
+        self.since = None
+    }
     fn size(&self, cx: &Look) -> Vec2 {
         vec2(
             W,

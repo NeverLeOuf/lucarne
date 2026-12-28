@@ -9,23 +9,50 @@ pub struct Plan {
     pub at: DateTime<Local>,
     pub end: Option<DateTime<Local>>,
 }
-/// Une date qui raconte ce qui a eu lieu, ou l'âge d'un fichier : rien à prévoir.
-const PAST: [&str; 14] = [
+/// Des mots entiers qui racontent ce qui a eu lieu, l'âge d'un fichier ou un horaire : rien à prévoir.
+const PAST: [&str; 32] = [
     "version",
     "build",
     "commit",
-    "mis à jour",
-    "mise à jour",
     "modifié",
+    "modifiée",
     "publié",
+    "publiée",
     "posté",
+    "postée",
     "envoyé",
-    "reçu le",
+    "envoyée",
     "updated",
     "posted",
     "sent",
     "créé",
+    "créée",
+    "error",
+    "erreur",
+    "warn",
+    "warning",
+    "info",
+    "debug",
+    "météo",
+    "ferme",
+    "fermé",
+    "ouvre",
+    "offre",
+    "valable",
+    "dure",
+    "durée",
+    "battu",
+    "score",
 ];
+const SAID: [&str; 5] = [
+    "mis à jour",
+    "mise à jour",
+    "reçu le",
+    "jusqu'au",
+    "jusqu'à",
+];
+/// Des jours abrégés qui sont aussi des mots de tous les jours.
+const SHORT: [&str; 7] = ["jeu", "mer", "mar", "mon", "sam", "sat", "sun"];
 /// Le rendez-vous dont parle ce texte, s'il n'y en a qu'un et que le jour et l'heure sont écrits.
 pub fn read(text: &str, now: DateTime<Local>) -> Option<Plan> {
     if text.len() > 600
@@ -34,8 +61,9 @@ pub fn read(text: &str, now: DateTime<Local>) -> Option<Plan> {
     {
         return None;
     }
-    let low = text.to_lowercase();
-    if PAST.iter().any(|w| low.contains(w)) {
+    let low = text.to_lowercase().replace('’', "'");
+    let mut words = low.split(|c: char| !c.is_alphanumeric());
+    if words.any(|w| PAST.contains(&w)) || SAID.iter().any(|w| low.contains(w)) {
         return None;
     }
     let mut l = text
@@ -47,9 +75,24 @@ pub fn read(text: &str, now: DateTime<Local>) -> Option<Plan> {
 }
 fn line(s: &str, now: DateTime<Local>) -> Option<Plan> {
     let s = s.trim().trim_end_matches(['.', ',', ':', '…']);
-    let words = s.split_whitespace().count();
-    if !(3..=24).contains(&words) {
+    let low = s.to_lowercase().replace(',', " ");
+    let w: Vec<&str> = low.split_whitespace().collect();
+    if !(3..=24).contains(&w.len()) {
         return None;
+    }
+    let hour = |i: usize| w.get(i).is_some_and(|x| crate::query::time(x).is_some());
+    for i in 0..w.len() {
+        // « Vue sur mer à 16h » : un mot, pas un jour. « rdv sam 15h » : bien un jour.
+        if SHORT.contains(&w[i]) && !hour(i + 1) {
+            return None;
+        }
+        // « 6h de pluie » dure ; « 3h de l'après-midi » est une heure.
+        let of = w
+            .get(i + 1)
+            .is_some_and(|x| *x == "de" || x.starts_with("d'"));
+        if hour(i) && of && !w.get(i + 2).is_some_and(|x| x.starts_with("l'")) {
+            return None;
+        }
     }
     let x = said(&s.replace(',', " "), now)?;
     if x.timeless() || x.day? < now.date_naive() {
@@ -111,6 +154,12 @@ mod tests {
             "Réunion budget",
             "12/01 09:00",
         );
+        is("Rdv coiffeur sam 15h", "Rdv coiffeur", "26/12 15:00");
+        is(
+            "Présentation client demain à 15h",
+            "Présentation client",
+            "25/12 15:00",
+        );
         for s in [
             "Acheter du pain",
             "Dentiste demain",
@@ -124,6 +173,19 @@ mod tests {
             "24/12 16h",
             "Mail envoyé demain 18h",
             "Le train est parti le 03/02/2024 à 14h",
+            "Sortie du jeu à 18h",
+            "Vue sur mer à 16h",
+            "Sam à 15h au café",
+            "Regarde mon 1er essai à 15h",
+            "He sat at 14:30 in the park",
+            "Paris a battu Lyon 3:1 samedi",
+            "Écran 16:9 livré demain",
+            "Il annonce 6h de pluie demain",
+            "J'ai 8h de route samedi",
+            "La vidéo dure 12:30 aujourd'hui",
+            "25/12 14:30 error: connection reset",
+            "Le magasin ferme samedi à 19h",
+            "Offre valable jusqu'au 31/12 à 23h59",
         ] {
             assert_eq!(of(s), None, "{s}")
         }

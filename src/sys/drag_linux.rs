@@ -169,7 +169,7 @@ pub fn best(m: &[String]) -> Option<&str> {
 pub fn take(
     m: &[String],
     get: impl Fn(&str, usize) -> Option<Vec<u8>>,
-) -> (Vec<PathBuf>, Option<String>) {
+) -> (Vec<PathBuf>, Option<String>, Option<&'static str>) {
     use crate::shelf::{keep_image, page};
     let has = |k: &str| m.iter().any(|x| x == k);
     let words = |k: &str| {
@@ -184,7 +184,7 @@ pub fn take(
     };
     let files: Vec<PathBuf> = uris.lines().filter_map(super::desk::from_uri).collect();
     if !files.is_empty() {
-        return (files, None);
+        return (files, None, None);
     }
     let link = uris
         .lines()
@@ -212,7 +212,7 @@ pub fn take(
             )
         })
     {
-        return (vec![f], None);
+        return (vec![f], None, None);
     }
     let html = if has("text/html") {
         words("text/html")
@@ -333,11 +333,15 @@ mod tests {
         };
         assert_eq!(
             take(&m(&[URIS, "text/plain"]), get),
-            (vec!["/tmp/a b.png".into(), "/tmp/été.txt".into()], None)
+            (
+                vec!["/tmp/a b.png".into(), "/tmp/été.txt".into()],
+                None,
+                None
+            )
         );
         assert_eq!(
             take(&m(&["text/plain"]), get),
-            (vec![], Some("bonjour".into()))
+            (vec![], Some("bonjour".into()), None)
         );
         let link = |k: &str, _| {
             Some(
@@ -351,7 +355,7 @@ mod tests {
         };
         assert_eq!(
             take(&m(&[URIS, "text/plain"]), link),
-            (vec![], Some("https://exemple.fr/page".into()))
+            (vec![], Some("https://exemple.fr/page".into()), None)
         );
     }
 }

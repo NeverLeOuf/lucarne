@@ -1027,7 +1027,7 @@ pub fn still() -> bool {
 fn lock_loop(s: &S) {
     const NAME: &str = "org.freedesktop.ScreenSaver";
     let set = |on: bool| {
-        s.update(|d| std::mem::replace(&mut d.locked, on) != on);
+        s.update(|d| d.lock(on));
     };
     loop {
         if let Some(c) = session()
@@ -1136,14 +1136,17 @@ fn media_loop(s: &S) {
                 .and_then(|v| n_of(&v))
                 .unwrap_or(0.0)
                 / 1e6;
-            let ended = m.len > 0.0 && pos >= m.len - 1.5;
-            all.push(crate::turns::Player {
-                id: name.clone(),
-                // Un titre seul : un même morceau change parfois d'identifiant en cours de route.
-                track: format!("{}\n{}", m.title, m.artist),
-                playing: m.playing,
-                over: !m.playing && (ended || state.as_deref() == Some("Stopped")),
-            });
+            let ended = m.len > 3.0 && pos >= m.len - 1.5;
+            // Un onglet qui ne joue rien et ne dit pas quoi n'est pas un lecteur.
+            if m.playing || !m.title.is_empty() {
+                all.push(crate::turns::Player {
+                    id: name.clone(),
+                    // Un titre seul : un même morceau change parfois d'identifiant en cours de route.
+                    track: format!("{}\n{}", m.title, m.artist),
+                    playing: m.playing,
+                    over: !m.playing && (ended || state.as_deref() == Some("Stopped")),
+                })
+            }
             if !m.title.is_empty() && best.as_ref().is_none_or(|b| m.playing && !b.0.playing) {
                 best = Some((m, pos))
             }
@@ -1157,14 +1160,16 @@ fn media_loop(s: &S) {
                 Order::Pause(id) => (id, "Pause"),
                 Order::Play(id) => (id, "Play"),
             };
-            let _ = c.call_method(
+            let done = c.call_method(
                 Some(id.as_str()),
                 "/org/mpris/MediaPlayer2",
                 Some("org.mpris.MediaPlayer2.Player"),
                 what,
                 &(),
             );
-            crate::turns::tell(s, &o)
+            if done.is_ok() {
+                crate::turns::tell(s, &o)
+            }
         }
         s.update(|d| {
             let (m, pos) = best.map_or((None, 0.0), |(m, p)| (Some(m), p));
@@ -1865,7 +1870,7 @@ pub fn copy(t: &str) -> Result<(), String> {
     x_clip(|c| c.set_text(t))
 }
 pub fn copy_image(p: &Path) -> Result<(), String> {
-    use wl_clipboard_rs::copy::{MimeType, Options, Source};
+    use wl_clipboard_rs::copy::{MimeSource, MimeType, Options, Source};
     let bytes = std::fs::read(p).map_err(|e| format!("Image introuvable : {e}"))?;
     let mime = match p
         .extension()
@@ -1879,10 +1884,22 @@ pub fn copy_image(p: &Path) -> Result<(), String> {
         "gif" => "image/gif",
         _ => "image/png",
     };
-    if Options::new()
-        .copy(Source::Bytes(bytes.into()), MimeType::Specific(mime.into()))
-        .is_ok()
+    // Discord et les navigateurs ne collent que du PNG : les autres formats partent avec leur copie en PNG.
+    let mut all = vec![];
+    if mime != "image/png"
+        && let Some(i) = image::load_from_memory(&bytes).ok()
     {
+        let mut b = std::io::Cursor::new(vec![]);
+        if i.write_to(&mut b, image::ImageFormat::Png).is_ok() {
+            all.push((b.into_inner(), "image/png"))
+        }
+    }
+    all.push((bytes, mime));
+    let all = all.into_iter().map(|(b, m)| MimeSource {
+        source: Source::Bytes(b.into()),
+        mime_type: MimeType::Specific(m.into()),
+    });
+    if Options::new().copy_multi(all.collect()).is_ok() {
         return Ok(());
     }
     super::drag::copy_files(&[p.to_path_buf()])
@@ -2113,6 +2130,79 @@ fn parse_recents(t: &str, a: &App) -> Vec<(String, PathBuf)> {
             ))
         })
         .collect()
+}
+/// Donne à une application son propre groupe avant qu'elle démarre. Dans celui de Lucarne, systemd l'arrêterait avec
+/// elle : Discord y laissait ses processus d'affichage, et se fermait à chaque mise à jour.
+pub fn apart(c: Command) -> Command {
+    let name = c.get_program().to_owned();
+    // Sans gestionnaire de session, ou pour un programme absent (l'erreur doit se voir) : lancement direct.
+    if !dirs::runtime_dir().is_some_and(|d| d.join("systemd/private").exists())
+        || !have("systemd-run")
+        || !(Path::new(&name).is_file() || have(&name.to_string_lossy()))
+    {
+        return c;
+    }
+    let id = c
+        .get_envs()
+        .find(|(k, _)| *k == super::probe::TAG)
+        .and_then(|(_, v)| v)
+        .map(|v| v.to_string_lossy().trim_end_matches(".desktop").to_owned())
+        .unwrap_or_else(|| {
+            Path::new(&name)
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into_owned()
+        });
+    let n = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_micros());
+    let mut out = Command::new("systemd-run");
+    out.args(["--user", "--scope", "--collect", "--quiet"])
+        .arg("--slice=app.slice")
+        .arg(format!("--unit=app-{}-{n}.scope", unit_name(&id)));
+    // Sans quoi un « $ » dans un nom de fichier serait pris pour une variable.
+    if literal() {
+        out.arg("--expand-environment=no");
+    }
+    out.arg("--").arg(name).args(c.get_args());
+    for (k, v) in c.get_envs() {
+        match v {
+            Some(v) => out.env(k, v),
+            None => out.env_remove(k),
+        };
+    }
+    if let Some(d) = c.get_current_dir() {
+        out.current_dir(d);
+    }
+    out
+}
+/// systemd-run sait laisser les arguments tels quels depuis la version 254 ; avant, il n'y touchait pas.
+fn literal() -> bool {
+    static NEW: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *NEW.get_or_init(|| {
+        Command::new("systemd-run")
+            .arg("--version")
+            .output()
+            .ok()
+            .and_then(|o| {
+                let v = String::from_utf8_lossy(&o.stdout);
+                v.split_whitespace().nth(1)?.parse::<u32>().ok()
+            })
+            .is_some_and(|v| v >= 254)
+    })
+}
+/// Un nom comme systemd les écrit : ce qui n'est ni lettre, ni chiffre, ni « _ . : » devient « \\xNN ».
+fn unit_name(s: &str) -> String {
+    let mut o = String::new();
+    for b in s.bytes().take(60) {
+        if b.is_ascii_alphanumeric() || b"_.:".contains(&b) {
+            o.push(b as char)
+        } else {
+            o += &format!("\\x{b:02x}")
+        }
+    }
+    if o.is_empty() { "programme".into() } else { o }
 }
 pub fn launch(a: &App) -> Result<(), String> {
     let mut v = split_exec(&a.exec);
@@ -2503,6 +2593,29 @@ pub fn refresh_autostart() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// Une application mise à part garde sa commande, son dossier et son environnement ; un programme absent reste tel quel.
+    #[test]
+    fn application_a_part() {
+        assert_eq!(unit_name("com.x.y-z é"), "com.x.y\\x2dz\\x20\\xc3\\xa9");
+        assert_eq!(unit_name(""), "programme");
+        let mut c = Command::new("introuvable-ici");
+        c.arg("a");
+        assert_eq!(apart(c).get_program(), "introuvable-ici");
+        let mut c = Command::new("sh");
+        c.args([
+            "-c",
+            "cat /proc/self/cgroup; pwd; echo $LUCARNE_APP '$HOME'",
+        ])
+        .env(super::super::probe::TAG, "com.essai-x.desktop")
+        .current_dir("/");
+        let c = &mut apart(c);
+        // Sans session systemd (intégration continue), la commande est lancée directement.
+        if c.get_program() == "systemd-run" {
+            let o = String::from_utf8(c.output().unwrap().stdout).unwrap();
+            assert!(o.contains("/app-com.essai\\x2dx-"), "{o}");
+            assert!(o.ends_with("/\ncom.essai-x.desktop $HOME\n"), "{o}");
+        }
+    }
     /// À lancer contre un faux NetworkManager, jamais contre le vrai : il lit une clé.
     #[test]
     #[ignore]

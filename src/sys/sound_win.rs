@@ -382,7 +382,12 @@ pub fn play(mix: &mut crate::haptic::Mix) -> Result<(), String> {
         const RATE: u32 = crate::haptic::RATE;
         unsafe {
             let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
-            let client: IAudioClient = endpoint(false)?.Activate(CLSCTX_ALL, None)?;
+            let to = endpoint(false)?;
+            let client: IAudioClient = to.Activate(CLSCTX_ALL, None)?;
+            let id = id_of(&to)?;
+            let (mut seen, mut moved) = (std::time::Instant::now(), std::time::Instant::now());
+            let lost =
+                |why: &str| Err(windows::core::Error::new(AUDCLNT_E_DEVICE_INVALIDATED, why));
             let f = WAVEFORMATEX {
                 wFormatTag: 3, // 32 bits flottants
                 nChannels: 1,
@@ -408,7 +413,18 @@ pub fn play(mix: &mut crate::haptic::Mix) -> Result<(), String> {
             loop {
                 let n = ahead.saturating_sub(client.GetCurrentPadding()?);
                 let mut more = true;
+                // Un autre casque ou une autre enceinte a pris la main, ou celle-ci ne joue plus : on la rouvre.
+                if seen.elapsed() > Duration::from_millis(500) {
+                    seen = std::time::Instant::now();
+                    if id_of(&endpoint(false)?)? != id {
+                        return lost("son : la sortie a changé");
+                    }
+                }
+                if moved.elapsed() > Duration::from_millis(1500) {
+                    return lost("son : la sortie ne répond plus");
+                }
                 if n > 0 {
+                    moved = std::time::Instant::now();
                     let p = out.GetBuffer(n)?;
                     more = mix.fill(std::slice::from_raw_parts_mut(p as *mut f32, n as usize));
                     out.ReleaseBuffer(n, 0)?;

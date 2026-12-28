@@ -183,6 +183,7 @@ pub(crate) struct View {
     asked: String,                // son titre, tel qu'il a été jugé
     plan: Option<(crate::plan::Plan, Instant)>, // un rendez-vous lu dans ce qui vient d'être copié
     locked: bool,
+    left: Option<(DateTime<Local>, Option<DateTime<Local>>)>, // le dernier verrouillage : début, fin
     caught: Option<(String, Instant)>, // un lien pour le coffre vient d'être copié : son site, et quand
     weather: Option<Weather>,
     weather_err: Option<String>,
@@ -646,7 +647,11 @@ impl Shell {
     /// La grille des applications, depuis la barre ; une seconde fois la referme.
     fn apps(&mut self) {
         if self.open == Open::Search {
-            return self.set_open(Open::None);
+            let mine = self.pieces.search.dock;
+            self.set_open(Open::None);
+            if mine {
+                return;
+            }
         }
         self.from_dock = true;
         self.set_open(Open::Search)
@@ -868,7 +873,7 @@ impl Shell {
             v.wanted = v.vault.wanted(title)
         }
         follow(&mut v.plan, &d.plan);
-        v.locked = d.locked;
+        (v.locked, v.left) = (d.locked, d.left);
         v.caught = d.caught.as_ref().map(|c| (c.site.clone(), c.at));
         follow(&mut v.weather, &d.weather);
         follow(&mut v.weather_err, &d.weather_err);
@@ -1021,6 +1026,11 @@ impl Shell {
         }
         for c in cmds {
             match c {
+                // Du lanceur à la palette : chaque touche ouvre la sienne, et ne referme qu'elle.
+                Cmd::Search if self.open == Open::Search && self.pieces.search.dock => {
+                    self.set_open(Open::None);
+                    self.set_open(Open::Search)
+                }
                 Cmd::Search => self.toggle(Open::Search),
                 Cmd::Launcher => self.apps(),
                 Cmd::Clip => self.toggle(Open::Clip),

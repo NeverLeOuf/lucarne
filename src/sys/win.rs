@@ -178,7 +178,7 @@ unsafe extern "system" fn wndproc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRES
                     _ => None,
                 }
             {
-                s.update(|d| std::mem::replace(&mut d.locked, on) != on)
+                s.update(|d| d.lock(on))
             }
         }
         // Écran branché, ou barre des tâches relancée : à revoir tout de suite.
@@ -936,7 +936,8 @@ fn one_at_a_time(s: &S, m: &Manager, turns: &mut crate::turns::Turns) -> Option<
                 p.Artist()?.to_string_lossy()
             ),
             playing,
-            over: !playing && (st == Playback::Stopped || end > 0 && pos >= end - 15_000_000),
+            over: !playing
+                && (st == Playback::Stopped || end > 30_000_000 && pos >= end - 15_000_000),
         })
     };
     let list: Vec<Player> = all.iter().filter_map(|x| read(x).ok()).collect();
@@ -951,11 +952,13 @@ fn one_at_a_time(s: &S, m: &Manager, turns: &mut crate::turns::Turns) -> Option<
                 .is_ok_and(|i| i.to_string_lossy() == *id)
         });
         if let Some(x) = x {
-            let _ = match &o {
+            let done = match &o {
                 Order::Pause(_) => x.TryPauseAsync(),
                 Order::Play(_) => x.TryPlayAsync(),
             };
-            crate::turns::tell(s, &o)
+            if done.and_then(|d| d.join()).unwrap_or(false) {
+                crate::turns::tell(s, &o)
+            }
         }
     }
     soon
@@ -970,6 +973,11 @@ fn media_loop(s: &S) {
         MEDIA.ring();
         Ok(())
     }));
+    let _ = m.SessionsChanged(&TypedEventHandler::new(|_, _| {
+        MEDIA.ring();
+        Ok(())
+    }));
+    const NAP: Duration = Duration::from_secs(300);
     let mut told = None;
     let mut turns = crate::turns::Turns::default();
     loop {
@@ -1074,7 +1082,7 @@ fn media_loop(s: &S) {
             c
         });
         let soon = one_at_a_time(s, &m, &mut turns);
-        MEDIA.wait(soon.unwrap_or(Duration::from_secs(300)));
+        MEDIA.wait(soon.map_or(NAP, |x| x.min(NAP)));
         std::thread::sleep(Duration::from_millis(60)); // titre, pochette et position arrivent ensemble
     }
 }

@@ -1521,6 +1521,9 @@ impl DataDeviceHandler for Host {
                 d.drag.land(got.0, got.1);
                 true
             });
+            if let Some(why) = got.2 {
+                s.toast(why)
+            }
         });
     }
 }

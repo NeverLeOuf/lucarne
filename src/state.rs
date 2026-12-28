@@ -122,6 +122,7 @@ pub struct Store {
     pub recent: Vec<(String, i64)>, // « app:… », « file:… », et quand ; le dernier devant
     #[serde(skip_serializing_if = "Option::is_none")]
     pub note: Option<String>, // la note libre de la Journée
+    pub did: Vec<String>, // les dernières actions lancées depuis la palette, la plus récente d'abord
     pub picks: HashMap<String, String>, // début de frappe -> dernier élément choisi
 }
 /// De quoi revenir sur ce qui vient d'être fait.
@@ -137,6 +138,20 @@ pub enum Back {
 /// Le temps de changer d'avis. Rien ne part vers un serveur avant.
 pub const REGRET: std::time::Duration = std::time::Duration::from_secs(7);
 impl Data {
+    /// La session se verrouille ou se rouvre. Vrai si cela change quelque chose.
+    pub fn lock(&mut self, on: bool) -> bool {
+        let was = std::mem::replace(&mut self.locked, on);
+        match (was, on) {
+            (false, true) => self.left = Some((Local::now(), None)),
+            (true, false) => {
+                if let Some(l) = &mut self.left {
+                    l.1 = Some(Local::now())
+                }
+            }
+            _ => {}
+        }
+        was != on
+    }
     /// Le message affiché propose de revenir en arrière.
     pub fn undoable(&self) -> bool {
         self.regrets() && self.back.as_ref().is_some_and(|b| b.0.elapsed() < REGRET)
@@ -658,6 +673,7 @@ pub struct Data {
     pub share: Arc<crate::share::Share>,      // échanges avec le téléphone
     pub plan: Option<(crate::plan::Plan, Instant)>, // un rendez-vous lu dans ce qui vient d'être copié
     pub locked: bool,                               // la session est verrouillée
+    pub left: Option<(DateTime<Local>, Option<DateTime<Local>>)>, // dernier verrouillage : début, fin
     pub mirror: Option<Option<String>>, // l'écran de l'iPhone : absent, éteint ou allumé
     pub unveil: bool,                   // « Montrer quand même », jusqu'à la fin de ce partage
     pub picked_color: Option<(u8, u8, u8)>, // dernière couleur capturée via /couleur
@@ -801,6 +817,9 @@ impl Shared {
         })
     }
     pub fn act(&self, a: Action) {
+        if let Action::Volume(v) = a {
+            crate::haptic::turn(v)
+        }
         if let Some(tx) = self.tx.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
             let _ = tx.send(a);
         }

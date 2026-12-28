@@ -23,6 +23,7 @@ pub(super) struct Sum {
 }
 #[derive(Default)]
 pub(super) struct Away {
+    left: Option<DateTime<Local>>, // le dernier verrouillage déjà raconté
     gone: Option<(Instant, DateTime<Local>)>,
     back: Option<(Instant, Sum)>,
 }
@@ -38,6 +39,7 @@ impl Away {
     pub fn follow(
         &mut self,
         away: bool,
+        blind: bool,
         v: &View,
         seen: &agents::Seen,
         now: DateTime<Local>,
@@ -47,13 +49,28 @@ impl Away {
             self.gone.get_or_insert((Instant::now(), now));
             return Then::Nothing;
         }
+        // Écran verrouillé, le bureau ne demande plus d'image : la barre n'a rien vu passer, mais le système l'a noté.
+        if let Some((from, Some(to))) = v.left
+            && self.left != Some(from)
+        {
+            self.left = Some(from);
+            if self.gone.is_none() && now - to < chrono::Duration::seconds(60) {
+                self.gone = Some((Instant::now(), from))
+            }
+        }
+        // Le bilan attend que sa place se libère.
+        if blind {
+            return Then::Nothing;
+        }
         let Some((t, from)) = self.gone.take() else {
             return Then::Nothing;
         };
-        if t.elapsed() < LONG || v.quiet {
+        // L'horloge du programme s'arrête quand le PC dort, pas celle du mur.
+        let gone = (now - from).to_std().unwrap_or_default().max(t.elapsed());
+        if gone < LONG || v.quiet {
             return Then::Nothing;
         }
-        self.settle(sum(v, seen, from, now, t.elapsed() >= VERY))
+        self.settle(sum(v, seen, from, now, gone >= VERY))
     }
     fn settle(&mut self, s: Option<Sum>) -> Then {
         match s {
@@ -101,8 +118,9 @@ fn sum(
         .events
         .iter()
         .filter(|e| !e.all_day && long)
-        .map(|e| (e.at - now).num_minutes())
-        .find(|m| (1..=60).contains(m));
+        .map(|e| (e.at - now).num_seconds())
+        .find(|s| (1..=3600).contains(s))
+        .map(|s| (s / 60).max(1));
     let mut say: Vec<String> = vec![];
     match waits[..] {
         [] => {}

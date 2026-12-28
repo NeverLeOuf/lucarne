@@ -221,7 +221,7 @@ pub fn run(s: &S) {
         }
         let (busy, any) = (list.iter().any(|a| a.busy(now)), !list.is_empty());
         let wins = s.get().windows.clone();
-        let asks = ask::pending(&dir(), &mut procs, &list, &wins);
+        let asks = ask::pending(&dir(), &mut procs, &wins);
         let open = !asks.is_empty();
         let mut told = false;
         change(s, |a, d| {
@@ -497,6 +497,9 @@ fn hook(k: Kind, v: &Value) -> Option<bool> {
     // Un outil qui finit confirme seulement que l'agent travaille : il ne rouvre pas une réponse terminée.
     let echo = v["hook_event_name"] == "PostToolUse";
     let id = format!("{}:{id}", k.id());
+    if echo && ask::another(&dir(), &id, v) {
+        return None;
+    }
     note(
         &dir(),
         &id,
@@ -538,8 +541,8 @@ fn note(
         }
         // Un outil après l'autre : un signe de vie par minute suffit.
         if o.phase == phase && o.note == note && at - o.at < Span::minutes(1) {
-            // Une nouvelle réponse, même très courte, s'annonce.
-            if phase != Phase::Done {
+            // Une nouvelle réponse, même très courte, s'annonce ; une nouvelle question se date.
+            if !matches!(phase, Phase::Done | Phase::Waits) {
                 return;
             }
         }

@@ -320,7 +320,9 @@ pub fn tool(args: &[String]) -> Result<(), String> {
     detach(c)
 }
 
-pub fn detach(mut c: std::process::Command) -> Result<(), String> {
+pub fn detach(#[allow(unused_mut)] mut c: std::process::Command) -> Result<(), String> {
+    #[cfg(target_os = "linux")]
+    let mut c = crate::sys::apart(c);
     #[cfg(unix)]
     std::os::unix::process::CommandExt::process_group(&mut c, 0);
     let mut ch = c

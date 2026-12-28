@@ -505,7 +505,17 @@ impl Shelf {
         if matches!(x.out, Some(Out::Keys(..))) {
             y -= ROW
         } else if let Some(f) = first {
-            match acts(ui, row(y), &["Copier", "Ouvrir", "Montrer"], false, cx) {
+            // Seule, une image se copie comme image : elle se colle dans une conversation ou un document.
+            let alone = x.files.len() == 1
+                && desk::previewable(f)
+                && !f.extension().is_some_and(|e| e == "svg" || e == "ico");
+            let copy = if alone { "Copier l'image" } else { "Copier" };
+            match acts(ui, row(y), &[copy, "Ouvrir", "Montrer"], false, cx) {
+                Some(0) if alone => {
+                    cx.s.act(Action::CopyImage(f.clone()));
+                    cx.s.toast("Image copiée, prête à coller");
+                    cx.go(Open::None)
+                }
                 Some(0) => copy_files(&x.files, cx),
                 Some(1) => cx.s.act(Action::Open(f.clone())),
                 Some(2) => cx.s.act(Action::Reveal(f.clone())),

@@ -294,8 +294,20 @@ impl Pill {
             self.code_for = (v.asked.clone(), v.wanted.clone());
             self.code_at = (v.wanted != Wanted::Nothing).then(Instant::now)
         }
-        match self.trip.follow(away, v, &self.seen, now) {
+        match self.trip.follow(away, blind && !read, v, &self.seen, now) {
             away::Then::Nothing => {}
+            away::Then::Alone if read => {}
+            // Un code vient d'arriver : le recopier presse plus que le bilan.
+            away::Then::Told
+                if !read
+                    && v.notifs.first().is_some_and(|n| {
+                        (n.code.is_some() || n.mail.is_some())
+                            && now - n.at < chrono::Duration::minutes(5)
+                    }) =>
+            {
+                self.trip.done();
+                (self.notif_at, self.notif_due) = (Some(Instant::now()), None)
+            }
             away::Then::Alone => (self.notif_at, self.notif_due) = (Some(Instant::now()), None),
             // Le bilan remplace les annonces une à une.
             away::Then::Told => {
