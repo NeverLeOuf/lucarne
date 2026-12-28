@@ -80,7 +80,7 @@ pub(super) struct Launcher {
     at: Option<Spring>,     // le défilement, tel qu'il se voit
     hl: Option<SpringRect>, // la case choisie glisse de l'une à l'autre
     turn: f64,              // la liste a changé de nature
-    mouse: Pos2,
+    mouse: Option<Pos2>, // rien à l'ouverture : la case sous une souris immobile n'est pas choisie
     menu: Option<Menu>,
     sure: Option<(usize, f64)>,
 }
@@ -606,13 +606,16 @@ impl Panel for Launcher {
                 .min(c.top() - CAP)
                 .max(c.bottom() + GAP - body.height())
         }
-        let mouse = ui.input(|i| i.pointer.hover_pos()).unwrap_or(self.mouse);
+        let mouse = ui
+            .input(|i| i.pointer.hover_pos())
+            .or(self.mouse)
+            .unwrap_or_default();
         if body.contains(mouse) && !held {
             self.scroll -= ui.input(|i| i.smooth_scroll_delta().y)
         }
         self.scroll = self.scroll.clamp(0.0, room);
-        let moved = mouse.distance(self.mouse) > 1.0;
-        self.mouse = mouse;
+        let moved = self.mouse.is_some_and(|m| mouse.distance(m) > 1.0);
+        self.mouse = Some(mouse);
         let (dt, still) = (
             ui.input(|i| i.stable_dt).min(0.05),
             pace().kind == Motion::Off,
@@ -1062,6 +1065,23 @@ mod tests {
         b.sh.s.get().cmds.push(Cmd::Launcher);
         b.images(60, vec![]);
         assert!(b.sh.open == Open::None);
+    }
+    /// Une souris posée là d'avance ne choisit rien ; dès qu'elle bouge, si.
+    #[test]
+    fn souris_immobile() {
+        let mut b = Banc::new();
+        let c = |b: &Banc, i: usize| {
+            let r = b.sh.seen(Slot::Bubble);
+            r.min + vec2(PAD, HEAD) + b.l().cells[i].0.center().to_vec2()
+        };
+        let at = c(&b, 4);
+        b.sh.set_open(Open::None);
+        b.images(60, vec![egui::Event::PointerMoved(at)]);
+        b.sh.set_open(Open::Launcher);
+        b.images(60, vec![]);
+        assert_eq!(b.on(), What::App(0));
+        b.images(3, vec![egui::Event::PointerMoved(at + vec2(4.0, 0.0))]);
+        assert!(b.on() != What::App(0));
     }
     #[test]
     fn filtrer_puis_ouvrir() {

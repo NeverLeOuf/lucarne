@@ -530,8 +530,8 @@ ou un jeton gardé en clair dans `~/.config/lucarne/github.json`, lisible par to
 
 ## Limites connues
 
-- Lanceur (0.18.0) : vérifié par tests et rendus hors écran, pas encore installé ni essayé sur un vrai KDE ou un vrai Windows, touche Meta comprise ; sous Windows, compilé
-  seulement. Les applications récentes sont celles ouvertes depuis Lucarne. Les fichiers viennent de la liste partagée du bureau : une application qui n'y écrit pas n'y
+- Lanceur (0.18.0) : vérifié par tests et rendus hors écran, pas encore installé ni essayé sur un vrai KDE ou un vrai Windows. L'échange de la touche Meta avec
+  Plasma est essayé avec le vrai service de raccourcis de KDE (version 5) et un faux Plasma, sans presser la touche ; sous Windows, compilé seulement. Les applications récentes sont celles ouvertes depuis Lucarne. Les fichiers viennent de la liste partagée du bureau : une application qui n'y écrit pas n'y
   paraît pas. Redémarrer et Éteindre demandent Plasma sous Linux.
 - AppImage : essayée dans un bureau Wayland sans écran (Sway), pas encore sur un vrai KDE ni avec CachyOS Package Installer, Gear Lever ou AM. PC 64 bits
   Intel ou AMD, glibc 2.35 au moins (Ubuntu 22.04, Debian 12, Fedora 36 et après).
