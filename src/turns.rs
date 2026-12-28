@@ -20,6 +20,7 @@ struct Held {
     track: String,
     at: Instant,
     idle: Option<Instant>, // la vidéo ne joue plus depuis
+    by: Vec<String>, // les lecteurs qui ont joué entre-temps : un vieil onglet en pause ne compte pas
 }
 #[derive(Default)]
 pub struct Turns {
@@ -101,11 +102,17 @@ impl Turns {
             }
             if video {
                 h.idle = None;
+                for p in of(Sort::Video).filter(|p| p.playing) {
+                    if !h.by.contains(&p.id) {
+                        h.by.push(p.id.clone())
+                    }
+                }
                 return (None, None);
             }
             let idle = now - *h.idle.get_or_insert(now);
-            let wait = match (of(Sort::Video).count(), of(Sort::Video).all(|p| p.over)) {
-                (0, _) => GONE,
+            let mut left = l.iter().filter(|p| h.by.contains(&p.id)).peekable();
+            let wait = match (left.peek().is_some(), left.all(|p| p.over)) {
+                (false, _) => GONE,
                 (_, true) => NEXT,
                 // En pause au milieu : quelqu'un parle, peut-être. La musique attend la vraie fin.
                 _ if idle > FORGET => {
@@ -127,6 +134,9 @@ impl Turns {
                 track: p.track.clone(),
                 at: now,
                 idle: None,
+                by: (of(Sort::Video).filter(|p| p.playing))
+                    .map(|p| p.id.clone())
+                    .collect(),
             });
             return (Some(Order::Pause(p.id.clone())), None);
         }
@@ -208,6 +218,12 @@ mod tests {
             b.at(301, std::slice::from_ref(&off)),
             Some(Order::Play(SPOT.into()))
         );
+        // Un autre lecteur, en pause depuis le matin, ne retient pas la musique.
+        let mut b = banc();
+        let old = p("org.mpris.MediaPlayer2.vlc", false, false);
+        let l = [off.clone(), old, p(WEB, false, true)];
+        assert_eq!(b.at(10, &l), None);
+        assert_eq!(b.at(21, &l), Some(Order::Play(SPOT.into())));
         // Abandonnée : la musique ne resurgit pas.
         let mut b = banc();
         b.at(10, &[off.clone(), p(WEB, false, false)]);
