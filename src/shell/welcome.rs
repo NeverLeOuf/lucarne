@@ -4,7 +4,7 @@ use super::*;
 use crate::config::{FLUID, MAC, PRESETS, PRO};
 use std::sync::Mutex;
 
-const SIZE: Vec2 = vec2(780.0, 444.0);
+const SIZE: Vec2 = vec2(796.0, 496.0);
 /// Temps laissé à une fenêtre qu'on vient d'ouvrir depuis l'accueil, avant qu'il ne revienne au centre.
 const AWAY: f64 = 15.0;
 
@@ -225,7 +225,7 @@ impl Welcome {
         let now = cx.v.cfg.preset_now();
         let mut seen = now;
         for (i, (id, name, promise, _)) in PRESETS.into_iter().enumerate() {
-            let (mut c, p) = cx.rise(ui, base, Self::fourth(b, i, 224.0), i);
+            let (mut c, p) = cx.rise(ui, base, Self::fourth(b, i, 220.0), i);
             let (resp, h) = tap(ui, &mut c, ("style", id));
             let on = now == Some(id);
             rr(
@@ -234,7 +234,7 @@ impl Welcome {
                 R_CARD,
                 t.raised.gamma_multiply(0.35 + 0.4 * h.max(on as u8 as f32)),
             );
-            let s = Rect::from_min_size(c.min + vec2(8.0, 8.0), vec2(c.width() - 16.0, 134.0));
+            let s = Rect::from_min_size(c.min + vec2(8.0, 8.0), vec2(c.width() - 16.0, 130.0));
             crate::tools::preset_art(&p, s, &art, id);
             if on {
                 p.rect_stroke(
@@ -301,15 +301,101 @@ impl Welcome {
             }
         }
         ui.set_opacity(base);
+        let p = ui.painter().clone();
         let say = seen.and_then(|i| PRESETS.iter().find(|p| p.0 == i)).map_or(
             "Ta barre à toi. Clique un style pour l'essayer, les réglages te la rendront.",
             |p| p.3,
         );
-        let g = ui
-            .painter()
-            .layout(say.into(), regular(13.0), t.dim, b.width());
-        ui.painter()
-            .galley(pos2(b.left(), b.top() + 240.0), g, t.dim);
+        let g = p.layout(say.into(), regular(13.0), t.dim, b.width());
+        p.galley(pos2(b.left(), b.top() + 230.0), g, t.dim);
+
+        // Ligne directe « zéro trifouillage » : visibilité barre du haut + accès Widget Studio.
+        let row_y = b.top() + 278.0;
+        let studio_w = 224.0;
+        let vis_w = (b.width() - studio_w - 12.0).max(200.0);
+        let top_keep = cx.v.cfg.top_pinned();
+        let mut vis_r = Rect::from_min_size(pos2(b.left(), row_y), vec2(vis_w, 44.0));
+        let (vis_resp, vis_h) = tap(ui, &mut vis_r, "accueil-barre-haut");
+        rr(
+            &p,
+            vis_r,
+            R_CARD,
+            t.raised.gamma_multiply(0.32 + 0.35 * vis_h),
+        );
+        let vis_k = fade(ui.ctx(), vis_resp.id.with("on"), top_keep, 0.16);
+        switch(
+            &p,
+            Rect::from_center_size(
+                pos2(vis_r.right() - 28.0, vis_r.center().y),
+                vec2(40.0, 22.0),
+            ),
+            vis_k,
+            &t,
+        );
+        let txt_w = (vis_r.width() - 72.0).max(80.0);
+        text_clip(
+            &p,
+            pos2(vis_r.left() + 14.0, vis_r.center().y - 8.0),
+            Align2::LEFT_CENTER,
+            "Garder la barre du haut visible",
+            semi(13.0),
+            t.text,
+            txt_w,
+        );
+        text_clip(
+            &p,
+            pos2(vis_r.left() + 14.0, vis_r.center().y + 9.0),
+            Align2::LEFT_CENTER,
+            if top_keep {
+                "Toujours visible (s'efface en plein écran)"
+            } else {
+                "Auto : touche le bord haut (gauche, centre ou droite)"
+            },
+            regular(12.0),
+            t.dim,
+            txt_w,
+        );
+        if vis_resp.clicked() {
+            cx.s.set(|c| c.set_top_pinned(!top_keep));
+        }
+
+        let mut st_r = Rect::from_min_size(pos2(b.right() - studio_w, row_y), vec2(studio_w, 44.0));
+        let (st_resp, st_h) = tap(ui, &mut st_r, "accueil-widget-studio");
+        rr(
+            &p,
+            st_r,
+            R_CARD,
+            t.raised.gamma_multiply(0.45 + 0.45 * st_h),
+        );
+        text(
+            &p,
+            pos2(st_r.left() + 22.0, st_r.center().y),
+            Align2::CENTER_CENTER,
+            ic::SQUARES_FOUR,
+            icon(18.0),
+            t.accent,
+        );
+        text_clip(
+            &p,
+            pos2(st_r.left() + 38.0, st_r.center().y - 8.0),
+            Align2::LEFT_CENTER,
+            "Widget Studio",
+            semi(13.0),
+            t.text,
+            st_r.width() - 48.0,
+        );
+        text_clip(
+            &p,
+            pos2(st_r.left() + 38.0, st_r.center().y + 9.0),
+            Align2::LEFT_CENTER,
+            "Organiser les modules",
+            regular(12.0),
+            t.dim,
+            st_r.width() - 48.0,
+        );
+        if st_resp.clicked() {
+            cx.go(Open::Studio);
+        }
     }
     /// Les touches à presser, en grand. Pressées, elles bondissent, s'allument, et trois idées arrivent.
     fn power(&mut self, ui: &mut Ui, b: Rect, base: f32, key: &str, cx: &mut Cx) {

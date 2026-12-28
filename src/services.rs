@@ -191,6 +191,7 @@ pub fn start(s: &S) {
     if s.get().cfg.vault {
         crate::vault::open(s, false)
     }
+    crate::mail::init(s);
     let s2 = s.clone();
     crate::guard::service("partage", move || crate::share::run(&s2));
     let s2 = s.clone();

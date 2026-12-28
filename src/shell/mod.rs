@@ -180,6 +180,7 @@ pub(crate) struct View {
     notifs: Vec<Notif>,
     notif_seq: u64,
     vault: Arc<crate::vault::Vault>,
+    mail: Arc<crate::mail::MailState>,
     wanted: crate::vault::Wanted, // le code que la fenêtre active demande
     asked: String,                // son titre, tel qu'il a été jugé
     weather: Option<Weather>,
@@ -460,7 +461,7 @@ impl Shell {
                 || self.vis[g].summoned
             {
                 v.push(self.on(
-                    Rect::from_min_size(Pos2::ZERO, vec2(16000.0, 2.0)),
+                    Rect::from_min_size(Pos2::ZERO, vec2(16000.0, 3.0)),
                     self.low(i),
                 ))
             }
@@ -971,6 +972,9 @@ impl Shell {
             }
             v.vault = d.vault.clone();
             v.wanted = v.vault.wanted(title)
+        }
+        if !Arc::ptr_eq(&v.mail, &d.mail) {
+            v.mail = d.mail.clone();
         }
         v.weather = d.weather.clone();
         v.weather_err = d.weather_err.clone();
@@ -1651,9 +1655,9 @@ impl Shell {
             || (self.v.edge[low as usize] && self.v.cfg.edge != Edge::Never)
             || m.is_some_and(|m| {
                 if low {
-                    m.y >= ctx.viewport_rect().bottom() - 2.0
+                    m.y >= ctx.viewport_rect().bottom() - 3.0
                 } else {
-                    m.y < 2.0
+                    m.y < 3.0
                 }
             });
         if !covered {
@@ -1684,17 +1688,19 @@ impl Shell {
                 || self.opened().is_some_and(mine)
                 || ctx.input(|i| i.pointer.any_down())
                 || m.is_some_and(|m| {
-                    Slot::ALL.into_iter().any(|i| {
-                        mine(i)
-                            && (i != Slot::Bubble || self.body[Slot::Bubble].prog > 0.0)
-                            && self
-                                .on(self.body[i].rect.rect(), low)
-                                .expand(6.0)
-                                .contains(m)
-                    }) || self
-                        .strips()
-                        .iter()
-                        .any(|s| s.1 == low && self.on(s.0, low).contains(m))
+                    (!low && m.y < self.band(false) + 8.0)
+                        || Slot::ALL.into_iter().any(|i| {
+                            mine(i)
+                                && (i != Slot::Bubble || self.body[Slot::Bubble].prog > 0.0)
+                                && self
+                                    .on(self.body[i].rect.rect(), low)
+                                    .expand(6.0)
+                                    .contains(m)
+                        })
+                        || self
+                            .strips()
+                            .iter()
+                            .any(|s| s.1 == low && self.on(s.0, low).contains(m))
                 });
             if on {
                 v.away_since = None
@@ -4175,6 +4181,34 @@ mod essais {
         b.s.get().edge_held[low] = None;
         b.images(300, vec![]);
         assert!(b.shell.vis[Band::Main].hidden, "souris partie");
+    }
+    #[test]
+    fn bord_superieur_revele_toute_la_rangee() {
+        let mut b = Banc::new();
+        {
+            let mut d = b.s.get();
+            d.cfg.choose(crate::config::PRO);
+            d.cfg.set_top_pinned(false);
+            d.windows[0].top = true;
+            d.edge_kwin = false;
+        }
+        b.images(30, vec![]);
+        assert!(
+            b.shell.vis[Band::Top].hidden,
+            "la barre du haut s'efface en mode Auto devant une fenêtre"
+        );
+        // Toucher le bord supérieur tout à gauche (loin de l'encoche centrale) révèle toute la rangée supérieure.
+        b.images(30, vec![egui::Event::PointerMoved(pos2(24.0, 0.5))]);
+        assert!(
+            !b.shell.vis[Band::Top].hidden,
+            "toucher en haut à gauche révèle toute la rangée supérieure"
+        );
+        // Glisser vers le coin droit dans la bande supérieure maintient la rangée ouverte sans repli.
+        b.images(30, vec![egui::Event::PointerMoved(pos2(1200.0, 24.0))]);
+        assert!(
+            !b.shell.vis[Band::Top].hidden,
+            "la rangée supérieure reste ouverte pendant le passage vers les widgets de droite"
+        );
     }
     #[test]
     fn chaque_ecran_sa_barre() {

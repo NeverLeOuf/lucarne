@@ -543,7 +543,8 @@ pub struct Data {
     pub rates: Rates,
     pub notifs: Vec<Notif>,
     pub notif_seq: u64,
-    pub vault: Arc<crate::vault::Vault>, // codes à 6 chiffres
+    pub vault: Arc<crate::vault::Vault>,   // codes à 6 chiffres
+    pub mail: Arc<crate::mail::MailState>, // codes de connexion reçus par e-mail
     pub clips: VecDeque<ClipEntry>,
     pub share: Arc<crate::share::Share>, // échanges avec le téléphone
     pub own_copy: Option<String>,

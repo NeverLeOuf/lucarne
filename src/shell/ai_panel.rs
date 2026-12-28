@@ -144,6 +144,105 @@ fn detect_local() -> LocalProbe {
     }
 }
 
+/// Session IA détectée dans un onglet de navigateur ouvert (zéro réseau, 0 % CPU au repos).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct WebAi {
+    pub service: &'static str,
+    pub tab_title: String,
+    pub win_id: String,
+    pub active: bool,
+}
+
+fn is_browser(w: &Win) -> bool {
+    const BROWSERS: [&str; 17] = [
+        "firefox",
+        "chrome",
+        "chromium",
+        "brave",
+        "edge",
+        "msedge",
+        "vivaldi",
+        "opera",
+        "zen",
+        "librewolf",
+        "arc",
+        "epiphany",
+        "floorp",
+        "waterfox",
+        "helium",
+        "comet",
+        "dia",
+    ];
+    let app = w.app.to_ascii_lowercase();
+    let title = w.title.to_ascii_lowercase();
+    BROWSERS
+        .iter()
+        .any(|b| app.contains(b) || title.contains(b))
+}
+
+fn web_service(title: &str) -> Option<&'static str> {
+    let low = title.to_ascii_lowercase();
+    if low.contains("claude.ai")
+        || low.contains(" - claude")
+        || low.contains(" — claude")
+        || low.contains("claude —")
+        || low.contains("claude |")
+        || low.starts_with("claude - ")
+        || low == "claude"
+    {
+        return Some("Claude Web");
+    }
+    if low.contains("chatgpt.com") || low.contains("chatgpt") || low.contains("openai chat") {
+        return Some("ChatGPT");
+    }
+    if low.contains("perplexity.ai") || low.contains("perplexity") {
+        return Some("Perplexity");
+    }
+    if low.contains("gemini.google.com")
+        || low.contains("google gemini")
+        || low.contains("aistudio.google.com")
+        || low.contains("google ai studio")
+        || low.contains(" - gemini")
+        || low.contains(" — gemini")
+        || low.contains("gemini —")
+        || low.starts_with("gemini")
+        || (low.contains("google")
+            && (low.contains("mode ia")
+                || low.contains("ai mode")
+                || low.contains("search labs")
+                || low.contains("google ai")))
+    {
+        return Some("Gemini Web");
+    }
+    None
+}
+
+/// Détecte les sessions IA ouvertes dans les fenêtres de navigateur.
+pub(super) fn detect_web_ai(windows: &[Win]) -> Vec<WebAi> {
+    let mut found: Vec<WebAi> = windows
+        .iter()
+        .filter(|w| !w.title.is_empty() && is_browser(w))
+        .filter_map(|w| {
+            let service = web_service(&w.title)?;
+            let tab_title = w
+                .title
+                .split(['—', '|'])
+                .next()
+                .unwrap_or(&w.title)
+                .trim()
+                .to_owned();
+            Some(WebAi {
+                service,
+                tab_title,
+                win_id: w.id.clone(),
+                active: w.active,
+            })
+        })
+        .collect();
+    found.sort_by_key(|x| !x.active);
+    found
+}
+
 impl Panel for AiPanel {
     fn size(&self, cx: &Look) -> Vec2 {
         let extra = if self.tab == 0 {
@@ -154,7 +253,14 @@ impl Panel for AiPanel {
                     .filter(|q| q.alive(cx.clock))
                     .take(2)
                     .count();
-            if q > 0 { 24.0 + q as f32 * 40.0 } else { 0.0 }
+            let web = detect_web_ai(&cx.v.windows).len().min(3);
+            let qh = if q > 0 { 24.0 + q as f32 * 40.0 } else { 0.0 };
+            let wh = if web > 0 {
+                24.0 + web as f32 * 40.0
+            } else {
+                0.0
+            };
+            qh + wh
         } else {
             0.0
         };
@@ -323,6 +429,54 @@ impl AiPanel {
                 );
                 if resp.clicked() {
                     cx.go(Open::Agents);
+                }
+                y += 40.0;
+            }
+            y += 4.0;
+        }
+        let web_sessions = detect_web_ai(&cx.v.windows);
+        if !web_sessions.is_empty() {
+            title(&p, pos2(l, y + 4.0), "Dans ton navigateur", &t);
+            y += 18.0;
+            for (i, wai) in web_sessions.iter().take(3).enumerate() {
+                let row = Rect::from_min_size(pos2(l, y), vec2(w, 36.0));
+                let (resp, h) = hot(ui, row, ("ia-web-row", i));
+                rr(&p, row, R_CTRL, t.surface.lerp_to_gamma(t.raised, 0.7 * h));
+                text(
+                    &p,
+                    pos2(row.left() + 18.0, row.center().y),
+                    Align2::CENTER_CENTER,
+                    ic::GLOBE,
+                    icon(14.0),
+                    if wai.active { t.accent } else { t.dim },
+                );
+                let tag = if wai.active { "Actif" } else { "Ouvrir" };
+                let st_r = text(
+                    &p,
+                    pos2(row.right() - 12.0, row.center().y),
+                    Align2::RIGHT_CENTER,
+                    tag,
+                    semi(12.0),
+                    if wai.active { t.accent } else { t.dim },
+                );
+                let room = (st_r.left() - (row.left() + 34.0) - 8.0).max(40.0);
+                let line = if wai.tab_title.eq_ignore_ascii_case(wai.service) {
+                    wai.service.to_owned()
+                } else {
+                    format!("{} · {}", wai.service, wai.tab_title)
+                };
+                text_clip(
+                    &p,
+                    pos2(row.left() + 34.0, row.center().y),
+                    Align2::LEFT_CENTER,
+                    &line,
+                    semi(12.0),
+                    t.text,
+                    room,
+                );
+                if resp.clicked() {
+                    cx.s.act(Action::Focus(wai.win_id.clone()));
+                    cx.go(Open::None);
                 }
                 y += 40.0;
             }
@@ -650,5 +804,46 @@ impl AiPanel {
         ) {
             cx.ask(Ask::Settings("Données"));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn win(id: &str, app: &str, title: &str, active: bool) -> Win {
+        Win {
+            id: id.into(),
+            app: app.into(),
+            title: title.into(),
+            active,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn detecte_ia_navigateur() {
+        let wins = vec![
+            win("1", "firefox.desktop", "Wikipédia — Mozilla Firefox", false),
+            win(
+                "2",
+                "firefox.desktop",
+                "Mon projet — Claude — Mozilla Firefox",
+                false,
+            ),
+            win("3", "google-chrome", "ChatGPT - Google Chrome", true),
+            win("4", "brave-browser", "Google Gemini — Brave", false),
+            win("5", "vivaldi", "Perplexity — Recherche — Vivaldi", false),
+            win("6", "org.kde.konsole", "claude — Konsole", false),
+        ];
+        let got = detect_web_ai(&wins);
+        assert_eq!(got.len(), 4, "{got:?}");
+        // La fenêtre active passe en premier.
+        assert_eq!(got[0].service, "ChatGPT");
+        assert!(got[0].active);
+        let services: Vec<&str> = got.iter().map(|w| w.service).collect();
+        assert!(services.contains(&"Claude Web"));
+        assert!(services.contains(&"Gemini Web"));
+        assert!(services.contains(&"Perplexity"));
     }
 }

@@ -629,6 +629,26 @@ impl Config {
             },
         }
     }
+    /// La barre du haut reste-t-elle toujours visible (hors plein écran) ?
+    pub fn top_pinned(&self) -> bool {
+        if self.split {
+            self.pill_mode == Show::Fixed
+        } else {
+            !self.bottom && self.mode == Show::Fixed
+        }
+    }
+    /// Bascule limpide entre barre du haut toujours visible et mode Auto réactif sur tout le bord haut.
+    pub fn set_top_pinned(&mut self, keep: bool) {
+        let next = if keep { Show::Fixed } else { Show::Dodge };
+        if self.split {
+            self.pill_mode = next;
+        } else {
+            self.mode = next;
+        }
+        if !keep && self.edge == Edge::Never {
+            self.edge = Edge::Smart;
+        }
+    }
     /// Barres toutes prêtes, numérotées comme dans `PRESETS`. Chacune est un tout : ce qui se montre, où, à quelle taille, avec quelle
     /// matière et quel mouvement. Données et confort (thème, taille, applications épinglées, mesures suivies…) n'y changent jamais.
     pub fn preset(&mut self, i: usize) {
@@ -650,7 +670,6 @@ impl Config {
             vec![
                 Btn::Files,
                 Btn::Tools,
-                Btn::Guide,
                 Btn::Net,
                 Btn::Bluetooth,
                 Btn::Sound,
@@ -660,6 +679,26 @@ impl Config {
             ]
         } else {
             MINIMAL.to_vec()
+        };
+        // Modules du Widget Studio adaptés à chaque style (« zéro trifouillage »).
+        self.studio_sides.clear();
+        self.studio = match i {
+            FLUID => vec![Module::Media, Module::Weather],
+            PRO => {
+                self.studio_sides.insert(Module::Media, Side::Left);
+                self.studio_sides.insert(Module::Perf, Side::Left);
+                self.studio_sides.insert(Module::Weather, Side::Right);
+                self.studio_sides.insert(Module::ScreenTime, Side::Right);
+                self.studio_sides.insert(Module::Ai, Side::Right);
+                vec![
+                    Module::Media,
+                    Module::Perf,
+                    Module::Weather,
+                    Module::ScreenTime,
+                    Module::Ai,
+                ]
+            }
+            _ => vec![],
         };
         // La barre du système est rangée : ses applications en arrière-plan doivent se retrouver quelque part.
         // L'encoche centrale reste dédiée aux activités vivantes ; les statuts permanents vivent à droite.
@@ -829,13 +868,13 @@ pub const PRESETS: [(usize, &str, &str, &str); 4] = [
         FLUID,
         "Signature Smooth",
         "Fluide et vivante",
-        "Encoche vivante au centre, statuts indépendants à droite, dock fluide en bas. Toujours visible, s'efface en plein écran.",
+        "Média à gauche, encoche vivante au centre, météo et statuts à droite, dock fluide en bas. Prête dès le premier clic.",
     ),
     (
         PRO,
         "Productivité Pro",
-        "Tout à portée de clic",
-        "Mesures en haut à gauche, encoche vivante au centre, raccourcis et statuts à droite, fenêtres titrées en bas.",
+        "Poste de pilotage",
+        "Média et performances à gauche, encoche au centre, météo, temps d'écran, quotas IA et statuts à droite, fenêtres titrées en bas.",
     ),
     (
         MAC,
@@ -851,7 +890,7 @@ pub const PRESETS: [(usize, &str, &str, &str); 4] = [
         BARE,
         "Minimaliste",
         "L'écran rien qu'à toi",
-        "100 % de la place pour tes fenêtres. Pousse la souris tout en bas : la barre vient. Tout en haut : l'encoche.",
+        "100 % de place pour tes fenêtres. Touche n'importe quel point du bord haut ou bas pour révéler la barre.",
     ),
 ];
 pub const BARE: usize = 0;
@@ -875,7 +914,7 @@ const TASTES: [(&str, &str); 13] = [
     ("pace", "animations"),
 ];
 /// Tout ce qu'une barre toute prête peut changer, gardé dans « Ma barre ».
-const BAR: [&str; 25] = [
+const BAR: [&str; 27] = [
     "base",
     "own",
     "split",
@@ -887,6 +926,8 @@ const BAR: [&str; 25] = [
     "mode",
     "pill_mode",
     "buttons",
+    "studio",
+    "studio_sides",
     "notch",
     "center",
     "solid",
@@ -1040,7 +1081,7 @@ impl Config {
 use serde_json::Value;
 pub type Fields = serde_json::Map<String, Value>;
 /// Une étape par version du fichier ; en ajouter une suffit. Elles passent aussi sur « Ma barre », gardée dans `mine`.
-const STEPS: [fn(&mut Fields); 3] = [
+const STEPS: [fn(&mut Fields); 4] = [
     // 0 → 1 : jusqu'à la 0.4, sans numéro. L'ancien verre a disparu, son réglage aussi.
     |m| {
         m.remove("glass");
@@ -1069,6 +1110,12 @@ const STEPS: [fn(&mut Fields); 3] = [
     },
     // 2 → 3 : encoche vivante et Widget Studio. Les préférences existantes restent intactes.
     |_| {},
+    // 3 → 4 : Signature Smooth arrive avec Média et Météo pré-posés. Les fichiers existants gardent leurs modules.
+    |m| {
+        if !m.is_empty() {
+            m.entry("studio").or_insert(serde_json::json!([]));
+        }
+    },
 ];
 /// Version du fichier, écrite dans `version`.
 const VERSION: u64 = STEPS.len() as u64;
@@ -1555,8 +1602,8 @@ mod tests {
         migrate(&mut m);
         assert_eq!(
             Value::Object(m.clone()),
-            serde_json::json!({"version": VERSION, "city": "Lille", "expert": true, "split": false, "info": "auto", "status": "barre", "notch": false, "hide_taskbar": false, "auto_hide": false,
-            "mine": {"solid": true, "expert": true, "split": false, "info": "auto", "status": "barre", "notch": false, "hide_taskbar": false, "auto_hide": false}})
+            serde_json::json!({"version": VERSION, "city": "Lille", "expert": true, "split": false, "info": "auto", "status": "barre", "notch": false, "hide_taskbar": false, "auto_hide": false, "studio": [],
+            "mine": {"solid": true, "expert": true, "split": false, "info": "auto", "status": "barre", "notch": false, "hide_taskbar": false, "auto_hide": false, "studio": []}})
         );
         let once = m.clone();
         migrate(&mut m);

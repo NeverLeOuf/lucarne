@@ -29,7 +29,7 @@ impl Island for Meters {
                 })
                 .into_iter()
                 .collect();
-        if !c.info_in_pill() {
+        if !c.info_in_pill() && !c.studio.contains(&Module::Perf) {
             self.words.extend(c.widgets.iter().filter_map(|n| {
                 let ww = wide(p, *n, cx)?;
                 Some((

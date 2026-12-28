@@ -359,19 +359,23 @@ pub(super) fn watch(c: &Config, zen: bool, screens: &[String]) {
     let z = c.zoom();
     let side = |low: bool| {
         let (main, pill) = (c.low_main() == low, c.low_pill() == low);
+        let top_row = !low && (c.side_top() || c.status_top() || !c.low_pill());
         // Cachée même sans fenêtre dessous : le bord doit pouvoir l'appeler à tout moment.
         let always = zen
             || (main && c.mode == Show::Hidden)
-            || (pill && c.split && c.pill_mode == Show::Hidden);
-        json!({ "top": !low, "on": main || pill, "always": always, "band": (c.band(low) * z).round() })
+            || ((pill || top_row) && c.split && c.pill_mode == Show::Hidden);
+        json!({ "top": !low, "on": main || pill || top_row, "always": always, "band": (c.band(low) * z).round() })
     };
     let mut conf = json!({ "bars": screens, "sides": [side(false), side(true)], "center": (150.0 * z).round(), "delay": (c.delay.clamp(0.0, 1.0) * 1000.0).round(), "rule": match c.edge { Edge::Wide => "large", Edge::Never => "jamais", Edge::Smart => "malin" } });
     let on = {
         let mut g = line();
-        let l = g.as_mut().unwrap();
-        conf["auto"] = json!(l.conf["auto"] == true);
-        l.conf = conf.clone();
-        l.on
+        if let Some(l) = g.as_mut() {
+            conf["auto"] = json!(l.conf["auto"] == true);
+            l.conf = conf.clone();
+            l.on
+        } else {
+            false
+        }
     };
     if on {
         let _ = order(json!(["setup", conf]));

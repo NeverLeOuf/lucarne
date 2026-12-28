@@ -124,6 +124,23 @@ pub(super) fn live_modes(w: Module, cx: &Look) -> (&'static str, String, String,
                             |q| format!("{:.0}%", (100.0 - q.used).max(0.0)),
                         );
                 (g, clean_cut(&full, 16), compact, detail, warn)
+            } else if let Some(web) = ai_panel::detect_web_ai(&cx.v.windows).first() {
+                let all = ai_panel::detect_web_ai(&cx.v.windows);
+                let label = if all.len() > 1 {
+                    format!("{} +{}", web.service.replace(" Web", ""), all.len() - 1)
+                } else {
+                    web.service.replace(" Web", "")
+                };
+                (
+                    ic::SPARKLE,
+                    clean_cut(&label, 14),
+                    clean_cut(&label, 10),
+                    format!(
+                        "Ouvert dans ton navigateur · {}",
+                        clean_cut(&web.tab_title, 28)
+                    ),
+                    false,
+                )
             } else if cx.v.cfg.mcp {
                 let n = cx.v.mcp.log.len();
                 let allowed = cx.v.cfg.mcp_allow.len();
@@ -147,7 +164,7 @@ pub(super) fn live_modes(w: Module, cx: &Look) -> (&'static str, String, String,
                     ic::SPARKLE,
                     "IA".into(),
                     "IA".into(),
-                    "Clique pour brancher Claude Code, Antigravity ou Ollama".into(),
+                    "Agents locaux, quotas et IA ouvertes dans le navigateur".into(),
                     false,
                 )
             }
@@ -156,10 +173,7 @@ pub(super) fn live_modes(w: Module, cx: &Look) -> (&'static str, String, String,
             let short = crate::screen::spent(cx.v.day.total());
             let detail = match cx.v.day.kinds().first() {
                 Some((k, s, _)) => format!("Surtout {} : {}", k.title(), crate::screen::spent(*s)),
-                None if cx.v.cfg.studio.contains(&Module::ScreenTime) => {
-                    "Suivi par catégorie en cours".into()
-                }
-                None => "Active ce module pour suivre tes catégories du jour".into(),
+                None => "Suivi local actif en arrière-plan (0 % CPU au repos)".into(),
             };
             (ic::HOURGLASS, short.clone(), short, detail, false)
         }
@@ -208,9 +222,9 @@ impl Panel for Studio {
     fn size(&self, cx: &Look) -> Vec2 {
         vec2(
             760.0f32.min(cx.width - 2.0 * M),
-            560.0f32
+            596.0f32
                 .min(cx.high - 2.0 * (cx.band + 8.0) - BACK)
-                .max(460.0),
+                .max(480.0),
         )
     }
     fn open(&mut self, _: &mut Cx) {
@@ -567,6 +581,54 @@ impl Panel for Studio {
                 });
             }
         }
+        y += 40.0;
+
+        // Bascule limpide : garder la barre du haut toujours visible, ou mode Auto réactif sur tout le bord haut.
+        let top_keep = cx.v.cfg.top_pinned();
+        let mut vis_row = Rect::from_min_size(pos2(l, y), vec2(w, 36.0));
+        let (vis_resp, vis_h) = tap(ui, &mut vis_row, "studio-barre-haut-visible");
+        rr(
+            &p,
+            vis_row,
+            R_CTRL,
+            t.surface.lerp_to_gamma(t.raised, 0.5 * vis_h),
+        );
+        let vis_k = fade(ui.ctx(), vis_resp.id.with("on"), top_keep, 0.16);
+        switch(
+            &p,
+            Rect::from_center_size(
+                pos2(vis_row.right() - 28.0, vis_row.center().y),
+                vec2(40.0, 22.0),
+            ),
+            vis_k,
+            &t,
+        );
+        let vis_sub = if top_keep {
+            "Toujours visible (s'efface en plein écran)"
+        } else {
+            "Auto : touche le bord haut (gauche, centre ou droite) pour révéler"
+        };
+        let vis_title_w = width(&p, "Garder la barre du haut visible", semi(12.0));
+        text(
+            &p,
+            pos2(vis_row.left() + 12.0, vis_row.center().y),
+            Align2::LEFT_CENTER,
+            "Garder la barre du haut visible",
+            semi(12.0),
+            t.text,
+        );
+        text_clip(
+            &p,
+            pos2(vis_row.left() + 24.0 + vis_title_w, vis_row.center().y),
+            Align2::LEFT_CENTER,
+            vis_sub,
+            regular(12.0),
+            t.dim,
+            (vis_row.right() - 60.0 - (vis_row.left() + 24.0 + vis_title_w)).max(40.0),
+        );
+        if vis_resp.clicked() {
+            cx.s.set(|c| c.set_top_pinned(!top_keep));
+        }
         y += 44.0;
 
         // Zone 2 : Tiroir de widgets avec aperçu en direct (grille 3 × 2, hauteur adaptée à l'écran).
@@ -574,7 +636,7 @@ impl Panel for Studio {
         y += 16.0;
         let fy = r.bottom() - 32.0;
         let cw = (w - 16.0) / 3.0;
-        let ch = ((fy - 32.0 - y - 8.0) / 2.0).clamp(96.0, 128.0);
+        let ch = ((fy - 32.0 - y - 8.0) / 2.0).clamp(90.0, 124.0);
         for (i, wid) in Module::ALL.into_iter().enumerate() {
             let col = (i % 3) as f32;
             let row = (i / 3) as f32;

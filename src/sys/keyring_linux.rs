@@ -58,8 +58,49 @@ pub fn put(id: &str, label: &str, secret: &str) -> Result<(), String> {
         .map_err(say)
 }
 pub fn remove(id: &str) -> Result<(), String> {
+    remove_secret("2fa", id)
+}
+pub fn put_secret(kind: &str, id: &str, label: &str, secret: &str) -> Result<(), String> {
     let ss = service()?;
-    let r = ss.search_items(tags(Some(id))).map_err(say)?;
+    let c = match ss.get_default_collection() {
+        Err(Error::NoResult) => ss.create_collection("Lucarne", "default"),
+        c => c,
+    }
+    .map_err(say)?;
+    if c.is_locked().map_err(say)? {
+        c.unlock().map_err(say)?
+    }
+    let attrs: HashMap<&str, &str> = [("application", "lucarne"), ("type", kind), ("compte", id)]
+        .into_iter()
+        .collect();
+    c.create_item(label, attrs, secret.as_bytes(), true, "text/plain")
+        .map(|_| ())
+        .map_err(say)
+}
+pub fn get_secret(kind: &str, id: &str) -> Result<Option<Zeroizing<String>>, String> {
+    let ss = service()?;
+    let attrs: HashMap<&str, &str> = [("application", "lucarne"), ("type", kind), ("compte", id)]
+        .into_iter()
+        .collect();
+    let r = ss.search_items(attrs).map_err(say)?;
+    if !r.locked.is_empty() {
+        ss.unlock_all(&r.locked.iter().collect::<Vec<_>>())
+            .map_err(say)?;
+    }
+    for i in r.unlocked.iter().chain(&r.locked) {
+        let secret = Zeroizing::new(i.get_secret().map_err(say)?);
+        if let Ok(t) = std::str::from_utf8(&secret) {
+            return Ok(Some(Zeroizing::new(t.to_owned())));
+        }
+    }
+    Ok(None)
+}
+pub fn remove_secret(kind: &str, id: &str) -> Result<(), String> {
+    let ss = service()?;
+    let attrs: HashMap<&str, &str> = [("application", "lucarne"), ("type", kind), ("compte", id)]
+        .into_iter()
+        .collect();
+    let r = ss.search_items(attrs).map_err(say)?;
     for i in r.unlocked.iter().chain(&r.locked) {
         if i.is_locked().map_err(say)? {
             i.unlock().map_err(say)?

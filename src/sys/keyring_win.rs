@@ -52,9 +52,60 @@ pub fn put(id: &str, label: &str, secret: &str) -> Result<(), String> {
     unsafe { CredWriteW(&c, 0) }.map_err(say)
 }
 pub fn remove(id: &str) -> Result<(), String> {
+    remove_secret("2fa", id)
+}
+pub fn put_secret(kind: &str, id: &str, label: &str, secret: &str) -> Result<(), String> {
+    if secret.len() > CRED_MAX_CREDENTIAL_BLOB_SIZE as usize {
+        return Err("Cette clé est trop longue pour le trousseau de Windows".into());
+    }
+    let (name, note) = (
+        HSTRING::from(format!("Lucarne/{kind}/{id}")),
+        HSTRING::from(label),
+    );
+    let mut b = Zeroizing::new(secret.as_bytes().to_vec());
+    let c = CREDENTIALW {
+        Type: CRED_TYPE_GENERIC,
+        TargetName: PWSTR(name.as_ptr() as _),
+        Comment: PWSTR(note.as_ptr() as _),
+        CredentialBlobSize: b.len() as u32,
+        CredentialBlob: b.as_mut_ptr(),
+        Persist: CRED_PERSIST_LOCAL_MACHINE,
+        ..Default::default()
+    };
+    unsafe { CredWriteW(&c, 0) }.map_err(say)
+}
+pub fn get_secret(kind: &str, id: &str) -> Result<Option<Zeroizing<String>>, String> {
+    let target = HSTRING::from(format!("Lucarne/{kind}/{id}"));
+    let mut ptr = std::ptr::null_mut();
+    match unsafe { CredReadW(&target, CRED_TYPE_GENERIC, None, &mut ptr) } {
+        Err(e) if e.code() == MISSING => return Ok(None),
+        r => r.map_err(say)?,
+    }
+    let out = if ptr.is_null() {
+        None
+    } else {
+        let c = unsafe { &*ptr };
+        let res = if c.CredentialBlob.is_null() {
+            None
+        } else {
+            let b = unsafe {
+                std::slice::from_raw_parts_mut(c.CredentialBlob, c.CredentialBlobSize as usize)
+            };
+            let s = std::str::from_utf8(b)
+                .ok()
+                .map(|t| Zeroizing::new(t.to_owned()));
+            zeroize::Zeroize::zeroize(b);
+            s
+        };
+        unsafe { CredFree(ptr as _) };
+        res
+    };
+    Ok(out)
+}
+pub fn remove_secret(kind: &str, id: &str) -> Result<(), String> {
     match unsafe {
         CredDeleteW(
-            &HSTRING::from(format!("{HEAD}{id}")),
+            &HSTRING::from(format!("Lucarne/{kind}/{id}")),
             CRED_TYPE_GENERIC,
             None,
         )
