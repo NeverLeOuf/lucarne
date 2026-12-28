@@ -188,6 +188,7 @@ pub(crate) struct View {
     got: Option<Arc<crate::grab::Got>>, // un téléchargement fini
     go_key: String,
     notif_no: bool,
+    can_paste: bool,
     locked: bool,
     left: Option<(DateTime<Local>, Option<DateTime<Local>>)>, // le dernier verrouillage : début, fin
     caught: Option<(String, Instant)>, // un lien pour le coffre vient d'être copié : son site, et quand
@@ -911,7 +912,7 @@ impl Shell {
         follow(&mut v.twice, &d.twice);
         v.got = d.got.clone();
         follow(&mut v.go_key, &d.go_key);
-        v.notif_no = d.notif_no;
+        (v.notif_no, v.can_paste) = (d.notif_no, d.can_paste);
         (v.locked, v.left) = (d.locked, d.left);
         v.caught = d.caught.as_ref().map(|c| (c.site.clone(), c.at));
         follow(&mut v.weather, &d.weather);

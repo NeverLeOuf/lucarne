@@ -47,6 +47,15 @@ pub use icons::{icon, window_icon};
 #[cfg(target_os = "linux")]
 mod kwin;
 #[cfg(target_os = "linux")]
+#[path = "paste_linux.rs"]
+pub mod paste;
+#[cfg(windows)]
+#[path = "paste_win.rs"]
+pub mod paste;
+#[cfg(target_os = "linux")]
+#[path = "sentry_linux.rs"]
+pub mod sentry;
+#[cfg(target_os = "linux")]
 mod sound;
 #[cfg(target_os = "linux")]
 mod tray;
@@ -80,6 +89,9 @@ pub mod phone;
 #[cfg(windows)]
 #[path = "probe_win.rs"]
 pub mod probe;
+#[cfg(windows)]
+#[path = "sentry_win.rs"]
+pub mod sentry;
 #[cfg(windows)]
 #[path = "sheet_win.rs"]
 pub mod sheet;

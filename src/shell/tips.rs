@@ -16,7 +16,9 @@ pub(super) struct Tips {
 fn words(t: Tip) -> &'static str {
     match t {
         Tip::Search => "Clic droit sur un résultat, ou Ctrl+K : tout ce qu'on peut en faire.",
-        Tip::Clip => "Entrée recopie la ligne choisie. Il ne reste qu'à coller où tu veux.",
+        Tip::Clip => {
+            "Entrée colle la ligne choisie là où tu écrivais. Ctrl+Entrée la copie seulement."
+        }
         Tip::Hub => "Fais tourner la molette sur les onglets pour passer de l'un à l'autre.",
         Tip::Quick => "La molette sur l'icône du son règle le volume, sans rien ouvrir.",
         Tip::Edge => "Pousse la souris contre le bas de l'écran pour revoir la barre",

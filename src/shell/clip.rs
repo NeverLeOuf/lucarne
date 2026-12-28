@@ -15,8 +15,28 @@ type Asked = (String, usize, ClipEntry);
 pub(super) struct Clip {
     pick: Picker,
     found: Option<(Asked, Arc<Vec<ClipEntry>>)>,
+    due: Option<(ClipEntry, bool, f64)>, // choisie au clavier : à coller ou à copier, dès les touches relâchées
 }
 impl Clip {
+    /// Colle dans la fenêtre d'où l'on vient, ou copie seulement ; puis le panneau se range.
+    fn give(entry: ClipEntry, paste: bool, cx: &mut Cx) {
+        if paste {
+            cx.s.act(Action::Paste(entry, cx.v.front.clone()))
+        } else {
+            match entry {
+                ClipEntry::Text(x) => {
+                    cx.s.act(Action::Copy(x));
+                    cx.s.toast("Copié, prêt à coller");
+                }
+                ClipEntry::Image { path, .. } => {
+                    cx.s.act(Action::CopyImage(path));
+                    cx.s.toast("Image copiée, prête à coller");
+                }
+                ClipEntry::Files(v) => cx.s.act(Action::CopyFiles(v)),
+            }
+        }
+        cx.go(Open::None);
+    }
     /// Retire des copies, le temps de changer d'avis.
     fn drop(&mut self, cx: &Cx, keep: impl Fn(&ClipEntry) -> bool, say: &str) {
         let old = {
@@ -256,7 +276,9 @@ impl Panel for Clip {
         let mut go = self
             .pick
             .list(ui, list, all.len(), rows, |_, row| row as f32 * ROW, cx);
-        if enter && ui.is_enabled() {
+        let into = crate::paste::target(cx.v.can_paste, &cx.v.front, &cx.v.windows).is_some()
+            && !cx.v.desktop;
+        if enter && ui.is_enabled() && self.due.is_none() {
             go = Some(self.pick.sel as usize)
         }
         // Un texte choisi devient une note, qui reste après l'arrêt de Lucarne.
@@ -480,13 +502,6 @@ impl Panel for Clip {
                 }
             }
         }
-        if let Some(clean) = plain_copy {
-            cx.learn(Tip::Clip);
-            cx.s.act(Action::Copy(clean));
-            cx.s.toast("Texte brut nettoyé et copié");
-            cx.go(Open::None);
-            return;
-        }
         if let Some(dead) = remove {
             self.drop(cx, |c| *c != dead, "Copie retirée");
             return;
@@ -507,7 +522,7 @@ impl Panel for Clip {
             r.left() + 16.0,
             fy,
             &[
-                ("Entrée", "Copier"),
+                ("Entrée", if into { "Coller" } else { "Copier" }),
                 ("Maj Entrée", "Sans mise en forme"),
                 ("Ctrl N", "Note"),
             ],
@@ -542,22 +557,27 @@ impl Panel for Clip {
                 self.drop(cx, |_| false, "Presse-papiers vidé");
             }
         }
-        if let Some(entry) = go.and_then(|i| all.get(i)) {
+        let chosen = plain_copy
+            .map(ClipEntry::Text)
+            .or_else(|| go.and_then(|i| all.get(i)).cloned());
+        if let Some(entry) = chosen {
             cx.learn(Tip::Clip);
-            match entry {
-                ClipEntry::Text(x) => {
-                    cx.s.act(Action::Copy(x.clone()));
-                    cx.s.toast("Copié, prêt à coller");
-                }
-                ClipEntry::Image { path, .. } => {
-                    cx.s.act(Action::CopyImage(path.clone()));
-                    cx.s.toast("Image copiée, prête à coller");
-                }
-                ClipEntry::Files(v) => {
-                    cx.s.act(Action::CopyFiles(v.clone()));
-                }
+            let paste = into && !ui.input(|i| i.modifiers.ctrl);
+            if enter {
+                self.due = Some((entry, paste, cx.now))
+            } else {
+                return Self::give(entry, paste, cx);
             }
-            cx.go(Open::None);
+        }
+        // Les touches de la frappe se relâchent ici : encore tenues, elles se mêleraient à celles du collage.
+        if let Some((entry, paste, at)) = self.due.take() {
+            let held = ui.input(|i| i.key_down(Key::Enter) || i.modifiers.any());
+            if held && cx.now - at < 0.6 {
+                self.due = Some((entry, paste, at));
+                ui.ctx().request_repaint_after_secs(0.02)
+            } else {
+                Self::give(entry, paste, cx)
+            }
         }
     }
 }

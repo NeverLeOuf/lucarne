@@ -193,7 +193,7 @@ unsafe extern "system" fn wndproc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRES
 
 // ---------- raccourcis ----------
 /// Touche muette : évite que Windows ouvre le menu Démarrer ou active la barre de menus.
-fn mask() {
+pub(super) fn mask() {
     let k = |f| INPUT {
         r#type: INPUT_KEYBOARD,
         Anonymous: INPUT_0 {
@@ -510,6 +510,26 @@ pub(super) fn taskbar(hide: bool) {
 }
 fn force_restore_taskbar() {
     HIDDEN.store(false, Relaxed);
+    show_all()
+}
+/// La vraie barre des tâches, pas la nôtre.
+pub(super) fn hw_real() -> Option<HWND> {
+    super::tray_win::real()
+}
+/// Une Lucarne tourne-t-elle ?
+pub(super) fn running() -> bool {
+    unsafe {
+        OpenMutexW(
+            SYNCHRONIZATION_SYNCHRONIZE,
+            false,
+            w!("Local\\LucarneUnique"),
+        )
+        .map(|m| CloseHandle(m))
+        .is_ok()
+    }
+}
+/// Remontre la barre des tâches, sur tous les écrans.
+pub(super) fn show_all() {
     unsafe {
         if let Some(h) = super::tray_win::real() {
             let _ = ShowWindow(h, SW_SHOWNA);
@@ -830,6 +850,9 @@ fn win_loop(s: &S) {
         let hide = s.get().cfg.hide_taskbar;
         if hide || HIDDEN.load(Relaxed) {
             taskbar(hide)
+        }
+        if hide {
+            super::sentry::post()
         }
         super::tray_win::tend(hide);
         // Tout ne s'annonce pas : un coup d'œil de loin en loin.
@@ -1728,6 +1751,7 @@ pub fn act(s: &S, a: Action) -> Result<(), String> {
         | Action::Copy(_)
         | Action::CopyImage(_)
         | Action::Secret(_)
+        | Action::Paste(..)
         | Action::CopyFiles(_) => Err("Action mal aiguillée".into()),
     }
 }

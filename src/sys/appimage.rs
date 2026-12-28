@@ -129,7 +129,7 @@ fn place(exe: &Path, bin: &Path, menus: &Path) -> io::Result<()> {
         fs::write(
             f,
             format!(
-                "[Desktop Entry]\nType=Application\nName={name}\nExec=\"{}\"{arg}\nIcon={}\nNoDisplay=true\nTerminal=false\nX-KDE-DBUS-Restricted-Interfaces=org.kde.KWin.ScreenShot2\nX-KDE-Wayland-Interfaces=org_kde_plasma_window_management\n",
+                "[Desktop Entry]\nType=Application\nName={name}\nExec=\"{}\"{arg}\nIcon={}\nNoDisplay=true\nTerminal=false\nX-KDE-DBUS-Restricted-Interfaces=org.kde.KWin.ScreenShot2\nX-KDE-Wayland-Interfaces=org_kde_plasma_window_management,org_kde_kwin_fake_input\n",
                 bin.display(),
                 icon.display()
             ),

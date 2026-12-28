@@ -195,6 +195,11 @@ pub fn start(s: &S) {
     let s2 = s.clone();
     crate::guard::service("kdeconnect", move || sys::phone::run(&s2));
     sys::start(s);
+    let s2 = s.clone();
+    spawn("coller", move || {
+        let ok = sys::paste::ready();
+        s2.get().can_paste = ok
+    });
 }
 
 /// La fenêtre du Moniteur, s'il est ouvert.
@@ -221,6 +226,7 @@ fn run(s: &S, a: Action) {
             s.toast("Noté : c'est dans la Journée, onglet Notes");
             Ok(())
         }
+        Action::Paste(x, to) => crate::paste::run(s, x, to),
         Action::CopyImage(p) => sys::copy_image(&p),
         Action::Secret(t) => crate::vault::copy(t),
         Action::CopyFiles(v) => sys::copy_files(&v).map(|_| {

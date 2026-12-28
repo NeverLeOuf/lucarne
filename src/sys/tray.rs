@@ -133,11 +133,11 @@ pub fn start(s: &S) {
                 super::kwin::auto_desks(auto)
             }
             let on = c.get().cfg.hide_taskbar;
-            if !STOPPING.load(std::sync::atomic::Ordering::SeqCst)
-                && (on != was || (!on && saved_path().exists()))
-            {
-                if let Err(m) = replace_panel(on) {
-                    c.toast(m)
+            if !STOPPING.load(std::sync::atomic::Ordering::SeqCst) && (on != was || on != away()) {
+                match replace_panel(on) {
+                    Err(m) if on != was => c.toast(m),
+                    Ok(()) if on => super::sentry::post(),
+                    _ => {}
                 }
                 was = on;
             }
@@ -682,6 +682,10 @@ struct Saved {
     #[serde(default)]
     shapes: Vec<(i64, String, String, i64, i64, i64)>,
     keys: Vec<(String, Vec<i32>)>,
+}
+/// La barre de KDE est rangée, par cette Lucarne ou par une autre.
+pub(super) fn away() -> bool {
+    saved_path().exists()
 }
 fn saved_path() -> PathBuf {
     data_dir().join("barre-kde.json")

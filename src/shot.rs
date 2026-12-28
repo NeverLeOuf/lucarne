@@ -389,6 +389,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
         Some("agent") => {
             let mut d = s.get();
             d.go_key = "Meta+Entrée".into();
+            d.can_paste = true;
         }
         Some("mail") => {
             let mut d = s.get();
