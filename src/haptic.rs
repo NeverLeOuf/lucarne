@@ -74,22 +74,35 @@ fn drop(n: usize) -> Vec<f32> {
         })
         .collect()
 }
-/// La force du tic pour qu'il s'entende pareil à tout volume du PC : `v` de 0 à 1, ou un peu plus.
-/// Tout en bas, il a atteint sa pleine force et s'efface avec le reste.
+/// Ce que le tic doit valoir pour s'entendre pareil à tout volume du PC : `v` de 0 à 1, ou un peu plus.
 fn steady(v: f32) -> f32 {
     // Ce que le système fait du volume affiché : un cube sous Linux, une courbe voisine du carré sous Windows.
     const CURVE: f32 = if cfg!(windows) { 1.75 } else { 3.0 };
     const HEARD: f32 = 0.034;
-    const MOST: f32 = 0.9;
-    (HEARD / v.max(0.01).powf(CURVE)).min(MOST)
+    HEARD / v.max(0.01).powf(CURVE)
+}
+/// Le tic au volume `v`. Sous un tiers, il a sa pleine force : l'onde s'arrondit alors, plus dense, pour rester présente
+/// sans jamais saturer la sortie.
+fn tick(v: f32) -> (Vec<f32>, f32) {
+    const MOST: f32 = 0.95;
+    let want = steady(v);
+    let drive = (want / MOST).clamp(1.0, 2.5);
+    let mut x = drop(TICK);
+    if drive > 1.0 {
+        // De la goutte nue à la goutte pleine, sans marche d'un cran à l'autre.
+        x.iter_mut()
+            .for_each(|x| *x += (drive - 1.0) / 1.5 * ((drive * *x).tanh() / drive.tanh() - *x))
+    }
+    (x, want.min(MOST))
 }
 /// Le son d'un moment, entre -1 et 1. Chacun a sa force et suit le volume du PC, sauf le tic, qui reste égal.
 pub fn synth(cue: Cue) -> Vec<f32> {
     let mut v = vec![];
     let peak = match cue {
         Cue::Tick => {
-            v = drop(TICK);
-            steady(f32::from_bits(LEVEL.load(Relaxed)))
+            let peak;
+            (v, peak) = tick(f32::from_bits(LEVEL.load(Relaxed)));
+            peak
         }
         Cue::Notice => {
             // Une quinte qui monte, posée sur son octave grave.
@@ -246,12 +259,25 @@ mod tests {
     #[test]
     #[cfg(not(windows))]
     fn tic_egal() {
-        let heard = |v: f32| 20.0 * (steady(v) * v.powi(3)).log10();
-        for v in [0.35, 0.5, 0.75, 1.0, 1.5] {
+        // Force moyenne à la sortie, en décibels, après le volume du système.
+        let heard = |v: f32| {
+            let (x, peak) = tick(v);
+            let top = x.iter().fold(0.0f32, |m, x| m.max(x.abs()));
+            let mean = x.iter().map(|x| x * x).sum::<f32>() / x.len() as f32;
+            assert!(peak <= 1.0 && x[0].abs() < 1e-3 && x[x.len() - 1].abs() < 1e-3);
+            20.0 * (mean.sqrt() / top * peak * v.powi(3)).log10()
+        };
+        for v in [0.35, 0.5, 0.75, 0.9, 1.0, 1.5] {
             assert!((heard(v) - heard(0.5)).abs() < 0.1, "{v} : {} dB", heard(v))
         }
-        assert!(heard(0.25) > heard(0.5) - 8.0, "encore là tout en bas");
-        assert!((0..=150).all(|v| steady(v as f32 / 100.0) <= 0.9));
+        // L'ancien tic perdait 31 dB de 50 à 15 % ; et chaque cran reste proche du précédent.
+        let low = heard(0.5) - heard(0.15);
+        println!("de 50 à 15 % : {low} dB");
+        assert!(low < 18.0, "{low} dB");
+        for i in 4..30 {
+            let v = i as f32 / 20.0;
+            assert!((heard(v + 0.05) - heard(v)).abs() < 6.0, "{v}")
+        }
     }
     /// La note tombe : moins d'allers-retours dans la seconde moitié.
     #[test]
