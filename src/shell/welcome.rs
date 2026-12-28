@@ -356,13 +356,14 @@ impl Shell {
     }
     /// Pour les captures : un mini-panneau ouvert, sans passer par son icône.
     #[cfg(target_os = "linux")]
-    pub(crate) fn pose(&mut self, name: &str, qr: bool) {
+    pub(crate) fn pose(&mut self, name: &str, arg: &str) {
         match name {
             "net" => self.set_open(Open::Net),
             "bluetooth" => self.set_open(Open::Bluetooth),
+            "relier" => return self.lend(|p, cx| p.link.demo(arg, cx)),
             _ => return,
         }
-        if qr {
+        if arg == "qr" {
             self.pieces.net.demo()
         }
     }

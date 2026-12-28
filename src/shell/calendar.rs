@@ -14,6 +14,7 @@ pub(super) struct Calendar {
     shift: i32,
     pub day: Option<NaiveDate>,
     input: String,
+    rdv: rdv::Rdv,
 }
 /// Un rendez-vous écrit comme on le dit. Sans date, il va au jour sélectionné.
 pub(super) fn written(s: &str, sel: NaiveDate, now: DateTime<Local>) -> Option<Intent> {
@@ -36,6 +37,9 @@ impl Panel for Calendar {
     fn open(&mut self, cx: &mut Cx) {
         *self = Default::default();
         crate::agendas::look(cx.s)
+    }
+    fn back(&mut self) -> bool {
+        self.rdv.close()
     }
     fn draw(&mut self, ui: &mut Ui, r: Rect, cx: &mut Cx) {
         let now = cx.clock;
@@ -200,11 +204,11 @@ impl Panel for Calendar {
             && cx.chip(
                 ui,
                 Rect::from_min_size(pos2(list.left(), y0 + 72.0), vec2(list.width(), 32.0)),
-                "Connecter Google Agenda ou un autre",
+                "Ajouter ton agenda iCloud ou Google",
                 "agendas",
             )
         {
-            cx.ask(Ask::Settings("Données"));
+            cx.ask(Ask::Link(link::Way::Pick));
         }
         let mut u = ui.new_child(UiBuilder::new().max_rect(list).id_salt(("rdv", sel)));
         u.spacing_mut().item_spacing.y = 4.0;
@@ -214,6 +218,9 @@ impl Panel for Calendar {
                 for (i, e) in ev.iter().enumerate() {
                     let (q, _) = ui.allocate_exact_size(vec2(list.width(), 32.0), Sense::hover());
                     if !ui.is_rect_visible(q) {
+                        continue;
+                    }
+                    if self.rdv.asks(ui, q, e, cx) {
                         continue;
                     }
                     let p = ui.painter();
@@ -266,7 +273,8 @@ impl Panel for Calendar {
                     } else {
                         0.0
                     };
-                    let right_pad = if e.hue.is_some() { 12.0 } else { 36.0 } + badge_w;
+                    let end_w = self.rdv.tail(ui, q, e, i, h, cx);
+                    let right_pad = end_w + badge_w + 4.0;
                     text_clip(
                         p,
                         pos2(x0, q.center().y),
@@ -281,7 +289,7 @@ impl Panel for Calendar {
                         (q.right() - x0 - right_pad).max(32.0),
                     );
                     if ongoing || past {
-                        let tag_right = q.right() - if e.hue.is_some() { 10.0 } else { 34.0 };
+                        let tag_right = q.right() - end_w - 4.0;
                         text(
                             p,
                             pos2(tag_right, q.center().y),
@@ -295,41 +303,16 @@ impl Panel for Calendar {
                             },
                         );
                     }
-                    // Ceux d'un agenda en ligne se modifient là-bas.
-                    if e.hue.is_some() {
-                        r0.on_hover_text(format!(
-                            "{}{}",
-                            e.title,
-                            e.end
-                                .filter(|_| !e.all_day)
-                                .map_or(String::new(), |f| format!(
-                                    "\n{} à {}",
-                                    e.at.format("%H:%M"),
-                                    f.format("%H:%M")
-                                ))
-                        ));
-                        continue;
-                    }
-                    let x = Rect::from_center_size(
-                        pos2(q.right() - 16.0, q.center().y),
-                        vec2(24.0, 24.0),
-                    );
-                    let (rx, hx) = hot(ui, x, ("evx", i));
-                    text(
-                        p,
-                        x.center(),
-                        Align2::CENTER_CENTER,
-                        ic::TRASH,
-                        icon(14.0),
-                        t.dim.lerp_to_gamma(t.warn, hx).gamma_multiply(h.max(hx)),
-                    );
-                    if rx.clicked() {
-                        cx.s.get()
-                            .store
-                            .events
-                            .retain(|o| (o.at, &o.title) != (e.at, &e.title));
-                        cx.s.save_store()
-                    }
+                    let end = e.end.filter(|_| !e.all_day);
+                    r0.on_hover_text(format!(
+                        "{}{}",
+                        e.title,
+                        end.map_or(String::new(), |f| format!(
+                            "\n{} à {}",
+                            e.at.format("%H:%M"),
+                            f.format("%H:%M")
+                        ))
+                    ));
                 }
             });
         let q = Rect::from_min_size(

@@ -94,6 +94,7 @@ panels! {
     Studio studio: studio::Studio, Center;
     Welcome welcome: welcome::Welcome, Pill;
     Agents agents: agents::Agents, Pill;
+    Link link: link::Link, Pill;
 }
 impl Pieces {
     /// La bulle n'a rien à elle : elle montre un panneau.
@@ -119,6 +120,7 @@ pub(super) enum Ask {
     Page(usize), // l'encoche sur un onglet, et elle suit la souris
     Day(NaiveDate), // le calendrier sur un jour
     Settings(&'static str), // les réglages à une page
+    Link(link::Way), // relier un agenda, par ce chemin
     App(String), // le menu d'une application de la barre
     Ai(Slot),   // mini-panneau IA ancré sous le widget cliqué
     Screen(Slot), // mini-panneau Temps d'écran ancré sous le widget cliqué
@@ -369,6 +371,7 @@ pub(super) fn pressed(ui: &Ui, k: Key) -> bool {
 }
 /// Note une intention écrite : minuteur, rendez-vous, tâche.
 pub(super) fn apply(s: &S, i: Intent) {
+    let mut said = String::new();
     {
         let mut d = s.get();
         match &i {
@@ -379,14 +382,7 @@ pub(super) fn apply(s: &S, i: Intent) {
                     focus: *focus,
                 })
             }
-            Intent::Event { title, at } => {
-                d.store.events.push(Event {
-                    title: title.clone(),
-                    at: *at,
-                    ..Default::default()
-                });
-                d.store.events.sort_by_key(|e| e.at)
-            }
+            Intent::Event { title, at } => said = crate::agendas::book(&mut d, title, *at),
             Intent::Todo(t) => d.store.todos.insert(
                 0,
                 Todo {
@@ -402,9 +398,10 @@ pub(super) fn apply(s: &S, i: Intent) {
             s.act(Action::Copy(v.replace('\u{202f}', "")));
             s.toast("Résultat copié")
         }
-        Intent::Event { title, .. } => {
+        Intent::Event { .. } => {
             s.save_store();
-            s.toast(format!("« {title} » ajouté"))
+            s.poke();
+            s.toast(said)
         }
         Intent::Todo(_) => {
             s.save_store();

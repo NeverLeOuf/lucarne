@@ -208,9 +208,13 @@ fn span(v: &str) -> Option<Duration> {
             'S' => s += n,
             _ => return None,
         }
+        if s > 1 << 40 {
+            return None;
+        }
         n = 0;
     }
-    Some(Duration::seconds(s))
+    // Au-delà d'un siècle, ce n'est plus une durée : l'ajouter à une date ferait tomber la barre.
+    (s <= 36_525 * 86_400).then(|| Duration::seconds(s))
 }
 
 // ---------- répétitions ----------
@@ -281,7 +285,11 @@ impl Rule {
                             let i = x.len().checked_sub(2)?;
                             let n = x.get(..i)?;
                             Some((
-                                if n.is_empty() { 0 } else { n.parse().ok()? },
+                                if n.is_empty() {
+                                    0
+                                } else {
+                                    n.parse().ok().filter(|n| (-53..=53).contains(n))?
+                                },
                                 weekday(x.get(i..)?)?,
                             ))
                         })
@@ -435,10 +443,15 @@ struct Raw {
     instead: Option<Time>,
     off: bool,
     declined: Vec<String>,
+    guests: bool,
 }
 
 /// Rendez-vous entre deux jours, triés, à l'heure de l'ordinateur.
 pub fn read(text: &str, from: NaiveDate, to: NaiveDate) -> Cal {
+    read_as(text, from, to, None)
+}
+/// Le même, quand on connaît l'adresse de la personne : les invitations qu'elle a refusées n'apparaissent pas.
+pub fn read_as(text: &str, from: NaiveDate, to: NaiveDate, me: Option<&str>) -> Cal {
     let (mut name, mut raws, mut cur, mut depth) = (String::new(), vec![], None::<Raw>, 0);
     for l in text.lines() {
         let Some((k, par, v)) = split(l) else {
@@ -467,8 +480,11 @@ pub fn read(text: &str, from: NaiveDate, to: NaiveDate) -> Cal {
                     "EXDATE" => r.less.extend(list()),
                     "RECURRENCE-ID" => r.instead = time(par, v),
                     "STATUS" => r.off = v.trim() == "CANCELLED",
-                    "ATTENDEE" if param(par, "PARTSTAT") == Some("DECLINED") => {
-                        r.declined.push(v.trim().to_ascii_lowercase())
+                    "ATTENDEE" => {
+                        r.guests = true;
+                        if param(par, "PARTSTAT") == Some("DECLINED") {
+                            r.declined.push(v.trim().to_ascii_lowercase())
+                        }
                     }
                     _ => {}
                 }
@@ -483,7 +499,7 @@ pub fn read(text: &str, from: NaiveDate, to: NaiveDate) -> Cal {
         }
     }
     // L'agenda principal de Google porte l'adresse de son propriétaire : elle dit quelles invitations il a refusées.
-    let me = format!("mailto:{}", name.to_ascii_lowercase());
+    let me = format!("mailto:{}", me.unwrap_or(&name).to_ascii_lowercase());
     let mut events = vec![];
     for r in &raws {
         let Some(start) = r.start.filter(|_| !r.off && !r.declined.contains(&me)) else {
@@ -571,7 +587,9 @@ pub fn read(text: &str, from: NaiveDate, to: NaiveDate) -> Cal {
                 at,
                 end,
                 all_day: start.date,
-                hue: None,
+                series: r.instead.is_some() || !r.rules.is_empty() || !r.more.is_empty(),
+                guests: r.guests,
+                ..Default::default()
             });
         }
         if events.len() > MOST * 4 {
@@ -588,6 +606,151 @@ pub fn read(text: &str, from: NaiveDate, to: NaiveDate) -> Cal {
         events.truncate(MOST)
     }
     Cal { name, events }
+}
+
+// ---------- écriture ----------
+const STAMP: &str = "%Y%m%dT%H%M%SZ";
+/// Une ligne ne dépasse pas 75 octets ; la suite commence par une espace.
+fn fold(l: &str, o: &mut String) {
+    let mut n = 0;
+    for c in l.chars() {
+        if n + c.len_utf8() > 74 {
+            o.push_str("\r\n ");
+            n = 1
+        }
+        o.push(c);
+        n += c.len_utf8()
+    }
+    o.push_str("\r\n")
+}
+/// Un nouveau rendez-vous, prêt à partir.
+pub fn write(uid: &str, title: &str, at: DateTime<Local>, end: DateTime<Local>) -> String {
+    let mut name = String::new();
+    for c in title.trim().chars() {
+        match c {
+            '\\' | ';' | ',' => name.extend(['\\', c]),
+            '\n' => name.push_str("\\n"),
+            c if c.is_control() => {}
+            c => name.push(c),
+        }
+    }
+    let u = |d: DateTime<Local>| d.with_timezone(&Utc).format(STAMP);
+    let mut o = String::new();
+    for l in [
+        "BEGIN:VCALENDAR",
+        "VERSION:2.0",
+        "PRODID:-//Lucarne//Lucarne//FR",
+        "BEGIN:VEVENT",
+        &format!("UID:{uid}"),
+        &format!("DTSTAMP:{}", Utc::now().format(STAMP)),
+        &format!("DTSTART:{}", u(at)),
+        &format!("DTEND:{}", u(end)),
+        &format!("SUMMARY:{name}"),
+        "END:VEVENT",
+        "END:VCALENDAR",
+    ] {
+        fold(l, &mut o)
+    }
+    o
+}
+/// La même série, sans la fois qui commence à `at`. Rien : il n'en reste plus une seule, tout le fichier peut partir.
+/// Une erreur si cette fois n'y est pas : mieux vaut ne toucher à rien.
+pub fn without(text: &str, at: DateTime<Local>) -> Result<Option<String>, ()> {
+    let at = at.with_timezone(&Utc);
+    // Chaque ligne, avec le numéro du rendez-vous où elle est, et sa profondeur dedans.
+    let (mut rows, mut n, mut inside, mut depth) = (vec![], 0usize, false, 0);
+    for l in text.lines().map(str::trim_end).filter(|l| !l.is_empty()) {
+        let u = l.to_ascii_uppercase();
+        if !inside && u == "BEGIN:VEVENT" {
+            (inside, depth) = (true, 0);
+            n += 1;
+            rows.push((n, 0, l));
+            continue;
+        }
+        if inside && u.starts_with("BEGIN:") {
+            depth += 1
+        }
+        rows.push((if inside { n } else { 0 }, depth, l));
+        if inside && u.starts_with("END:") {
+            if depth == 0 {
+                inside = false
+            } else {
+                depth -= 1
+            }
+        }
+    }
+    let field = |i: usize, k: &str| {
+        rows.iter()
+            .filter(|r| r.0 == i && r.1 == 0)
+            .find_map(|r| split(r.2).filter(|x| x.0.eq_ignore_ascii_case(k)))
+    };
+    let when = |i: usize, k: &str| field(i, k).and_then(|(_, p, v)| time(p, v));
+    // Déplacée, cette fois porte la date qu'elle avait dans la série.
+    let moved = (1..=n).find(|i| {
+        field(*i, "RECURRENCE-ID").is_some()
+            && field(*i, "STATUS").is_none_or(|x| !x.2.trim().eq_ignore_ascii_case("CANCELLED"))
+            && when(*i, "DTSTART").and_then(|t| t.utc()) == Some(at)
+    });
+    // « Celui-ci et les suivants » : le retirer emporterait toutes les fois d'après.
+    if moved.is_some_and(|i| {
+        field(i, "RRULE").is_some()
+            || field(i, "RDATE").is_some()
+            || field(i, "RECURRENCE-ID").is_some_and(|x| param(x.1, "RANGE").is_some())
+    }) {
+        return Err(());
+    }
+    let slot = match moved {
+        Some(i) => when(i, "RECURRENCE-ID").and_then(|t| t.utc()).ok_or(())?,
+        None => at,
+    };
+    let main = (1..=n).find(|i| field(*i, "RECURRENCE-ID").is_none());
+    let mut skip = None;
+    if let Some(m) = main {
+        let (_, par, _) = field(m, "DTSTART").ok_or(())?;
+        let start = when(m, "DTSTART").ok_or(())?;
+        let seen = seen_from(slot, start.zone);
+        // L'écriture suit celle du début : même fuseau, ou même journée entière.
+        skip = Some((
+            m,
+            if start.date {
+                format!("EXDATE;VALUE=DATE:{}", seen.format("%Y%m%d"))
+            } else if start.zone == Some(Tz::UTC) {
+                format!("EXDATE:{}Z", seen.format("%Y%m%dT%H%M%S"))
+            } else if let Some(z) = param(par, "TZID") {
+                // Un fuseau qu'on ne connaît pas : l'heure écrite serait fausse.
+                if start.zone.is_none() {
+                    return Err(());
+                }
+                let q = if z.contains([':', ';', ',']) {
+                    "\""
+                } else {
+                    ""
+                };
+                format!("EXDATE;TZID={q}{z}{q}:{}", seen.format("%Y%m%dT%H%M%S"))
+            } else {
+                format!("EXDATE:{}", seen.format("%Y%m%dT%H%M%S"))
+            },
+        ))
+    } else if moved.is_none() {
+        return Err(());
+    }
+    if main.is_none() && n < 2 {
+        return Ok(None);
+    }
+    let mut o = String::new();
+    for (i, d, l) in &rows {
+        if moved.is_some() && Some(*i) == moved {
+            continue;
+        }
+        if let Some((m, x)) = &skip
+            && (i, *d) == (m, 0)
+            && l.eq_ignore_ascii_case("END:VEVENT")
+        {
+            fold(x, &mut o)
+        }
+        fold(l, &mut o)
+    }
+    Ok(Some(o))
 }
 
 #[cfg(test)]
@@ -640,6 +803,35 @@ mod tests {
             ]
         );
     }
+    /// Un agenda vient d'internet : des nombres absurdes ne font pas tomber la barre.
+    #[test]
+    fn valeurs_absurdes() {
+        assert_eq!(span(&format!("P{}", "99999999W".repeat(200))), None);
+        assert_eq!(span("P1DT2H30M"), Some(Duration::minutes(1590)));
+        assert!(Rule::parse("FREQ=MONTHLY;BYDAY=-2147483648MO").is_none());
+        assert!(Rule::parse("FREQ=MONTHLY;BYDAY=-1MO").is_some());
+    }
+    /// Quand on n'est pas sûr de n'enlever qu'une fois, on ne touche à rien.
+    #[test]
+    fn retrait_risque() {
+        let at = |h| {
+            Utc.with_ymd_and_hms(2026, 6, 2, h, 0, 0)
+                .unwrap()
+                .with_timezone(&Local)
+        };
+        let cal = |zone: &str, more: &str| {
+            format!(
+                "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:a\r\nDTSTART{zone}\r\nRRULE:FREQ=DAILY\r\nEND:VEVENT\r\n{more}END:VCALENDAR\r\n"
+            )
+        };
+        let next = "BEGIN:VEVENT\r\nUID:a\r\nRECURRENCE-ID;RANGE=THISANDFUTURE:20260602T080000Z\r\nDTSTART:20260602T100000Z\r\nEND:VEVENT\r\n";
+        assert!(without(&cal(":20260601T080000Z", next), at(10)).is_err());
+        assert!(without(&cal(";TZID=Chez moi:20260601T080000", ""), at(8)).is_err());
+        let ok = without(&cal(":20260601T080000Z", ""), at(8))
+            .unwrap()
+            .unwrap();
+        assert!(ok.contains("EXDATE:20260602T080000Z"));
+    }
     #[test]
     fn annules_et_refuses() {
         let v = utc(
@@ -659,6 +851,42 @@ mod tests {
             ),
             ["03-29 01:30 x"]
         );
+    }
+    #[test]
+    fn ecrire_puis_relire() {
+        let at = Local.with_ymd_and_hms(2026, 7, 14, 16, 30, 0).unwrap();
+        let name = "Dîner ; chez Léa, « à 20 h » \\ ".to_string() + &"é".repeat(90);
+        let t = write("u1", &name, at, at + Duration::hours(1));
+        assert!(t.lines().all(|l| l.len() <= 75), "{t}");
+        let v = read(&unfold(t.as_bytes()), d(2026, 1, 1), d(2026, 12, 31)).events;
+        assert_eq!((v[0].title.as_str(), v[0].at), (name.trim(), at));
+        assert_eq!(v[0].end, Some(at + Duration::hours(1)));
+        assert!(!v[0].series);
+        // Un titre ne peut pas glisser une ligne de plus dans le fichier.
+        let t = write("u1", "a\r\nATTENDEE:mailto:x@y.fr", at, at);
+        assert!(!t.contains("\nATTENDEE"));
+    }
+    #[test]
+    fn retirer_une_seule_fois() {
+        let t = unfold(b"BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:a\r\nDTSTART;TZID=Europe/Paris:20260316T090000\r\nRRULE:FREQ=WEEKLY;COUNT=4\r\nSUMMARY:Point\r\nBEGIN:VALARM\r\nTRIGGER:-PT5M\r\nEND:VALARM\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:a\r\nRECURRENCE-ID;TZID=Europe/Paris:20260406T090000\r\nDTSTART;TZID=Europe/Paris:20260407T140000\r\nSUMMARY:Bouge\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n");
+        let all = |t: &str| read(&unfold(t.as_bytes()), d(2026, 1, 1), d(2026, 12, 31)).events;
+        let v = all(&t);
+        assert!(v.len() == 4 && v.iter().all(|e| e.series));
+        // Après le passage à l'heure d'été : la bonne heure, dans le fuseau d'origine.
+        let u = without(&t, v[2].at).unwrap().unwrap();
+        assert!(u.contains("EXDATE;TZID=Europe/Paris:20260330T090000") && u.contains("TRIGGER"));
+        assert_eq!(all(&u).len(), 3);
+        // La fois déplacée s'en va, et ne revient pas à sa première date.
+        assert_eq!(v[3].title, "Bouge");
+        let u = without(&t, v[3].at).unwrap().unwrap();
+        assert!(all(&u).len() == 3 && all(&u).iter().all(|e| e.title == "Point"));
+        // Invité à une seule fois d'une série : il n'y a plus rien après elle.
+        let one = "BEGIN:VCALENDAR\nBEGIN:VEVENT\nUID:a\nRECURRENCE-ID:20260406T090000Z\nDTSTART:20260406T090000Z\nEND:VEVENT\nEND:VCALENDAR";
+        assert_eq!(without(one, all(one)[0].at), Ok(None));
+        assert!(without(one, v[0].at).is_err());
+        let day = "BEGIN:VCALENDAR\nBEGIN:VEVENT\nUID:a\nDTSTART;VALUE=DATE:20260714\nRRULE:FREQ=DAILY;COUNT=3\nEND:VEVENT\nEND:VCALENDAR";
+        let u = without(day, all(day)[1].at).unwrap().unwrap();
+        assert!(u.contains("EXDATE;VALUE=DATE:20260715") && all(&u).len() == 2);
     }
     #[test]
     fn journees_entieres() {

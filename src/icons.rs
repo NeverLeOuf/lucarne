@@ -41,6 +41,7 @@ pub const CORNERS_OUT: &str = "\u{e1d0}";
 pub const CPU: &str = "\u{e610}";
 pub const DESKTOP: &str = "\u{e560}";
 pub const DEVICE_MOBILE: &str = "\u{e1e0}";
+pub const DOTS_THREE_VERTICAL: &str = "\u{e208}";
 pub const DOWNLOAD_SIMPLE: &str = "\u{e20c}";
 pub const DROP: &str = "\u{e210}";
 pub const EJECT: &str = "\u{e212}";

@@ -17,6 +17,9 @@ jobs:
     container: ubuntu:22.04
     env:
       DEBIAN_FRONTEND: noninteractive
+      # Facultatifs : sans eux, Google se lit seulement (voir README).
+      LUCARNE_GOOGLE_ID: ${{ secrets.LUCARNE_GOOGLE_ID }}
+      LUCARNE_GOOGLE_SECRET: ${{ secrets.LUCARNE_GOOGLE_SECRET }}
     steps:
       - run: |
           apt-get update
@@ -43,6 +46,9 @@ jobs:
   windows:
     runs-on: windows-latest
     timeout-minutes: 40
+    env:
+      LUCARNE_GOOGLE_ID: ${{ secrets.LUCARNE_GOOGLE_ID }}
+      LUCARNE_GOOGLE_SECRET: ${{ secrets.LUCARNE_GOOGLE_SECRET }}
     defaults:
       run: { shell: pwsh }
     steps:
@@ -57,7 +63,7 @@ jobs:
             target
           key: windows-msvc-${{ hashFiles('Cargo.lock') }}
       - run: cargo build --release --target x86_64-pc-windows-msvc
-      - run: 'cargo test --release --target x86_64-pc-windows-msvc -- index:: spectrum:: headset:: win::essais ask_win:: tray_win:: keyring:: vault:: sheet:: lit_une_image --nocapture'
+      - run: 'cargo test --release --target x86_64-pc-windows-msvc -- index:: spectrum:: headset:: win::essais ask_win:: tray_win:: keyring:: vault:: sheet:: agendas:: caldav:: google:: ics:: lit_une_image --nocapture'
       - run: |
           $nsis = "${env:ProgramFiles(x86)}\NSIS\makensis.exe"
           if (-not (Test-Path $nsis)) { choco install nsis -y --no-progress }

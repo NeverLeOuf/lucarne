@@ -53,7 +53,7 @@ La case « Ouvrir avec mon PC » est déjà cochée ; rien n'est changé au dém
 
 « Commencer » propose ensuite ce qui demande une information, en trois étapes facultatives (ce qui est déjà en place est sauté) :
 
-1. **Météo et agenda** : ta ville, et l'adresse iCal de ton agenda.
+1. **Météo et agenda** : ta ville, et ton agenda iCloud, Google ou un autre.
 2. **Téléphone et codes** : relier ton téléphone, ajouter un premier code de connexion.
 3. **Espace IA** : les agents trouvés sur ton PC, reliés à la barre d'un clic, ou une clé Claude ou Gemini.
 
@@ -267,15 +267,48 @@ rappelle alors les barres un instant.
 
 ## Google Agenda, iCloud et autres agendas
 
-Le calendrier vide, ou Réglages, Avancé, Données, « Agendas en ligne », guident en deux lignes, avec un bouton qui ouvre la bonne page :
+« Ajouter ton agenda » (dans la Journée ou le calendrier vides), Réglages, Avancé, Données, « Ajouter un agenda », ou `lucarne agenda` ouvrent un assistant dans l'encoche.
+Il reste affiché à côté du site d'Apple ou de Google, et prend tout seul ce que tu y copies : rien à revenir coller.
 
-- **Google Calendar** : Paramètres, ton agenda, « Adresse secrète au format iCal ».
-- **Apple iCloud** : bouton à droite du calendrier, « Calendrier public », « Copier le lien ». Qui a ce lien peut lire ce calendrier.
+| | Voir | Ajouter et supprimer |
+|---|---|---|
+| **Compte iCloud** | oui | oui, sur tous tes appareils |
+| **Google Agenda** | oui, par un lien | dans Google, que Lucarne ouvre déjà rempli ou au bon jour (depuis Lucarne : voir « Google dans les deux sens ») |
+| **Lien** (`webcal://`, `.ics` : Outlook, Nextcloud, école, club…) | oui | non |
+| **Fichier `.ics`, ou `.zip` d'export** | une copie, sans mise à jour | non |
 
-Colle l'adresse dans Lucarne, « Ajouter ». Plusieurs agendas se fusionnent, chacun avec sa couleur et le nom que tu lui donnes.
+- **Relier iCloud** : écris l'adresse de ton compte, « Ouvrir la page d'Apple », puis « Connexion et sécurité », « Mots de passe pour applications », **+**. Copie le mot de passe
+  affiché : Lucarne se connecte, montre tes calendriers, et te laisse choisir où vont les nouveaux rendez-vous. Il faut la validation en deux étapes d'Apple. Ton vrai mot de passe
+  n'est jamais demandé, et Lucarne refuse d'envoyer ce qui n'a pas la forme d'un mot de passe pour application.
+- **Voir Google Agenda** : à gauche, passe la souris sur ton agenda, ⋮, « Paramètres et partage », et tout en bas copie l'« Adresse secrète au format iCal ». L'adresse de la page ou
+  l'adresse publique sont reconnues, et Lucarne dit laquelle prendre.
+- **Ajouter dans Google** : écris le rendez-vous dans Lucarne, puis « + Google » au bout de sa ligne. La page de Google s'ouvre avec le titre et l'heure ; il reste à
+  enregistrer. Quand il revient par le lien, la copie de Lucarne s'efface d'elle-même ; d'ici là, rien n'est perdu.
+- **Un fichier** : glisse-le sur l'encoche, « Ajouter à mes rendez-vous ». Sur l'assistant, les réglages ou le calendrier ouverts, il s'ajoute sans clic de plus. Un nouvel export du
+  même agenda remplace l'ancien.
 
-Outlook, Nextcloud et les autres : pareil avec leur lien iCal (`webcal://` ou `.ics`). Chaque agenda se masque ou se retire. Les rendez-vous apparaissent dans le calendrier, l'encoche et la pilule une demi-heure avant, même sans connexion.
-Sans agenda, rien ne tourne ; avec, une lecture tous les quarts d'heure, sans travail si rien n'a changé.
+Écris « Dentiste 16h » dans la Journée ou le calendrier : le rendez-vous part dans l'agenda choisi, d'une heure par défaut. Sans connexion il reste marqué « En attente » et part plus
+tard, même après un redémarrage. La corbeille, au bout de la ligne, demande avant de supprimer là-bas ; pour une série, « Celui-ci » ou « Toute la série ». Un cadenas marque ce
+qui se lit seulement : un clic dit pourquoi, et ouvre le site où le modifier.
+
+Plusieurs agendas se fusionnent, chacun avec sa couleur et son nom ; chacun se masque ou se retire. « Déconnecter » oublie le mot de passe sans rien supprimer chez Apple. Les
+rendez-vous apparaissent dans le calendrier, l'encoche et la pilule une demi-heure avant, même sans connexion. Sans agenda, rien ne tourne ; avec, une lecture tous les quarts d'heure,
+sans travail si rien n'a changé.
+
+### Google dans les deux sens
+
+Deux chemins, aucun garanti tel quel :
+
+- **Un mot de passe pour application**, dans l'assistant : « Google Agenda », puis « Essayer aussi de le modifier depuis Lucarne ». Google demande la validation en deux étapes. Il passe
+  par une ancienne adresse que Google dit abandonnée, mais qui répond encore, à certains comptes selon des retours publics. Lucarne vérifie avant de dire que c'est relié ; en cas de
+  refus, il le dit et propose le lien.
+- **L'autorisation dans le navigateur**, la voie officielle. Il faut un identifiant d'application enregistré chez Google, que les versions publiées n'ont pas encore : l'assistant ne la
+  propose donc pas. Pour l'activer dans ta propre compilation, dans la console Google Cloud : crée un projet, active « CalDAV API », crée un identifiant OAuth de type « Application de
+  bureau », puis :
+
+    LUCARNE_GOOGLE_ID=… LUCARNE_GOOGLE_SECRET=… ./install.sh
+
+Pour les versions publiées, ce sont deux secrets du dépôt GitHub, aux mêmes noms. Tant que Google n'a pas vérifié l'application, il affiche un avertissement et se limite à cent comptes.
 
 ## Codes de connexion
 
@@ -556,6 +589,8 @@ Sous Linux, aucune connexion par défaut. Sous Windows, la version installée de
 (réglable), sans rien envoyer sur toi. La météo (Open-Meteo),
 les paroles (LRCLIB) et les agendas en ligne s'activent dans les réglages. Convertir une monnaie télécharge la table des cours du jour
 (Frankfurter, données de la Banque centrale européenne) : ni la somme ni les monnaies demandées ne partent, et rien n'est lu tant qu'on ne convertit pas.
+Les mots de passe pour application (iCloud, Google) et l'autorisation de Google sont dans le trousseau du système (KWallet, GNOME Keyring, gestionnaire d'identification de Windows), et ne
+partent que vers `icloud.com` ou Google. L'assistant ne regarde ce que tu copies que pendant qu'il attend un mot de passe ou un lien, vingt minutes au plus.
 Les adresses d'agenda valent un mot de passe : elles restent dans `~/.config/lucarne/agendas.json`, lisible par toi seul comme la copie
 des rendez-vous (`~/.local/share/lucarne/agendas-lus.json`). Lucarne ne parle qu'au serveur de l'agenda, toujours en https.
 L'historique du presse-papiers reste en mémoire vive.
@@ -577,6 +612,11 @@ ou un jeton gardé en clair dans `~/.config/lucarne/github.json`, lisible par to
 
 ## Limites connues
 
+- Agendas dans les deux sens (0.22.0) : ajout, suppression et retrait d'une fois dans une série essayés contre un vrai serveur d'agenda local (Radicale), **jamais encore avec un vrai
+  compte iCloud ni Google**. Un rendez-vous ne se modifie pas : supprime-le et recrée-le. Google : le mot de passe pour application n'a été essayé avec aucun compte et peut être
+  refusé, ou cesser de marcher un jour ; l'autorisation par le navigateur n'est pas activée dans les versions publiées ; seul l'agenda principal peut apparaître.
+  Supprimer un rendez-vous où tu as invité du monde peut prévenir les invités. L'heure de fin ne se choisit pas encore.
+- Import de fichiers (0.22.0) : essayé avec des exports fabriqués ; 40 agendas par archive, 32 Mo chacun. Un `.zip` protégé par un mot de passe est ignoré.
 - Discrétion pendant un partage (0.21.0) : sous Linux, seuls les partages qui passent par PipeWire sont vus (tous ceux de Wayland : KDE, OBS, navigateurs, Discord). Une capture X11,
   une carte d'acquisition ou un téléphone qui filme l'écran ne le sont pas. Essayé avec un vrai PipeWire et un faux partage, pas encore avec une vraie réunion. Le masque arrive un
   instant après le début du partage. Sous Windows, il n'y a pas de détection : les panneaux privés sont exclus des captures, compilé seulement.
@@ -756,11 +796,10 @@ ou un jeton gardé en clair dans `~/.config/lucarne/github.json`, lisible par to
 - Champ « Ajouter… » du centre : vide, il rend le clavier trois secondes après le départ de la souris ; avec un texte commencé, il le garde jusqu'à Entrée ou Échap.
 - Une barre par écran : Linux seulement, et pas encore essayé sur un vrai KDE à deux écrans, seulement sous Sway. Chaque barre montre
   toutes les fenêtres, y compris celles des autres écrans. Alertes et notifications s'affichent sur chacune. Sous Windows, une seule barre.
-- Agendas en ligne : lecture seule, un rendez-vous s'ajoute ou se change chez Google, pas dans Lucarne. Un changement met jusqu'à un quart
+- Agendas en ligne : un changement fait ailleurs met jusqu'à un quart
   d'heure à arriver (cinq minutes en ouvrant le calendrier), plus le délai du fournisseur. Certains comptes professionnels ou scolaires cachent
   l'adresse secrète. Répétitions par numéro de semaine ou de jour dans l'année : seule la première date s'affiche. Période lue : deux mois
-  en arrière, treize en avant. Essayé dans le cloud avec un agenda public de Google, pas encore avec un compte personnel ni sur un vrai PC ;
-  cette version n'est pas encore installée.
+  en arrière, treize en avant. Lecture essayée avec un agenda public de Google.
 - Réglages typés, fichier partagé sans conflit et reprise des anciens réglages : vérifiés par tests et en lançant la barre dans un bureau sans écran, pas
   encore installés. Sous Windows, vérifiés à la compilation seulement. Une version antérieure (0.4) relit ce fichier.
 

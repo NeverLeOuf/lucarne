@@ -21,6 +21,7 @@ pub(super) struct Hub {
     pub day: Option<NaiveDate>,      // jour choisi dans la Journée
     pub input: String,               // tâche en train de s'écrire
     rdv: String,                     // rendez-vous en train de s'écrire
+    line: rdv::Rdv,                  // supprimer, ou savoir pourquoi c'est impossible
     pin: Option<DateTime<Local>>,    // son heure, choisie sur la ligne
     ticked: Option<(String, f64)>,   // tâche cochée, qui s'en va
     spin: f32,                       // glissement latéral entre les onglets
@@ -503,10 +504,8 @@ impl Hub {
                 t.dim,
             );
             let q = Rect::from_min_size(c.min + vec2(8.0, 68.0), vec2(200.0, 32.0));
-            if cx.s.get().feeds.is_empty()
-                && cx.chip(ui, q, "Relier Google ou iCloud", "hub-agendas")
-            {
-                cx.ask(Ask::Settings("Données"))
+            if cx.s.get().feeds.is_empty() && cx.chip(ui, q, "Ajouter ton agenda", "hub-agendas") {
+                cx.ask(Ask::Link(link::Way::Pick))
             }
         }
         // Sa couleur dit de quel agenda il vient.
@@ -520,7 +519,14 @@ impl Hub {
                 )
             }
         };
-        if let Some(e) = ev.first().filter(|_| rest) {
+        let place =
+            |y: f32, h: f32| Rect::from_center_size(pos2(c.center().x, y), vec2(cw - 12.0, h));
+        if let Some(e) = ev.first().filter(|_| rest)
+            && !self.line.asks(ui, place(c.top() + 57.0, 40.0), e, cx)
+        {
+            let q = place(c.top() + 57.0, 40.0);
+            let (_, h) = hot(ui, q, "rdv suivant");
+            let end_w = self.line.tail(ui, q, e, 0, h, cx);
             let day = e.at.date_naive();
             let when = if e.all_day {
                 day_name(day)
@@ -539,12 +545,18 @@ impl Hub {
                     s,
                     f,
                     k,
-                    cw - 32.0,
+                    cw - 24.0 - end_w,
                 );
             }
         }
         for (i, e) in ev.iter().take(3).enumerate().filter(|_| !rest) {
             let y = c.top() + 47.0 + i as f32 * 26.0;
+            let q = place(y, 26.0);
+            if self.line.asks(ui, q, e, cx) {
+                continue;
+            }
+            let (_, h) = hot(ui, q, ("rdv jour", i));
+            let end_w = self.line.tail(ui, q, e, i, h, cx);
             mark(e, y, 14.0);
             let on = e.at.date_naive().max(sel);
             text(
@@ -566,7 +578,7 @@ impl Hub {
                 &e.title,
                 regular(13.0),
                 t.text,
-                cw - 90.0,
+                cw - 82.0 - end_w,
             );
         }
         let q = Rect::from_min_max(

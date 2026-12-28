@@ -1,6 +1,6 @@
 [package]
 name = "lucarne"
-version = "0.21.0"
+version = "0.22.0"
 edition = "2024"
 description = "Un bureau vivant : barre, pilule, recherche instantanée et outils natifs, pour Windows et Linux."
 license = "MIT"
@@ -32,6 +32,8 @@ socket2 = { version = "0.6", features = ["all"] }
 rqrr = { version = "0.11.0", default-features = false }
 skrifa = "0.49"
 fontdb = "0.24"
+zip = { version = "9.10.1", default-features = false, features = ["deflate-flate2"] }
+roxmltree = { version = "0.21.3", default-features = false, features = ["std"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 smithay-client-toolkit = { version = "0.21", features = ["system"] }

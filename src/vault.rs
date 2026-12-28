@@ -666,7 +666,7 @@ pub fn copy(t: Hush) -> Result<(), String> {
     Ok(())
 }
 /// Vide le presse-papiers s'il contient encore ce secret. Ce qui a été copié depuis reste.
-fn forget(t: &str) {
+pub fn forget(t: &str) {
     if crate::sys::paste(Duration::from_millis(800)).is_some_and(|p| p.trim() == t) {
         crate::sys::copy_nothing()
     }

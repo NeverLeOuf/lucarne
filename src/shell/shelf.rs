@@ -61,6 +61,7 @@ fn job(j: Job) -> &'static str {
         Job::Blur => "Flouter",
         Job::Sum => "Résumer",
         Job::Translate => "Traduire",
+        Job::Agenda => "Ajouter à mes rendez-vous",
     }
 }
 
@@ -87,6 +88,7 @@ impl Panel for Shelf {
             (Some(_), _) => 48.0,
             (_, Some(Out::Files(..))) => 48.0 + ROW,
             (_, Some(Out::Text(..))) => TEXT + ROW,
+            (_, Some(Out::Done(_))) => 48.0 + ROW,
             (_, Some(Out::Bad(_))) => 56.0,
             _ => 0.0,
         };
@@ -592,6 +594,28 @@ impl Shelf {
                     t.text,
                 );
             }
+            Some(Out::Done(say)) => {
+                text(
+                    &p,
+                    pos2(b.left() + 9.0, y + 16.0),
+                    Align2::CENTER_CENTER,
+                    ic::CHECK,
+                    icon(18.0),
+                    t.accent,
+                );
+                text_clip(
+                    &p,
+                    pos2(b.left() + 28.0, y + 16.0),
+                    Align2::LEFT_CENTER,
+                    say,
+                    semi(13.0),
+                    t.text,
+                    b.width() - 28.0,
+                );
+                if acts(ui, row(y + 40.0), &["Voir mes rendez-vous"], true, cx).is_some() {
+                    cx.go(Open::Calendar)
+                }
+            }
             Some(Out::Files(v, say)) => {
                 text(
                     &p,
@@ -765,7 +789,7 @@ impl Shell {
                 .is_some_and(|m| !glass.contains(m) && self.item_at(m).is_some());
         let on = live(&d) && !(d.over && aims && d.away.is_none());
         if self.open != Open::Shelf {
-            if on && self.lead && !self.v.zen && !self.modal() && !aims {
+            if on && self.lead && !self.v.zen && !self.modal() && !aims && self.open != Open::Link {
                 self.set_open(Open::Shelf);
                 self.pieces.shelf.called = true;
                 ctx.request_repaint()

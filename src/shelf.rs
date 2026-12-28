@@ -66,6 +66,7 @@ pub enum Job {
     Blur,
     Sum,
     Translate,
+    Agenda,
 }
 impl Job {
     pub fn doing(self) -> &'static str {
@@ -76,6 +77,7 @@ impl Job {
             Job::Blur => "Floutage de la zone…",
             Job::Sum => "Résumé en cours…",
             Job::Translate => "Traduction en cours…",
+            Job::Agenda => "Ajout de tes rendez-vous…",
         }
     }
     pub fn needs_ai(self) -> bool {
@@ -87,6 +89,7 @@ impl Job {
 pub enum Out {
     Files(Vec<PathBuf>, String),
     Text(&'static str, Arc<str>),
+    Done(String), // c'est fait, il n'y a rien à emporter
     Bad(String),
 }
 /// Le dernier dépôt. `n` change à chaque nouveau.
@@ -96,6 +99,7 @@ pub struct Shelf {
     pub files: Vec<PathBuf>,
     pub text: Option<Arc<str>>,
     pub about: String,
+    pub dates: bool, // il y a un agenda là-dedans
     pub busy: Option<Job>,
     pub out: Option<Out>,
 }
@@ -119,6 +123,7 @@ impl Shelf {
     pub fn jobs(&self) -> Vec<Job> {
         match self.what() {
             _ if self.is_empty() => vec![],
+            _ if self.dates => vec![Job::Agenda],
             What::Files => vec![],
             What::Text => vec![Job::Sum, Job::Translate],
             What::Images => {
@@ -196,7 +201,9 @@ pub fn put(s: &S, d: &mut Data, files: Vec<PathBuf>, text: Option<String>) {
     let s = s.clone();
     spawn("depot", move || {
         let about = describe(&files);
-        change(&s, n, |x| x.about = about)
+        // Une archive ne dit ce qu'elle contient qu'une fois ouverte.
+        let dates = files.iter().all(|f| crate::agendas::calendar(f));
+        change(&s, n, |x| (x.about, x.dates) = (about, dates))
     });
 }
 /// « 4032 × 3024, 12,4 Mo », ou « 3 fichiers, 20 Mo ».
@@ -256,8 +263,11 @@ pub fn start(s: &S, job: Job) {
     };
     let s = s.clone();
     spawn("aimant", move || {
-        let out = crate::guard::catch(|| work(job, &files, text.as_deref(), &brain))
-            .unwrap_or_else(|| Err("Cette action a eu un souci".into()));
+        let out = crate::guard::catch(|| match job {
+            Job::Agenda => crate::agendas::import(&s, &files).map(|d| Out::Done(d.say)),
+            _ => work(job, &files, text.as_deref(), &brain),
+        })
+        .unwrap_or_else(|| Err("Cette action a eu un souci".into()));
         let made = match &out {
             Ok(Out::Files(v, _)) => v.clone(),
             _ => vec![],
@@ -381,6 +391,7 @@ pub(crate) fn apply_mosaic_blur(img: &mut image::RgbaImage, norm: [f32; 4]) {
 }
 fn work(job: Job, files: &[PathBuf], text: Option<&str>, brain: &ai::Ai) -> Result<Out, String> {
     match job {
+        Job::Agenda => Err("Rien à faire ici".into()),
         Job::Light => {
             let (mut made, mut was, mut now, mut err) = (vec![], 0, 0, None);
             for f in files {

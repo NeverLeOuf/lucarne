@@ -21,8 +21,8 @@ pub struct Settings {
     msg: Option<(String, bool)>,
     root: String,
     feed: String,
-    guide: Option<crate::agendas::Guide>, // le mode d'emploi ouvert
-    naming: Option<(String, String)>,     // l'agenda qu'on renomme : son adresse, son nom
+    bar: bool,                        // dans la barre, et non dans une fenêtre à part
+    naming: Option<(String, String)>, // l'agenda qu'on renomme : son adresse, son nom
     agents: agents::Card,
     brain: super::brain::Brain,
     fonts: Option<super::typo::Picker>, // le choix d'une police, ouvert
@@ -43,7 +43,7 @@ impl Settings {
             msg: None,
             root: String::new(),
             feed: String::new(),
-            guide: None,
+            bar: false,
             naming: None,
             agents: Default::default(),
             brain: Default::default(),
@@ -776,6 +776,7 @@ impl Settings {
     }
     /// Contenu commun à la fenêtre et au panneau de la barre.
     pub fn body(&mut self, ui: &mut Ui, panel: bool) {
+        self.bar = panel;
         let mut t = theme(&self.s);
         if panel && self.s.get().cfg.frost {
             t = Theme {
@@ -1876,8 +1877,27 @@ impl Settings {
     fn agendas_card(&mut self, ui: &mut Ui, t: &Theme) {
         let s = self.s.clone();
         let feeds = s.get().feeds.clone();
-        card(ui, t, "Agendas en ligne", |ui| {
-            ui.label(RichText::new("Tous tes agendas dans une seule journée, en lecture seule. Relus tous les quarts d'heure, sans rien envoyer.").font(regular(12.0)).color(t.dim));
+        // Fenêtre à part : ce qu'on y dépose n'arrive qu'à elle.
+        if !self.bar {
+            let v: Vec<_> = ui.input(|i| {
+                i.raw
+                    .dropped_files
+                    .iter()
+                    .map(|f| f.path().to_path_buf())
+                    .collect()
+            });
+            if crate::agendas::likely(&v) {
+                crate::agendas::import_now(&s, v)
+            }
+        }
+        card(ui, t, "Agendas", |ui| {
+            ui.label(
+                RichText::new(
+                    "Tous tes agendas dans une seule journée, relus tous les quarts d'heure.",
+                )
+                .font(regular(12.0))
+                .color(t.dim),
+            );
             for f in &feeds {
                 let r = s
                     .get()
@@ -1885,7 +1905,7 @@ impl Settings {
                     .get(&f.key())
                     .cloned()
                     .unwrap_or_default();
-                let when = r.at.map(|a| {
+                let when = r.at.filter(|_| !f.file()).map(|a| {
                     if a.date_naive() == chrono::Local::now().date_naive() {
                         format!("Lu à {}", a.format("%H:%M"))
                     } else {
@@ -1901,6 +1921,7 @@ impl Settings {
                         (Some(e), Some(w)) => format!("{e}. {w}"),
                         (Some(e), None) => e,
                         (None, Some(w)) => w,
+                        _ if f.file() => "Copie, sans mise à jour".into(),
                         _ => "En attente de la première lecture".into(),
                     }
                 };
@@ -1918,7 +1939,12 @@ impl Settings {
                         }
                         crate::agendas::changed(&s)
                     }
-                    let from = crate::agendas::source(&f.url);
+                    let say = match (f.writes(), f.file()) {
+                        (true, _) => format!("Tu peux le modifier ici. {say}"),
+                        (_, false) => format!("Lecture seule. {say}"),
+                        _ => say,
+                    };
+                    let from = f.from();
                     let say = if from == f.label() || from == "Agenda" {
                         say
                     } else {
@@ -1936,16 +1962,14 @@ impl Settings {
                             self.naming = Some((f.url.clone(), f.label().to_owned()))
                         }
                         if toggle(ui, &mut on, t).changed() || gone {
-                            {
-                                let mut d = s.get();
-                                if gone {
-                                    d.feeds.retain(|x| x.url != f.url)
-                                } else if let Some(x) = d.feeds.iter_mut().find(|x| x.url == f.url)
-                                {
+                            if gone {
+                                crate::agendas::remove(&s, &f.url)
+                            } else {
+                                if let Some(x) = s.get().feeds.iter_mut().find(|x| x.url == f.url) {
                                     x.on = on
                                 }
+                                crate::agendas::changed(&s)
                             }
-                            crate::agendas::changed(&s);
                         }
                     });
                 });
@@ -1972,6 +1996,52 @@ impl Settings {
                     self.naming = None
                 }
             }
+            let mine: Vec<_> = feeds.iter().filter(|f| f.on && f.writes()).collect();
+            if !mine.is_empty() {
+                let to = crate::agendas::target(&feeds).map(|f| f.url.clone());
+                ui.vertical(|ui| {
+                    ui.spacing_mut().item_spacing.y = 8.0;
+                    ui.label(RichText::new("Où vont tes nouveaux rendez-vous").font(semi(13.0)));
+                    ui.horizontal_wrapped(|ui| {
+                        for f in &mine {
+                            if pick(ui, "", f.label(), to.as_ref() == Some(&f.url), t).clicked() {
+                                crate::agendas::aim(&s, Some(&f.url))
+                            }
+                        }
+                        if pick(ui, "", "Lucarne seulement", to.is_none(), t).clicked() {
+                            crate::agendas::aim(&s, None)
+                        }
+                    })
+                });
+            }
+            let mut who: Vec<_> = feeds.iter().filter_map(|f| f.account.clone()).collect();
+            who.dedup();
+            for a in who {
+                line(ui, t, &format!("Compte {}", a.who.name()), &a.user, |ui| {
+                    if button(ui, "", "Déconnecter", false, t)
+                        .on_hover_text(
+                            "Lucarne oublie le mot de passe. Tes rendez-vous ne sont pas supprimés",
+                        )
+                        .clicked()
+                    {
+                        crate::agendas::leave(&s, &a)
+                    }
+                })
+            }
+            if self.bar {
+                ui.horizontal(|ui| {
+                    if button(ui, ic::PLUS, "Ajouter un agenda", feeds.is_empty(), t).clicked() {
+                        s.order(Cmd::Link)
+                    }
+                    ui.label(
+                        RichText::new("Ou glisse ici un fichier .ics ou .zip")
+                            .font(regular(12.0))
+                            .color(t.dim),
+                    );
+                });
+                return;
+            }
+            // Sans la barre, pas d'assistant : un lien, ou un fichier.
             ui.horizontal(|ui| {
                 let e = ui.add(
                     TextEdit::singleline(&mut self.feed)
@@ -1979,54 +2049,30 @@ impl Settings {
                         .desired_width(field_w(ui))
                         .margin(Margin::symmetric(8, 8))
                         .background_color(t.raised)
-                        .hint_text("Colle ici l'adresse iCal"),
+                        .hint_text("Colle ici le lien d'un agenda"),
                 );
                 let go = button(ui, ic::PLUS, "Ajouter", false, t).clicked()
                     || (e.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)));
                 if go && !self.feed.trim().is_empty() {
-                    self.msg = match crate::agendas::add(&s, &self.feed) {
-                        Ok(()) => {
-                            self.feed.clear();
-                            None
-                        }
-                        Err(e) => Some((e, true)),
-                    };
+                    crate::agendas::add_now(&s, std::mem::take(&mut self.feed))
                 }
             });
             ui.horizontal(|ui| {
-                let say = RichText::new("Où trouver l'adresse ?")
-                    .font(regular(12.0))
-                    .color(t.dim);
-                ui.add_sized(vec2(140.0, 36.0), Label::new(say));
-                for g in crate::agendas::Guide::ALL {
-                    if button(ui, ic::ARROW_SQUARE_OUT, g.name(), false, t).clicked() {
-                        self.guide = Some(g);
-                        if let Err(e) = crate::sys::open(std::path::Path::new(g.url())) {
-                            self.msg = Some((e, true))
-                        }
-                    }
+                if button(ui, ic::FILE, "Choisir un fichier", false, t).clicked() {
+                    crate::agendas::browse(&s)
                 }
+                ui.label(
+                    RichText::new(
+                        "Ou glisse ici un .ics ou un .zip. Pour relier iCloud, lance la barre.",
+                    )
+                    .font(regular(12.0))
+                    .color(t.dim),
+                );
             });
-            // Le mode d'emploi reste là pendant qu'on est sur le site.
-            if let Some(g) = self.guide {
-                Frame::new()
-                    .fill(t.raised)
-                    .corner_radius(R_CTRL)
-                    .inner_margin(Margin::symmetric(12, 8))
-                    .show(ui, |ui| {
-                        ui.spacing_mut().item_spacing.y = 4.0;
-                        let [path, then] = g.steps();
-                        ui.label(RichText::new(path).font(semi(13.0)).color(t.text));
-                        ui.label(RichText::new(then).font(regular(12.0)).color(t.dim));
-                    });
+            let link = s.get().link.clone();
+            if let Some(say) = link.err.or(link.done.map(|d| d.say)) {
+                ui.label(RichText::new(say).font(regular(12.0)).color(t.dim));
             }
-            ui.label(
-                RichText::new(
-                    "Outlook, Nextcloud et les autres : colle leur lien iCal (webcal:// ou .ics).",
-                )
-                .font(regular(12.0))
-                .color(t.dim),
-            );
         });
     }
     fn version_card(&mut self, ui: &mut Ui, t: &Theme) {

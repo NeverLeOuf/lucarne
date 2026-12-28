@@ -25,6 +25,7 @@ mod headset;
 mod hours;
 mod hub;
 mod launcher;
+mod link;
 mod monitor;
 mod music;
 mod net;
@@ -33,6 +34,7 @@ mod picker;
 mod power;
 mod prefs;
 mod quick;
+mod rdv;
 mod screen;
 pub(crate) mod search;
 mod setup;
@@ -652,7 +654,7 @@ impl Shell {
     }
     fn modal(&self) -> bool {
         let free = match self.open {
-            Open::None | Open::Hub | Open::Welcome | Open::Shelf | Open::Card => true,
+            Open::None | Open::Hub | Open::Welcome | Open::Shelf | Open::Card | Open::Link => true,
             Open::Phone => self.pieces.phone.auto,
             _ => false,
         };
@@ -691,7 +693,7 @@ impl Shell {
         self.v.cfg.notch && !self.v.cfg.fused()
     }
     pub fn keyboard(&self) -> bool {
-        self.modal() || (matches!(self.open, Open::Hub | Open::Welcome) && self.typing)
+        self.modal() || (matches!(self.open, Open::Hub | Open::Welcome | Open::Link) && self.typing)
     }
 
     pub fn set_open(&mut self, o: Open) {
@@ -956,6 +958,10 @@ impl Shell {
                 self.set_open(Open::Prefs);
                 self.pieces.prefs.page = Some(crate::tools::Prefs::at(&self.s, page))
             }
+            Ask::Link(way) => {
+                self.set_open(Open::Link);
+                self.lend(|p, cx| p.link.take(way, cx))
+            }
             Ask::App(key) => {
                 self.set_open(Open::None);
                 self.pieces.app.key = key;
@@ -1143,7 +1149,7 @@ impl Shell {
         if !Arc::ptr_eq(&v.day, &d.screen) {
             v.day = d.screen.clone();
         }
-        let (mut send, mut key) = (None, false);
+        let (mut send, mut key, mut take) = (None, false, vec![]);
         // Un raccourci ou un fichier déposé ne concerne qu'une barre.
         let (files, words, cmds, ask) = if self.lead {
             (
@@ -1163,6 +1169,11 @@ impl Shell {
             });
             if let Some(to) = aim.filter(|_| !files.is_empty()) {
                 send = Some((to, files))
+            } else if matches!(self.open, Open::Link | Open::Prefs | Open::Calendar)
+                && crate::agendas::likely(&files)
+            {
+                // Lâché là où l'on range ses agendas : il n'y a rien à demander de plus.
+                take = files
             } else {
                 for p in files.iter().rev() {
                     d.store.keep(p.clone())
@@ -1181,6 +1192,9 @@ impl Shell {
         v.shelf = d.shelf.clone();
         let saved = v.stash.len();
         drop(d);
+        if !take.is_empty() {
+            crate::agendas::import_now(&self.s, take)
+        }
         if let Some((_, files)) = send.take_if(|s| s.0.is_empty()) {
             // Pas encore de téléphone : le fichier attend dans le panneau qui explique comment le relier.
             self.s.set(|c| c.share = true);
@@ -1250,6 +1264,7 @@ impl Shell {
                     self.pieces.phone.auto = false
                 }
                 Cmd::Phone => self.toggle(Open::Phone),
+                Cmd::Link => self.toggle(Open::Link),
                 Cmd::Studio => self.toggle(Open::Studio),
                 Cmd::Send(v) => {
                     self.set_open(Open::Phone);
@@ -1388,7 +1403,7 @@ impl Shell {
         }
         if self.keyboard() && self.focus_seen && !focused {
             // L'accueil reste là quand on va copier une adresse dans une fenêtre : il rend seulement le clavier.
-            if self.open == Open::Welcome {
+            if matches!(self.open, Open::Welcome | Open::Link) {
                 (self.typing, self.focus_seen) = (false, false);
                 ctx.memory_mut(|m| m.stop_text_input())
             } else {
@@ -3031,6 +3046,20 @@ mod essais {
             out.textures_delta.clear(); // aucun peintre ici pour les recevoir
             d
         }
+        fn clic(&mut self, m: Pos2) {
+            self.images(4, vec![egui::Event::PointerMoved(m)]);
+            for pressed in [true, false] {
+                self.images(
+                    2,
+                    vec![egui::Event::PointerButton {
+                        pos: m,
+                        button: PointerButton::Primary,
+                        pressed,
+                        modifiers: Modifiers::NONE,
+                    }],
+                )
+            }
+        }
         fn images(&mut self, n: usize, first: Vec<egui::Event>) {
             let mut e = Some(first);
             for _ in 0..n {
@@ -4453,7 +4482,13 @@ mod essais {
         assert!(!b.shell.pieces.search.pick.q.is_empty(), "le répit");
         b.images(120, vec![]);
         assert!(b.shell.pieces.search.pick.q.is_empty() && b.shell.busy_at.is_none());
-        assert!(b.next > 0.9, "rien ne tourne ensuite : {}", b.next);
+        // La barre se réveille à chaque minute, pour l'heure : juste avant, l'attente est courte à bon droit.
+        let minute = (1..59).contains(&Local::now().second());
+        assert!(
+            b.next > 0.9 || !minute,
+            "rien ne tourne ensuite : {}",
+            b.next
+        );
         b.shell.set_open(Open::Prefs);
         b.images(60, vec![]);
         assert!(b.shell.pieces.prefs.page.is_some());
@@ -5195,6 +5230,125 @@ mod essais {
             b.shell.set_open(o);
             b.images(40, vec![]);
             assert_eq!(b.shell.open, o);
+        }
+    }
+    /// L'assistant des agendas reste là pendant qu'on est sur le site, prend ce qu'on copie, et se referme proprement.
+    #[test]
+    fn relier_un_agenda() {
+        let mut b = Banc::new();
+        b.s.get().feeds.clear();
+        b.shell
+            .obey(Ask::Link(link::Way::Read(crate::agendas::Guide::Google)));
+        b.images(60, vec![]);
+        assert!(b.s.get().link.want.is_some());
+        // On passe au navigateur : une autre fenêtre devient active, et l'on y clique.
+        for w in &mut b.s.get().windows {
+            w.active = w.id == "b"
+        }
+        b.images(10, vec![]);
+        assert_eq!(b.shell.open, Open::Link);
+        let url = "https://calendar.google.com/calendar/ical/a%40b/private-0/basic.ics";
+        b.s.copied(ClipEntry::Text(url.into()));
+        for _ in 0..200 {
+            if !b.s.get().link.busy {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10))
+        }
+        b.images(40, vec![]);
+        assert!(b.s.get().link.done.is_some() && b.s.get().feeds.len() == 1);
+        assert_eq!(b.shell.open, Open::Link);
+        // Fermé : plus rien n'est attendu, et une copie redevient une copie.
+        b.shell.obey(Ask::Link(link::Way::Other));
+        b.images(10, vec![]);
+        let esc = |pressed| egui::Event::Key {
+            key: Key::Escape,
+            physical_key: None,
+            pressed,
+            repeat: false,
+            modifiers: Modifiers::NONE,
+        };
+        for left in [Open::Link, Open::None] {
+            b.images(4, vec![esc(true)]);
+            b.images(4, vec![esc(false)]);
+            assert_eq!(b.shell.open, left);
+            assert!(b.s.get().link.want.is_none());
+        }
+    }
+    /// Lâché sur l'encoche, un agenda s'ajoute d'un clic ; lâché sur l'assistant, sans même un clic.
+    #[test]
+    fn deposer_un_agenda() {
+        let mut b = Banc::new();
+        b.s.get().feeds.clear();
+        let f = std::env::temp_dir().join(format!("lucarne-dépôt-{}.ics", std::process::id()));
+        std::fs::write(
+            &f,
+            "BEGIN:VCALENDAR\r\nX-WR-CALNAME:Club\r\nEND:VCALENDAR\r\n",
+        )
+        .unwrap();
+        let until = |b: &mut Banc, ok: &dyn Fn(&Data) -> bool| {
+            for _ in 0..200 {
+                b.images(2, vec![]);
+                if ok(&b.s.get()) {
+                    return;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(10))
+            }
+            panic!("rien ne vient")
+        };
+        b.s.get().drag.land(vec![f.clone()], None);
+        until(&mut b, &|d| d.shelf.dates);
+        assert_eq!(b.shell.open, Open::Shelf);
+        assert_eq!(b.s.get().shelf.jobs(), [crate::shelf::Job::Agenda]);
+        crate::shelf::start(&b.s, crate::shelf::Job::Agenda);
+        until(&mut b, &|d| d.shelf.out.is_some());
+        assert!(
+            matches!(&b.s.get().shelf.out, Some(crate::shelf::Out::Done(s)) if s.contains("Club"))
+        );
+        assert_eq!(b.s.get().feeds.len(), 1);
+        b.s.get().feeds.clear();
+        b.shell.obey(Ask::Link(link::Way::Pick));
+        b.images(40, vec![]);
+        b.s.get().drag.land(vec![f.clone()], None);
+        until(&mut b, &|d| d.link.done.is_some());
+        assert!(b.shell.open == Open::Link && b.s.get().feeds.len() == 1);
+        let _ = std::fs::remove_file(f);
+    }
+    /// Un rendez-vous en ligne ne part qu'après une question ; un agenda en lecture seule dit pourquoi il refuse.
+    #[test]
+    fn supprimer_en_ligne() {
+        let mut b = Banc::new();
+        let day = Local::now().date_naive();
+        let e = |t: &str, locked| Event {
+            title: t.into(),
+            at: hours::at(day, 12.0),
+            hue: Some(250),
+            locked,
+            href: "https://exemple.org/1.ics".into(),
+            ..Default::default()
+        };
+        for (e, gone) in [(e("Dentiste", false), true), (e("Férié", true), false)] {
+            crate::agendas::erase(&b.s, &e, false);
+            assert_eq!(!std::mem::take(&mut b.s.get().gone).is_empty(), gone);
+            b.s.get().agenda = Arc::new(vec![e]);
+            b.shell.set_open(Open::Calendar);
+            b.images(60, vec![]);
+            let r = b.shell.body[Slot::Pill].rect.rect();
+            // La corbeille, ou le cadenas, au bout de la première ligne.
+            let weeks = {
+                let (lead, n) = month_days(day.year(), day.month());
+                (lead + n).div_ceil(7) as f32
+            };
+            let at = pos2(
+                r.right() - 30.0,
+                r.top() + 84.0 + 38.0 * weeks + 36.0 + 16.0,
+            );
+            b.clic(at);
+            b.images(20, vec![]);
+            assert!(b.s.get().gone.is_empty(), "rien ne part au premier clic");
+            assert!(b.shell.pieces.calendar.back(), "la ligne pose la question");
+            b.shell.set_open(Open::None);
+            b.images(60, vec![]);
         }
     }
     /// Widget Studio : ouverture, activation des îlots modulaires, rendu sans chevauchement et réorganisation.

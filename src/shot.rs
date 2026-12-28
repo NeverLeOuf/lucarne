@@ -308,6 +308,20 @@ pub fn run(args: &[String]) -> Result<(), String> {
             })
             .collect()
     }
+    // Google par un lien, et un rendez-vous qui n'est que dans Lucarne.
+    if args.iter().any(|a| a == "--google") {
+        let mut d = s.get();
+        d.feeds = vec![crate::agendas::Feed {
+            url: "https://calendar.google.com/calendar/ical/x/private-0/basic.ics".into(),
+            on: true,
+            ..Default::default()
+        }];
+        d.store.events = vec![state::Event {
+            title: "Dentiste, contrôle annuel".into(),
+            at: chrono::Local::now() + chrono::Duration::minutes(1),
+            ..Default::default()
+        }]
+    }
     if args.iter().any(|a| a == "--agendas") {
         let (mut d, now) = (s.get(), chrono::Local::now());
         let day = now
@@ -321,6 +335,10 @@ pub fn run(args: &[String]) -> Result<(), String> {
             end: Some(day + chrono::Duration::hours(h + len)),
             all_day: len >= 24,
             hue: Some(hue),
+            locked: hue == 150,
+            href: "x".into(),
+            series: title == "Réunion",
+            ..Default::default()
         };
         d.agenda = std::sync::Arc::new(vec![
             e("Vacances", 0, 96, 150),
@@ -337,6 +355,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
                 url: format!("https://exemple.org/{n}.ics"),
                 on: true,
                 hue: h,
+                ..Default::default()
             };
             d.feed_reads.insert(
                 f.key(),
@@ -513,7 +532,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
             })
         }
         if f == 2 && tool.is_none() {
-            shell.pose(name, arg == "qr")
+            shell.pose(name, arg)
         }
         if f == 2
             && tool.is_none()

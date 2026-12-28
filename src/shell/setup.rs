@@ -5,7 +5,6 @@ use super::{
     *,
 };
 use crate::{
-    agendas,
     agents::link::{self, Kind},
     ai::{self, Ai, Who},
     config::{Answer, Step},
@@ -21,10 +20,8 @@ pub(super) struct Setup {
     pub plan: Vec<Step>,
     pub at: usize,
     town: String,
-    feed: String,
     key: String,
     fault: Option<String>,
-    guide: Option<agendas::Guide>, // le chemin montré vers l'adresse de l'agenda
     pub found: Option<Arc<Mutex<Option<Vec<Kind>>>>>, // agents trouvés sur ce PC ; rien : on cherche encore
 }
 impl Setup {
@@ -39,8 +36,7 @@ impl Setup {
 }
 impl Drop for Setup {
     fn drop(&mut self) {
-        // Une adresse d'agenda et une clé valent un mot de passe : elles ne restent pas en mémoire.
-        zeroize::Zeroize::zeroize(&mut self.feed);
+        // Une clé vaut un mot de passe : elle ne reste pas en mémoire.
         zeroize::Zeroize::zeroize(&mut self.key);
     }
 }
@@ -99,7 +95,7 @@ impl Welcome {
         let (title, sub) = match step {
             Step::Day => (
                 "Météo et agenda",
-                "Ta ville part à Open-Meteo. L'adresse de l'agenda reste sur ce PC.",
+                "Ta ville part à Open-Meteo. Ton agenda arrive ici sans intermédiaire.",
             ),
             Step::Phone => (
                 "Téléphone et codes",
@@ -140,10 +136,6 @@ impl Welcome {
             t.text,
         );
         let fault = self.setup.fault.clone();
-        let sub = match self.setup.guide {
-            Some(g) if step == Step::Day => g.steps()[0],
-            _ => sub,
-        };
         text_clip(
             &q,
             pos2(x, r.top() + 70.0),
@@ -167,44 +159,14 @@ impl Welcome {
                     false,
                     cx,
                 );
-                // Google, iCloud : la page s'ouvre, et le chemin prend la place de la phrase du haut.
-                let words = agendas::Guide::ALL.map(|g| (g, agendas::source(g.url())));
-                let widths = words.map(|w| width(&p, w.1, regular(13.0)) + 16.0);
-                enter |= entry(
-                    ui,
-                    row(1.0),
-                    widths.iter().sum::<f32>() + 4.0,
-                    ("Ton agenda", "Adresse iCal, facultative"),
-                    &mut self.setup.feed,
-                    true,
-                    cx,
-                );
-                let mut x = right + 8.0;
-                for (i, (g, say)) in words.into_iter().enumerate().rev() {
-                    let c = Rect::from_min_max(
-                        pos2(x - widths[i], row(1.0).top() + 6.0),
-                        pos2(x, row(1.0).bottom() - 6.0),
-                    );
-                    x -= widths[i];
-                    let (resp, h) = hot(ui, c, ("où est l'adresse", i));
-                    let on = self.setup.guide == Some(g);
-                    text(
-                        &p,
-                        c.center(),
-                        Align2::CENTER_CENTER,
-                        say,
-                        regular(13.0),
-                        t.dim
-                            .lerp_to_gamma(t.accent, on as u8 as f32)
-                            .lerp_to_gamma(t.text, h),
-                    );
-                    if resp
-                        .on_hover_text(format!("Ouvrir {} et voir où trouver l'adresse", g.name()))
-                        .clicked()
-                    {
-                        (self.setup.guide, self.setup.fault) = (Some(g), None);
-                        cx.s.act(Action::Url(g.url().into()))
-                    }
+                let feeds = cx.s.get().feeds.len();
+                let (say, go) = if feeds > 0 {
+                    ("Ton agenda est là", "En ajouter un")
+                } else {
+                    ("Ajouter ton agenda iCloud, Google ou un autre", "Ouvrir")
+                };
+                if self.gesture(ui, r, 1, feeds > 0, say, "", go, cx) {
+                    cx.ask(Ask::Link(super::link::Way::Pick))
                 }
             }
             Step::Phone => {
@@ -303,19 +265,9 @@ impl Welcome {
         let m = &mut self.setup;
         match step {
             Step::Day => {
-                let (town, feed) = (m.town.trim().to_owned(), m.feed.trim().to_owned());
-                if town.is_empty() && feed.is_empty() {
-                    return Err("Écris ta ville, ou colle l'adresse d'un agenda".into());
-                }
-                if !feed.is_empty() {
-                    agendas::check(&feed)?;
-                    let s = cx.s.clone();
-                    // Garder l'adresse écrit un fichier : à part.
-                    spawn("agenda", move || {
-                        if let Err(e) = agendas::add(&s, &feed) {
-                            s.toast(e)
-                        }
-                    })
+                let town = m.town.trim().to_owned();
+                if town.is_empty() && cx.s.get().feeds.is_empty() {
+                    return Err("Écris ta ville, ou ajoute ton agenda".into());
                 }
                 if !town.is_empty() {
                     cx.s.set(|c| (c.weather, c.city) = (true, town))

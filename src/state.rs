@@ -25,6 +25,23 @@ pub struct Event {
     pub all_day: bool,
     #[serde(skip)]
     pub hue: Option<u16>, // teinte de l'agenda en ligne d'où il vient ; rien : écrit dans Lucarne
+    #[serde(skip)]
+    pub feed: u64, // cet agenda
+    #[serde(skip)]
+    pub locked: bool, // cet agenda ne fait que se lire
+    /// Où il est rangé sur le serveur, s'il peut y être modifié.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub href: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub series: bool, // une fois parmi d'autres
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub guests: bool, // d'autres personnes y sont invitées
+    /// Écrit ici, et pas encore arrivé dans l'agenda en ligne où il va.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub send: Option<crate::agendas::Send>,
+    /// Ouvert chez Google pour y être enregistré : cette copie s'efface quand il en revient.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub handed: bool,
 }
 impl Event {
     /// Premier et dernier jour. Une fin à minuit pile ne déborde pas sur le lendemain.
@@ -427,6 +444,7 @@ pub enum Cmd {
     Desks,
     Codes,
     Phone,
+    Link, // l'assistant qui relie un agenda
     Guide,
     Agents,
     Stir, // un agent IA a changé d'état : ne concerne que son service
@@ -436,7 +454,7 @@ pub enum Cmd {
     App(usize),         // n-ième icône de la barre
 }
 impl Cmd {
-    pub const ALL: [(&'static str, Cmd); 20] = [
+    pub const ALL: [(&'static str, Cmd); 21] = [
         ("search", Cmd::Search),
         ("launcher", Cmd::Launcher),
         ("switch", Cmd::Switch),
@@ -456,6 +474,7 @@ impl Cmd {
         ("stir", Cmd::Stir),
         ("codes", Cmd::Codes),
         ("phone", Cmd::Phone),
+        ("agenda", Cmd::Link),
         ("studio", Cmd::Studio),
     ];
     pub fn parse(s: &str) -> Option<Cmd> {
@@ -549,6 +568,10 @@ pub struct Data {
     pub feeds_rev: u64,                   // change avec la liste
     pub feeds_look: Option<Instant>,      // dernière ouverture du calendrier
     pub feed_reads: HashMap<u64, crate::agendas::Read>,
+    pub feeds_out: u64, // change quand un rendez-vous est à envoyer ou à supprimer
+    pub feeds_late: bool, // l'envoi a échoué, il recommencera
+    pub gone: Vec<crate::agendas::Gone>, // suppressions en route vers leur serveur
+    pub link: crate::agendas::Link, // où en est la connexion d'un compte
     pub agenda: Arc<Vec<Event>>, // ce qu'ils contiennent, réuni et trié
     pub seed: Seed,
     pub wall: Option<Arc<crate::glass::Wall>>, // fond d'écran, pour le verre liquide
@@ -736,7 +759,7 @@ impl Shared {
     pub fn copied(self: &Arc<Self>, c: ClipEntry) {
         self.update(|d| {
             if let ClipEntry::Text(t) = &c
-                && crate::vault::catch(self, d, t)
+                && (crate::vault::catch(self, d, t) || crate::agendas::catch(self, d, t))
             {
                 return true;
             }

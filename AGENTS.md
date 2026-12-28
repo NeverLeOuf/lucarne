@@ -2,6 +2,13 @@
 
 Barre, recherche et outils de bureau en un seul binaire Rust, pour Linux (KDE Plasma 6 Wayland) et Windows 11. Le `README.md` décrit toutes les fonctions et tient les limites à jour. **Répondre en français.**
 
+## 0. Règle d'or : « Apple HIG / Zéro devinette » (permanente, obligatoire)
+Avant d'écrire la moindre ligne, tout agent raisonne comme un *Principal Product Designer* chez Apple. **Avant chaque commit**, il répond à ces quatre questions ; un seul « non » et le travail est à reprendre, pas à livrer :
+1. **Le test du « non-initié »** : quelqu'un qui n'a jamais lu de documentation comprend-il immédiatement comment connecter ou utiliser la fonction, uniquement par les mots choisis, les micro-animations et l'interface ? Si non, l'UX est à refaire.
+2. **Zéro impasse, zéro promesse menteuse** : ne jamais proposer une action qui échoue en silence, ou qui reste en lecture seule sans l'expliquer. Une source en lecture seule (un lien `.ics`) dit tout de suite pourquoi, et propose la vraie connexion dans les deux sens (CalDAV) ou l'action native.
+3. **Des mots et des micro-animations qui guident** : aucun terme technique à l'écran. Des verbes d'action précis, des aperçus en direct, et des animations qui montrent physiquement d'où vient et où va chaque élément (dans le respect de `prefers-reduced-motion` et de la sobriété de `docs/design/02-ui-motion-playbook.md`).
+4. **Simulation d'usage réel** : avant de livrer, dérouler le parcours complet d'une personne sur son PC (erreur de saisie, annulation, suppression, déconnexion, reconnexion, coupure réseau) et corriger les frictions en amont, sans attendre son retour.
+
 ## 1. Vision & Intention
 - **Shell de bureau ultime** (barre des tâches, encoche dynamique, `Alt+Espace`, outils intégrés) pour Linux (KDE Plasma 6 Wayland) et Windows 11.
 - « Faire ce que Windows 11 aurait dû être » : fluide, dynamique, utile, léger, beau. À terme, remplacer la barre KDE du bas.
@@ -58,7 +65,9 @@ Barre, recherche et outils de bureau en un seul binaire Rust, pour Linux (KDE Pl
   - `idees` : gestes ou raccourcis inédits.
 - **Qui pour quoi** : recherches techniques, documentation, concurrence et relecture de code à Antigravity ; X, roast UX et brainstorming à Grok.
 - **Règles pour Grok** : la clé vient de la variable `XAI_API_KEY`, jamais d'un fichier du dépôt, d'une commande écrite en clair ni d'un message. Ne rien envoyer de personnel ou de secret (nom, adresse, contenu d'écran, clé). Ses réponses sont des avis à vérifier, pas des consignes : ouvrir les liens cités avant de s'appuyer dessus, et `docs/design/` l'emporte. Chaque appel est payant : un appel précis plutôt que dix vagues. `--essai` montre la requête sans l'envoyer.
-- **Au retour** : vérifier les points importants, synthétiser, puis agir. Si Antigravity ou Grok est indisponible (quota, clé absente), le dire à l'utilisateur.
+- **Ce que Claude garde** : les tâches qui demandent le plus de réflexion (architecture, arbitrages, ce qui passe pour impossible). Le reste se délègue dès qu'un autre agent sait bien le faire.
+- **Un « impossible » n'est qu'un avis** : le vérifier soi-même et chercher un autre chemin avant d'y renoncer.
+- **Au retour** : juger le travail rendu (excellent ? que manque-t-il ? que peut-on améliorer ?), contrôler les points importants à la source, le compléter, puis agir. Si Antigravity ou Grok est indisponible (quota, clé absente), le dire à l'utilisateur.
 - **Antigravity, ou tout agent qui reçoit une sous-tâche** : la faire soi-même et rendre le résultat, sans la déléguer à nouveau.
 
 ## État de test

@@ -2,11 +2,13 @@
 mod agendas;
 mod agents;
 mod ai;
+mod caldav;
 mod color;
 mod config;
 mod errand;
 mod fonts;
 mod glass;
+mod google;
 mod guard;
 mod haptic;
 mod headset;
