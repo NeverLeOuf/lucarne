@@ -228,13 +228,9 @@ impl Island for Meters {
                         }
                     }
                     if b.hovered() && !b.dragged() {
-                        let dy = ui.input(|i| i.smooth_scroll_delta().y);
-                        if dy.abs() > 1.0 {
-                            cx.ask(Ask::CycleWidget(
-                                Side::Left,
-                                wid,
-                                if dy < 0.0 { 1 } else { -1 },
-                            ));
+                        let k = notch(ui);
+                        if k != 0 {
+                            cx.ask(Ask::CycleWidget(Side::Left, wid, -k));
                         }
                         cx.peek.hover = Some((
                             format!("widget {wid:?}"),

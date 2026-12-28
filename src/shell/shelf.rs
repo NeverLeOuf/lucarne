@@ -748,11 +748,15 @@ impl Shell {
         }
         let d = self.v.drag.clone();
         if let Some(t) = d.away {
-            ctx.request_repaint_after_secs(if t.elapsed().as_secs_f32() < SURE {
-                SURE - t.elapsed().as_secs_f32() + 0.005
+            let t = t.elapsed().as_secs_f32();
+            if t < SURE {
+                ctx.request_repaint_after_secs(SURE - t + 0.005)
+            } else if t < LOST {
+                ctx.request_repaint_after_secs((LOST - t).max(0.05))
             } else {
-                (LOST - t.elapsed().as_secs_f32()).max(0.05)
-            })
+                // Une fin jamais annoncée est oubliée : la barre se rendort.
+                self.s.get().drag.away = None
+            }
         }
         // Sur une icône de la barre, c'est elle qu'on vise. Mais le panneau ouvert passe devant.
         let glass = self.seen(Slot::Pill);

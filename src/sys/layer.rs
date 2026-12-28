@@ -9,7 +9,7 @@ use smithay_client_toolkit::{
         DataDeviceManagerState, WritePipe,
         data_device::{DataDevice, DataDeviceHandler},
         data_offer::{DataOfferHandler, DragOffer},
-        data_source::DataSourceHandler,
+        data_source::{DataSourceHandler, DragSource},
     },
     delegate_registry,
     output::{OutputHandler, OutputState},
@@ -312,6 +312,8 @@ struct Host {
     layers: LayerShell,
     dnd: Option<DataDeviceManagerState>,
     data_dev: Option<DataDevice>,
+    press: u32, // le dernier clic : Wayland n'accorde un glisser qu'à lui
+    lift: Option<(DragSource, Vec<std::path::PathBuf>)>, // ce qu'on emporte d'ici
     lh: LoopHandle<'static, Host>,
     keyboard: Option<WlKeyboard>,
     pointer: Option<ThemedPointer>,
@@ -383,6 +385,8 @@ pub fn run(s: S) -> Result<(), String> {
         compositor,
         layers,
         data_dev: None,
+        press: 0,
+        lift: None,
         lh,
         keyboard: None,
         pointer: None,
@@ -453,6 +457,7 @@ fn turn(h: &mut Host, el: &mut EventLoop<Host>, qh: &QueueHandle<Host>) -> Resul
                 b.drawn = Instant::now();
                 let had = b.kb;
                 h.draw(i, qh)?;
+                h.carry(i, qh);
                 // Un seul panneau à la fois, tous écrans confondus.
                 if h.bars[i].kb && !had {
                     for (_, o) in h.bars.iter_mut().enumerate().filter(|o| o.0 != i) {
@@ -474,6 +479,51 @@ fn place(l: &LayerSurface, bottom: bool, fixed: bool, band: i32) {
 }
 
 impl Host {
+    /// La pièce demande à emporter des fichiers : le bureau prend la suite, avec la souris.
+    fn carry(&mut self, i: usize, qh: &QueueHandle<Host>) {
+        let files = std::mem::take(&mut self.s.get().drag.out);
+        let (Some(dnd), Some(dev)) = (&self.dnd, &self.data_dev) else {
+            return;
+        };
+        if files.is_empty() || self.lift.is_some() {
+            return;
+        }
+        let mimes = ["text/uri-list", "text/plain;charset=utf-8", "text/plain"];
+        let o = dnd.create_drag_and_drop_source(qh, mimes, DndAction::Copy);
+        let b = &mut self.bars[i];
+        o.start_drag(dev, b.layer.wl_surface(), None, self.press);
+        self.lift = Some((o, files));
+        // Le bouton sera relâché ailleurs : sans cela, la barre le croirait encore enfoncé.
+        b.events.push(Event::PointerButton {
+            pos: b.mouse,
+            button: PointerButton::Primary,
+            pressed: false,
+            modifiers: self.mods,
+        });
+        b.events.push(Event::PointerGone);
+        b.dirty = true;
+        self.s.get().drag.mine = true
+    }
+    /// Pendant qu'on emporte un fichier, le bureau ne donne plus la souris : sa place vient du glisser.
+    fn hang(&mut self, at: Option<(f64, f64)>) {
+        let id = self.drag;
+        if let Some(b) = self.bars.iter_mut().find(|b| b.id == id) {
+            b.events.push(match at {
+                Some((x, y)) => {
+                    b.mouse = pos2(x as f32, y as f32) / b.zoom;
+                    Event::PointerMoved(b.mouse)
+                }
+                None => Event::PointerGone,
+            });
+            b.dirty = true
+        }
+    }
+    /// Lâché quelque part, ou abandonné.
+    fn landed(&mut self) {
+        self.lift = None;
+        self.s.get().drag.mine = false;
+        self.wake()
+    }
     fn wake(&mut self) {
         for b in &mut self.bars {
             b.events
@@ -1325,6 +1375,9 @@ impl PointerHandler for Host {
             b.dirty = true;
             b.mouse = pos2(e.position.0 as f32, e.position.1 as f32) / b.zoom;
             let modifiers = self.mods;
+            if let PointerEventKind::Press { serial, .. } = &e.kind {
+                self.press = *serial
+            }
             match &e.kind {
                 PointerEventKind::Enter { .. } => {
                     b.events.push(Event::PointerMoved(b.mouse));
@@ -1389,6 +1442,12 @@ impl DataDeviceHandler for Host {
         let Some((id, zoom)) = self.of(s).map(|b| (b.id, b.zoom)) else {
             return;
         };
+        // Le nôtre : le reposer sur la barre ne fait rien, mais le panneau survolé reste ouvert.
+        if self.lift.is_some() {
+            self.drag = id;
+            self.hang(Some((x, y)));
+            return;
+        }
         self.drag = id;
         let Some(o) = self.data_dev.as_ref().and_then(|d| d.data().drag_offer()) else {
             return;
@@ -1407,6 +1466,9 @@ impl DataDeviceHandler for Host {
         }
     }
     fn leave(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &WlDataDevice) {
+        if self.lift.is_some() {
+            return self.hang(None);
+        }
         {
             let mut d = self.s.get();
             (d.drag.over, d.drag.pos) = (false, None);
@@ -1414,6 +1476,9 @@ impl DataDeviceHandler for Host {
         self.wake();
     }
     fn motion(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &WlDataDevice, x: f64, y: f64) {
+        if self.lift.is_some() {
+            return self.hang(Some((x, y)));
+        }
         let Some(b) = self.bars.iter_mut().find(|b| b.id == self.drag) else {
             return;
         };
@@ -1491,13 +1556,35 @@ impl DataSourceHandler for Host {
         _: &Connection,
         _: &QueueHandle<Self>,
         _: &WlDataSource,
-        _: String,
-        _: WritePipe,
+        mime: String,
+        to: WritePipe,
     ) {
+        let Some((_, files)) = &self.lift else { return };
+        let uris = mime == "text/uri-list";
+        let list: Vec<String> = files
+            .iter()
+            .map(|p| {
+                if uris {
+                    super::desk::uri(p) + "\r\n"
+                } else {
+                    p.display().to_string()
+                }
+            })
+            .collect();
+        // Celui qui lit peut traîner : la barre n'attend pas.
+        crate::services::spawn("emporter", move || {
+            use std::io::Write;
+            let mut f = std::fs::File::from(std::os::fd::OwnedFd::from(to));
+            let _ = f.write_all(list.join(if uris { "" } else { "\n" }).as_bytes());
+        })
     }
-    fn cancelled(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &WlDataSource) {}
+    fn cancelled(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &WlDataSource) {
+        self.landed()
+    }
     fn dnd_dropped(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &WlDataSource) {}
-    fn dnd_finished(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &WlDataSource) {}
+    fn dnd_finished(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &WlDataSource) {
+        self.landed()
+    }
     fn action(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &WlDataSource, _: DndAction) {}
 }
 impl ShmHandler for Host {

@@ -147,7 +147,16 @@ d'heure). Un jour vide n'a pas de ligne, juste « Planifier ». Dessous, sept jo
 En bas du panneau, un minuteur se lance d'un clic (5, 10, 30 minutes ou 25 de concentration) ; quand de la musique est chargée, elle s'y
 pilote aussi. Souris sur l'encoche, un clic : c'est parti.
 
-**Micro et caméra** (Linux) : l'encoche dit quelle application écoute ou filme, tant que ça dure. Réglable.
+**Micro, caméra et écran** (Linux) : l'encoche dit quelle application écoute, filme ou voit l'écran, tant que ça dure. Réglable.
+
+**Discrète quand on partage l'écran** : dès qu'OBS, Discord, Meet, Zoom ou une autre application reçoit l'écran, les codes de connexion, les notifications, les messages
+du téléphone, le QR du Wi-Fi et les notes se masquent tout seuls, et reviennent à la fin. « Montrer quand même » lève le masque pour ce partage ; si une autre application
+se met à regarder, il retombe. Sous Windows, ces panneaux et la fenêtre Notes sont retirés de toutes les captures, partage ou non. Réglages, Barre, pour l'éteindre.
+
+**Réseau** : « Connecter un téléphone à ce Wi-Fi » affiche un QR code à viser avec l'appareil photo, sans dicter la clé. Elle est lue à ce moment-là et oubliée quand
+le panneau se ferme.
+
+**Bluetooth** : si le service du système est arrêté (Linux), le panneau le dit et un bouton l'active ; KDE demande alors ton mot de passe.
 
 **Système** : processeur, mémoire, disque, réseau, et ce qui travaille le plus. Sauf en « Deux barres », ces chiffres ne
 vivent que là tant qu'on ne demande rien d'autre ; l'encoche ne les signale que si un problème dure. Réglage
@@ -181,6 +190,7 @@ Sous Windows, Meta+Ctrl+Q envoie seulement Win+Ctrl+D.
   s'ouvrent toujours au centre de l'écran.
 - Musique : clic ou glissement sur la barre de lecture, clic sur une ligne des paroles pour y aller.
 - Panneau central : molette sur les onglets, clic sur un jour, molette sur le minuteur (une minute par cran).
+- Molette sur un curseur de son ou de luminosité : lui seul bouge. Dans les Réglages, elle fait défiler la page sans rien dérégler.
 - Meta+Ctrl+Y rester éveillé, Z silence, G pipette, H garder devant, U vue globale, K focus de 25 minutes. Pipette, « garder devant » et vue globale : KDE seulement.
   Éveillé et Silence prennent fin si Lucarne s'arrête.
 
@@ -201,6 +211,9 @@ sur ton PC, ou une autre adresse compatible. Sans choix, rien d'autre ne change.
 
 Un onglet de navigateur qu'on détache n'ouvre pas l'aimant. Réglages, « L'encoche attire ce que tu glisses », le coupe : le dépôt sur l'encoche marche toujours.
 
+**Vers l'extérieur** : une ligne de la réserve, ou un fichier reçu du téléphone, se tire hors de l'encoche vers une conversation, un dossier ou un montage. L'encoche reste
+ouverte tant que la souris est dessus, puis s'efface pour montrer où lâcher.
+
 ## Le téléphone
 
 Fichiers, photos, liens et messages passent entre le téléphone et le PC, sur le même Wi-Fi, sans câble ni compte. Éteint au départ : il s'allume dans Réglages, Données,
@@ -208,7 +221,7 @@ Fichiers, photos, liens et messages passent entre le téléphone et le PC, sur l
 
 - **Sur l'iPhone ou l'Android** : installe [LocalSend](https://localsend.org), gratuit. Sous Linux, KDE Connect marche aussi s'il est déjà associé.
 - **Recevoir** : l'encoche descend et dit qui envoie quoi. Rien n'est écrit sans « Recevoir » ; deux minutes sans réponse valent un non. Les fichiers vont dans
-  Téléchargements, sans jamais en remplacer un autre.
+  Téléchargements, sans jamais en remplacer un autre. Une photo s'affiche en grand : tire-la directement où tu veux, ou « Copier » puis colle. Un lien s'ouvre ou se copie d'un clic.
 - **Envoyer** : glisse un fichier, les appareils à portée apparaissent sous la zone de dépôt, lâche-le sur l'un d'eux. Ou choisis un fichier de la réserve dans le panneau.
   Depuis Fichiers : clic droit, « Envoyer sur mon téléphone » (Ctrl+Maj+E), puis choisis l'appareil dans l'encoche. Rien ne part avant ce choix.
 - Un transfert en cours se suit dans l'encoche, et s'en va avec lui.
@@ -534,6 +547,9 @@ Mesuré dans le cloud, sans carte graphique, avec 200 000 fichiers, après avoir
 
 Une bonne part de ce qui reste (environ 35 Mo) est le dessin par le processeur, faute de carte graphique : sur un vrai PC, les chiffres seront différents.
 
+Sur un vrai PC (KDE, 0.20.0), barre au repos : 56 Mo au lieu de 62 en 0.19.0, et 0,00 % de processeur mesuré sur la durée. Depuis la 0.21.0, préparer une image où rien n'a changé
+ne demande plus aucune allocation (26 avant).
+
 ## Vie privée
 
 Sous Linux, aucune connexion par défaut. Sous Windows, la version installée demande à GitHub une fois par jour s'il y a une mise à jour
@@ -561,6 +577,14 @@ ou un jeton gardé en clair dans `~/.config/lucarne/github.json`, lisible par to
 
 ## Limites connues
 
+- Discrétion pendant un partage (0.21.0) : sous Linux, seuls les partages qui passent par PipeWire sont vus (tous ceux de Wayland : KDE, OBS, navigateurs, Discord). Une capture X11,
+  une carte d'acquisition ou un téléphone qui filme l'écran ne le sont pas. Essayé avec un vrai PipeWire et un faux partage, pas encore avec une vraie réunion. Le masque arrive un
+  instant après le début du partage. Sous Windows, il n'y a pas de détection : les panneaux privés sont exclus des captures, compilé seulement.
+- Wi-Fi par QR code (0.21.0) : essayé avec un faux NetworkManager, jamais avec un vrai téléphone. Un réseau d'entreprise (avec un compte) ne se partage pas. Windows peut réserver la clé
+  à un administrateur ; compilé seulement.
+- Tirer un fichier hors de l'encoche (0.21.0) : essayé dans un vrai KWin sans écran, vers une application GTK. Une application X11 (par XWayland) n'a pas été essayée ; Windows
+  compilé seulement.
+- Bluetooth arrêté (0.21.0) : état et bouton vérifiés par captures ; l'activation, qui demande le mot de passe, n'a pas été essayée.
 - Polices (0.20.0) : essayées par tests et captures sous Linux, y compris avec des polices du PC ; Windows compilé seulement. Une police sans certains signes les
   emprunte à Inter.
 - Sons (0.20.0) : mesurés sur une vraie sortie PipeWire (sans clic au départ ni à la fin), pas encore jugés à l'oreille. Windows (WASAPI) : compilé, jamais entendu.
@@ -621,12 +645,13 @@ ou un jeton gardé en clair dans `~/.config/lucarne/github.json`, lisible par to
 - Aimant et actions au dépôt (0.12.0) : pas encore installés ni essayés sur un vrai PC. Essayés avec de vrais glisser-déposer sous KWin 6.8.4 et 6.3 sans écran, depuis
   une application Wayland et une application X11. Sous Windows, essayés seulement sur le Windows de GitHub. L'ouverture dès le début du glisser demande KDE
   avec Xwayland, ou Windows ; ailleurs, l'encoche réagit quand on arrive dessus. Avec un KWin d'avant sa réécriture (6.3 par exemple), elle peut rester ouverte six
-  secondes après un glisser abandonné. Glisser hors de l'encoche vers une autre application n'existe pas encore.
+  secondes après un glisser abandonné.
 - Partage avec le téléphone (0.14.0 à 0.17.0) : guide en 2 étapes avec QR code LocalSend / KDE Connect intégré, pas encore installé. Essayé dans le cloud avec le vrai programme LocalSend dans les deux sens, et avec un faux KDE Connect ;
   jamais avec un vrai téléphone, un vrai KDE ni un vrai Windows. Un appareil dont LocalSend a le chiffrement coupé n'est pas proposé. Si LocalSend tourne aussi sur ce PC,
   lance-le avant Lucarne : les deux veulent la même porte, et Lucarne sait en prendre une autre. Un pare-feu Linux (ufw ou firewalld) peut cacher le PC ; le panneau propose
   de l'ouvrir au réseau local. Sous Windows, c'est le pare-feu de Windows qui pose la question. KDE Connect range lui-même ce qu'il reçoit et ouvre lui-même les liens, sans
-  demander à Lucarne, et n'envoie pas de dossiers. Un fichier reçu s'ouvre ou se montre, mais ne se glisse pas encore vers une fenêtre.
+  demander à Lucarne, et n'envoie pas de dossiers.
+  Chaque réception demande « Recevoir », même d'un appareil connu : LocalSend ne prouve pas qui envoie, accepter d'office laisserait n'importe qui du réseau déposer un fichier.
 - Lire le texte d'une image : français et anglais sous Linux, langues installées dans Windows sous Windows. Fait pour des captures et des documents nets, pas pour
   l'écriture à la main. L'AppImage emporte le lecteur ; installé depuis les sources, il lui faut `tesseract` et ses données françaises.
 - Résumer et traduire : essayés avec un faux service, jamais avec une vraie clé. Au-delà de 200 000 caractères, le texte est refusé.

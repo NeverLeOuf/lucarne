@@ -343,7 +343,11 @@ impl Panel for Codes {
                 &p,
                 pos2(bin.left() - 8.0, q.center().y),
                 Align2::RIGHT_CENTER,
-                vault::spaced(&a.code(at as u64)),
+                if cx.v.veil {
+                    piece::HIDDEN.into()
+                } else {
+                    vault::spaced(&a.code(at as u64))
+                },
                 display(20.0),
                 t.text,
             );
@@ -473,7 +477,11 @@ impl Codes {
                 &p,
                 copy_r.center(),
                 Align2::CENTER_CENTER,
-                vault::spaced(&code.code),
+                if cx.v.veil {
+                    piece::HIDDEN.into()
+                } else {
+                    vault::spaced(&code.code)
+                },
                 semi(13.0),
                 t.on_accent,
             );

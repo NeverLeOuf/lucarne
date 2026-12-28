@@ -5,6 +5,9 @@ use super::*;
 pub(super) struct Bluetooth;
 impl Panel for Bluetooth {
     fn size(&self, cx: &Look) -> Vec2 {
+        if cx.v.st.bt_off {
+            return vec2(320.0, 208.0);
+        }
         let toggle = if cx.v.st.bt.is_some() { 56.0 } else { 0.0 };
         vec2(320.0, 232.0 + toggle)
     }
@@ -14,6 +17,7 @@ impl Panel for Bluetooth {
         let (l, w) = (r.left() + 16.0, r.width() - 32.0);
         let on = st.bt == Some(true);
         let sub = match (&st.bt_dev, st.bt) {
+            _ if st.bt_off => "Service arrêté".into(),
             (Some((n, Some(b))), _) => format!("{n} · {b} %"),
             (Some((n, None)), _) => n.clone(),
             (None, Some(true)) => "Activé · Aucun appareil".into(),
@@ -56,6 +60,50 @@ impl Panel for Bluetooth {
         let mut y = r.top() + 64.0;
         hrule(&p, Rangef::new(l, l + w), y, &t);
         y += 12.0;
+
+        // Un clic lance l'activation ; elle a réussi quand le service répond, échoué quand l'interrupteur retombe.
+        if st.bt_off {
+            let busy = st.bt == Some(true);
+            for (i, m) in [
+                "Le service du système qui le gère est éteint :",
+                "aucun appareil ne peut se connecter.",
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let at = pos2(l, y + 8.0 + i as f32 * 20.0);
+                text_clip(&p, at, Align2::LEFT_CENTER, m, regular(13.0), t.text, w);
+            }
+            y += 48.0;
+            let mut q = Rect::from_min_size(pos2(l, y), vec2(w, 36.0));
+            let (resp, h) = tap(ui, &mut q, "bt activer");
+            let (back, fore) = if busy {
+                (t.raised, t.dim)
+            } else {
+                (t.fill.lerp_to_gamma(t.text, 0.14 * h), t.on_accent)
+            };
+            rr(&p, q, R_CTRL, back);
+            let say = if busy {
+                "Activation…"
+            } else {
+                "Activer le Bluetooth"
+            };
+            text(&p, q.center(), Align2::CENTER_CENTER, say, semi(13.0), fore);
+            if resp.clicked() && !busy {
+                cx.s.get().status.bt = Some(true);
+                cx.s.act(Action::Bluetooth(true));
+            }
+            text_clip(
+                &p,
+                pos2(l, y + 52.0),
+                Align2::LEFT_CENTER,
+                "Mot de passe demandé ; il restera actif ensuite.",
+                regular(12.0),
+                t.dim,
+                w,
+            );
+            return;
+        }
 
         if let Some(bt) = st.bt {
             let mut row = Rect::from_min_size(pos2(l, y), vec2(w, 44.0));

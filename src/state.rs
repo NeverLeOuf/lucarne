@@ -10,7 +10,7 @@ use std::{
     time::Instant,
 };
 
-#[derive(Serialize, Deserialize, Clone, Debug)]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct Todo {
     pub text: String,
     pub done: bool,
@@ -56,7 +56,7 @@ impl Event {
         }
     }
 }
-#[derive(Serialize, Deserialize, Clone, Debug)]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct Timer {
     pub end: DateTime<Local>,
     pub total: u64,
@@ -229,8 +229,10 @@ pub struct Status {
     pub bt_dev: Option<(String, Option<u8>)>,
     pub battery: Option<(f32, bool)>,
     pub brightness: Option<f32>,
-    pub mic_by: Vec<String>, // applications qui écoutent le micro
-    pub cam_by: Vec<String>, // et qui regardent par la caméra
+    pub mic_by: Vec<String>,  // applications qui écoutent le micro
+    pub cam_by: Vec<String>,  // et qui regardent par la caméra
+    pub seen_by: Vec<String>, // et qui reçoivent l'écran : partage, enregistrement
+    pub bt_off: bool,         // la puce Bluetooth est là, mais son service est arrêté
     pub night: Option<Night>,
 }
 /// Couleurs chaudes du soir, telles que KWin les annonce. `next` : prochain changement, en secondes ; 0 : aucun.
@@ -374,7 +376,7 @@ impl App {
         a
     }
 }
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Weather {
     pub place: String,
     pub temp: f32,
@@ -603,6 +605,7 @@ pub struct Data {
     pub share: Arc<crate::share::Share>,      // échanges avec le téléphone
     /// Police essayée au survol, jamais enregistrée ; l'heure où l'essai s'arrête quand il vient d'une autre fenêtre.
     pub font_try: Option<(crate::fonts::Face, Option<Instant>)>,
+    pub unveil: bool, // « Montrer quand même », jusqu'à la fin de ce partage
     pub picked_color: Option<(u8, u8, u8)>, // dernière couleur capturée via /couleur
     pub own_copy: Option<String>,
     pub apps: Arc<Vec<App>>,
@@ -645,6 +648,18 @@ pub struct Shared {
 pub type S = Arc<Shared>;
 
 impl Data {
+    /// L'écran est vu par d'autres : codes, notifications et notes se cachent, sauf si on vient de dire non.
+    pub fn veiled(&self) -> bool {
+        self.cfg.discreet && !self.unveil && !self.status.seen_by.is_empty()
+    }
+    /// Ceux qui voient l'écran. « Montrer quand même » ne vaut que pour eux : un nouveau venu remet le masque.
+    #[cfg(any(target_os = "linux", test))]
+    pub fn seen_by(&mut self, v: Vec<String>) -> bool {
+        self.unveil &= !v.is_empty() && v.iter().all(|x| self.status.seen_by.contains(x));
+        let new = self.status.seen_by != v;
+        self.status.seen_by = v;
+        new
+    }
     /// La police à montrer : celle qu'on essaie, sinon celle des réglages.
     pub fn font(&self) -> crate::fonts::Face {
         match &self.font_try {

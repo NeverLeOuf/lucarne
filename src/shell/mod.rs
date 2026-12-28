@@ -163,6 +163,7 @@ enum Word {
 /// Instantané de l'état partagé, pris une fois par image.
 #[derive(Default)]
 pub(crate) struct View {
+    veil: bool, // l'écran est partagé : ce qui est privé se cache
     cfg: Config,
     st: Status,
     desktop: bool,
@@ -175,6 +176,7 @@ pub(crate) struct View {
     streams: Vec<Stream>,
     outputs: Vec<(String, String, bool)>,
     headsets: Option<Arc<Vec<crate::headset::Headset>>>,
+    heard: Option<Media>, // tel que reçu ; `media` en est la version lisible
     media: Option<Media>,
     media_pos: (f64, Option<Instant>),
     lyric: Option<(String, f64)>,
@@ -235,6 +237,8 @@ pub struct Shell {
     body: Slots<Body>,
     first: bool,
     hover_since: Option<f64>,
+    visited: bool, // la souris est venue dans le panneau : la voir repartir peut le fermer
+    shut: bool, // panneau fermé sous la souris : elle doit s'éloigner avant de le rouvrir au survol
     leave_since: Option<f64>,
     pieces: Pieces,
     typing: bool, // un champ de l'encoche a le clavier
@@ -278,7 +282,6 @@ pub struct Shell {
     edit_widgets: bool,     // mode réorganisation directe des widgets sur la barre
     drag_widget: Option<(Module, Pos2)>, // widget en cours de glissement direct sur la barre
     busy_at: Option<f64>, // dernière image avec un panneau ou un aperçu ; rien une fois la mémoire rendue
-    wheel_at: f64,        // anti-rebond molette Smart Stack sur les widgets
 }
 
 impl Drop for Shell {
@@ -286,6 +289,12 @@ impl Drop for Shell {
     fn drop(&mut self) {
         self.s.get().look(self.id, |l| *l = Default::default());
         self.s.meter.look(self.id, false)
+    }
+}
+/// Recopie seulement ce qui a changé : une image au repos n'alloue rien.
+fn follow<T: Clone + PartialEq>(to: &mut T, from: &T) {
+    if to != from {
+        to.clone_from(from)
     }
 }
 impl Shell {
@@ -308,6 +317,8 @@ impl Shell {
             body: Slots(std::array::from_fn(|_| Body::new())),
             first: true,
             hover_since: None,
+            visited: false,
+            shut: false,
             leave_since: None,
             pieces: Default::default(),
             typing: false,
@@ -349,7 +360,6 @@ impl Shell {
             edit_widgets: false,
             drag_widget: None,
             busy_at: None,
-            wheel_at: -1.0,
         }
     }
     pub(crate) fn target(s: &S) -> Theme {
@@ -452,7 +462,8 @@ impl Shell {
     #[cfg(target_os = "linux")]
     /// Zones qui reçoivent la souris ; plein écran quand un panneau attend un clic extérieur.
     pub fn regions(&self) -> Vec<Rect> {
-        if self.modal() {
+        // Un fichier qu'on emporte doit pouvoir se lâcher à côté du panneau, même épinglé.
+        if self.modal() && !self.v.drag.mine {
             return vec![Rect::from_min_size(Pos2::ZERO, vec2(16000.0, 16000.0))];
         }
         let mut v: Vec<Rect> = Slot::ALL
@@ -660,6 +671,14 @@ impl Shell {
     }
     /// Les bords où une barre toujours visible réserve sa place, les fenêtres s'arrêtent dessous : celui de la barre principale,
     /// puis le haut de l'écran quand il a la sienne. Cachée (plein écran, tout cacher), elle rend la place.
+    /// Quelque chose de privé est à l'écran. Windows ne dit pas qui filme : la barre sort alors de toutes les captures.
+    #[cfg(windows)]
+    pub fn private(&self) -> bool {
+        self.v.cfg.discreet
+            && (matches!(self.open, Open::Codes | Open::Phone | Open::Net)
+                || self.open == Open::Hub && self.pieces.hub.tab == 4
+                || self.pieces.pill.private())
+    }
     pub fn reserves(&self) -> (bool, bool) {
         if self.v.zen || self.fullscreen_here() {
             return (false, false);
@@ -701,6 +720,8 @@ impl Shell {
         self.focus_seen = false;
         self.leave_since = None;
         self.hover_since = None;
+        self.visited = false;
+        self.shut = o == Open::None;
         self.typing = false;
         if o != Open::None {
             self.greet(o)
@@ -884,10 +905,6 @@ impl Shell {
                 });
             }
             Ask::CycleWidget(side, wid, dir) => {
-                if self.now - self.wheel_at < 0.14 {
-                    return;
-                }
-                self.wheel_at = self.now;
                 const STACK: [Module; 5] = [
                     Module::Media,
                     Module::Perf,
@@ -965,9 +982,11 @@ impl Shell {
         let mut d = self.s.get();
         // Déposé sur une icône : ouvrir avec cette application.
         let open = self.open == Open::Shelf
-            && d.drag
-                .drop
-                .is_some_and(|m| self.seen(Slot::Pill).contains(m));
+            && d.drag.drop.is_some_and(|m| {
+                // Le panneau grandit encore : ses zones sont déjà là où l'on vise.
+                self.seen(Slot::Pill).contains(m)
+                    || self.pieces.shelf.aims.iter().any(|a| a.0.contains(m))
+            });
         if self.lead
             && !open
             && !d.drag.files.is_empty()
@@ -1018,12 +1037,14 @@ impl Shell {
         if !crate::headset::same(&v.headsets, &d.headsets) {
             v.headsets = d.headsets.clone()
         }
-        v.media = d.media.clone();
-        // « Artiste - Titre (Official Video) » → un titre lisible.
-        if let Some(m) = &mut v.media {
-            let (a, t) = clean_song(&m.artist, &m.title);
-            if !t.is_empty() {
-                (m.artist, m.title) = (a, t)
+        if v.heard != d.media {
+            (v.heard, v.media) = (d.media.clone(), d.media.clone());
+            // « Artiste - Titre (Official Video) » → un titre lisible.
+            if let Some(m) = &mut v.media {
+                let (a, t) = clean_song(&m.artist, &m.title);
+                if !t.is_empty() {
+                    (m.artist, m.title) = (a, t)
+                }
             }
         }
         v.media_pos = d.media_pos;
@@ -1036,6 +1057,7 @@ impl Shell {
                 d.lyrics.get(i).map_or(5.0, |n| n.0 - pos),
             )
         });
+        v.veil = d.veiled();
         if v.notif_seq != d.notif_seq || v.notifs.len() != d.notifs.len() {
             v.notifs = d.notifs.clone()
         }
@@ -1062,10 +1084,10 @@ impl Shell {
         if !Arc::ptr_eq(&v.mail, &d.mail) {
             v.mail = d.mail.clone();
         }
-        v.weather = d.weather.clone();
-        v.weather_err = d.weather_err.clone();
+        follow(&mut v.weather, &d.weather);
+        follow(&mut v.weather_err, &d.weather_err);
         v.apps = d.apps.clone();
-        v.todos = d.store.todos.clone();
+        follow(&mut v.todos, &d.store.todos);
         // Réunis seulement quand l'un des deux change, pas à chaque image.
         if v.mine != d.store.events || !Arc::ptr_eq(&v.agenda, &d.agenda) {
             (v.mine, v.agenda) = (d.store.events.clone(), d.agenda.clone());
@@ -1080,10 +1102,10 @@ impl Shell {
                 })
                 .collect();
         }
-        v.stash = d.store.stash.clone();
+        follow(&mut v.stash, &d.store.stash);
         v.share = d.share.clone();
-        v.timer = d.store.timer.clone();
-        v.toast = d.toast.clone();
+        follow(&mut v.timer, &d.store.timer);
+        follow(&mut v.toast, &d.toast);
         if !Arc::ptr_eq(&v.mcp, &d.mcp) {
             v.mcp = d.mcp.clone()
         }
@@ -1106,15 +1128,18 @@ impl Shell {
             d.edge_kwin,
             d.zen,
         );
-        let f = |q: &std::collections::VecDeque<f32>| q.iter().copied().collect::<Vec<_>>();
-        (v.cpu, v.ram, v.down, v.up, v.gpu, v.uptime) = (
-            f(&d.stats.cpu),
-            f(&d.stats.ram),
-            f(&d.stats.down),
-            f(&d.stats.up),
-            d.stats.gpu,
-            d.stats.uptime,
-        );
+        for (to, q) in [
+            (&mut v.cpu, &d.stats.cpu),
+            (&mut v.ram, &d.stats.ram),
+            (&mut v.down, &d.stats.down),
+            (&mut v.up, &d.stats.up),
+        ] {
+            if !to.iter().eq(q) {
+                to.clear();
+                to.extend(q)
+            }
+        }
+        (v.gpu, v.uptime) = (d.stats.gpu, d.stats.uptime);
         if !Arc::ptr_eq(&v.day, &d.screen) {
             v.day = d.screen.clone();
         }
@@ -1838,7 +1863,7 @@ impl Shell {
         }
         // Une bulle appelée au clavier fait venir la barre d'où elle sort : jamais de panneau suspendu dans le vide.
         if self.opened() == Some(Slot::Bubble)
-            && !matches!(self.open, Open::Prefs | Open::Welcome)
+            && self.open.from() != Some(Anchor::Center)
             && self.side(self.low(Slot::Bubble)) == g
         {
             v.summoned = true
@@ -1919,12 +1944,15 @@ impl Shell {
                 .contains(m)
         });
         if over {
-            self.by_key = false
+            self.visited = true
+        } else {
+            self.shut = false
         }
         match self.open {
             Open::None
                 if self.v.cfg.hub_hover
                     && over
+                    && !self.shut
                     && !ctx.input(|i| i.pointer.any_down())
                     && !self.v.drag.over
                     && self.pieces.pill.hoverable()
@@ -1944,7 +1972,7 @@ impl Shell {
             // Un texte commencé retient le panneau ; un champ vide ou une lecture au survol garde une marge confortable.
             Open::Hub
                 if !over
-                    && !self.by_key
+                    && (!self.by_key || self.visited)
                     && !(self.typing && self.pieces.hub.writing())
                     && !ctx.input(|i| i.pointer.any_down()) =>
             {
@@ -3401,7 +3429,7 @@ mod essais {
                 egui::Event::PointerMoved(tall.min + vec2(340.0, 30.0)),
                 egui::Event::MouseWheel {
                     unit: MouseWheelUnit::Point,
-                    delta: vec2(0.0, -80.0),
+                    delta: vec2(0.0, -50.0),
                     phase: TouchPhase::Move,
                     source: MouseWheelSource::Unknown,
                     modifiers: Default::default(),
@@ -4689,6 +4717,109 @@ mod essais {
             !b.shell.vis[Band::Top].hidden,
             "la rangée supérieure reste ouverte pendant le passage vers les widgets de droite"
         );
+    }
+    /// Un cran de molette change d'un onglet, pas de deux, que le bureau compte 40 points par cran ou 50.
+    #[test]
+    fn un_cran_un_onglet() {
+        for pas in [40.0, 50.0] {
+            let mut b = Banc::new();
+            b.shell.hub_at(0);
+            b.images(60, vec![]);
+            let r = b.shell.seen(Slot::Pill);
+            for (y, want) in [(-pas, 1), (-pas, 2), (pas, 1)] {
+                b.images(
+                    60,
+                    vec![
+                        egui::Event::PointerMoved(r.min + vec2(340.0, 30.0)),
+                        egui::Event::MouseWheel {
+                            unit: MouseWheelUnit::Point,
+                            delta: vec2(0.0, y),
+                            phase: TouchPhase::Move,
+                            source: MouseWheelSource::Unknown,
+                            modifiers: Default::default(),
+                        },
+                    ],
+                );
+                assert_eq!(b.shell.pieces.hub.tab, want, "cran de {y}")
+            }
+        }
+    }
+    /// Tirer un fichier de la réserve le confie au bureau ; un clic ou un tremblement, non.
+    #[test]
+    fn emporte_un_fichier() {
+        let mut b = Banc::new();
+        b.s.get().store.stash = vec!["/tmp/a.txt".into()];
+        b.shell.hub_at(2);
+        b.images(60, vec![]);
+        let r = b.shell.seen(Slot::Pill);
+        let at = pos2(r.right() - 220.0, r.top() + 112.0);
+        let press = |pos, pressed| egui::Event::PointerButton {
+            pos,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        b.images(3, vec![egui::Event::PointerMoved(at)]);
+        b.images(3, vec![press(at, true)]);
+        b.images(3, vec![egui::Event::PointerMoved(at + vec2(3.0, 0.0))]);
+        assert!(b.s.get().drag.out.is_empty());
+        b.images(3, vec![egui::Event::PointerMoved(at + vec2(0.0, 30.0))]);
+        assert_eq!(b.s.get().drag.out, [std::path::PathBuf::from("/tmp/a.txt")]);
+        // Épinglé, le panneau retient tout l'écran ; pas pendant qu'on emporte un fichier ailleurs.
+        let bas = |b: &Banc| {
+            b.shell
+                .regions()
+                .iter()
+                .any(|r| r.contains(pos2(800.0, 700.0)))
+        };
+        assert!(bas(&b));
+        b.s.get().drag.mine = true;
+        b.images(2, vec![]);
+        assert!(!bas(&b));
+    }
+    /// Écran partagé : le masque tombe tout seul, « Montrer quand même » ne vaut que pour ceux qui regardaient.
+    #[test]
+    fn masque_au_partage() {
+        let s = Shared::demo();
+        let mut d = s.get();
+        assert!(d.cfg.discreet && !d.veiled());
+        assert!(d.seen_by(vec!["obs".into()]) && d.veiled());
+        d.unveil = true;
+        assert!(!d.seen_by(vec!["obs".into()]) && !d.veiled());
+        d.seen_by(vec!["obs".into(), "discord".into()]);
+        assert!(d.veiled(), "un nouveau venu remet le masque");
+        d.unveil = true;
+        d.seen_by(vec![]);
+        assert!(!d.veiled() && !d.unveil);
+        d.cfg.discreet = false;
+        d.seen_by(vec!["obs".into()]);
+        assert!(!d.veiled());
+    }
+    /// Échap ferme pour de bon : la souris restée sur l'encoche ne la rouvre pas, un vrai retour si.
+    #[test]
+    fn echap_ne_rouvre_pas_au_survol() {
+        let mut b = Banc::new();
+        b.s.get().cfg.hub_hover = true;
+        b.images(40, vec![]);
+        let at = b.shell.seen(Slot::Pill).center();
+        let on = || vec![egui::Event::PointerMoved(at)];
+        b.shell.set_open(Open::Calendar);
+        b.images(40, on());
+        b.images(
+            1,
+            vec![egui::Event::Key {
+                key: Key::Escape,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: Default::default(),
+            }],
+        );
+        b.images(120, on());
+        assert!(b.shell.open == Open::None);
+        b.images(20, vec![egui::Event::PointerMoved(pos2(800.0, 800.0))]);
+        b.images(60, on());
+        assert!(b.shell.open == Open::Hub);
     }
     #[test]
     fn smart_stack_molette_fait_tourner_les_cartes() {

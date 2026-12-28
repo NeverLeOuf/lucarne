@@ -841,7 +841,7 @@ impl AiPanel {
             cx.typing = e.has_focus() || e.clicked();
             let save_r = Rect::from_min_size(pos2(field_r.right() + 8.0, y), vec2(84.0, 32.0));
             let save = cx.chip(ui, save_r, "Valider", "ia-save-key")
-                || (e.has_focus() && ui.input(|i| i.key_pressed(Key::Enter)));
+                || (e.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)));
             if save && !self.key_input.trim().is_empty() {
                 let mut next = ai_cfg.clone();
                 next.key = self.key_input.trim().to_owned();

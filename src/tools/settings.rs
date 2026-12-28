@@ -1421,12 +1421,21 @@ impl Settings {
                     toggle(ui, &mut self.c.peek, t);
                 },
             );
+            line(
+                ui,
+                t,
+                "Discrète quand on partage l'écran",
+                "Codes, notifications et notes se cachent dès que ton écran est partagé ou enregistré.",
+                |ui| {
+                    toggle(ui, &mut self.c.discreet, t);
+                },
+            );
             if cfg!(target_os = "linux") {
                 line(
                     ui,
                     t,
-                    "Micro et caméra",
-                    "Dit quelle application t'écoute ou te filme, tant que ça dure.",
+                    "Micro, caméra et écran",
+                    "Dit quelle application t'écoute, te filme ou reçoit ton écran, tant que ça dure.",
                     |ui| {
                         toggle(ui, &mut self.c.live, t);
                     },
@@ -1596,7 +1605,8 @@ impl Settings {
                     "À droite on voit mieux au travers, à gauche on lit mieux.",
                     |ui| {
                         let (r, _) = ui.allocate_exact_size(vec2(170.0, 30.0), Sense::hover());
-                        if let Some(v) = slider(ui, r, 1.0 - self.c.tint, ic::EYE, t, "verre") {
+                        if let Some(v) = slider_page(ui, r, 1.0 - self.c.tint, ic::EYE, t, "verre")
+                        {
                             self.c.tint = 1.0 - v
                         }
                     },
@@ -1610,7 +1620,7 @@ impl Settings {
                     |ui| {
                         let (r, _) = ui.allocate_exact_size(vec2(170.0, 30.0), Sense::hover());
                         if let Some(v) =
-                            slider(ui, r, (self.c.opacity - 0.3) / 0.7, ic::EYE, t, "opacite")
+                            slider_page(ui, r, (self.c.opacity - 0.3) / 0.7, ic::EYE, t, "opacite")
                         {
                             self.c.opacity = 0.3 + 0.7 * v
                         }
@@ -1696,7 +1706,7 @@ impl Settings {
                         ui.add_space(8.0);
                         let (r, _) = ui.allocate_exact_size(vec2(170.0, 30.0), Sense::hover());
                         if let Some(v) =
-                            slider(ui, r, self.c.feel_volume, ic::SPEAKER_HIGH, t, "effets")
+                            slider_page(ui, r, self.c.feel_volume, ic::SPEAKER_HIGH, t, "effets")
                         {
                             self.c.feel_volume = v
                         }
@@ -1805,7 +1815,7 @@ impl Settings {
                         |ui| {
                             let (r, _) = ui.allocate_exact_size(vec2(170.0, 30.0), Sense::hover());
                             if let Some(v) =
-                                slider(ui, r, self.c.delay / 0.8, ic::HOURGLASS, t, "delai")
+                                slider_page(ui, r, self.c.delay / 0.8, ic::HOURGLASS, t, "delai")
                             {
                                 self.c.delay = (v * 16.0).round() / 16.0 * 0.8
                             }

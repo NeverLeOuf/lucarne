@@ -23,9 +23,8 @@ pub(super) struct Hub {
     rdv: String,                     // rendez-vous en train de s'écrire
     pin: Option<DateTime<Local>>,    // son heure, choisie sur la ligne
     ticked: Option<(String, f64)>,   // tâche cochée, qui s'en va
-    spin: f32,                       // molette sur les onglets
+    spin: f32,                       // glissement latéral entre les onglets
     aim: bool,                       // le champ du rendez-vous prend le clavier dès qu'il est là
-    dial: f32,                       // molette sur le minuteur
 }
 /// Le bandeau de la Journée, en haut de la page : résumé, météo, heures. `k` : la ligne des heures, dépliée ou non.
 pub(super) fn band(page: Rect, k: f32) -> Rect {
@@ -97,6 +96,7 @@ impl Panel for Hub {
     fn open(&mut self, cx: &mut Cx) {
         self.day = None;
         self.pin = None;
+        self.tick(true, cx);
         crate::agendas::look(cx.s);
         let s = cx.s.clone();
         spawn("fichiers", move || peek(&s))
@@ -105,6 +105,7 @@ impl Panel for Hub {
     fn draw(&mut self, ui: &mut Ui, r: Rect, cx: &mut Cx) {
         let t = cx.t;
         let p = ui.painter().clone();
+        self.tick(false, cx);
         let bar = Rect::from_min_size(r.min + vec2(16.0, 16.0), vec2(r.width() - 32.0, 36.0));
         // Si l'heure vit déjà à droite, un bouton Calendrier discret évite tout doublon ; sinon l'heure tient le coin.
         let day_lbl = format!("{} {}", day_short(cx.clock.weekday()), cx.clock.day());
@@ -197,19 +198,15 @@ impl Panel for Hub {
             }
         }
         // Molette sur les onglets, ou glissement latéral n'importe où.
-        let (d, over) = ui.input(|i| {
-            (
-                i.smooth_scroll_delta(),
-                i.pointer.hover_pos().is_some_and(|m| bar.contains(m)),
-            )
-        });
-        self.spin = if d == Vec2::ZERO {
-            0.0
+        let k = if ui.rect_contains_pointer(bar) {
+            notch(ui)
         } else {
-            self.spin + d.x + if over { d.y } else { 0.0 }
+            0
         };
-        if self.spin.abs() > 45.0 {
-            let up = self.spin < 0.0;
+        let d = ui.input(|i| i.smooth_scroll_delta().x);
+        self.spin = if d == 0.0 { 0.0 } else { self.spin + d };
+        if k != 0 || self.spin.abs() > 45.0 {
+            let up = if k != 0 { k < 0 } else { self.spin < 0.0 };
             self.spin = 0.0;
             cx.learn(Tip::Hub);
             self.turn(
@@ -264,6 +261,20 @@ impl Hub {
     /// Une heure choisie sur la ligne : il ne reste qu'à écrire ce que c'est.
     pub fn plan(&mut self, at: DateTime<Local>) {
         (self.pin, self.aim) = (Some(at), true)
+    }
+    /// Une tâche cochée part une fois barrée, même si elle a quitté la vue entre-temps.
+    fn tick(&mut self, now: bool, cx: &Cx) {
+        let Some((what, _)) = self.ticked.take_if(|x| now || cx.now - x.1 > 0.5) else {
+            return;
+        };
+        {
+            let mut d = cx.s.get();
+            let mut left = d.store.todos.iter_mut();
+            if let Some(x) = left.find(|x| !x.done && x.text == what) {
+                x.done = true
+            }
+        }
+        cx.s.save_store()
     }
     pub fn turn(&mut self, i: usize, cx: &mut Cx) {
         if i == self.tab || i > 5 {
@@ -650,19 +661,6 @@ impl Hub {
                     Stroke::new(1.5, t.accent),
                 );
                 ui.ctx().request_repaint();
-                if cx.now - t0 > 0.5 {
-                    self.ticked = None;
-                    if let Some(x) =
-                        cx.s.get()
-                            .store
-                            .todos
-                            .get_mut(*i)
-                            .filter(|x| x.text == td.text)
-                    {
-                        x.done = true
-                    }
-                    cx.s.save_store();
-                }
             } else if resp.clicked() && self.ticked.is_none() {
                 self.ticked = Some((td.text.clone(), cx.now))
             }
@@ -1138,17 +1136,11 @@ impl Hub {
                 cx.s.save_store()
             }
             // Molette sur le cadran : une minute par cran.
-            let (d, over) = ui.input(|i| {
-                (
-                    i.smooth_scroll_delta().y,
-                    i.pointer.hover_pos().is_some_and(|x| x.distance(m) < 50.0),
-                )
-            });
-            if over && d != 0.0 {
-                self.dial += d;
-                if self.dial.abs() > 40.0 {
-                    add_time(self.dial.signum() as i64, cx);
-                    self.dial = 0.0
+            let over = ui.input(|i| i.pointer.hover_pos().is_some_and(|x| x.distance(m) < 50.0));
+            if over {
+                let k = notch(ui);
+                if k != 0 {
+                    add_time(k as i64, cx)
                 }
             }
         } else {
@@ -1297,6 +1289,7 @@ impl Hub {
                 regular(12.0),
                 t.dim.lerp_to_gamma(t.accent, ha).gamma_multiply(h.max(ha)),
             );
+            cx.carry(ui, &resp, std::slice::from_ref(f));
             // Retire seulement de la réserve : le fichier n'est pas touché.
             if rx.clicked() {
                 cx.s.get().store.stash.retain(|s| s != f);
@@ -1470,7 +1463,11 @@ impl Hub {
                 &p,
                 pos2(q.left() + 42.0, q.center().y),
                 Align2::LEFT_CENTER,
-                &n.title,
+                if cx.v.veil {
+                    "Masquée au partage"
+                } else {
+                    &n.title
+                },
                 semi(13.0),
                 t.text,
                 220.0,
@@ -1479,7 +1476,7 @@ impl Hub {
                 &p,
                 pos2(a.right() + 8.0, q.center().y),
                 Align2::LEFT_CENTER,
-                &n.body,
+                if cx.v.veil { "" } else { &n.body },
                 regular(13.0),
                 t.dim,
                 q.right() - 66.0 - a.right(),
@@ -1527,6 +1524,17 @@ impl Hub {
             "vider",
         ) {
             cx.s.get().notifs.clear()
+        }
+        // Le partage tourne : dit pourquoi c'est vide, et laisse le choix.
+        if cx.v.veil
+            && cx.chip(
+                ui,
+                Rect::from_min_size(pos2(b.left(), b.bottom() - 32.0), vec2(168.0, 32.0)),
+                "Montrer quand même",
+                "voile",
+            )
+        {
+            cx.s.get().unveil = true
         }
     }
     /// Réseau, son et le reste, sans quitter l'encoche.
@@ -1820,15 +1828,9 @@ fn timer_strip(ui: &mut Ui, r: Rect, cx: &mut Cx) {
         );
         let over_dial = ui.rect_contains_pointer(dial_r);
         if over_dial {
-            let dy = ui.input(|i| i.smooth_scroll_delta().y);
-            if dy.abs() > 0.5 {
-                let id = ui.scope_id().with("strip-dial");
-                let mut acc = ui.ctx().data(|d| d.get_temp::<f32>(id)).unwrap_or(0.0) + dy;
-                if acc.abs() >= 38.0 {
-                    add_time(acc.signum() as i64, cx);
-                    acc = 0.0;
-                }
-                ui.ctx().data_mut(|d| d.insert_temp(id, acc));
+            let k = notch(ui);
+            if k != 0 {
+                add_time(k as i64, cx)
             }
             cx.peek.hover = Some((
                 "timer-strip-wheel".into(),

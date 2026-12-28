@@ -88,6 +88,8 @@ fn name(s: Step) -> &'static str {
 
 impl Welcome {
     pub(super) fn draw_setup(&mut self, ui: &mut Ui, r: Rect, cx: &mut Cx) {
+        // Le clavier n'est retenu que par un champ où l'on écrit.
+        cx.typing = false;
         let Some(step) = self.setup.step() else {
             return;
         };

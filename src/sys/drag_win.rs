@@ -60,6 +60,9 @@ pub(super) fn born(h: HWND) {
     spawn("glisser", move || {
         if s.get().cfg.magnet && !grips_tab() {
             s.update(|d| {
+                if d.drag.mine {
+                    return false;
+                }
                 d.drag.away = Some(Instant::now());
                 true
             });
@@ -215,7 +218,10 @@ impl IDropTarget_Impl for Target_Impl {
         p: &POINTL,
         e: *mut DROPEFFECT,
     ) -> R<()> {
-        let k = o.as_ref().and_then(kind);
+        let k = o
+            .as_ref()
+            .and_then(kind)
+            .filter(|_| !self.s.get().drag.mine);
         let at = self.at(p);
         self.say(e, k.is_some());
         self.s.update(|d| {
@@ -254,7 +260,9 @@ impl IDropTarget_Impl for Target_Impl {
         e: *mut DROPEFFECT,
     ) -> R<()> {
         let at = self.at(p);
-        let good = o.as_ref().filter(|o| kind(o).is_some());
+        let good = o
+            .as_ref()
+            .filter(|o| kind(o).is_some() && !self.s.get().drag.mine);
         self.say(e, good.is_some());
         self.s.update(|d| {
             (d.drag.over, d.drag.pos, d.drag.away) = (false, None, None);
@@ -295,6 +303,39 @@ fn fragment(t: &str) -> String {
         .into()
 }
 /// Prend la place du receveur de winit, qui ne connaît que les fichiers. À appeler sur le fil de la fenêtre.
+/// Emporte des fichiers vers une autre application. Windows garde la main jusqu'au lâcher : à appeler depuis le fil de la fenêtre.
+pub fn carry(s: &S) {
+    let files = std::mem::take(&mut s.get().drag.out);
+    let h = HWND_BAR.load(Relaxed);
+    if files.is_empty() || h == 0 {
+        return;
+    }
+    s.get().drag.mine = true;
+    unsafe {
+        let ids: Vec<*mut Common::ITEMIDLIST> = files
+            .iter()
+            .map(|f| ILCreateFromPathW(&HSTRING::from(f.as_os_str())))
+            .filter(|p| !p.is_null())
+            .collect();
+        let refs: Vec<*const Common::ITEMIDLIST> = ids.iter().map(|p| p.cast_const()).collect();
+        if !refs.is_empty()
+            && let Ok(all) = SHCreateShellItemArrayFromIDLists(&refs)
+            && let Ok(o) = all.BindToHandler::<_, IDataObject>(None, &BHID_DataObject)
+        {
+            let _ = SHDoDragDrop(Some(hw(h)), &o, None, DROPEFFECT_COPY);
+        }
+        for p in ids {
+            ILFree(Some(p))
+        }
+    }
+    s.get().drag.mine = false;
+    LANDED.store(true, SeqCst)
+}
+/// Le bouton a été relâché ailleurs : vrai une seule fois, pour que la barre ne le croie pas encore enfoncé.
+pub fn landed() -> bool {
+    LANDED.swap(false, SeqCst)
+}
+static LANDED: AtomicBool = AtomicBool::new(false);
 pub(super) fn accept(h: HWND) {
     static DONE: AtomicIsize = AtomicIsize::new(0);
     let Some(s) = STATE.get().cloned() else {

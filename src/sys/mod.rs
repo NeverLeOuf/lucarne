@@ -1,6 +1,8 @@
 #[cfg(target_os = "linux")]
 pub mod appimage;
 #[cfg(target_os = "linux")]
+pub mod cast;
+#[cfg(target_os = "linux")]
 mod clip_wl;
 #[cfg(target_os = "linux")]
 #[path = "desk_linux.rs"]
@@ -80,6 +82,10 @@ pub use idle::{categories, watch_away};
 pub mod keyring;
 #[cfg(windows)]
 mod notif_win;
+#[cfg(windows)]
+mod wifi_win;
+#[cfg(windows)]
+pub use wifi_win::wifi;
 #[cfg(windows)]
 #[path = "phone_win.rs"]
 pub mod phone;

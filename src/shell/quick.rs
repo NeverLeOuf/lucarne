@@ -207,7 +207,7 @@ pub(super) fn volume_row(ui: &mut Ui, r: Rect, cx: &Look) {
     ) {
         cx.s.get().status.vol = v;
         cx.s.act(Action::Volume(v));
-        if muted && v > 0.0 {
+        if muted && unmutes(ui, vol, v) {
             cx.s.get().status.muted = false;
             cx.s.act(Action::Mute);
         }

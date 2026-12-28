@@ -312,6 +312,28 @@ impl Tool for Notes {
     }
     fn ui(&mut self, ui: &mut Ui) {
         let t = theme(&self.s);
+        if self.s.get().veiled() {
+            CentralPanel::default()
+                .frame(Frame::NONE.fill(t.bg).inner_margin(Margin::same(24)))
+                .show(ui, |ui| {
+                    ui.vertical_centered(|ui| {
+                        ui.add_space((ui.available_height() / 2.0 - 64.0).max(0.0));
+                        ui.label(RichText::new(ic::EYE_SLASH).font(icon(28.0)).color(t.dim));
+                        ui.add_space(8.0);
+                        ui.label(RichText::new("Notes cachées").font(semi(15.0)));
+                        ui.label(
+                            RichText::new("Ton écran est partagé ou enregistré.")
+                                .font(regular(13.0))
+                                .color(t.dim),
+                        );
+                        ui.add_space(16.0);
+                        if button(ui, "", "Montrer quand même", false, &t).clicked() {
+                            self.s.get().unveil = true
+                        }
+                    });
+                });
+            return;
+        }
         let c = ui.ctx().clone();
         let cmd = |k| c.input_mut(|i| i.consume_key(Modifiers::COMMAND, k));
         if cmd(Key::S) {

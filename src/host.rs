@@ -20,7 +20,17 @@ impl eframe::App for Host {
         [0.0; 4]
     }
     fn raw_input_hook(&mut self, c: &egui::Context, i: &mut egui::RawInput) {
-        self.paste.keys(c, i)
+        self.paste.keys(c, i);
+        #[cfg(windows)]
+        if crate::sys::drag::landed() {
+            i.events.push(egui::Event::PointerButton {
+                pos: egui::Pos2::ZERO,
+                button: egui::PointerButton::Primary,
+                pressed: false,
+                modifiers: Default::default(),
+            });
+            i.events.push(egui::Event::PointerGone)
+        }
     }
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
@@ -84,6 +94,11 @@ impl eframe::App for Host {
             let v = self.shell.islands();
             crate::sys::shape(&v, ctx.pixels_per_point());
             crate::sys::sheet::close(&ctx, &v);
+            crate::sys::shield(_frame, self.shell.private());
+            if !self.s.get().drag.out.is_empty() {
+                crate::sys::drag::carry(&self.s);
+                ctx.request_repaint()
+            }
         }
         #[cfg(target_os = "linux")]
         {

@@ -295,8 +295,14 @@ impl Shell {
             self.remind();
             return self.whisper();
         }
-        // La barre a fini d'entrer en scène.
+        // La barre a fini d'entrer en scène. Un jeu, une vidéo ou « Masquer tout » passent avant l'accueil.
         if self.now < 1.0 {
+            return;
+        }
+        if self.v.zen || self.fullscreen_here() {
+            if self.open == Open::Welcome {
+                self.set_open(Open::None)
+            }
             return;
         }
         // Redemandé depuis les réglages : on repart du début, à leur place.
@@ -348,6 +354,18 @@ impl Shell {
             })
         }
     }
+    /// Pour les captures : un mini-panneau ouvert, sans passer par son icône.
+    #[cfg(target_os = "linux")]
+    pub(crate) fn pose(&mut self, name: &str, qr: bool) {
+        match name {
+            "net" => self.set_open(Open::Net),
+            "bluetooth" => self.set_open(Open::Bluetooth),
+            _ => return,
+        }
+        if qr {
+            self.pieces.net.demo()
+        }
+    }
     /// Pour les captures : l'accueil ouvert d'emblée. « fait » : les deux gestes accomplis ; « 1 » à « 3 » : une étape de la suite.
     #[cfg(target_os = "linux")]
     pub(crate) fn welcome_at(&mut self, arg: &str) {
@@ -389,7 +407,11 @@ impl Shell {
     }
     /// Pendant l'accueil, la barre reste sous les yeux même si une fenêtre la touche. « Minimaliste » se montre tel qu'il est : caché.
     pub(super) fn staged(&self, g: Band) -> Option<bool> {
-        if !self.welcoming() || self.v.zen || self.pieces.welcome.facts.is_none() {
+        if !self.welcoming()
+            || self.v.zen
+            || self.fullscreen_here()
+            || self.pieces.welcome.facts.is_none()
+        {
             return None;
         }
         let shy = match g {

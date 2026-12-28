@@ -1,12 +1,40 @@
 //! Mini-panneau Réseau & Wi-Fi, ouvert depuis l'icône réseau à droite.
 use super::*;
 
+/// Le réseau à partager : pas encore lu, son nom et son QR code, ou pourquoi c'est impossible.
+type Card = Option<Result<(String, crate::qr::Qr), String>>;
+const QR: f32 = 176.0;
+
 #[derive(Default)]
-pub(super) struct Net;
+pub(super) struct Net {
+    card: Option<Arc<std::sync::Mutex<Card>>>,
+}
+impl Net {
+    #[cfg(target_os = "linux")]
+    pub fn demo(&mut self) {
+        let qr = crate::qr::encode("WIFI:T:WPA;S:Maison;P:exemple-12345;;");
+        let got = qr.map(|q| ("Maison".to_owned(), q)).ok_or(String::new());
+        self.card = Some(Arc::new(std::sync::Mutex::new(Some(got))))
+    }
+}
 impl Panel for Net {
     fn size(&self, cx: &Look) -> Vec2 {
-        let extra = if cx.v.st.wifi.is_some() { 56.0 } else { 0.0 };
+        let extra = match (&self.card, cx.v.st.wifi) {
+            (Some(_), _) => QR + 24.0,
+            (_, Some(_)) => 96.0,
+            _ => 0.0,
+        };
         vec2(320.0, 176.0 + extra)
+    }
+    fn back(&mut self) -> bool {
+        self.card.take().is_some()
+    }
+    /// La clé du réseau part avec le panneau.
+    fn shut(&mut self) {
+        self.card = None
+    }
+    fn open(&mut self, _: &mut Cx) {
+        self.card = None
     }
     fn draw(&mut self, ui: &mut Ui, r: Rect, cx: &mut Cx) {
         let (t, st) = (cx.t, cx.v.st.clone());
@@ -40,7 +68,7 @@ impl Panel for Net {
             &p,
             pos2(l + 40.0, r.top() + 44.0),
             Align2::LEFT_CENTER,
-            &label,
+            label.strip_prefix("Wi-Fi : ").unwrap_or(&label),
             regular(12.0),
             t.dim,
             w - 48.0,
@@ -49,6 +77,44 @@ impl Panel for Net {
         let mut y = r.top() + 64.0;
         hrule(&p, Rangef::new(l, l + w), y, &t);
         y += 12.0;
+
+        if let Some(card) = self.card.clone() {
+            let card = card.lock().unwrap_or_else(|e| e.into_inner());
+            let q = Rect::from_center_size(pos2(r.center().x, y + QR / 2.0 + 4.0), Vec2::splat(QR));
+            let (head, sub) = match &*card {
+                None => ("Lecture du réseau…".to_owned(), ""),
+                Some(Err(e)) => (e.clone(), ""),
+                Some(Ok(_)) if cx.v.veil => (
+                    "Masqué".to_owned(),
+                    "Ton écran est partagé : ce code donne ton Wi-Fi.",
+                ),
+                Some(Ok((name, qr))) => {
+                    crate::qr::draw(&p, q, qr);
+                    (name.clone(), "Vise-le avec l'appareil photo du téléphone.")
+                }
+            };
+            let ty = if matches!(&*card, Some(Ok(_))) && !cx.v.veil {
+                q.bottom() + 20.0
+            } else {
+                q.center().y
+            };
+            let c = Align2::CENTER_CENTER;
+            text_clip(&p, pos2(r.center().x, ty), c, &head, semi(13.0), t.text, w);
+            text_clip(
+                &p,
+                pos2(r.center().x, ty + 20.0),
+                c,
+                sub,
+                regular(12.0),
+                t.dim,
+                w,
+            );
+            let done = Rect::from_min_size(pos2(l, r.bottom() - 48.0), vec2(w, 32.0));
+            if cx.chip(ui, done, "Terminé", "wifi qr fin") {
+                self.card = None
+            }
+            return;
+        }
 
         if let Some(wifi) = st.wifi {
             let mut row = Rect::from_min_size(pos2(l, y), vec2(w, 44.0));
@@ -77,7 +143,23 @@ impl Panel for Net {
                 cx.s.get().status.wifi = Some(!wifi);
                 cx.s.act(Action::Wifi(!wifi));
             }
-            y += 56.0;
+            y += 52.0;
+            if cx.chip(
+                ui,
+                Rect::from_min_size(pos2(l, y), vec2(w, 32.0)),
+                "Connecter un téléphone à ce Wi-Fi",
+                "wifi qr",
+            ) {
+                let card: Arc<std::sync::Mutex<Card>> = Default::default();
+                self.card = Some(card.clone());
+                let s = cx.s.clone();
+                crate::services::spawn("wifi-qr", move || {
+                    let got = crate::wifi::card();
+                    *card.lock().unwrap_or_else(|e| e.into_inner()) = Some(got);
+                    s.poke()
+                })
+            }
+            y += 44.0;
         }
 
         // Débits instantanés discrets (tabular-nums).

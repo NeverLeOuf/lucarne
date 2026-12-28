@@ -353,6 +353,8 @@ pub fn start(s: &S) {
         crate::spectrum::run(&c, super::sound::Listen::open)
     });
     let c = s.clone();
+    crate::guard::service("ecran-vu", move || cast_loop(&c));
+    let c = s.clone();
     crate::guard::service("camera", move || camera_loop(&c));
     let c = s.clone();
     crate::guard::service("mpris", move || media_loop(&c));
@@ -744,6 +746,96 @@ fn nm() -> Option<Proxy<'static>> {
         "org.freedesktop.NetworkManager",
     )
 }
+/// Le Wi-Fi connecté, ou le dernier utilisé, avec sa clé. NetworkManager la donne à la personne devant l'écran.
+pub fn wifi() -> Result<crate::wifi::Wifi, String> {
+    const NM: &str = "org.freedesktop.NetworkManager";
+    const RADIO: &str = "802-11-wireless";
+    const LOCK: &str = "802-11-wireless-security";
+    type Conf = HashMap<String, Props>;
+    let c = system().ok_or("Le système ne répond pas")?;
+    let one = |p: &str| {
+        proxy(
+            c,
+            NM,
+            p,
+            "org.freedesktop.NetworkManager.Settings.Connection",
+        )
+    };
+    let read = |p: &OwnedObjectPath| -> Option<(Conf, OwnedObjectPath)> {
+        let m: Conf = one(p.as_str())?.call("GetSettings", &()).ok()?;
+        m.contains_key(RADIO).then(|| (m, p.clone()))
+    };
+    let live = nm()
+        .and_then(|p| {
+            p.get_property::<Vec<OwnedObjectPath>>("ActiveConnections")
+                .ok()
+        })
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|a| {
+            proxy(
+                c,
+                NM,
+                a.as_str(),
+                "org.freedesktop.NetworkManager.Connection.Active",
+            )?
+            .get_property::<OwnedObjectPath>("Connection")
+            .ok()
+        })
+        .find_map(|p| read(&p));
+    let (conf, path) = live
+        .or_else(|| {
+            let all: Vec<OwnedObjectPath> = proxy(
+                c,
+                NM,
+                "/org/freedesktop/NetworkManager/Settings",
+                "org.freedesktop.NetworkManager.Settings",
+            )?
+            .call("ListConnections", &())
+            .ok()?;
+            all.iter().filter_map(read).max_by_key(|(m, _)| {
+                m.get("connection")
+                    .and_then(|p| p.get("timestamp"))
+                    .and_then(|v| n_of(v))
+                    .unwrap_or(0.0) as u64
+            })
+        })
+        .ok_or("Aucun Wi-Fi connu sur ce PC")?;
+    let radio = conf.get(RADIO).ok_or("Réseau illisible")?;
+    let name = radio
+        .get("ssid")
+        .and_then(|v| Vec::<u8>::try_from(v.try_clone().ok()?).ok())
+        .ok_or("Réseau sans nom")?;
+    let kind = conf
+        .get(LOCK)
+        .and_then(|p| p.get("key-mgmt"))
+        .and_then(|v| s_of(v))
+        .unwrap_or_default();
+    let (wep, field) = match kind.as_str() {
+        "" | "owe" => (false, ""),
+        "none" => (true, "wep-key0"),
+        "wpa-psk" | "sae" => (false, "psk"),
+        _ => return Err("Ce réseau demande un compte : il ne se partage pas".into()),
+    };
+    let mut key = String::new();
+    if !field.is_empty() {
+        let all: Conf = one(path.as_str())
+            .ok_or("Le réseau ne répond pas")?
+            .call("GetSecrets", &(LOCK,))
+            .map_err(|_| "Le système refuse de donner la clé de ce réseau")?;
+        key = all
+            .get(LOCK)
+            .and_then(|p| p.get(field))
+            .and_then(|v| s_of(v))
+            .ok_or("La clé de ce réseau n'est pas gardée sur ce PC")?
+    }
+    Ok(crate::wifi::Wifi {
+        name: String::from_utf8_lossy(&name).into_owned(),
+        key: crate::vault::Hush::new(key),
+        wep,
+        hidden: radio.get("hidden").is_some_and(|v| b_of(v)),
+    })
+}
 pub(super) fn bluez() -> Objects {
     system()
         .and_then(|c| proxy(c, "org.bluez", "/", "org.freedesktop.DBus.ObjectManager"))
@@ -941,6 +1033,18 @@ fn camera_loop(s: &S) {
             && unsafe { libc::read(fd, buf.as_mut_ptr().cast(), buf.len()) } > 0
         {}
     }
+}
+/// Partages d'écran et enregistrements : PipeWire les annonce. S'il redémarre, on se rebranche.
+pub fn cast_loop(s: &S) {
+    let mut retry = crate::guard::Retry::new();
+    loop {
+        let _ = super::cast::follow(|v| seen_by(s, v));
+        seen_by(s, vec![]);
+        std::thread::sleep(retry.fell())
+    }
+}
+fn seen_by(s: &S, v: Vec<String>) {
+    s.update(|d| d.seen_by(v))
 }
 /// Ce thread passe après tout le reste, processeur et disque : personne n'attend ce qu'il fait.
 pub fn calm() {
@@ -2404,6 +2508,14 @@ pub fn refresh_autostart() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// À lancer contre un faux NetworkManager, jamais contre le vrai : il lit une clé.
+    #[test]
+    #[ignore]
+    fn wifi_simule() {
+        let w = wifi().map(|w| (w.name.clone(), w.key.show().to_owned(), w.wep, w.hidden));
+        let want = ("Maison été".to_owned(), "clé;1234".to_owned(), false, true);
+        assert_eq!(w, Ok(want));
+    }
     #[test]
     fn fond_que_le_verre_peut_dessiner() {
         let w = |p: &str, i: &str, m: &str| [p, i, m].map(String::from);
