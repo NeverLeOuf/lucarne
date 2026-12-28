@@ -550,8 +550,10 @@ pub fn run(args: &[String]) -> Result<(), String> {
             seen(&s, None, if f == 2 { vec![] } else { heads })
         }
         if f == 24 && name == "depot" && arg == "2fa-fait" {
-            std::sync::Arc::make_mut(&mut s.get().shelf).out =
-                Some(crate::shelf::Out::Keys("1 compte ajouté au coffre".into()))
+            std::sync::Arc::make_mut(&mut s.get().shelf).out = Some(crate::shelf::Out::Keys(
+                "1 compte ajouté au coffre".into(),
+                true,
+            ))
         }
         if f == 10 && name == "depot" && arg == "resume" {
             let said = "- Déjeuner demain à 13 h 30, avec Paul et ses plans du salon.\n- Couleur des murs à choisir avant vendredi.";

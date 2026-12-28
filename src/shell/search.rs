@@ -378,6 +378,7 @@ impl Panel for Search {
             self.items.clear();
             return self.grid.draw(ui, r, step, enter && ui.is_enabled(), cx);
         }
+        self.grid.menu = None; // la grille n'est plus là : son menu non plus
         self.build_items(ui.ctx(), Duration::ZERO, cx);
         // Entrée suit la frappe de près : on attend alors les fichiers, pour ouvrir le bon.
         if enter {
@@ -1092,7 +1093,15 @@ impl Search {
             let f = f.trim();
             v = keys::KEYS
                 .iter()
-                .map(|(c, what, g)| (*what, format!("Meta+Ctrl+{c}"), *g, Do::Key(*c)))
+                .map(|(c, what, g)| {
+                    // Windows ne laisse pas prendre ces touches : la ligne reste, elle fait la même chose.
+                    let how = if cfg!(windows) {
+                        "Entrée pour le faire".to_owned()
+                    } else {
+                        format!("Meta+Ctrl+{c}")
+                    };
+                    (*what, how, *g, Do::Key(*c))
+                })
                 .chain(
                     keys::GESTURES
                         .iter()

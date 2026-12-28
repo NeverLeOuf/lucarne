@@ -388,6 +388,11 @@ impl Shell {
         });
         v
     }
+    /// Le volume se montre par-dessus un plein écran, comme le faisait celui du bureau.
+    #[cfg(target_os = "linux")]
+    pub fn above(&self) -> bool {
+        self.pieces.pill.loud()
+    }
     #[cfg(target_os = "linux")]
     /// Zones qui reçoivent la souris ; plein écran quand un panneau attend un clic extérieur.
     pub fn regions(&self) -> Vec<Rect> {
@@ -757,6 +762,7 @@ impl Shell {
         }
     }
     fn snapshot(&mut self) {
+        let held = self.modal() && self.open != Open::Phone;
         let mut d = self.s.get();
         // Déposé sur une icône : ouvrir avec cette application.
         let open = self.open == Open::Shelf
@@ -961,7 +967,8 @@ impl Shell {
         } else {
             Default::default()
         };
-        if self.lead && d.shelf.call {
+        // Un autre panneau attend une réponse : la proposition vient quand il se ferme.
+        if self.lead && d.shelf.call && !held {
             std::sync::Arc::make_mut(&mut d.shelf).call = false;
             self.pieces.shelf.landed = true
         }
@@ -1193,13 +1200,14 @@ impl Shell {
         self.width = screen.width();
         self.high = screen.height();
         self.headset_tick(&ctx);
-        self.pieces.pill.update(
-            &self.v,
-            now,
-            &ctx,
-            self.open != Open::None,
-            !self.vis_of(Slot::Pill).hidden,
-        );
+        let full = self.fullscreen_here();
+        let around = pill::Around {
+            busy: self.open != Open::None,
+            seen: !self.vis_of(Slot::Pill).hidden,
+            blind: full || self.v.zen || self.opened() == Some(Slot::Pill),
+            read: self.open == Open::Hub && self.pieces.hub.tab == hub::NOTIFS,
+        };
+        self.pieces.pill.update(&self.v, now, &ctx, around);
         let pw = self.lend(|pieces, cx| pieces.pill.width(&p, cx));
         let plan = self.plan(&p);
         let (ww, sw) = (plan.meters.w, plan.buttons.w);
@@ -1229,7 +1237,11 @@ impl Shell {
         self.visibility(&ctx, Band::Main);
         self.visibility(&ctx, Band::Top);
         // Les îlots glissent hors de l'écran ; une alerte peut laisser la pilule seule.
-        let keep = !self.v.zen && self.pieces.pill.alert();
+        let keep = if self.v.zen || full {
+            self.pieces.pill.loud()
+        } else {
+            self.pieces.pill.alert()
+        };
         let leaves = Slot::ALL.map(|i| self.vis_of(i).hidden && !(i == Slot::Pill && keep));
         for (r, away) in closed.0.iter_mut().zip(leaves) {
             if away {
@@ -4242,6 +4254,79 @@ mod essais {
             b.images(2, vec![esc(true)]);
             b.images(2, vec![esc(false)]);
             assert!(b.shell.open == left && b.shell.pieces.tray.path.is_empty());
+        }
+    }
+    /// Barre cachée par une fenêtre : une notification descend quand même, se lit, puis repart. Pas devant un jeu ni en silence.
+    #[test]
+    fn notification_barre_cachee() {
+        let arrive = |b: &Banc| {
+            let mut d = b.s.get();
+            d.notif_seq += 1;
+            d.notifs.insert(
+                0,
+                crate::state::Notif {
+                    title: "Maman".into(),
+                    body: "Tu rentres quand ?".into(),
+                    at: chrono::Local::now(),
+                    code: None,
+                },
+            );
+        };
+        for (notch, bare) in [(false, false), (true, false), (false, true), (true, true)] {
+            let mut b = Banc::new();
+            {
+                let mut d = b.s.get();
+                (d.cfg.mode, d.cfg.pill_mode) = (Show::Dodge, Show::Dodge);
+                d.cfg.notch = notch;
+                (d.windows[0].top, d.windows[0].low, d.windows[0].bare) = (true, true, bare);
+            }
+            b.images(90, vec![]);
+            // La démonstration arrive avec ses propres annonces.
+            b.s.get().toast = None;
+            b.shell.pieces.pill.hush();
+            b.images(60, vec![]);
+            assert!(b.shell.seen(Slot::Pill).bottom() <= 0.0, "cachée au repos");
+            arrive(&b);
+            b.images(60, vec![]);
+            let r = b.shell.seen(Slot::Pill);
+            assert!(
+                r.top() >= 0.0 && r.width() > 150.0,
+                "{notch} {bare} : {r:?}"
+            );
+            assert!(b.shell.vis[Band::Main].hidden, "elle vient seule");
+            // Devant un plein écran, elle attend ; il se ferme, elle se montre.
+            b.shell.pieces.pill.hush();
+            b.s.get().windows[0].fullscreen = true;
+            arrive(&b);
+            b.images(60, vec![]);
+            assert!(
+                b.shell.seen(Slot::Pill).bottom() <= 0.0,
+                "rien par-dessus un jeu"
+            );
+            b.s.get().windows[0].fullscreen = false;
+            b.images(60, vec![]);
+            assert!(
+                b.shell.seen(Slot::Pill).top() >= 0.0,
+                "elle n'est pas perdue"
+            );
+            // Un clic la montre en entier, et elle ne revient pas ensuite.
+            let m = b.shell.seen(Slot::Pill).center();
+            for pressed in [true, false] {
+                b.image(vec![
+                    egui::Event::PointerMoved(m),
+                    egui::Event::PointerButton {
+                        pos: m,
+                        button: PointerButton::Primary,
+                        pressed,
+                        modifiers: Modifiers::NONE,
+                    },
+                ]);
+            }
+            b.images(2, vec![egui::Event::PointerGone]);
+            assert!(b.shell.open == Open::Hub && b.shell.pieces.hub.tab == hub::NOTIFS);
+            b.shell.set_open(Open::None);
+            b.images(5, vec![]);
+            assert!(!b.shell.pieces.pill.alert());
         }
     }
     #[test]

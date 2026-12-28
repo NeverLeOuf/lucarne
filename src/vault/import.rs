@@ -26,6 +26,7 @@ pub fn is_group(t: &str) -> bool {
 impl Haul {
     fn take(&mut self, site: &str, raw: &str) {
         if self.found.len() + self.skipped >= MOST {
+            self.skipped += 1;
             return;
         }
         match parse(site, raw) {

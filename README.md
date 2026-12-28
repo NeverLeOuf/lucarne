@@ -38,9 +38,10 @@ Avec les sources : `./install.sh`, puis `lucarne`. `./install.sh --remove` défa
 |---|---|---|
 | Toutes tes applications | Win | Meta, avec « Remplacer la barre de KDE » |
 | Rechercher | Alt+Espace | Meta+Espace, ou Alt+Espace après `lucarne hotkey` |
-| Ouvrir l'icône n° 1 à 9 | Win+1 à 9 | Meta+1 à 9 s'il est libre, sinon Meta+Alt+1 à 9 |
+| Tes copies | Win+V | Meta+Ctrl+V |
+| Ouvrir l'icône n° 1 à 9 | (celles de Windows) | Meta+1 à 9 s'il est libre, sinon Meta+Alt+1 à 9 |
 
-Et huit lettres, avec **Meta+Ctrl** : `J` ta journée, `V` tes copies, `P` les contrôles, `I` capturer une zone, `K` focus de 25 minutes, `Z` silence,
+Sous KDE, huit lettres en plus, avec **Meta+Ctrl** : `J` ta journée, `V` tes copies, `P` les contrôles, `I` capturer une zone, `K` focus de 25 minutes, `Z` silence,
 `B` cacher les barres, `O` les réglages. Rien à retenir : `?` dans la recherche les montre tous, avec tout ce que Lucarne sait faire.
 
 Sur un autre bureau que KDE, associe un raccourci à `lucarne search` et un à `lucarne launcher`.
@@ -53,6 +54,8 @@ minuteur et les fichiers gardés n'apparaissent que s'il y en a.
 
 **Notifications.** Celles que tu as manquées. Un code reçu se copie d'un clic.
 
+Une notification descend même quand la barre est cachée. Devant un plein écran, ou quand l'encoche est déjà ouverte, elle attend jusqu'à trois minutes. Un clic la montre en entier.
+
 **Contrôles.** Wi-Fi, Bluetooth, micro, lumière de nuit, veille, silence, son, luminosité, capture, copies, verrouiller, éteindre, et l'état du PC en une phrase
 (un clic ouvre le Moniteur). Le « › » d'un bouton mène à ses détails.
 
@@ -63,7 +66,7 @@ qui est privé.
 
 ![La recherche](docs/search.png)
 
-Avant de taper : tes applications épinglées et ce qui vient de servir. Clic droit : épingler, ranger. En bas : Verrouiller, Veille, Redémarrer, Éteindre.
+Avant de taper : tes applications épinglées et ce qui vient de servir. Clic droit : épingler, ou une action de l'application. En bas : Verrouiller, Veille, Redémarrer, Éteindre.
 
 | Tape | Effet |
 |---|---|
@@ -90,13 +93,13 @@ Tab filtre par sorte. Ctrl+K : tout ce qu'on peut faire d'un résultat. Alt+1 à
 
 Le coffre calcule les codes à 6 chiffres de la connexion en deux étapes. Alt+Espace, « codes ». Quatre façons d'en ajouter :
 
-- **Affiché à l'écran** : « Lire un QR code ». L'encoche se retire et lit l'écran. Si elle ne le trouve pas, elle te laisse l'encadrer. Sous Linux, il faut Spectacle ou grim.
+- **Affiché à l'écran** : « Lire un QR code ». L'encoche se retire et lit l'écran. Si elle ne le trouve pas, elle te laisse l'encadrer. Sous Linux, il faut Spectacle, ou grim et slurp. Sous Windows, pas de cadre : affiche le QR code en grand.
 - **Reçu du téléphone** : envoie une capture du QR code par KDE Connect ou LocalSend ; l'encoche s'ouvre et propose « Ajouter le code 2FA ».
 - **Un export** : Google Authenticator (QR codes, plusieurs à la fois), Mots de passe d'Apple (`.csv`, ou `.zip` de l'iPhone), 2FAS, Aegis, Bitwarden, Proton Pass. Il ne doit pas être
   protégé par un mot de passe. Des mots de passe d'Apple, seul le code est repris.
 - **À la main** : la clé que le site affiche, ou un lien `otpauth://` copié.
 
-Ensuite, Lucarne propose d'effacer l'image ou le fichier **pour de bon** : ni corbeille, ni miniature du bureau. Pense à l'effacer aussi du téléphone.
+Ensuite, Lucarne propose d'effacer l'image ou le fichier **pour de bon** : ni corbeille, ni miniature du bureau (sous Windows, une miniature peut rester). Pense à l'effacer aussi du téléphone.
 
 Quand une page de connexion nomme un de tes sites, l'encoche montre le code ; un clic le copie, et il quitte le presse-papiers après une minute. Les clés vivent dans le
 trousseau du système (KWallet, GNOME Keyring, Gestionnaire d'identification de Windows), jamais dans un fichier de Lucarne.
@@ -145,7 +148,8 @@ Un autre outil peut se signaler avec `lucarne agent start|wait|done|end "Nom" "d
 Une page, un aperçu en direct. **Trois styles** : Lucarne (l'encoche et une barre d'icônes), Façon Mac (menus de l'application en haut), Barre des tâches (chaque fenêtre avec son titre en bas). **Trois
 thèmes**, chacun clair et sombre, **deux polices**, le verre dépoli, et les **sons** : oui ou non. Les animations suivent le réglage du système.
 
-« Remplacer la barre de KDE » range celle de Plasma ; elle revient dès que Lucarne se ferme. `lucarne kde` la remet après un arrêt brutal.
+« Remplacer la barre de KDE » range celle de Plasma, et Lucarne répond aux touches et à la molette de volume à sa place : un petit cran au lieu du « pop », et le niveau dans
+l'encoche, même devant un plein écran. Réglages de Plasma et barre reviennent dès que Lucarne se ferme. `lucarne kde` les remet après un arrêt brutal.
 
 ## Vie privée
 
@@ -193,4 +197,4 @@ Plusieurs idées (barre qui sort depuis la souris, îlots qui se penchent vers e
 
 L'idée du menu des applications dans la barre vient de [Lickintosh](https://github.com/kelian-4/lickintosh), sans code repris.
 
-Polices : Inter (OFL, modifiée : ses chiffres de largeur fixe servent d'office), Geist, Plus Jakarta Sans et IBM Plex Sans (OFL) et Phosphor (MIT). Noms des émojis : Emojibase (MIT), licences dans `assets/`.
+Polices : Inter (OFL, modifiée : ses chiffres de largeur fixe servent d'office) et Phosphor (MIT), licences dans `assets/`.

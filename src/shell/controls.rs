@@ -472,12 +472,12 @@ pub(super) fn draw(ui: &mut Ui, b: Rect, cx: &mut Cx) {
     }
     y += LINE + 8.0;
     // Ce qui se fait d'un clic. L'écran de l'iPhone n'est proposé que si le PC sait le recevoir.
-    let mirror = cx.s.get().mirror;
+    let mirror = cx.s.get().mirror.clone();
     let mut names = vec!["Capture", "Copies", "Verrouiller", OFF];
-    if let Some(on) = mirror {
+    if let Some(pin) = &mirror {
         names.insert(
             2,
-            if on {
+            if pin.is_some() {
                 "Fermer l'iPhone"
             } else {
                 "Écran de l'iPhone"
@@ -533,7 +533,14 @@ pub(super) fn draw(ui: &mut Ui, b: Rect, cx: &mut Cx) {
             .peers
             .iter()
             .find(|x| x.kind == crate::share::Kind::Phone);
+    let code = mirror.flatten().map(|p| {
+        (
+            format!("Code pour l'iPhone : {p}"),
+            "Centre de contrôle, Recopie de l'écran",
+        )
+    });
     let (say, sub) = match near {
+        _ if let Some((say, sub)) = &code => (say.as_str(), *sub),
         Some(x) => (x.name.as_str(), "Glisse un fichier sur l'encoche"),
         None => ("Connecter mon téléphone", "Photos et fichiers, sans câble"),
     };

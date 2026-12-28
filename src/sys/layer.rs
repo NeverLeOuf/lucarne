@@ -285,6 +285,7 @@ struct Bar {
     hurry: Instant, // jusque-là, une image en retard n'attend presque pas
     next: Option<Instant>,
     kb: bool,
+    above: bool,
     focused: bool,
     region: Vec<egui::Rect>,
     cursor: egui::CursorIcon,
@@ -645,6 +646,7 @@ impl Host {
             hurry: Instant::now(),
             next: None,
             kb: false,
+            above: false,
             focused: false,
             region: vec![],
             cursor: Default::default(),
@@ -807,12 +809,17 @@ impl Host {
             }
         }
         let kb = b.shell.keyboard();
+        // Un panneau appelé au clavier passe aussi devant une application en plein écran ; le volume qu'on règle aussi.
+        let above = kb || b.shell.above();
+        if above != b.above {
+            b.above = above;
+            told = true;
+            b.layer
+                .set_layer(if above { Layer::Overlay } else { Layer::Top })
+        }
         if kb != b.kb {
             b.kb = kb;
             told = true;
-            // Un panneau appelé au clavier passe aussi devant une application en plein écran.
-            b.layer
-                .set_layer(if kb { Layer::Overlay } else { Layer::Top });
             b.layer.set_keyboard_interactivity(if kb {
                 KeyboardInteractivity::Exclusive
             } else {

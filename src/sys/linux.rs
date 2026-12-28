@@ -321,8 +321,19 @@ pub fn start(s: &S) {
     let c = s.clone();
     crate::guard::service("mpris", move || media_loop(&c));
     let c = s.clone();
-    spawn("notifs", move || {
-        let _ = notif_loop(&c);
+    crate::guard::service("notifs", move || {
+        // Le bureau peut couper la liaison : on la reprend, sinon plus aucune notification n'arriverait.
+        let mut rest = 1;
+        loop {
+            let t = Instant::now();
+            let _ = notif_loop(&c);
+            rest = if t.elapsed() > Duration::from_secs(60) {
+                1
+            } else {
+                (rest * 2).min(30)
+            };
+            std::thread::sleep(Duration::from_secs(rest))
+        }
     });
     let c = s.clone();
     spawn("keys", move || {
@@ -1159,10 +1170,16 @@ fn notif_loop(s: &S) -> zbus::Result<()> {
             HashMap<String, OwnedValue>,
             i32,
         );
-        let Ok((_, _, _, title, body, ..)) = m.body().deserialize::<N>() else {
+        let Ok((app, _, _, title, body, ..)) = m.body().deserialize::<N>() else {
             continue;
         };
-        super::notified(s, title, strip_tags(&body));
+        let (title, body) = (strip_tags(&title), strip_tags(&body));
+        let title = if title.is_empty() && body.is_empty() {
+            app
+        } else {
+            title
+        };
+        super::notified(s, title, body);
     }
     Ok(())
 }

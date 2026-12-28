@@ -185,8 +185,12 @@ impl Store {
     /// Ajoute un texte au bout de la note, une seule fois.
     pub fn jot(&mut self, s: &str) {
         let s = s.trim_end().replace("\r\n", "\n");
+        if s.is_empty() {
+            return;
+        }
         let n = self.note.get_or_insert_default();
-        if !n.contains(&s) {
+        // Des lignes entières : « lait » s'ajoute même si « laitue » y est.
+        if !format!("\n{n}\n").contains(&format!("\n{s}\n")) {
             if !n.trim().is_empty() {
                 n.push_str("\n\n")
             }
@@ -651,7 +655,7 @@ pub struct Data {
     pub clips: VecDeque<ClipEntry>,
     pub caught: Option<crate::vault::Caught>, // lien de double authentification copié, proposé au coffre
     pub share: Arc<crate::share::Share>,      // échanges avec le téléphone
-    pub mirror: Option<bool>,                 // l'écran de l'iPhone : absent, éteint ou allumé
+    pub mirror: Option<Option<String>>,       // l'écran de l'iPhone : absent, éteint ou allumé
     pub unveil: bool, // « Montrer quand même », jusqu'à la fin de ce partage
     pub picked_color: Option<(u8, u8, u8)>, // dernière couleur capturée via /couleur
     pub own_copy: Option<String>,
@@ -1067,6 +1071,12 @@ mod tests {
             s.note
                 .as_deref()
                 .is_some_and(|n| n.ends_with("enregistré\n\nUne idée"))
+        );
+        s.jot("Une");
+        assert!(
+            s.note
+                .as_deref()
+                .is_some_and(|n| n.ends_with("Une idée\n\nUne"))
         );
         // Vidée exprès, elle ne revient pas.
         s.note = Some(String::new());

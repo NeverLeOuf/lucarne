@@ -744,6 +744,10 @@ pub fn replace_panel(on: bool) -> Result<(), String> {
     if on && STOPPING.load(std::sync::atomic::Ordering::SeqCst) {
         return Ok(());
     }
+    // Son « pop » et son panneau de volume partent et reviennent avec elle.
+    if let Err(e) = super::osd::yields(on) {
+        eprintln!("lucarne : son de Plasma : {e}")
+    }
     let f = saved_path();
     let keys = |a: &zbus::blocking::Proxy<'static>, id: &[&str; 4]| -> Vec<i32> {
         a.call::<_, _, Vec<i32>>("shortcut", &(&id[..],))

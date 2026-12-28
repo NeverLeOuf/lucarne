@@ -471,15 +471,24 @@ fn read_file(path: &std::path::Path) -> Vec<String> {
         .map(|i| read(i.width(), i.height(), i.as_raw()))
         .unwrap_or_default()
 }
+/// Cet ordinateur sait photographier l'écran, pas en choisir un morceau.
+const NO_ZONE: &str = "pas de cadre";
 /// Les QR codes que l'écran montre. L'écran entier d'abord : si `good` y reconnaît le sien, il n'y a rien à cadrer.
 /// Sinon on demande une zone ; `None` si l'on y renonce. Ne jamais appeler sur le thread UI.
 pub fn scan_screen(good: impl Fn(&str) -> bool) -> Result<Option<Vec<String>>, String> {
     let mut all = capture(false)?.unwrap_or_default();
     all.retain(|t| good(t));
-    if cfg!(windows) || !all.is_empty() {
+    if !all.is_empty() {
         return Ok(Some(all));
     }
-    capture(true)
+    const NONE: &str = "Aucun QR code de connexion à l'écran : affiche-le en grand, puis réessaie";
+    if cfg!(windows) {
+        return Err(NONE.into());
+    }
+    match capture(true) {
+        Err(e) if e == NO_ZONE => Err(NONE.into()),
+        r => r,
+    }
 }
 
 #[cfg(target_os = "linux")]
@@ -521,7 +530,9 @@ fn capture(zone: bool) -> Result<Option<Vec<String>>, String> {
             }
             None => false,
         }
-    } else if have("grim") {
+    } else if zone && !have("gnome-screenshot") && have("grim") {
+        return Err(NO_ZONE.into());
+    } else if !zone && have("grim") {
         Command::new("grim")
             .arg(&tmp)
             .status()

@@ -5,6 +5,9 @@ use crate::vault::{self, Hush, Wanted};
 
 /// Un rappel laisse le temps de le lire et d'y aller.
 const REMIND: Duration = Duration::from_secs(12);
+/// Ce que dure une notification à l'écran, et le temps qu'elle peut attendre qu'il se libère.
+const HOLD: f32 = 7.0;
+const LATE: f32 = 180.0;
 const UNDO: &str = "Annuler";
 #[derive(Clone, Debug, PartialEq)]
 enum Mode {
@@ -58,12 +61,21 @@ const CATCH: f32 = 30.0;
 /// Largeur maximale de la pilule.
 pub(super) const WIDE: f32 = 440.0;
 
+/// Ce qui entoure l'encoche au moment où elle choisit quoi dire.
+pub(super) struct Around {
+    pub busy: bool,  // un panneau est ouvert
+    pub seen: bool,  // la barre est à l'écran
+    pub blind: bool, // un panneau ou un plein écran tient sa place
+    pub read: bool,  // la liste des notifications est sous les yeux
+}
 pub(super) struct Pill {
     mode: Mode,
     prev: Option<Mode>,
     mix: f32,
     notif_seq: u64,
     notif_at: Option<Instant>,
+    notif_due: Option<Instant>, // arrivée pendant qu'on ne pouvait pas la voir : elle attend son tour, depuis quand
+    osd: bool,                  // Lucarne répond aux touches de volume à la place du bureau
     vol: Option<(f32, bool)>,
     vol_at: Option<Instant>,
     light: Option<f32>,
@@ -94,6 +106,8 @@ impl Default for Pill {
             mix: 1.0,
             notif_seq: 0,
             notif_at: None,
+            notif_due: None,
+            osd: false,
             vol: None,
             vol_at: None,
             light: None,
@@ -126,17 +140,22 @@ impl Pill {
     }
     /// Mérite d'apparaître même quand la barre est cachée.
     pub fn alert(&self) -> bool {
-        matches!(
-            self.mode,
-            Mode::Notif
-                | Mode::Done(_)
-                | Mode::Toast(..)
-                | Mode::Headset(..)
-                | Mode::Agent(_)
-                | Mode::Code(_)
-                | Mode::Key(_)
-                | Mode::Remind(_)
-        )
+        self.loud()
+            || matches!(
+                self.mode,
+                Mode::Notif
+                    | Mode::Done(_)
+                    | Mode::Toast(..)
+                    | Mode::Headset(..)
+                    | Mode::Agent(_)
+                    | Mode::Code(_)
+                    | Mode::Key(_)
+                    | Mode::Remind(_)
+            )
+    }
+    /// Le volume, quand le bureau ne le montre plus : même devant un plein écran, c'est la réponse à un geste.
+    pub fn loud(&self) -> bool {
+        self.osd && self.mode == Mode::Volume
     }
     /// L'heure est là, et rien ne la remplace.
     pub fn idle(&self) -> bool {
@@ -155,6 +174,11 @@ impl Pill {
         )
     }
 
+    #[cfg(test)]
+    pub fn hush(&mut self) {
+        (self.notif_at, self.notif_due, self.flash, self.vol_at) = (None, None, None, None);
+        (self.news.1, self.code_at, self.dev_at, self.done) = (None, None, None, None)
+    }
     /// Dit une fois ce qui attend encore.
     pub fn remind(&mut self, s: String) {
         self.later = Some((s, Instant::now()))
@@ -164,13 +188,27 @@ impl Pill {
         v: &View,
         now: DateTime<Local>,
         ctx: &Context,
-        busy: bool,
-        seen: bool,
+        Around {
+            busy,
+            seen,
+            blind,
+            read,
+        }: Around,
     ) {
+        self.osd = cfg!(target_os = "linux") && v.cfg.hide_taskbar;
         let fresh = |t: Option<Instant>, s: f32| t.filter(|t| t.elapsed().as_secs_f32() < s);
         if v.notif_seq != self.notif_seq {
             self.notif_seq = v.notif_seq;
-            self.notif_at = Some(Instant::now())
+            self.notif_at = Some(Instant::now());
+            self.notif_due = None
+        }
+        // Le temps qu'elle reste ne compte que si on peut la voir.
+        if read {
+            (self.notif_at, self.notif_due) = (None, None)
+        } else if blind && fresh(self.notif_at, HOLD).is_some() {
+            self.notif_due = self.notif_at.take()
+        } else if !blind && let Some(t) = self.notif_due.take() {
+            self.notif_at = (t.elapsed().as_secs_f32() < LATE).then(Instant::now)
         }
         let vol = (v.st.vol, v.st.muted);
         if self.vol.is_some_and(|x| x != vol) && !busy {
@@ -233,7 +271,7 @@ impl Pill {
             let m = (e.at - now).num_seconds();
             (-300..=1800).contains(&m)
         });
-        let m = if fresh(self.notif_at, if code { 30.0 } else { 6.0 }).is_some() {
+        let m = if fresh(self.notif_at, if code { 30.0 } else { HOLD }).is_some() {
             Mode::Notif
         } else if let Some(n) = v
             .agents
@@ -449,6 +487,9 @@ impl Island for Pill {
                     if let Some(c) = cx.v.notifs.first().and_then(|n| n.code.clone()) {
                         cx.s.act(Action::Secret(Hush::new(c)));
                         cx.s.toast("Code copié");
+                    } else {
+                        // Coupée à la largeur de l'encoche : un clic la montre en entier.
+                        cx.ask(Ask::Hub(hub::NOTIFS))
                     }
                     self.notif_at = None;
                 }

@@ -255,7 +255,7 @@ impl Panel for Hub {
 impl Hub {
     /// Quelque chose est commencé : on ne referme pas dessus.
     pub fn writing(&self) -> bool {
-        self.note.writing()
+        self.note.writing() || self.ink
     }
     /// Une heure choisie sur la ligne : il ne reste qu'à écrire ce que c'est.
     pub fn plan(&mut self, at: DateTime<Local>) {
@@ -400,7 +400,7 @@ impl Hub {
             let (c, p) = cx.rise(ui, base, half(1.0, top), 6);
             self.aside(ui, &p, c, cx);
         }
-        let inked = std::mem::take(&mut self.ink);
+        let inked = self.ink;
         // Un seul champ : il comprend si c'est un rendez-vous, une tâche ou un minuteur, et le dit.
         let (q, p) = cx.rise(ui, base, field.shrink2(vec2(8.0, 0.0)), 7);
         let wrote = self.note.draw(ui, &p, q, sel, cx);

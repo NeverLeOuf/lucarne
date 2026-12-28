@@ -171,11 +171,28 @@ fn scaled(old: &ChannelVolume, to: f32) -> ChannelVolume {
 fn read_audio(s: &S, l: &mut Link) -> Res<()> {
     // Aucune sortie ou aucun micro : le serveur refuse, et la barre garde ce qu'elle affichait.
     let (out, mic) = (
-        l.sink().ok().map(|x| (level(&x.cvolume), x.muted)),
+        l.sink().ok().map(|x| {
+            (
+                level(&x.cvolume),
+                x.muted,
+                x.name.to_string_lossy().into_owned(),
+            )
+        }),
         l.mic().is_ok_and(|x| x.muted),
     );
-    let Some((v, m)) = out else { return Ok(()) };
+    let Some((v, m, name)) = out else {
+        return Ok(());
+    };
+    // La même sortie qui change de volume : une touche, une molette. Un casque qu'on branche n'est pas un geste.
+    static LAST: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+    let same = {
+        let mut l = LAST.lock().unwrap_or_else(|e| e.into_inner());
+        std::mem::replace(&mut *l, name.clone()) == name
+    };
     s.update(|d| {
+        if same && !m && v != d.status.vol && d.cfg.hide_taskbar {
+            crate::haptic::volume()
+        }
         let n = (v, m, mic);
         let c = n != (d.status.vol, d.status.muted, d.status.mic_muted);
         (d.status.vol, d.status.muted, d.status.mic_muted) = n;

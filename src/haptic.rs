@@ -19,13 +19,13 @@ const TICK: usize = 576;
 const LINGER: Duration = Duration::from_millis(1500);
 /// Deux crans plus proches ne font qu'un bourdonnement.
 const APART: Duration = Duration::from_millis(28);
-/// Un seul volume, discret ; celui du PC fait le reste.
-const LOUD: f32 = 0.36;
-
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Cue {
     /// Un curseur passe un cran.
     Tick,
+    /// Le volume du PC change par une touche ou une molette.
+    #[cfg_attr(windows, allow(dead_code))] // Windows garde ses propres touches
+    Volume,
     /// Une notification.
     Notice,
     /// Un code de connexion est arrivé.
@@ -35,56 +35,83 @@ pub enum Cue {
 }
 
 // ---------- ce qui se joue ----------
-/// Une lame qu'on frappe doucement : une note, ses partiels qui s'éteignent plus vite qu'elle.
+/// Une lame de bois qu'on frappe au feutre : la note et son double à peine désaccordé, qui la rendent ronde ; l'octave ; puis le
+/// quatrième partiel des marimbas et un éclat de verre, éteints bien avant elle.
 fn strike(out: &mut Vec<f32>, at: f32, hz: f32, secs: f32, gain: f32) {
+    const PARTS: [(f32, f32, f32); 5] = [
+        (1.0, 1.0, 1.0),
+        (1.004, 0.4, 1.1),
+        (2.0, 0.16, 1.9),
+        (3.98, 0.14, 4.5),
+        (9.2, 0.02, 11.0),
+    ];
+    const RISE: f32 = 0.007;
     let n = (secs * RATE as f32) as usize;
     let start = (at * RATE as f32) as usize;
     if out.len() < start + n {
         out.resize(start + n, 0.0)
     }
-    // Presque un sinus, une attaque lente.
-    let (rise, fall, parts) = (0.014, 4.5, [(1.0, 1.0, 1.0), (2.0, 0.10, 2.2)]);
     for (i, x) in out[start..start + n].iter_mut().enumerate() {
         let (t, k) = (i as f32 / RATE as f32, i as f32 / n as f32);
-        let open = (t / rise).min(1.0);
+        let open = (t / RISE).min(1.0);
         // Montée et extinction en cosinus : aucune marche, ni au début ni à la fin.
         let shape = (0.5 - 0.5 * (PI * open).cos()) * (0.5 + 0.5 * (PI * k).cos());
-        let tone: f32 = parts
+        let tone: f32 = PARTS
             .iter()
-            .map(|(m, g, d)| g * (TAU * hz * m * t).sin() * (-fall * d * k).exp())
+            .map(|(m, g, d)| g * (TAU * hz * m * t).sin() * (-5.0 * d * k).exp())
             .sum();
         *x += gain * shape * tone
     }
 }
-/// Le son d'un moment, entre -1 et 1.
+/// Un choc court : une bosse douce, plus raide au départ qu'à l'arrivée.
+fn tap(n: usize, parts: &[(f32, f32)]) -> Vec<f32> {
+    (0..n)
+        .map(|i| {
+            let (t, k) = (i as f32 / RATE as f32, i as f32 / (n - 1) as f32);
+            let shape = (PI * k.powf(0.6)).sin().powi(2);
+            shape
+                * parts
+                    .iter()
+                    .map(|(hz, g)| g * (TAU * hz * t).sin())
+                    .sum::<f32>()
+        })
+        .collect()
+}
+/// Le son d'un moment, entre -1 et 1. Chacun a sa force ; le volume du PC fait le reste.
 pub fn synth(cue: Cue) -> Vec<f32> {
     let mut v = vec![];
-    match cue {
+    let peak = match cue {
         Cue::Tick => {
-            v = (0..TICK)
-                .map(|i| {
-                    let (t, k) = (i as f32 / RATE as f32, i as f32 / (TICK - 1) as f32);
-                    // Une bosse douce, plus raide au départ qu'à l'arrivée.
-                    let shape = (PI * k.powf(0.6)).sin().powi(2);
-                    0.55 * shape * (TAU * 170.0 * t).sin()
-                })
-                .collect()
+            v = tap(TICK, &[(170.0, 1.0), (340.0, 0.25)]);
+            0.28
+        }
+        Cue::Volume => {
+            v = tap(TICK * 5 / 2, &[(262.0, 1.0), (523.0, 0.45), (1046.0, 0.12)]);
+            0.36
         }
         Cue::Notice => {
-            strike(&mut v, 0.0, 329.63, 0.42, 0.34);
-            strike(&mut v, 0.09, 440.0, 0.50, 0.26)
+            // Une quinte qui monte, posée sur son octave grave.
+            strike(&mut v, 0.0, 220.0, 0.9, 0.35);
+            strike(&mut v, 0.0, 440.0, 0.8, 0.8);
+            strike(&mut v, 0.11, 659.26, 1.1, 0.75);
+            0.52
         }
         Cue::Code => {
-            strike(&mut v, 0.0, 392.0, 0.30, 0.32);
-            strike(&mut v, 0.11, 523.25, 0.42, 0.32)
+            // Trois notes vives : quelque chose à prendre tout de suite.
+            for (i, hz) in [440.0, 554.37, 659.26].into_iter().enumerate() {
+                strike(&mut v, 0.075 * i as f32, hz, 0.7, 0.7)
+            }
+            0.52
         }
         Cue::Done => {
-            for (i, hz) in [261.63, 329.63, 392.0].into_iter().enumerate() {
-                strike(&mut v, 0.16 * i as f32, hz, 1.0, 0.27)
+            for (i, hz) in [261.63, 329.63, 392.0, 523.25].into_iter().enumerate() {
+                strike(&mut v, 0.15 * i as f32, hz, 1.4, 0.7)
             }
+            0.56
         }
-    }
-    v.iter_mut().for_each(|x| *x = (*x * LOUD).clamp(-1.0, 1.0));
+    };
+    let top = v.iter().fold(1e-6f32, |m, x| m.max(x.abs()));
+    v.iter_mut().for_each(|x| *x *= peak / top);
     v
 }
 
@@ -96,17 +123,31 @@ pub fn follow(d: &Data) {
     ON.store(d.cfg.sounds, Relaxed);
     MUSIC.store(d.media.as_ref().is_some_and(|m| m.playing), Relaxed)
 }
+/// Le dernier cran entendu, et la dernière fois qu'un curseur de Lucarne a bougé.
+static LAST: Mutex<(Option<Instant>, Option<Instant>)> = Mutex::new((None, None));
 /// Un curseur va de `a` à `b` : un cran tous les vingtièmes. Sous de la musique, il se tait.
 pub fn slide(a: f32, b: f32) {
-    static LAST: Mutex<Option<Instant>> = Mutex::new(None);
     let step = |x: f32| (x * 20.0).round() as i32;
+    let mut l = LAST.lock().unwrap_or_else(|e| e.into_inner());
+    l.1 = Some(Instant::now());
     if step(a) == step(b) || MUSIC.load(Relaxed) {
         return;
     }
-    let mut l = LAST.lock().unwrap_or_else(|e| e.into_inner());
-    if l.is_none_or(|t| t.elapsed() >= APART) {
-        *l = Some(Instant::now());
+    if l.0.is_none_or(|t| t.elapsed() >= APART) {
+        l.0 = Some(Instant::now());
         play(Cue::Tick)
+    }
+}
+/// Le volume du PC a changé. Si c'est un curseur de Lucarne, il s'est déjà fait entendre.
+#[cfg_attr(windows, allow(dead_code))]
+pub fn volume() {
+    let mut l = LAST.lock().unwrap_or_else(|e| e.into_inner());
+    if l.0.is_none_or(|t| t.elapsed() >= APART)
+        && l.1
+            .is_none_or(|t| t.elapsed() >= Duration::from_millis(250))
+    {
+        l.0 = Some(Instant::now());
+        play(Cue::Volume)
     }
 }
 pub fn play(cue: Cue) {
@@ -175,23 +216,35 @@ impl Mix {
 #[cfg(test)]
 mod tests {
     use super::*;
-    const ALL: [Cue; 4] = [Cue::Tick, Cue::Notice, Cue::Code, Cue::Done];
+    const ALL: [Cue; 5] = [Cue::Tick, Cue::Volume, Cue::Notice, Cue::Code, Cue::Done];
     /// Sans clic (début, fin et pas entre deux points tout en douceur), jamais trop fort, et grave.
     #[test]
     fn sons_doux() {
         for cue in ALL {
             let v = synth(cue);
             let top = v.iter().fold(0.0f32, |m, x| m.max(x.abs()));
-            assert!((0.05..=0.5).contains(&top), "{cue:?} : crête {top}");
+            assert!((0.25..=0.6).contains(&top), "{cue:?} : crête {top}");
             assert!(v[0].abs() < 1e-3 && v[v.len() - 1].abs() < 1e-3, "{cue:?}");
             let jump = v.windows(2).fold(0.0f32, |m, w| m.max((w[1] - w[0]).abs()));
-            assert!(jump < 0.04, "{cue:?} : marche de {jump}");
+            assert!(jump < 0.08, "{cue:?} : marche de {jump}");
             // Passages par zéro : la hauteur moyenne reste sous 700 Hz.
             let turns = v.windows(2).filter(|w| w[0] * w[1] < 0.0).count();
             let hz = turns as f32 / 2.0 / (v.len() as f32 / RATE as f32);
             assert!(hz < 700.0, "{cue:?} : {hz} Hz");
         }
         assert_eq!(synth(Cue::Tick).len(), 576, "12 ms à 48 kHz");
+    }
+    /// Pour les regarder de près : `LUCARNE_SONS=dossier cargo test sons_a_voir -- --ignored`.
+    #[test]
+    #[ignore = "écrit des fichiers"]
+    fn sons_a_voir() {
+        let Some(d) = std::env::var_os("LUCARNE_SONS") else {
+            return;
+        };
+        for c in ALL {
+            let b: Vec<u8> = synth(c).iter().flat_map(|x| x.to_le_bytes()).collect();
+            std::fs::write(std::path::Path::new(&d).join(format!("{c:?}.f32")), b).unwrap()
+        }
     }
     /// Le vrai chemin jusqu'à la carte son : `cargo test sortie_reelle -- --ignored`.
     #[test]

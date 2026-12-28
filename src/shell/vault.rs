@@ -606,12 +606,12 @@ impl Codes {
             spawn("import-2fa", move || {
                 let r = crate::sys::pick_file("Importer des comptes").and_then(|p| match p {
                     Some(p) => import::file(&p)
-                        .and_then(|h| import::keep(&s, h))
-                        .map(|say| Some((p, say))),
+                        .and_then(|h| Ok((h.skipped == 0, import::keep(&s, h)?)))
+                        .map(|(whole, say)| Some((p, say, whole))),
                     None => Ok(None),
                 });
                 match r {
-                    Ok(Some((p, say))) => crate::shelf::imported(&s, p, say),
+                    Ok(Some((p, say, whole))) => crate::shelf::imported(&s, p, say, whole),
                     Ok(None) => {}
                     Err(e) => s.toast(e),
                 }

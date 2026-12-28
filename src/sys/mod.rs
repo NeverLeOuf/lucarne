@@ -41,6 +41,8 @@ pub mod cycle;
 #[cfg(target_os = "linux")]
 mod icons;
 #[cfg(target_os = "linux")]
+mod osd;
+#[cfg(target_os = "linux")]
 pub use icons::{icon, window_icon};
 #[cfg(target_os = "linux")]
 mod kwin;
@@ -96,7 +98,19 @@ pub use win::*;
 /// Une notification vient d'arriver sur cet ordinateur.
 fn notified(s: &crate::state::S, title: String, body: String) {
     s.update(|d| {
-        if !d.cfg.notifications || title.is_empty() {
+        // Sans titre, le texte en tient lieu : rien ne se perd en silence.
+        let (title, body) = if title.trim().is_empty() {
+            (body, String::new())
+        } else {
+            (title, body)
+        };
+        // Redite dans la foulée (une progression, une correction) : une seule suffit.
+        let again = d.notifs.first().is_some_and(|n| {
+            n.title == title
+                && n.body == body
+                && (chrono::Local::now() - n.at).num_milliseconds() < 2000
+        });
+        if !d.cfg.notifications || title.trim().is_empty() || again {
             return false;
         }
         let code = crate::state::find_code(&format!("{title} {body}"));

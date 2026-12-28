@@ -88,8 +88,8 @@ impl Panel for Shelf {
             (_, Some(Out::Files(..))) => 48.0 + ROW,
             (_, Some(Out::Text(..))) => TEXT + ROW,
             (_, Some(Out::Done(_))) => 48.0 + ROW,
-            (_, Some(Out::Keys(_))) => 72.0, // les clés sont au coffre : il n'y a plus qu'à choisir le sort de l'image
-            (_, Some(Out::Bad(_))) => 56.0,
+            (_, Some(Out::Keys(..))) => 72.0, // les clés sont au coffre : il n'y a plus qu'à choisir le sort de l'image
+            (_, Some(Out::Bad(_))) => 88.0,
             _ => 0.0,
         };
         vec2(
@@ -502,7 +502,7 @@ impl Shelf {
             y += ROW;
         }
         // Ce qui vaut pour tout.
-        if matches!(x.out, Some(Out::Keys(_))) {
+        if matches!(x.out, Some(Out::Keys(..))) {
             y -= ROW
         } else if let Some(f) = first {
             match acts(ui, row(y), &["Copier", "Ouvrir", "Montrer"], false, cx) {
@@ -565,7 +565,7 @@ impl Shelf {
                     t.text,
                 );
                 if let Some(job) = x.last {
-                    let q = Rect::from_min_size(pos2(b.left() + 28.0, y + 44.0), vec2(96.0, 28.0));
+                    let q = Rect::from_min_size(pos2(b.left() + 28.0, y + 48.0), vec2(96.0, 28.0));
                     if cx.chip(ui, q, "Réessayer", "depot-encore") {
                         crate::shelf::start(cx.s, job)
                     }
@@ -593,7 +593,7 @@ impl Shelf {
                     cx.ask(Ask::Day(cx.clock.date_naive()))
                 }
             }
-            Some(Out::Keys(say)) => {
+            Some(Out::Keys(say, whole)) => {
                 text(
                     &p,
                     pos2(b.left() + 9.0, y + 16.0),
@@ -631,6 +631,16 @@ impl Shelf {
                         "Supprimer les fichiers",
                     ),
                 };
+                let keep = if one { "Garder" } else { "Tout garder" };
+                // Tout n'a pas pu être repris : l'original est alors le seul à porter le reste.
+                let (why, names) = if *whole {
+                    (why, [drop, keep])
+                } else {
+                    (
+                        "Garde l'original : il porte des comptes que le coffre ne gère pas.",
+                        [keep, drop],
+                    )
+                };
                 text_clip(
                     &p,
                     pos2(b.left() + 28.0, y + 36.0),
@@ -640,19 +650,13 @@ impl Shelf {
                     t.dim,
                     b.width() - 28.0,
                 );
-                match acts(
-                    ui,
-                    row(y + 60.0),
-                    &[drop, if one { "Garder" } else { "Tout garder" }],
-                    true,
-                    cx,
-                ) {
-                    Some(0) => {
-                        desk::erase(cx.s);
-                        cx.go(Open::None)
+                if let Some(i) = acts(ui, row(y + 60.0), &names, true, cx) {
+                    if names[i] == drop {
+                        desk::erase(cx.s)
+                    } else {
+                        desk::settle(cx.s)
                     }
-                    Some(1) => cx.go(Open::None),
-                    _ => {}
+                    cx.go(Open::None)
                 }
             }
             Some(Out::Files(v, say)) => {
@@ -800,7 +804,7 @@ impl Shell {
         let landed = std::mem::take(&mut self.pieces.shelf.landed);
         if landed {
             // Déposé pendant qu'on écrit ailleurs dans la barre : il attend dans la réserve, sans couper la frappe.
-            if self.open != Open::Shelf && !self.modal() {
+            if self.open != Open::Shelf && (!self.modal() || self.open == Open::Phone) {
                 self.set_open(Open::Shelf)
             }
             self.pieces.shelf.called = false;
