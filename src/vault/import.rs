@@ -2,7 +2,7 @@
 //! 2FAS, Aegis, Bitwarden ou Proton, ou une simple liste de liens `otpauth://`. Aucun message ne répète une clé.
 use super::*;
 use serde_json::Value;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// Ce qu'on a su lire.
 #[derive(Debug, Default)]
@@ -26,6 +26,7 @@ pub fn is_group(t: &str) -> bool {
 impl Haul {
     fn take(&mut self, site: &str, raw: &str) {
         if self.found.len() + self.skipped >= MOST {
+            self.skipped += 1;
             return;
         }
         match parse(site, raw) {
@@ -323,21 +324,145 @@ pub fn text(t: &str) -> Result<Haul, String> {
         wipe(&mut v);
         return r?.checked();
     }
+    if let Some(haul) = csv(t) {
+        return haul.checked();
+    }
     let mut haul = Haul::default();
     for l in t.lines().filter(|l| is_key(l)) {
         haul.merge(line(l)?)
     }
     haul.checked()
 }
+/// L'export de l'app Mots de passe d'Apple : un compte par ligne, son code dans la colonne « OTPAuth ». Rien d'autre n'en est gardé.
+fn csv(t: &str) -> Option<Haul> {
+    let mut rows = rows(t);
+    let head = rows.next()?;
+    let at = |n: &str| head.iter().position(|h| h.trim().eq_ignore_ascii_case(n));
+    let otp = at("OTPAuth")?;
+    let (title, login) = (at("Title"), at("Username"));
+    let mut haul = Haul::default();
+    for r in rows {
+        let of = |i: Option<usize>| i.and_then(|i| r.get(i)).map_or("", |s| s.trim());
+        let key = of(Some(otp));
+        if !is_key(key) {
+            continue;
+        }
+        let n = haul.found.len();
+        // Apple écrit « GitHub (zoe) » : l'identifiant a déjà sa place.
+        let who = format!(" ({})", of(login));
+        haul.take(of(title).trim_end_matches(&*who), key);
+        if haul.found.len() > n
+            && let Some(a) = haul.found.last_mut()
+            && a.login.is_empty()
+        {
+            a.login = of(login).to_owned()
+        }
+    }
+    Some(haul)
+}
+/// Les lignes d'un CSV. Une valeur entre guillemets garde ses virgules, ses sauts de ligne et ses guillemets doublés.
+fn rows(t: &str) -> impl Iterator<Item = Vec<Zeroizing<String>>> + '_ {
+    let mut c = t.chars().peekable();
+    std::iter::from_fn(move || {
+        c.peek()?;
+        let (mut row, mut cell, mut quoted) = (vec![], Zeroizing::new(String::new()), false);
+        while let Some(x) = c.next() {
+            match x {
+                '"' if quoted && c.peek() == Some(&'"') => {
+                    c.next();
+                    cell.push('"')
+                }
+                '"' => quoted = !quoted,
+                ',' if !quoted => row.push(std::mem::take(&mut cell)),
+                '\n' if !quoted => break,
+                '\r' if !quoted => {}
+                x => cell.push(x),
+            }
+        }
+        row.push(cell);
+        Some(row)
+    })
+}
+const BIG: u64 = 32 << 20;
+/// L'iPhone range son export dans une archive : ce qu'elle contient de lisible, sans jamais l'écrire sur le disque.
+fn unzip(b: &[u8]) -> Result<Haul, String> {
+    use std::io::Read;
+    let mut z = zip::ZipArchive::new(std::io::Cursor::new(b)).map_err(|_| "Archive illisible")?;
+    let (mut haul, mut left, mut err) = (Haul::default(), BIG, None);
+    for i in 0..z.len().min(200) {
+        let Ok(e) = z.by_index(i) else {
+            err = Some(LOCKED.to_owned());
+            continue;
+        };
+        let ok = e.is_file()
+            && e.name().is_ok_and(|n| {
+                let n = n.to_ascii_lowercase();
+                !n.starts_with("__macosx")
+                    && [".csv", ".json", ".txt"].iter().any(|x| n.ends_with(x))
+            });
+        if !ok {
+            continue;
+        }
+        let mut t = Zeroizing::new(String::new());
+        if e.take(left).read_to_string(&mut t).is_err() {
+            continue;
+        }
+        left = left.saturating_sub(t.len() as u64);
+        match text(&t) {
+            Ok(h) => haul.merge(h),
+            Err(e) => err = Some(e),
+        }
+    }
+    match err {
+        Some(e) if haul.found.is_empty() => Err(e),
+        _ => haul.checked(),
+    }
+}
+/// Parmi ces fichiers, ceux qui portent des clés, et combien de comptes ils donnent. Lit le disque ; ne dit rien des autres.
+pub fn bearing(files: &[PathBuf]) -> (Vec<PathBuf>, usize) {
+    let (mut hold, mut all) = (vec![], Haul::default());
+    for p in files.iter().take(40) {
+        let e = p
+            .extension()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .to_ascii_lowercase();
+        let may = crate::shelf::picture(p) || ["csv", "json", "txt", "zip", "2fas"].contains(&&*e);
+        if may && let Ok(h) = file(p) {
+            hold.push(p.clone());
+            all.merge(h)
+        }
+    }
+    (hold, all.found.len())
+}
+/// Tous ces fichiers d'un coup : un export en plusieurs QR codes, déposé entier, n'attend plus de suite.
+pub fn files(all: &[PathBuf]) -> Result<Haul, String> {
+    let (mut haul, mut parts) = (Haul::default(), vec![]);
+    for p in all {
+        let h = file(p)?;
+        if let Some((id, i, _)) = h.part
+            && !parts.contains(&(id, i))
+        {
+            parts.push((id, i))
+        }
+        haul.merge(h)
+    }
+    if haul
+        .part
+        .is_some_and(|(id, _, n)| parts.iter().filter(|p| p.0 == id).count() >= n)
+    {
+        haul.part = None
+    }
+    haul.checked()
+}
 /// Un fichier d'export, ou l'image d'un QR code. Ne jamais appeler depuis l'interface.
 pub fn file(p: &Path) -> Result<Haul, String> {
-    const BIG: u64 = 32 << 20;
     if std::fs::metadata(p).map_err(|_| "Fichier illisible")?.len() > BIG {
         return Err("Ce fichier est trop gros pour un export".into());
     }
     let b = Zeroizing::new(std::fs::read(p).map_err(|_| "Fichier illisible")?);
     if b.starts_with(b"PK") {
-        return Err("Décompresse d'abord cette archive, puis choisis le fichier .json".into());
+        return unzip(&b);
     }
     if let Ok(img) = image::load_from_memory(&b) {
         let img = img.to_luma8();
@@ -364,9 +489,34 @@ pub fn codes(all: Vec<String>) -> Result<Haul, String> {
     haul.checked()
 }
 
+/// Un QR code inventé, pour les images et les essais.
+#[cfg(any(test, target_os = "linux"))]
+pub fn sample() -> PathBuf {
+    let p = std::env::temp_dir().join(format!("Capture-2FA-{}.png", std::process::id()));
+    if let Some(q) =
+        crate::qr::encode("otpauth://totp/GitHub:zoe?secret=JBSWY3DPEHPK3PXP&issuer=GitHub")
+    {
+        let n = (q.size as u32 + 8) * 5;
+        let img = image::GrayImage::from_fn(n, n, |x, y| {
+            let (x, y) = (
+                (x as usize / 5).wrapping_sub(4),
+                (y as usize / 5).wrapping_sub(4),
+            );
+            image::Luma([if x < q.size && y < q.size && q.at(x, y) {
+                10
+            } else {
+                240
+            }])
+        });
+        let _ = img.save(&p);
+    }
+    p
+}
+
 // ---------- ranger ----------
 /// Range tout, à la suite, et le raconte. Ne jamais appeler depuis l'interface : le trousseau peut demander son mot de passe.
 pub fn keep(s: &S, haul: Haul) -> Result<String, String> {
+    ready(s)?;
     let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
     if s.get().vault.state != State::Ready {
         return Err("Le trousseau n'est pas ouvert : ouvre-le, puis recommence".into());
@@ -575,6 +725,29 @@ mod tests {
         );
         let _ = std::fs::remove_file(p);
         assert_eq!(s.get().vault.list.len(), 1);
+    }
+    #[test]
+    fn mots_de_passe_d_apple() {
+        let t = "Title,URL,Username,Password,Notes,OTPAuth\r\nGitHub (zoe),https://github.com/,zoe,\"a,\"\"b\",\"une\nnote\",otpauth://totp/GitHub:zoe?secret=JBSWY3DPEHPK3PXP&issuer=GitHub\r\nSans code,https://a.fr/,moi,secret,,\r\nBanque,https://b.fr/,zoe,x,,otpauth://totp/?secret=KRSXG5DSNFXGOIDB\r\n";
+        let want = [("GitHub", "zoe"), ("Banque", "zoe")];
+        let is = |h: Haul| {
+            let got: Vec<_> = h.found.iter().map(|a| (&*a.site, &*a.login)).collect();
+            assert_eq!((got.as_slice(), h.skipped), (&want[..], 0))
+        };
+        is(text(t).unwrap());
+        // L'iPhone le donne dans une archive ; ce qui n'a pas de clé n'est pas pris pour un export.
+        let dir = std::env::temp_dir().join(format!("lucarne-apple-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (z, other) = (dir.join("Export.zip"), dir.join("liste.csv"));
+        let mut w = zip::ZipWriter::new(std::fs::File::create(&z).unwrap());
+        w.start_file("Passwords.csv", zip::write::SimpleFileOptions::default())
+            .unwrap();
+        std::io::Write::write_all(&mut w, t.as_bytes()).unwrap();
+        w.finish().unwrap();
+        std::fs::write(&other, "Nom,Prix\nPain,1\n").unwrap();
+        is(file(&z).unwrap());
+        assert_eq!(bearing(&[other, z.clone()]), (vec![z], 2));
+        let _ = std::fs::remove_dir_all(dir);
     }
     /// Un vrai fichier, à la main : `LUCARNE_EXPORT=… cargo test export_reel -- --ignored --nocapture`.
     #[test]

@@ -135,9 +135,9 @@ pub fn demo(s: &S, dark: bool) {
     .into();
 }
 
-/// Trois agents, leurs quotas et quelques builds. `kind` : « travaille », « attend », « fini » (avec son annonce) ou « tout ».
+/// Trois agents. `kind` : « travaille », « attend », « fini » (avec son annonce) ou « tout ».
 fn agents(kind: &str) -> crate::agents::Agents {
-    use crate::agents::{Agent, Agents, From, News, Phase, Quota, github::*};
+    use crate::agents::{Agent, Agents, News, Phase};
     let now = chrono::Local::now();
     let ago = |m: i64| now - chrono::Duration::minutes(m);
     let agent = |who: &str, place: &str, phase, note: &str, m| Agent {
@@ -151,23 +151,7 @@ fn agents(kind: &str) -> crate::agents::Agents {
         pid: None,
         pids: vec![],
         tab: None,
-    };
-    let quota = |who: &str, name: &str, used, minutes, left: i64| Quota {
-        who: who.into(),
-        name: name.into(),
-        used,
-        minutes,
-        resets: Some(ago(-left)),
-        at: now,
-    };
-    let check = |title: &str, pr, branch: &str, build| Check {
-        repo: "exemple/lucarne".into(),
-        branch: branch.into(),
-        pr,
-        title: title.into(),
-        draft: false,
-        url: "https://github.com".into(),
-        build,
+        t3: kind == "t3",
     };
     let works = agent("Codex", "/x/site-web", Phase::Works, "", 12);
     let waits = agent(
@@ -178,48 +162,38 @@ fn agents(kind: &str) -> crate::agents::Agents {
         1,
     );
     let done = agent("Antigravity", "/x/notes", Phase::Done, "", 3);
-    let all = kind == "tout";
     let list = match kind {
         "travaille" => vec![works],
         "attend" => vec![waits],
         "fini" => vec![done],
+        "t3" => vec![agent("Claude Code", "/x/lucarne", Phase::Done, "", 0)],
         _ => vec![works, done, waits],
     };
     Agents {
-        news: (kind == "fini").then(|| News {
-            title: "Antigravity a terminé".into(),
-            body: "notes".into(),
+        news: match kind {
+            "fini" => Some(("Antigravity a terminé", "notes", "Antigravity")),
+            "t3" => Some((
+                "Livrable prêt dans T3 Code",
+                "Claude · lucarne",
+                "Claude Code",
+            )),
+            _ => None,
+        }
+        .map(|(title, body, from)| News {
+            title: title.into(),
+            body: body.into(),
             phase: Phase::Done,
-            from: From::Agent("Antigravity".into()),
+            from: from.into(),
         }),
-        seq: (kind == "fini") as u64,
+        seq: matches!(kind, "fini" | "t3") as u64,
         list,
         awake: true,
-        quotas: if all {
-            vec![
-                quota("Claude Code", "5 heures", 86.0, 300, 70),
-                quota("Claude Code", "Semaine", 41.0, 10080, 5000),
-                quota("Codex", "5 heures", 97.0, 300, 140),
-            ]
-        } else {
-            vec![]
-        },
-        checks: if all {
-            vec![
-                check("Suivre les agents IA", Some(32), "agents", Build::Runs),
-                check("Corriger le halo", Some(30), "halo", Build::Bad),
-                check("Version 0.9.0", None, "main", Build::Good),
-            ]
-        } else {
-            vec![]
-        },
-        trouble: None,
     }
 }
 
 /// `scene` : nom de panneau (search, hub…), « welcome:fait » (gestes accomplis), « welcome:1 » à « 3 » (étapes de la suite), « welcome:vrai » (toute l'entrée en scène), « search:texte », « media », « files », « tasks:demo »…
 /// Options : `--cfg={"split":true}` (réglages), `--mouse=x,y` (curseur posé dès la trentième image), `--film`,
-/// `--taille=largeur,hauteur`, `--scroll=pixels`, `--agendas` (deux agendas en ligne), `--foule` (120 notifications), `--zone` (icônes de notification), `--bureaux` (quatre bureaux), `--agents=travaille|attend|fini|tout` (agents IA), `--flou` (imite le flou du compositeur), `--fenetre=x,y,largeur,hauteur` (une fenêtre derrière la barre).
+/// `--taille=largeur,hauteur`, `--scroll=pixels`, `--agendas` (deux agendas en ligne), `--foule` (120 notifications), `--zone` (icônes de notification), `--bureaux` (quatre bureaux), `--agents=travaille|attend|fini|t3|tout` (agents IA), `--flou` (imite le flou du compositeur), `--fenetre=x,y,largeur,hauteur` (une fenêtre derrière la barre).
 pub fn run(args: &[String]) -> Result<(), String> {
     let scene = args.first().map_or("bar", |s| s.as_str());
     let out = args.get(1).cloned().unwrap_or("lucarne.png".into());
@@ -417,12 +391,6 @@ pub fn run(args: &[String]) -> Result<(), String> {
     if name == "micro" {
         s.get().status.mic_by = vec!["Discord".into()]
     }
-    if name == "mcp" {
-        crate::mcp::answer(
-            &s,
-            r#"{"who":"claude-code","tool":"presse_papiers","args":{}}"#,
-        );
-    }
     if matches!(name, "codes" | "connexion" | "connexion2") {
         let mut d = s.get();
         d.vault = std::sync::Arc::new(if arg == "vide" {
@@ -491,9 +459,6 @@ pub fn run(args: &[String]) -> Result<(), String> {
     {
         let mut d = s.get();
         d.blur = soft.is_some();
-        if d.cfg.frost && d.cfg.liquid {
-            d.wall = wall.as_ref().and_then(|w| crate::glass::Wall::load(w))
-        }
         if let Some(w) = d.windows.first_mut() {
             w.area = behind
         }
@@ -568,14 +533,10 @@ pub fn run(args: &[String]) -> Result<(), String> {
         if f == 2 && name == "depot" {
             let (files, text) = match arg {
                 "image" => (vec!["assets/essai-lecture.png".into()], None),
+                "2fa" | "2fa-fait" => (vec![crate::vault::import::sample()], None),
                 _ => (vec![], Some("Bonjour, on se retrouve pour déjeuner demain à 13 h 30 ? Paul apporte les plans du salon, et il faudra choisir la couleur des murs avant vendredi.".to_owned())),
             };
             let mut d = s.get();
-            d.ai = std::sync::Arc::new(crate::ai::Ai {
-                who: crate::ai::Who::Ollama,
-                model: "essai".into(),
-                ..Default::default()
-            });
             d.drag.land(files, text)
         }
         // Un casque se connecte : « casque », « casque:trio » (chaque écouteur), « casque:faible », « casque:ailleurs ».
@@ -598,6 +559,12 @@ pub fn run(args: &[String]) -> Result<(), String> {
                 o.2 = (o.0 == "a") == here
             }
             seen(&s, None, if f == 2 { vec![] } else { heads })
+        }
+        if f == 24 && name == "depot" && arg == "2fa-fait" {
+            std::sync::Arc::make_mut(&mut s.get().shelf).out = Some(crate::shelf::Out::Keys(
+                "1 compte ajouté au coffre".into(),
+                true,
+            ))
         }
         if f == 10 && name == "depot" && arg == "resume" {
             let said = "- Déjeuner demain à 13 h 30, avec Paul et ses plans du salon.\n- Couleur des murs à choisir avant vendredi.";

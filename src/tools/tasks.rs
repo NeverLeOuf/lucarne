@@ -7,7 +7,7 @@ use super::{
 use crate::{
     icons as ic,
     index::fold,
-    services::{Images, spawn, tool},
+    services::{Images, spawn},
     state::*,
     sys::probe::{self, Startup},
     theme::Theme,
@@ -1656,7 +1656,7 @@ impl Tasks {
             "pause" => self.freeze(r, &v),
             "where" => match probe::exe(r.pid) {
                 Some(e) => {
-                    if let Err(e) = tool(&["files".into(), e.to_string_lossy().into_owned()]) {
+                    if let Err(e) = crate::sys::reveal(&e) {
                         self.say(e)
                     }
                 }
@@ -2360,7 +2360,7 @@ mod tests {
                 "demo-reseau",
             ] {
                 let ctx = Context::default();
-                crate::fonts::wear_now(&ctx, &Default::default());
+                crate::fonts::wear_now(&ctx, Default::default());
                 let mut t = Tasks::new(&ctx, &Shared::demo(), arg);
                 assert!(arg.len() < 16 || t.focus.is_some() || t.view == View::Procs);
                 for i in 0..4 {

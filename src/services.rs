@@ -178,20 +178,16 @@ pub fn start(s: &S) {
     crate::guard::service("stats", move || stats(&s2));
     let s2 = s.clone();
     crate::guard::service("web", move || web(&s2));
+    spawn("vignettes", || trim_thumbs(100 << 20));
     let s2 = s.clone();
-    crate::guard::service("écran", move || crate::screen::run(&s2));
-    let s2 = s.clone();
-    crate::guard::service("look", move || look(&s2, true));
+    crate::guard::service("look", move || look(&s2));
     let s2 = s.clone();
     crate::guard::service("agendas", move || crate::agendas::run(&s2));
     let s2 = s.clone();
     crate::guard::service("agents", move || crate::agents::run(&s2));
-    let s2 = s.clone();
-    crate::guard::service("github", move || crate::agents::github::run(&s2));
     if s.get().cfg.vault {
         crate::vault::open(s, false)
     }
-    crate::mail::init(s);
     let s2 = s.clone();
     crate::guard::service("partage", move || crate::share::run(&s2));
     let s2 = s.clone();
@@ -218,11 +214,9 @@ fn run(s: &S, a: Action) {
             sys::copy(&t)
         }
         Action::Note(t) => {
-            s.toast(if crate::tools::notes::add(&t) {
-                "Gardé dans Notes"
-            } else {
-                "La note n'a pas pu être enregistrée"
-            });
+            s.get().store.jot(&t);
+            s.save_store();
+            s.toast("Ajouté à ta note, dans la Journée");
             Ok(())
         }
         Action::CopyImage(p) => sys::copy_image(&p),
@@ -256,7 +250,7 @@ fn run(s: &S, a: Action) {
                 )
             }
             s.save_store();
-            open(&p)
+            sys::open(&p)
         }
         Action::Url(u) if u.starts_with("https://") || u.starts_with("http://") => {
             sys::open(Path::new(&u))
@@ -270,7 +264,7 @@ fn run(s: &S, a: Action) {
             s.save_store();
             Ok(())
         }
-        Action::Reveal(p) => tool(&["files".into(), p.to_string_lossy().into_owned()]),
+        Action::Reveal(p) => sys::reveal(&p),
         // Dans la barre, les réglages sont un panneau et non une fenêtre.
         Action::Tool(v) if v.first().is_some_and(|x| x == "settings") => {
             s.update(|d| {
@@ -295,14 +289,30 @@ fn run(s: &S, a: Action) {
     }
 }
 
-/// Ouvre avec nos outils ce qu'ils savent traiter, sinon avec l'application par défaut.
-pub fn open(p: &Path) -> Result<(), String> {
-    if p.is_dir() {
-        return tool(&["files".into(), p.to_string_lossy().into_owned()]);
+/// Au-delà de 100 Mo, les plus anciennes s'en vont.
+pub fn trim_thumbs(max: u64) {
+    let mut v: Vec<(std::time::SystemTime, u64, PathBuf)> = std::fs::read_dir(thumbs())
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| {
+            let m = e.metadata().ok()?;
+            Some((m.modified().ok()?, m.len(), e.path()))
+        })
+        .collect();
+    let mut n: u64 = v.iter().map(|x| x.1).sum();
+    if n <= max {
+        return;
     }
-    sys::open(p)
+    v.sort();
+    for (_, l, p) in v {
+        if n <= max / 2 {
+            break;
+        }
+        n -= l;
+        let _ = std::fs::remove_file(p);
+    }
 }
-
 pub fn tool(args: &[String]) -> Result<(), String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let mut c = std::process::Command::new(exe);
@@ -391,16 +401,6 @@ impl<T: Send + 'static> Latest<T> {
     }
 }
 
-/// Est-ce un dossier ? None si le disque ne répond pas tout de suite : une fenêtre s'ouvre sans l'attendre.
-pub fn there(p: &Path) -> Option<bool> {
-    let (tx, rx) = std::sync::mpsc::channel();
-    let p = p.to_owned();
-    spawn("disque", move || {
-        let _ = tx.send(p.is_dir());
-    });
-    rx.recv_timeout(Duration::from_millis(150)).ok()
-}
-
 /// Regarde, hors de l'interface, si les fichiers dont on se sert existent encore : un disque réseau muet ne fige rien.
 pub fn peek(s: &S) {
     static BUSY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -417,16 +417,9 @@ pub fn peek(s: &S) {
             .filter(|(k, _)| Path::new(k).is_absolute())
             .collect();
         used.sort_by(|a, b| b.1.cmp(a.1).then(a.0.cmp(b.0)));
-        let keyed = st
-            .favs
-            .iter()
-            .chain(st.aliases.values())
-            .filter_map(|k| k.strip_prefix("file:"));
         used.into_iter()
             .take(40)
-            .map(|x| x.0.as_str())
-            .chain(keyed)
-            .map(PathBuf::from)
+            .map(|x| PathBuf::from(x.0))
             .chain(st.stash.iter().cloned())
             .collect()
     };
@@ -817,28 +810,11 @@ fn stats(s: &S) {
             let new_alert = st.alert != alert;
             st.alert = alert;
             // Dans la barre, on ne redessine que si un chiffre affiché change.
-            let on = |k: Meter, f: &dyn Fn() -> String| {
-                if d.cfg.widgets.contains(&k) {
-                    f()
-                } else {
-                    String::new()
-                }
+            let on = |f: &dyn Fn() -> String| {
+                if d.cfg.labels() { f() } else { String::new() }
             };
             let pct = |v: f32| format!("{:.0}", v * 100.0);
-            let now = [
-                on(Meter::Cpu, &|| pct(sy.global_cpu_usage() / 100.0)),
-                on(Meter::Ram, &|| pct(ram)),
-                on(Meter::Temp, &|| format!("{:.0}", temp.unwrap_or(0.0))),
-                on(Meter::Net, &|| crate::ui::human((rx as f32 / dt) as u64)),
-                on(Meter::Up, &|| crate::ui::human((tx as f32 / dt) as u64)),
-                on(Meter::Uptime, &|| (st.uptime / 60).to_string()),
-                on(Meter::Disk, &|| {
-                    st.disks
-                        .first()
-                        .map_or(String::new(), |x| crate::ui::human(x.2 - x.1))
-                }),
-            ]
-            .join(" ");
+            let now = [on(&|| pct(sy.global_cpu_usage() / 100.0)), on(&|| pct(ram))].join(" ");
             let c = now != said;
             said = now;
             c || new_alert || level == 2
@@ -850,9 +826,7 @@ fn stats(s: &S) {
 }
 
 /// Fond d'écran, mode sombre et configuration : relus quand ils changent.
-/// `bar` : la barre, seule à porter du verre liquide, garde aussi une copie du fond d'écran.
-pub fn look(s: &S, bar: bool) {
-    let mut kept = None;
+pub fn look(s: &S) {
     let (mut wall, mut stamp) = (None, None);
     let mut cfg_t = s.config_mtime();
     let mut watch = sys::Watch::new();
@@ -870,26 +844,6 @@ pub fn look(s: &S, bar: bool) {
                 d.seed = seed;
                 true
             });
-        }
-        if bar {
-            // L'image n'est lue que si elle sert, et rendue dès qu'elle ne sert plus.
-            let on = {
-                let d = s.get();
-                d.cfg.frost && d.cfg.liquid
-            };
-            let key = on.then(|| (w.clone(), m, sys::wall_stamp()));
-            if key != kept {
-                let new = w
-                    .as_ref()
-                    .filter(|_| on && sys::plain_wall())
-                    .and_then(|p| crate::glass::Wall::load(p));
-                kept = key;
-                s.update(|d| {
-                    let c = d.wall.is_some() || new.is_some();
-                    d.wall = new;
-                    c
-                });
-            }
         }
         (wall, stamp) = (w, m);
         let dark = sys::prefers_dark();
@@ -1470,14 +1424,6 @@ impl Images {
         self.bar.retain(|k| map.contains_key(k));
         self.tint.retain(|k, _| map.contains_key(k));
     }
-    /// Libère tout le cache de textures à la fermeture d'un outil autonome (Fichiers, Photos).
-    pub fn clear_all(&mut self) {
-        self.map.clear();
-        self.mono.clear();
-        self.tint.clear();
-        self.lost.clear();
-        self.q.0.lock().unwrap_or_else(|e| e.into_inner()).v.clear();
-    }
     /// Couleur dominante d'une pochette.
     pub fn tint(&self, key: &str) -> Option<egui::Color32> {
         self.hues(key).map(|h| h[0])
@@ -1489,11 +1435,6 @@ impl Images {
     /// Vrai pour une icône d'une seule teinte, à colorer selon le thème.
     pub fn mono(&self, key: &str) -> bool {
         self.mono.contains(key)
-    }
-    /// `key` : « icon:nom », « file:chemin » ou une URL http(s)/file. Après « icon:nom », `Win::icon_key` ajoute la fenêtre à interroger si le thème n'a rien.
-    /// Cette image ne s'ouvrira pas : illisible, ou d'un format inconnu.
-    pub fn failed(&self, key: &str) -> bool {
-        matches!(self.map.get(key), Some((Tex::None, _)))
     }
     pub fn get(&mut self, key: &str, px: u32) -> Option<egui::TextureHandle> {
         if key.is_empty() {
@@ -1672,30 +1613,6 @@ pub fn thumbs() -> PathBuf {
     dirs::cache_dir()
         .unwrap_or_else(std::env::temp_dir)
         .join("lucarne/vignettes")
-}
-/// Au-delà de 100 Mo, les plus anciennes s'en vont.
-pub fn trim_thumbs(max: u64) {
-    let mut v: Vec<(std::time::SystemTime, u64, PathBuf)> = std::fs::read_dir(thumbs())
-        .into_iter()
-        .flatten()
-        .flatten()
-        .filter_map(|e| {
-            let m = e.metadata().ok()?;
-            Some((m.modified().ok()?, m.len(), e.path()))
-        })
-        .collect();
-    let mut n: u64 = v.iter().map(|x| x.1).sum();
-    if n <= max {
-        return;
-    }
-    v.sort();
-    for (_, l, p) in v {
-        if n <= max / 2 {
-            break;
-        }
-        n -= l;
-        let _ = std::fs::remove_file(p);
-    }
 }
 pub fn load_file(p: &Path, px: u32) -> Option<egui::ColorImage> {
     let m = std::fs::metadata(p)

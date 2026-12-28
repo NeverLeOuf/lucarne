@@ -1,0 +1,129 @@
+//! Les raccourcis : Meta+Ctrl et une lettre. La recherche en montre la liste avec « ? ».
+use super::*;
+
+/// Huit, choisis parce qu'ils servent au milieu d'autre chose. Le reste se trouve par la recherche.
+pub(crate) const KEYS: [(char, &str, &str); 8] = [
+    ('J', "Ta journée", ic::CALENDAR_BLANK),
+    ('V', "Tes copies", ic::CLIPBOARD_TEXT),
+    ('P', "Les contrôles", ic::SLIDERS_HORIZONTAL),
+    ('I', "Capturer une zone de l'écran", ic::CAMERA),
+    ('K', "Focus 25 minutes", ic::TARGET),
+    ('Z', "Silence des notifications", ic::BELL_SLASH),
+    ('B', "Cacher toutes les barres", ic::EYE_SLASH),
+    ('O', "Régler Lucarne", ic::GEAR_SIX),
+];
+/// Ce qui se fait sans lettre.
+pub(super) const GESTURES: [(&str, &str, &str); 4] = [
+    ("Rechercher", "Alt+Espace", ic::MAGNIFYING_GLASS),
+    (
+        "Toutes tes applications",
+        if cfg!(windows) { "Win" } else { "Meta" },
+        ic::SQUARES_FOUR,
+    ),
+    ("Ouvrir l'icône n° 1 à 9", "Meta+1 à 9", ic::APP_WINDOW),
+    (
+        "Rappeler la barre cachée",
+        "Pousser contre le bord",
+        ic::ARROW_DOWN,
+    ),
+];
+
+/// Ce que fait chaque lettre, au clavier ou depuis la recherche.
+impl Shell {
+    pub(super) fn key_do(&mut self, c: char) {
+        let quick = |s: &mut Shell, a: Action| {
+            s.set_open(Open::None);
+            s.s.act(a)
+        };
+        match c {
+            'J' => self.hub_at(hub::DAY),
+            'P' => self.hub_at(hub::CONTROLS),
+            'S' => self.toggle(Open::Sound),
+            'M' => self.toggle(Open::Music),
+            'V' => self.toggle(Open::Clip),
+            'O' => self.toggle(Open::Prefs),
+            'I' => quick(self, Action::Screenshot),
+            'Y' => {
+                let on = !self.v.awake;
+                self.set_open(Open::None);
+                self.s.act(Action::Awake(on));
+                self.s.toast(if on {
+                    "Le PC reste éveillé"
+                } else {
+                    "Veille normale"
+                })
+            }
+            'Z' => {
+                let on = !self.v.quiet;
+                self.set_open(Open::None);
+                self.s.act(Action::Quiet(on));
+                self.s.toast(if on {
+                    "Silence activé"
+                } else {
+                    "Notifications rétablies"
+                })
+            }
+            'B' => {
+                self.set_open(Open::None);
+                let on = {
+                    let mut d = self.s.get();
+                    d.zen ^= true;
+                    d.zen
+                };
+                if !on {
+                    self.s.toast("Barres de retour")
+                }
+            }
+            'K' => {
+                self.set_open(Open::None);
+                self.see().apply(crate::query::Intent::Timer {
+                    secs: 1500,
+                    focus: true,
+                })
+            }
+            'Q' => {
+                self.set_open(Open::None);
+                if cfg!(target_os = "linux") && !self.v.cfg.desks_auto {
+                    self.s.set(|c| c.desks_auto = true);
+                    self.s.toast("Bureau vide prêt. Meta+Ctrl+← pour revenir")
+                }
+                self.s.act(Action::Fresh)
+            }
+            'H' => quick(self, Action::Kwin("Window Above Other Windows")),
+            'X' => {
+                self.set_open(Open::None);
+                self.mute_front()
+            }
+            _ => {}
+        }
+    }
+    /// Coupe ou remet le son de la fenêtre active.
+    fn mute_front(&mut self) {
+        let Some(it) = self
+            .v
+            .dock(false)
+            .into_iter()
+            .find(|i| i.wins.iter().any(|w| w.active))
+        else {
+            self.s.toast("Aucune fenêtre devant toi");
+            return;
+        };
+        let (ids, off) = {
+            let v = self.v.sound(&it);
+            (
+                v.iter().map(|s| s.id.clone()).collect::<Vec<_>>(),
+                v.iter().all(|s| s.muted),
+            )
+        };
+        if ids.is_empty() {
+            self.s.toast(format!("{} ne joue pas de son", it.name));
+            return;
+        }
+        self.see().set_streams(ids, None, Some(!off));
+        self.s.toast(format!(
+            "{} : son {}",
+            it.name,
+            if off { "remis" } else { "coupé" }
+        ));
+    }
+}

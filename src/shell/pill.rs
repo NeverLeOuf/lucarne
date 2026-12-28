@@ -5,6 +5,11 @@ use crate::vault::{self, Hush, Wanted};
 
 /// Un rappel laisse le temps de le lire et d'y aller.
 const REMIND: Duration = Duration::from_secs(12);
+/// Ce que dure une notification à l'écran, et le temps qu'elle peut attendre qu'il se libère.
+const HOLD: f32 = 7.0;
+const LATE: f32 = 180.0;
+/// Une annonce d'agent reste un peu plus : elle demande souvent un geste.
+const NEWS: f32 = 8.0;
 const UNDO: &str = "Annuler";
 #[derive(Clone, Debug, PartialEq)]
 enum Mode {
@@ -32,31 +37,19 @@ pub(crate) enum Cell {
     Alert,
     Controls,
     Live,
-    Mcp,
     Phone,
-    Guide,
     Agent,
-    Quota,
 }
 impl Cell {
     /// Un clic y fait quelque chose de précis : le survol n'ouvre pas le panneau central à sa place.
     pub fn direct(self) -> bool {
-        matches!(self, Cell::Guide | Cell::Agent | Cell::Quota)
+        matches!(self, Cell::Agent)
     }
     /// Onglet du panneau central qui détaille ce compartiment.
     pub fn tab(self) -> usize {
         match self {
-            Cell::Quiet | Cell::Clock | Cell::Soon => 0,
-            Cell::Media => 1,
-            Cell::Timer => 2,
-            Cell::Alert => 3,
-            Cell::Controls
-            | Cell::Live
-            | Cell::Mcp
-            | Cell::Phone
-            | Cell::Guide
-            | Cell::Agent
-            | Cell::Quota => 5,
+            Cell::Quiet | Cell::Clock | Cell::Soon | Cell::Media | Cell::Timer => hub::DAY,
+            _ => hub::CONTROLS,
         }
     }
 }
@@ -70,12 +63,22 @@ const CATCH: f32 = 30.0;
 /// Largeur maximale de la pilule.
 pub(super) const WIDE: f32 = 440.0;
 
+/// Ce qui entoure l'encoche au moment où elle choisit quoi dire.
+pub(super) struct Around {
+    pub busy: bool,   // un panneau est ouvert
+    pub seen: bool,   // la barre est à l'écran
+    pub blind: bool,  // un panneau ou un plein écran tient sa place
+    pub read: bool,   // la liste des notifications est sous les yeux
+    pub agents: bool, // celle des agents
+}
 pub(super) struct Pill {
     mode: Mode,
     prev: Option<Mode>,
     mix: f32,
     notif_seq: u64,
     notif_at: Option<Instant>,
+    notif_due: Option<Instant>, // arrivée pendant qu'on ne pouvait pas la voir : elle attend son tour, depuis quand
+    osd: bool,                  // Lucarne répond aux touches de volume à la place du bureau
     vol: Option<(f32, bool)>,
     vol_at: Option<Instant>,
     light: Option<f32>,
@@ -88,6 +91,7 @@ pub(super) struct Pill {
     dev_at: Option<(Instant, String, Option<u8>)>,
     done: Option<(Instant, bool)>,
     news: (u64, Option<Instant>), // dernière annonce d'un agent, et quand
+    news_due: Option<Instant>,    // elle attend son tour, comme une notification
     pub seen: agents::Seen,
     pub stash_n: usize,
     pub cell: Option<Cell>,
@@ -97,7 +101,6 @@ pub(super) struct Pill {
     code_for: (String, Wanted), // la page qui demande un code, et lequel
     later: Option<(String, Instant)>, // rappel de l'accueil
     code_at: Option<Instant>,
-    read: bool, // un assistant vient de lire la dernière copie ou les notes
 }
 impl Default for Pill {
     fn default() -> Self {
@@ -107,6 +110,8 @@ impl Default for Pill {
             mix: 1.0,
             notif_seq: 0,
             notif_at: None,
+            notif_due: None,
+            osd: false,
             vol: None,
             vol_at: None,
             light: None,
@@ -119,6 +124,7 @@ impl Default for Pill {
             dev_at: None,
             done: None,
             news: (0, None),
+            news_due: None,
             seen: Default::default(),
             stash_n: usize::MAX,
             cell: None,
@@ -128,7 +134,6 @@ impl Default for Pill {
             code_for: Default::default(),
             code_at: None,
             later: None,
-            read: false,
         }
     }
 }
@@ -140,7 +145,7 @@ impl Pill {
     }
     /// Mérite d'apparaître même quand la barre est cachée.
     pub fn alert(&self) -> bool {
-        self.read
+        self.loud()
             || matches!(
                 self.mode,
                 Mode::Notif
@@ -152,6 +157,10 @@ impl Pill {
                     | Mode::Key(_)
                     | Mode::Remind(_)
             )
+    }
+    /// Le volume, quand le bureau ne le montre plus : même devant un plein écran, c'est la réponse à un geste.
+    pub fn loud(&self) -> bool {
+        self.osd && self.mode == Mode::Volume
     }
     /// L'heure est là, et rien ne la remplace.
     pub fn idle(&self) -> bool {
@@ -170,6 +179,12 @@ impl Pill {
         )
     }
 
+    #[cfg(test)]
+    pub fn hush(&mut self) {
+        (self.notif_at, self.notif_due, self.flash, self.vol_at) = (None, None, None, None);
+        self.news_due = None;
+        (self.news.1, self.code_at, self.dev_at, self.done) = (None, None, None, None)
+    }
     /// Dit une fois ce qui attend encore.
     pub fn remind(&mut self, s: String) {
         self.later = Some((s, Instant::now()))
@@ -179,13 +194,28 @@ impl Pill {
         v: &View,
         now: DateTime<Local>,
         ctx: &Context,
-        busy: bool,
-        seen: bool,
+        Around {
+            busy,
+            seen,
+            blind,
+            read,
+            agents: listed,
+        }: Around,
     ) {
+        self.osd = cfg!(target_os = "linux") && v.cfg.hide_taskbar;
         let fresh = |t: Option<Instant>, s: f32| t.filter(|t| t.elapsed().as_secs_f32() < s);
         if v.notif_seq != self.notif_seq {
             self.notif_seq = v.notif_seq;
-            self.notif_at = Some(Instant::now())
+            self.notif_at = Some(Instant::now());
+            self.notif_due = None
+        }
+        // Le temps qu'elle reste ne compte que si on peut la voir.
+        if read {
+            (self.notif_at, self.notif_due) = (None, None)
+        } else if blind && fresh(self.notif_at, HOLD).is_some() {
+            self.notif_due = self.notif_at.take()
+        } else if !blind && let Some(t) = self.notif_due.take() {
+            self.notif_at = (t.elapsed().as_secs_f32() < LATE).then(Instant::now)
         }
         let vol = (v.st.vol, v.st.muted);
         if self.vol.is_some_and(|x| x != vol) && !busy {
@@ -236,10 +266,9 @@ impl Pill {
         }
         self.dev = Some(dev);
         if v.agents.seq != self.news.0 {
-            self.news = (v.agents.seq, Some(Instant::now()))
+            (self.news, self.news_due) = ((v.agents.seq, Some(Instant::now())), None)
         }
         self.seen.look(v);
-        self.read = v.mcp.now().is_some_and(|a| a.what.private());
         if self.code_for.0 != v.asked || self.code_for.1 != v.wanted {
             self.code_for = (v.asked.clone(), v.wanted.clone());
             self.code_at = (v.wanted != Wanted::Nothing).then(Instant::now)
@@ -249,13 +278,28 @@ impl Pill {
             let m = (e.at - now).num_seconds();
             (-300..=1800).contains(&m)
         });
-        let m = if fresh(self.notif_at, if code { 30.0 } else { 6.0 }).is_some() {
+        let noted = fresh(self.notif_at, if code { 30.0 } else { HOLD }).is_some();
+        // Une annonce d'agent attend elle aussi son tour, et tombe s'il a repris ou si sa fenêtre a été regardée.
+        let holds = v.agents.news.as_ref().is_some_and(|n| {
+            let mut l = v.agents.list.iter();
+            l.any(|a| a.id == n.from && a.phase == n.phase && !self.seen.has(a))
+        });
+        if listed || !holds {
+            (self.news.1, self.news_due) = (None, None)
+        } else if (blind || noted) && fresh(self.news.1, NEWS).is_some() {
+            self.news_due = self.news.1.take()
+        } else if !(blind || noted)
+            && let Some(t) = self.news_due.take()
+        {
+            self.news.1 = (t.elapsed().as_secs_f32() < LATE).then(Instant::now)
+        }
+        let m = if noted {
             Mode::Notif
         } else if let Some(n) = v
             .agents
             .news
             .as_ref()
-            .filter(|_| fresh(self.news.1, 8.0).is_some())
+            .filter(|_| fresh(self.news.1, NEWS).is_some())
         {
             Mode::Agent(Box::new(n.clone()))
         } else if let Some((s, undo)) = v.said() {
@@ -340,9 +384,6 @@ impl Pill {
         if self.mode == Mode::Time && seen && self.seen.say(v).is_some_and(|s| s.beats()) {
             agents::beat_next(ctx)
         }
-        if let Some(n) = v.mcp.left() {
-            ctx.request_repaint_after_secs(n)
-        }
     }
     pub fn note(&mut self, g: &'static str, s: String) {
         self.flash = Some((Instant::now(), g, s))
@@ -412,25 +453,6 @@ impl Island for Pill {
         } else {
             r
         };
-        if cx.edit_widgets {
-            let t = cx.t;
-            let p = ui.painter().clone();
-            let mut q = band.shrink2(vec2(8.0, 4.0));
-            let (resp, h) = tap(ui, &mut q, "fin-edition-barre");
-            rr(&p, q, FULL, t.fill.lerp_to_gamma(t.text, 0.14 * h));
-            text(
-                &p,
-                q.center(),
-                Align2::CENTER_CENTER,
-                "Terminer",
-                semi(12.0),
-                t.on_accent,
-            );
-            if resp.clicked() {
-                cx.ask(Ask::EditWidgets(false));
-            }
-            return;
-        }
         let id = ui.scope_id().with("pilule");
         let resp = ui.interact(cx.reach(r, Slot::Pill), id, Sense::click());
         let k = self.mix;
@@ -487,6 +509,9 @@ impl Island for Pill {
                     if let Some(c) = cx.v.notifs.first().and_then(|n| n.code.clone()) {
                         cx.s.act(Action::Secret(Hush::new(c)));
                         cx.s.toast("Code copié");
+                    } else {
+                        // Coupée à la largeur de l'encoche : un clic la montre en entier.
+                        cx.ask(Ask::Hub(hub::NOTIFS))
                     }
                     self.notif_at = None;
                 }
@@ -515,21 +540,16 @@ impl Island for Pill {
                     cx.ask(Ask::Setup)
                 }
                 _ => match self.cell {
-                    Some(Cell::Guide) if cx.touring => cx.go(Open::Guide),
                     Some(Cell::Agent) => match self.seen.say(cx.v).and_then(|s| s.one) {
-                        Some(id) => self.seen.go(&crate::agents::From::Agent(id), cx),
+                        Some(id) => self.seen.go(&id, cx),
                         None => cx.go(Open::Agents),
                     },
-                    Some(Cell::Quota) => cx.go(Open::Agents),
                     Some(Cell::Media) => cx.go(Open::Music),
                     Some(Cell::Phone) => cx.go(Open::Phone),
-                    Some(Cell::Alert) => cx.ask(Ask::Page(3)),
-                    Some(Cell::Timer) => cx.ask(Ask::Page(2)),
-                    Some(Cell::Controls | Cell::Live) => cx.ask(Ask::Page(5)),
-                    // Là où l'on coupe, et où se lisent les dernières demandes.
-                    Some(Cell::Mcp) => cx.ask(Ask::Ai(Slot::Pill)),
-                    Some(Cell::Quiet) => cx.ask(Ask::Hub(0)),
-                    _ => cx.go(Open::Calendar),
+                    Some(Cell::Alert) => cx.ask(Ask::Hub(hub::CONTROLS)),
+                    Some(Cell::Timer) => cx.ask(Ask::Hub(hub::DAY)),
+                    Some(Cell::Controls | Cell::Live) => cx.ask(Ask::Hub(hub::CONTROLS)),
+                    _ => cx.ask(Ask::Hub(hub::DAY)),
                 },
             }
         }
@@ -906,16 +926,14 @@ impl Pill {
                             },
                         )
                     }
-                    if cx.v.cfg.show_date {
-                        text(
-                            &p,
-                            pos2(a.left() - 8.0, y),
-                            Align2::RIGHT_CENTER,
-                            date_label(now),
-                            regular(13.0),
-                            t.dim,
-                        );
-                    }
+                    text(
+                        &p,
+                        pos2(a.left() - 8.0, y),
+                        Align2::RIGHT_CENTER,
+                        date_label(now),
+                        regular(13.0),
+                        t.dim,
+                    );
                 }
                 Cell::Timer => {
                     let Some(tm) = &cx.v.timer else { continue };
@@ -936,16 +954,6 @@ impl Pill {
                         hms(left.ceil() as i64),
                         semi(13.0),
                         t.text,
-                    );
-                }
-                Cell::Guide => {
-                    text(
-                        &p,
-                        q.center(),
-                        Align2::CENTER_CENTER,
-                        "‹  Guide",
-                        semi(13.0),
-                        t.accent.lerp_to_gamma(t.text, h),
                     );
                 }
                 Cell::Controls => {
@@ -993,46 +1001,6 @@ impl Pill {
                         &s.words,
                         semi(13.0),
                         t.text,
-                    );
-                }
-                Cell::Quota => {
-                    let high = cx.v.agents.high(now);
-                    let Some(worst) = high.first() else { continue };
-                    for (i, one) in high.iter().take(3).enumerate() {
-                        ring(
-                            &p,
-                            lead + vec2(i as f32 * 24.0, 0.0),
-                            8.0,
-                            one.used / 100.0,
-                            2.5,
-                            agents::heat(one, &t),
-                            t.raised,
-                        )
-                    }
-                    // Serrés, les anneaux restent seuls : le détail est au clic.
-                    if q.width() > rings(high.len()) + 8.0 {
-                        text(
-                            &p,
-                            pos2(right, y),
-                            Align2::RIGHT_CENTER,
-                            agents::left(worst),
-                            semi(13.0),
-                            t.text,
-                        );
-                    }
-                }
-                Cell::Mcp => {
-                    let Some(a) = cx.v.mcp.now() else { continue };
-                    let c = if a.what.private() { t.warn } else { t.accent };
-                    text(&p, lead, Align2::CENTER_CENTER, ic::EYE, icon_fill(18.0), c);
-                    text_clip(
-                        &p,
-                        pos2(tx, y),
-                        Align2::LEFT_CENTER,
-                        &a.say(),
-                        semi(13.0),
-                        t.text,
-                        right - tx + 1.0,
                     );
                 }
                 Cell::Phone => {
@@ -1235,22 +1203,10 @@ fn alert_text(a: (&str, f32)) -> String {
         if a.0 == "Mémoire" { "%" } else { "°C" }
     )
 }
-/// Largeur des anneaux seuls, sans les mots.
-fn rings(n: usize) -> f32 {
-    12.0 + 18.0 + n.clamp(1, 3).saturating_sub(1) as f32 * 24.0 + 16.0
-}
-/// Trop de choses pour l'encoche : les quotas perdent leurs mots, puis ce qui se retrouve ailleurs s'en va.
-fn squeeze(v: &mut Vec<(Cell, f32)>, rings: f32, room: f32) {
-    let sum = |v: &[(Cell, f32)]| v.iter().map(|c| c.1).sum::<f32>();
-    if sum(v) > room
-        && let Some(q) = v.iter_mut().find(|c| c.0 == Cell::Quota)
-    {
-        q.1 = rings
-    }
-    for c in [Cell::Controls, Cell::Quota] {
-        if sum(v) > room {
-            v.retain(|x| x.0 != c)
-        }
+/// Trop de choses pour l'encoche : ce qui se retrouve ailleurs s'en va.
+fn squeeze(v: &mut Vec<(Cell, f32)>, room: f32) {
+    if v.iter().map(|c| c.1).sum::<f32>() > room {
+        v.retain(|x| x.0 != Cell::Controls)
     }
 }
 /// Compartiments présents et leur largeur ; le plus long se serre pour que tout tienne.
@@ -1260,15 +1216,8 @@ fn cells(p: &Painter, cx: &Look, seen: &agents::Seen) -> Vec<(Cell, f32)> {
     let c = &cx.v.cfg;
     let mut v = vec![];
     if !c.clock_in_status() {
-        let date = if c.show_date {
-            width(p, &date_label(now), regular(13.0)) + 8.0
-        } else {
-            0.0
-        };
+        let date = width(p, &date_label(now), regular(13.0)) + 8.0;
         v.push((Cell::Clock, date + width(p, "00:00", semi(13.0)) + 32.0));
-    }
-    if cx.touring {
-        v.push((Cell::Guide, width(p, "‹  Guide", semi(13.0)) + 32.0))
     }
     if let Some(t) = &cx.v.timer {
         v.push((
@@ -1295,9 +1244,7 @@ fn cells(p: &Painter, cx: &Look, seen: &agents::Seen) -> Vec<(Cell, f32)> {
                 + 16.0,
         ))
     }
-    if c.info_in_pill()
-        && let Some(a) = cx.v.alert
-    {
+    if let Some(a) = cx.v.alert {
         v.push((
             Cell::Alert,
             12.0 + 18.0 + 8.0 + width(p, &alert_text(a), semi(13.0)) + 16.0,
@@ -1316,22 +1263,6 @@ fn cells(p: &Painter, cx: &Look, seen: &agents::Seen) -> Vec<(Cell, f32)> {
             12.0 + 18.0 + 8.0 + width(p, &s.words, semi(13.0)) + 16.0,
         ))
     }
-    let high = cx.v.agents.high(now);
-    // Son module, à côté, le dit déjà.
-    let beside = c.split && c.info_in_pill() && c.studio.contains(&Module::Ai);
-    // Un quota bas peut durer des jours : l'encoche n'en parle que pendant qu'un agent s'en sert.
-    if let Some(q) = high.first().filter(|_| agent.is_some() && !beside) {
-        v.push((
-            Cell::Quota,
-            rings(high.len()) + 8.0 + width(p, &agents::left(q), semi(13.0)),
-        ))
-    }
-    if let Some(a) = cx.v.mcp.now() {
-        v.push((
-            Cell::Mcp,
-            12.0 + 18.0 + 8.0 + width(p, &a.say(), semi(13.0)).min(230.0) + 16.0,
-        ))
-    }
     // Un envoi en route, ou une demande qui attend.
     if let Some((who, part)) = cx.v.share.live() {
         v.push((
@@ -1344,15 +1275,11 @@ fn cells(p: &Painter, cx: &Look, seen: &agents::Seen) -> Vec<(Cell, f32)> {
         ))
     }
     // Réseau et son dans l'encoche seulement si tous les boutons y vivent.
-    if c.pill_status && c.status_in_pill() {
+    if !c.corner {
         v.push((Cell::Controls, 72.0))
     }
     let playing = cx.v.media.as_ref().is_some_and(|m| m.playing);
-    squeeze(
-        &mut v,
-        rings(high.len()),
-        if playing { WIDE - 78.0 } else { WIDE },
-    );
+    squeeze(&mut v, if playing { WIDE - 78.0 } else { WIDE });
     if playing {
         let (a, b) = cx.v.media_line();
         let want = 12.0
@@ -1410,9 +1337,7 @@ impl Default for Beat {
 impl Beat {
     /// Une image de plus. Les barres et la lueur peuvent se dessiner plusieurs fois : elles n'avancent qu'une.
     fn step(&mut self, ctx: &Context, cx: &Look) {
-        let on = cx.v.cfg.rhythm
-            && pace().kind != Motion::Off
-            && cx.v.media.as_ref().is_some_and(|m| m.playing);
+        let on = pace().kind != Motion::Off && cx.v.media.as_ref().is_some_and(|m| m.playing);
         self.heard |= on;
         if std::mem::replace(&mut self.frame, ctx.cumulative_frame_nr())
             == ctx.cumulative_frame_nr()
@@ -1563,26 +1488,15 @@ mod serre {
         let all = [
             (Cell::Clock, 120.0),
             (Cell::Agent, 170.0),
-            (Cell::Quota, 190.0),
             (Cell::Controls, 72.0),
         ];
         let what = |room| {
             let mut v = all.to_vec();
-            squeeze(&mut v, 70.0, room);
+            squeeze(&mut v, room);
             assert!(v.iter().map(|c| c.1).sum::<f32>() <= room);
             v
         };
-        assert_eq!(what(600.0).len(), 4, "tout tient : rien ne bouge");
-        let v = what(WIDE);
-        assert!(
-            v.contains(&(Cell::Quota, 70.0)),
-            "les anneaux restent, sans leurs mots"
-        );
-        assert_eq!(
-            what(WIDE - 78.0).len(),
-            3,
-            "avec la musique, réseau et son laissent la place"
-        );
-        assert_eq!(what(300.0).len(), 2, "l'agent passe avant les quotas");
+        assert_eq!(what(370.0).len(), 3, "tout tient : rien ne bouge");
+        assert_eq!(what(300.0).len(), 2, "l'agent passe avant réseau et son");
     }
 }

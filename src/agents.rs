@@ -1,8 +1,8 @@
-//! Les agents de code (Claude Code, Codex, Antigravity) et les builds GitHub : qui travaille, qui attend, qui a fini.
+//! Les agents de code (Claude Code, Codex, Antigravity) : qui travaille, qui attend, qui a fini.
 //! L'agent prévient lui-même : son « hook » lance `lucarne agent …`, qui pose un petit fichier d'état, puis sonne la barre.
 //! Rien n'est sondé tant qu'aucun agent ne tourne, et aucun texte échangé avec l'agent n'est gardé.
-pub mod github;
 pub mod link;
+pub mod t3;
 use crate::state::*;
 use chrono::{DateTime, Duration as Span, Local};
 use link::Kind;
@@ -40,6 +40,8 @@ pub struct Agent {
     pub pid: Option<(u32, u64)>,
     pub pids: Vec<u32>, // lui, puis ses parents : l'un d'eux possède la fenêtre
     pub tab: Option<[String; 3]>, // onglet de Konsole : service, fenêtre, session
+    #[serde(default)]
+    pub t3: bool, // lancé par T3 Code : sa fenêtre est la sienne
 }
 impl Agent {
     /// Le nom du dossier, assez pour reconnaître le projet.
@@ -54,6 +56,9 @@ impl Agent {
     }
     /// Sa fenêtre : celle du parent le plus proche. Un terminal en ouvre souvent plusieurs, le titre départage.
     pub fn window<'a>(&self, wins: &'a [Win]) -> Option<&'a Win> {
+        if self.t3 {
+            return t3::window(&self.folder(), wins);
+        }
         let pid = self
             .pids
             .iter()
@@ -69,6 +74,11 @@ impl Agent {
             .or_else(|| named(self.short()))
             .or_else(|| mine().next())
     }
+    /// Sa réponse est déjà sous les yeux. Dans T3 Code, seulement si c'est bien son projet qui est ouvert.
+    pub fn watched(&self, wins: &[Win]) -> bool {
+        self.window(wins)
+            .is_some_and(|w| w.active && (!self.t3 || t3::on(&self.folder(), w)))
+    }
     /// Il garde le PC éveillé : au travail, ou en attente depuis peu. Sans nouvelles depuis trois heures, il est oublié.
     fn busy(&self, now: DateTime<Local>) -> bool {
         match self.phase {
@@ -80,56 +90,19 @@ impl Agent {
 }
 const LOST: Span = Span::hours(3);
 
-/// Une limite d'usage de l'abonnement.
-#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
-pub struct Quota {
-    pub who: String,
-    pub name: String,
-    pub used: f32,    // 0 à 100
-    pub minutes: i64, // durée de la période ; 0 : inconnue
-    pub resets: Option<DateTime<Local>>,
-    pub at: DateTime<Local>,
-}
-impl Quota {
-    /// À partir d'ici, l'encoche en parle.
-    pub const HIGH: f32 = 80.0;
-    pub fn alive(&self, now: DateTime<Local>) -> bool {
-        self.resets.is_none_or(|r| r > now) && now - self.at < Span::days(8)
-    }
-    /// Au rythme actuel, l'instant où il sera épuisé, si c'est avant qu'il se renouvelle.
-    pub fn empty_at(&self) -> Option<DateTime<Local>> {
-        let (resets, all) = (self.resets?, self.minutes as f64 * 60.0);
-        let gone = all - (resets - self.at).num_seconds() as f64;
-        // Trop tôt dans la période, un rythme ne veut rien dire.
-        if all <= 0.0 || gone < all * 0.1 || self.used < 1.0 || self.used >= 100.0 {
-            return None;
-        }
-        let left = (100.0 - self.used as f64) * gone / self.used as f64;
-        let end = self.at + Span::seconds(left as i64);
-        (end < resets).then_some(end)
-    }
-}
 /// Ce qui vient de se passer, à annoncer une fois.
 #[derive(Clone, PartialEq, Debug)]
 pub struct News {
     pub title: String,
     pub body: String,
     pub phase: Phase,
-    pub from: From,
-}
-#[derive(Clone, PartialEq, Debug)]
-pub enum From {
-    Agent(String),
-    Web(String),
+    pub from: String, // l'agent qui parle
 }
 /// Tout le sujet, remplacé en entier à chaque changement.
 #[derive(Default, Clone, PartialEq, Debug)]
 pub struct Agents {
     pub list: Vec<Agent>,
-    pub quotas: Vec<Quota>,
-    pub checks: Vec<github::Check>,
-    pub trouble: Option<String>, // GitHub ne répond pas
-    pub awake: bool,             // le PC est tenu éveillé pour un agent
+    pub awake: bool, // le PC est tenu éveillé pour un agent
     pub news: Option<News>,
     pub seq: u64,
 }
@@ -139,16 +112,6 @@ impl Agents {
         if !quiet {
             (self.news, self.seq) = (Some(n), self.seq + 1)
         }
-    }
-    /// Les quotas proches de la fin, le plus entamé d'abord.
-    pub fn high(&self, now: DateTime<Local>) -> Vec<&Quota> {
-        let mut v: Vec<_> = self
-            .quotas
-            .iter()
-            .filter(|q| q.used >= Quota::HIGH && q.alive(now))
-            .collect();
-        v.sort_by(|a, b| b.used.total_cmp(&a.used));
-        v
     }
 }
 /// Modifie le sujet, et ne réveille l'interface que s'il a changé.
@@ -195,8 +158,8 @@ fn agent_file(dir: &Path, id: &str) -> PathBuf {
 fn peek<T: serde::de::DeserializeOwned>(p: &Path) -> Option<T> {
     serde_json::from_slice(&std::fs::read(p).ok()?).ok()
 }
-fn read(dir: &Path) -> (Vec<(PathBuf, Agent)>, Vec<Quota>) {
-    let (mut list, mut quotas) = (vec![], vec![]);
+fn read(dir: &Path) -> Vec<(PathBuf, Agent)> {
+    let mut list = vec![];
     for p in std::fs::read_dir(dir)
         .into_iter()
         .flatten()
@@ -207,13 +170,10 @@ fn read(dir: &Path) -> (Vec<(PathBuf, Agent)>, Vec<Quota>) {
         let n = p.file_name().unwrap_or_default().to_string_lossy();
         if n.starts_with("agent-") {
             list.extend(peek::<Agent>(&p).map(|a| (p.clone(), a)))
-        } else if n.starts_with("quota-") {
-            quotas.extend(peek::<Vec<Quota>>(&p).unwrap_or_default())
         }
     }
     list.sort_by(|a, b| (a.1.since, &a.1.id).cmp(&(b.1.since, &b.1.id)));
-    quotas.sort_by(|a, b| (&a.who, a.minutes, &a.name).cmp(&(&b.who, b.minutes, &b.name)));
-    (list, quotas)
+    list
 }
 
 // ---------- le service ----------
@@ -223,10 +183,17 @@ pub fn run(s: &S) {
     let mut first = true;
     let mut held = None;
     let mut procs = Procs::default();
+    #[cfg(target_os = "linux")]
+    {
+        let s2 = s.clone();
+        crate::guard::service("t3", move || t3::follow(&s2));
+    }
+    // T3 Code au travail, et si la personne a choisi de suivre ses agents.
+    let (mut me, mut follows) = (None, None);
     loop {
         let seen = STIR.load(SeqCst);
         let now = Local::now();
-        let (found, quotas) = read(&dir());
+        let found = read(&dir());
         let mut list = vec![];
         for (p, a) in found {
             // Terminal fermé, agent tué : personne ne le dira à sa place.
@@ -237,23 +204,38 @@ pub fn run(s: &S) {
                 list.push(a)
             }
         }
+        let t3 = t3::busy();
+        if t3.is_none() {
+            follows = None
+        }
+        let t3 = t3.filter(|_| *follows.get_or_insert_with(|| link::all().iter().any(|l| l.on)));
+        me = t3::stand_in(me, t3, &list, now);
+        list.extend(me.clone());
+        let polite = t3.is_some_and(|t| now - t < t3::POLITE);
         let want = s.get().cfg.agents_awake && list.iter().any(|a| a.busy(now));
         if held != Some(want) && (held.is_some() || want) {
             // Refusé par le système : nouvel essai au prochain passage.
             held = Some(crate::sys::stay(want) && want)
         }
         let (busy, any) = (list.iter().any(|a| a.busy(now)), !list.is_empty());
+        let mut told = false;
         change(s, |a, d| {
+            let seq = a.seq;
             for x in &list {
                 if let Some(n) = news(&a.list, x, &d.windows).filter(|_| !first) {
                     a.tell(n, d.quiet)
                 }
             }
-            (a.list, a.quotas, a.awake) = (list, quotas, held == Some(true));
+            (a.list, a.awake) = (list, held == Some(true));
+            told = a.seq != seq
         });
+        if told {
+            crate::haptic::play(crate::haptic::Cue::Notice)
+        }
         first = false;
         // Un agent au travail : un coup d'œil de temps en temps, au cas où il disparaîtrait sans prévenir.
         let nap = match (busy, any) {
+            _ if polite => 2,
             (true, _) => 15,
             (_, true) => 60,
             _ => 600,
@@ -268,23 +250,40 @@ pub fn run(s: &S) {
 fn news(old: &[Agent], a: &Agent, wins: &[Win]) -> Option<News> {
     let was = old.iter().find(|o| o.id == a.id);
     let fresh = was.is_none_or(|o| (o.phase, o.since) != (a.phase, a.since));
-    if !fresh || a.window(wins).is_some_and(|w| w.active) {
+    if !fresh || a.watched(wins) {
         return None;
     }
     let title = match a.phase {
+        Phase::Waits if a.t3 => match a.note.as_str() {
+            n if n.starts_with("Une question") => "Une question dans T3 Code".into(),
+            n if n.starts_with("Demande") || n.starts_with("Un plan") => {
+                "En attente de validation".into()
+            }
+            _ => format!("{} t'attend dans T3 Code", a.short()),
+        },
+        // Personne n'a dit si c'est fini ou si une question attend : les deux se lisent au même endroit.
+        Phase::Done if a.id == "t3" => "À toi dans T3 Code".into(),
+        Phase::Done if a.t3 => "Livrable prêt dans T3 Code".into(),
         Phase::Waits => format!("{} t'attend", a.who),
         Phase::Done => format!("{} a terminé", a.who),
         _ => return None,
     };
     Some(News {
         title,
-        body: if a.note.is_empty() {
+        body: if a.t3 {
+            // Plusieurs agents y travaillent côte à côte : dire lequel, et où.
+            [a.short(), &a.folder()]
+                .into_iter()
+                .filter(|x| !x.is_empty() && a.id != "t3")
+                .collect::<Vec<_>>()
+                .join(" · ")
+        } else if a.note.is_empty() {
             a.folder()
         } else {
             a.note.clone()
         },
         phase: a.phase,
-        from: From::Agent(a.id.clone()),
+        from: a.id.clone(),
     })
 }
 /// Va à la fenêtre de l'agent, et à son onglet quand on sait le faire. Faux si elle est introuvable.
@@ -294,11 +293,19 @@ pub fn show(s: &S, a: &Agent, wins: &[Win]) -> bool {
         crate::services::spawn("onglet", move || crate::sys::konsole_tab(&t))
     }
     let w = a.window(wins).map(|w| w.id.clone());
-    let ok = w.is_some();
     if let Some(id) = w {
-        s.act(Action::Focus(id))
+        s.act(Action::Focus(id));
+        return true;
     }
-    ok
+    if a.t3 {
+        // Son onglet est derrière un autre, ou fermé : la page s'ouvre.
+        let s = s.clone();
+        crate::services::spawn("t3-ouvre", move || match t3::address() {
+            Some(u) => s.act(Action::Url(u)),
+            _ => s.toast("T3 Code n'est plus ouvert"),
+        })
+    }
+    a.t3
 }
 
 // ---------- les processus ----------
@@ -362,7 +369,7 @@ pub const HELP: &str = "lucarne agent claude|codex|agy   reçoit un hook, en JSO
 lucarne agent start|wait|done|end <nom> [note]
                                  suit n'importe quel autre programme
 lucarne agent link claude|codex|agy
-                                 branche un agent, comme dans Réglages, Données
+                                 branche un agent, comme dans les réglages
 lucarne agent unlink             les débranche tous";
 
 /// Un hook ne doit jamais gêner l'agent : quoi qu'il arrive, il réussit et se tait.
@@ -384,20 +391,15 @@ pub fn command(a: &[String]) -> Result<(), String> {
         return Ok(());
     }
     let phase = match arg(0) {
-        "line" => {
-            if let Some(k) = Kind::of(arg(1)) {
-                line(k)
-            }
-            return Ok(());
-        }
+        // Sa ligne d'état passait par ici jusqu'à la 0.23 : une session encore ouverte peut l'appeler une dernière fois.
+        "line" => return Ok(()),
         "link" => {
             let k = Kind::of(arg(1)).ok_or("à préciser : claude, codex ou agy")?;
             return link::set(k, true);
         }
         "unlink" => {
             for k in Kind::ALL {
-                link::set(k, false)?;
-                link::set_line(k, false)?
+                link::set(k, false)?
             }
             return Ok(());
         }
@@ -478,13 +480,6 @@ fn hook(k: Kind, v: &Value) {
     else {
         return;
     };
-    if k == Kind::Codex
-        && v["hook_event_name"] == "Stop"
-        && let Some(p) = v["transcript_path"].as_str()
-        && let Some(q) = tail(Path::new(p)).and_then(|t| codex_quotas(&t, start))
-    {
-        keep(&dir(), k, q)
-    }
     let Ok(what) = step(k, v) else { return };
     let place = v["cwd"]
         .as_str()
@@ -546,6 +541,7 @@ fn note(
     // Suivi à la main, le programme qui appelle n'est pas forcément celui qui travaille.
     let own = up.iter().position(|x| !shell(&x.1)).unwrap_or(0);
     let env = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
+    let t3 = t3::hosts(&up);
     let a = Agent {
         id: id.into(),
         who: who.into(),
@@ -562,7 +558,9 @@ fn note(
         tab: env("KONSOLE_DBUS_SERVICE")
             .zip(env("KONSOLE_DBUS_WINDOW"))
             .zip(env("KONSOLE_DBUS_SESSION"))
-            .map(|((a, b), c)| [a, b, c]),
+            .map(|((a, b), c)| [a, b, c])
+            .filter(|_| !t3),
+        t3,
     };
     let quiet = same.is_some();
     save_private(&p, &a);
@@ -574,165 +572,6 @@ fn note(
 pub fn ring() {
     if !cfg!(test) {
         crate::sys::send("stir");
-    }
-}
-
-// ---------- quotas ----------
-fn quota(
-    k: Kind,
-    name: String,
-    used: f64,
-    minutes: i64,
-    resets: Option<i64>,
-    at: DateTime<Local>,
-) -> Quota {
-    Quota {
-        who: k.name().into(),
-        name,
-        used: used.clamp(0.0, 100.0) as f32,
-        minutes,
-        resets: resets
-            .and_then(|r| DateTime::from_timestamp(r, 0))
-            .map(|r| r.with_timezone(&Local)),
-        at,
-    }
-}
-fn span(minutes: i64) -> String {
-    match minutes {
-        10080 => "Semaine".into(),
-        1440 => "Jour".into(),
-        m if m > 0 && m % 1440 == 0 => format!("{} jours", m / 1440),
-        m if m > 0 && m % 60 == 0 => format!("{} heures", m / 60),
-        _ => "Usage".into(),
-    }
-}
-/// Ce que Claude Code donne à sa ligne d'état : <https://code.claude.com/docs/en/statusline>.
-fn claude_quotas(v: &Value, at: DateTime<Local>) -> Vec<Quota> {
-    [("five_hour", 300), ("seven_day", 10080)]
-        .into_iter()
-        .filter_map(|(k, m)| {
-            let w = &v["rate_limits"][k];
-            Some(quota(
-                Kind::Claude,
-                span(m),
-                w["used_percentage"].as_f64()?,
-                m,
-                w["resets_at"].as_i64(),
-                at,
-            ))
-        })
-        .collect()
-}
-/// La même chose pour Antigravity : ce qu'il reste, par famille de modèles.
-fn agy_quotas(v: &Value, at: DateTime<Local>) -> Vec<Quota> {
-    v["quota"]
-        .as_object()
-        .into_iter()
-        .flatten()
-        .filter(|(_, q)| q["disabled"] != true)
-        .filter_map(|(n, q)| {
-            let left = q["remaining_fraction"].as_f64()?;
-            let resets = q["reset_in_seconds"].as_i64().map(|s| at.timestamp() + s);
-            Some(quota(
-                Kind::Agy,
-                n.clone(),
-                (1.0 - left) * 100.0,
-                0,
-                resets,
-                at,
-            ))
-        })
-        .collect()
-}
-/// Codex note ses limites dans le journal de la session, à chaque réponse : la dernière fait foi.
-fn codex_quotas(log: &str, at: DateTime<Local>) -> Option<Vec<Quota>> {
-    log.lines()
-        .rev()
-        .filter(|l| l.contains("\"rate_limits\""))
-        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
-        .find_map(|v| {
-            let r = &v["payload"]["rate_limits"];
-            // Certains modèles ont leur propre limite ; celle de l'abonnement s'appelle « codex ».
-            if r["limit_id"].as_str().is_some_and(|i| i != "codex") {
-                return None;
-            }
-            let q: Vec<Quota> = ["primary", "secondary"]
-                .into_iter()
-                .filter_map(|w| {
-                    let w = &r[w];
-                    let m = w["window_minutes"].as_i64().unwrap_or(0);
-                    Some(quota(
-                        Kind::Codex,
-                        span(m),
-                        w["used_percent"].as_f64()?,
-                        m,
-                        w["resets_at"].as_i64(),
-                        at,
-                    ))
-                })
-                .collect();
-            (!q.is_empty()).then_some(q)
-        })
-}
-/// La fin d'un journal, qui peut peser des dizaines de mégaoctets.
-fn tail(p: &Path) -> Option<String> {
-    use std::io::{Seek, SeekFrom};
-    let mut f = std::fs::File::open(p).ok()?;
-    let len = f.metadata().ok()?.len();
-    f.seek(SeekFrom::Start(len.saturating_sub(1 << 20))).ok()?;
-    let mut b = vec![];
-    f.take(1 << 20).read_to_end(&mut b).ok()?;
-    Some(String::from_utf8_lossy(&b).into_owned())
-}
-fn keep(dir: &Path, k: Kind, q: Vec<Quota>) {
-    if q.is_empty() {
-        return;
-    }
-    let p = dir.join(format!("quota-{}.json", k.id()));
-    let old: Vec<Quota> = peek(&p).unwrap_or_default();
-    let key = |v: &[Quota]| {
-        v.iter()
-            .map(|q| (q.name.clone(), q.used.round() as i32, q.resets))
-            .collect::<Vec<_>>()
-    };
-    if key(&old) != key(&q) {
-        save_private(&p, &q);
-        ring()
-    }
-}
-/// La ligne d'état de l'agent passe par ici : Lucarne y lit les quotas, puis laisse parler celle d'avant.
-fn line(k: Kind) {
-    let Some(b) = stdin() else { return };
-    let v: Value = serde_json::from_slice(&b).unwrap_or_default();
-    let now = Local::now();
-    let q = match k {
-        Kind::Claude => claude_quotas(&v, now),
-        Kind::Agy => agy_quotas(&v, now),
-        Kind::Codex => vec![],
-    };
-    let words: Vec<String> = q
-        .iter()
-        .map(|q| format!("{} : {:.0} %", q.name, q.used))
-        .collect();
-    keep(&dir(), k, q);
-    if let Some(c) = link::before(k) {
-        let mut p = if cfg!(windows) {
-            let mut p = std::process::Command::new("powershell");
-            p.args(["-NoProfile", "-Command", &c]);
-            p
-        } else {
-            let mut p = std::process::Command::new("sh");
-            p.args(["-c", &c]);
-            p
-        };
-        if let Ok(mut c) = p.stdin(std::process::Stdio::piped()).spawn() {
-            if let Some(mut i) = c.stdin.take() {
-                let _ = i.write_all(&b);
-            }
-            let _ = c.wait();
-        }
-    } else if k == Kind::Claude {
-        say(&words.join(" · "))
     }
 }
 
@@ -753,6 +592,7 @@ mod tests {
             pid: None,
             pids: vec![30, 20, 10],
             tab: None,
+            t3: false,
         }
     }
     #[test]
@@ -813,7 +653,7 @@ mod tests {
                 t0 + Span::seconds(s),
                 echo,
             );
-            read(&d).0.first().map(|x| (x.1.phase, x.1.since))
+            read(&d).first().map(|x| (x.1.phase, x.1.since))
         };
         let at = |s| t0 + Span::seconds(s);
         assert_eq!(
@@ -873,6 +713,29 @@ mod tests {
             None,
             "déjà sous les yeux"
         );
+        // Dans T3 Code : ce qui est prêt, qui et où ; rien si ce projet est déjà ouvert devant soi.
+        let mut t3 = Agent {
+            t3: true,
+            ..agent("b", Phase::Done)
+        };
+        let page = |t: &str| {
+            [win(
+                5,
+                &format!("{t} / Essai - T3 Code (Beta) – Helium"),
+                true,
+            )]
+        };
+        let n = news(&[], &t3, &page("autre")).unwrap();
+        assert_eq!(
+            (n.title.as_str(), n.body.as_str()),
+            ("Livrable prêt dans T3 Code", "Claude · lucarne")
+        );
+        assert_eq!(news(&[], &t3, &page("lucarne")), None);
+        (t3.phase, t3.note) = (Phase::Waits, "Demande ton accord : Bash".into());
+        assert_eq!(
+            news(&[], &t3, &[]).unwrap().title,
+            "En attente de validation"
+        );
         // Le parent le plus proche d'abord, puis le titre.
         let wins = [
             win(10, "bureau", false),
@@ -893,36 +756,5 @@ mod tests {
         assert!(a.busy(now));
         a.since = now - Span::minutes(16);
         assert!(!a.busy(now) && !agent("a", Phase::Done).busy(now));
-    }
-    #[test]
-    fn quotas() {
-        let now = Local::now();
-        let end = now.timestamp() + 3600;
-        let v = json!({"rate_limits": {"five_hour": {"used_percentage": 88.4, "resets_at": end}}});
-        let q = claude_quotas(&v, now);
-        assert_eq!((q.len(), q[0].name.as_str()), (1, "5 heures"));
-        // Quatre heures pour 88 % : la fin arrive avant l'heure qui reste.
-        let e = q[0].empty_at().unwrap();
-        assert!(e > now && e.timestamp() < end);
-        assert!(q[0].alive(now) && !q[0].alive(now + Span::hours(2)));
-        assert!(claude_quotas(&json!({}), now).is_empty());
-        let log = format!(
-            "{}\n{}\n{}\ncoupé \"rate_limits\"",
-            json!({"payload": {"type": "token_count", "rate_limits": {"primary": {"used_percent": 10.0, "window_minutes": 300, "resets_at": end}}}}),
-            json!({"payload": {"type": "token_count", "rate_limits": {"limit_id": "codex", "primary": {"used_percent": 41.0, "window_minutes": 300, "resets_at": end}, "secondary": {"used_percent": 12.0, "window_minutes": 10080, "resets_at": end}}}}),
-            json!({"payload": {"type": "token_count", "rate_limits": {"limit_id": "codex_autre", "primary": {"used_percent": 99.0, "window_minutes": 300}}}}),
-        );
-        let q = codex_quotas(&log, now).unwrap();
-        assert_eq!(
-            q.iter()
-                .map(|q| (q.name.as_str(), q.used))
-                .collect::<Vec<_>>(),
-            [("5 heures", 41.0), ("Semaine", 12.0)]
-        );
-        let q = agy_quotas(
-            &json!({"quota": {"gemini": {"remaining_fraction": 0.25, "reset_in_seconds": 60}, "x": {"remaining_fraction": 1, "disabled": true}}}),
-            now,
-        );
-        assert_eq!((q.len(), q[0].used), (1, 75.0));
     }
 }

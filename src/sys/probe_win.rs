@@ -285,14 +285,6 @@ pub fn vital(name: &str) -> bool {
     ]
     .contains(&n.as_str())
 }
-pub fn same_disk(a: &Path, b: &Path) -> bool {
-    let c = |p: &Path| {
-        p.components()
-            .next()
-            .map(|c| c.as_os_str().to_ascii_lowercase())
-    };
-    c(a) == c(b)
-}
 pub fn exe(pid: u32) -> Option<PathBuf> {
     Some(super::exe_of_pid(pid))
         .filter(|p| !p.is_empty())

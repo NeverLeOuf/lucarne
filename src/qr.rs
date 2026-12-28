@@ -1,4 +1,4 @@
-//! QR codes : ceux qu'on montre au téléphone, écrits ici, et ceux qu'on lit à l'écran, sur une photo ou à la webcam (`rqrr`).
+//! QR codes : ceux qu'on montre au téléphone, écrits ici, et ceux qu'on lit à l'écran ou sur une photo (`rqrr`).
 use egui::{Color32, CornerRadius, Painter, Rect, pos2, vec2};
 
 /// Matrice carrée d'un QR Code (`true` = module sombre).
@@ -471,17 +471,28 @@ fn read_file(path: &std::path::Path) -> Vec<String> {
         .map(|i| read(i.width(), i.height(), i.as_raw()))
         .unwrap_or_default()
 }
-/// Capture une zone (ou l'écran) et rend les QR codes qu'elle montre. Ne jamais appeler sur le thread UI.
-pub fn scan_screen() -> Result<Vec<String>, String> {
-    let all = capture_qr_text()?;
-    if all.is_empty() {
-        return Err("Aucun QR code reconnu : montre-le en grand, bien net, puis réessaie.".into());
+/// Cet ordinateur sait photographier l'écran, pas en choisir un morceau.
+const NO_ZONE: &str = "pas de cadre";
+/// Les QR codes que l'écran montre. L'écran entier d'abord : si `good` y reconnaît le sien, il n'y a rien à cadrer.
+/// Sinon on demande une zone ; `None` si l'on y renonce. Ne jamais appeler sur le thread UI.
+pub fn scan_screen(good: impl Fn(&str) -> bool) -> Result<Option<Vec<String>>, String> {
+    let mut all = capture(false)?.unwrap_or_default();
+    all.retain(|t| good(t));
+    if !all.is_empty() {
+        return Ok(Some(all));
     }
-    Ok(all)
+    const NONE: &str = "Aucun QR code de connexion à l'écran : affiche-le en grand, puis réessaie";
+    if cfg!(windows) {
+        return Err(NONE.into());
+    }
+    match capture(true) {
+        Err(e) if e == NO_ZONE => Err(NONE.into()),
+        r => r,
+    }
 }
 
 #[cfg(target_os = "linux")]
-fn capture_qr_text() -> Result<Vec<String>, String> {
+fn capture(zone: bool) -> Result<Option<Vec<String>>, String> {
     use std::process::Command;
     let stamp = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -496,12 +507,12 @@ fn capture_qr_text() -> Result<Vec<String>, String> {
     };
     let ok = if have("spectacle") {
         Command::new("spectacle")
-            .args(["-b", "-n", "-r", "-o"])
+            .args(["-b", "-n", if zone { "-r" } else { "-f" }, "-o"])
             .arg(&tmp)
             .status()
             .is_ok_and(|s| s.success())
             && tmp.is_file()
-    } else if have("grim") && have("slurp") {
+    } else if zone && have("grim") && have("slurp") {
         let geom = Command::new("slurp")
             .output()
             .ok()
@@ -519,7 +530,9 @@ fn capture_qr_text() -> Result<Vec<String>, String> {
             }
             None => false,
         }
-    } else if have("grim") {
+    } else if zone && !have("gnome-screenshot") && have("grim") {
+        return Err(NO_ZONE.into());
+    } else if !zone && have("grim") {
         Command::new("grim")
             .arg(&tmp)
             .status()
@@ -527,7 +540,7 @@ fn capture_qr_text() -> Result<Vec<String>, String> {
             && tmp.is_file()
     } else if have("gnome-screenshot") {
         Command::new("gnome-screenshot")
-            .args(["-a", "-f"])
+            .args(if zone { &["-a", "-f"][..] } else { &["-f"] })
             .arg(&tmp)
             .status()
             .is_ok_and(|s| s.success())
@@ -539,17 +552,15 @@ fn capture_qr_text() -> Result<Vec<String>, String> {
     };
     if !ok {
         let _ = std::fs::remove_file(&tmp);
-        return Err(
-            "Capture annulée. Encadre le QR code affiché sur le site puis réessaie.".into(),
-        );
+        return Ok(None);
     }
     let all = read_file(&tmp);
     let _ = std::fs::remove_file(&tmp);
-    Ok(all)
+    Ok(Some(all))
 }
 
 #[cfg(windows)]
-fn capture_qr_text() -> Result<Vec<String>, String> {
+fn capture(_: bool) -> Result<Option<Vec<String>>, String> {
     use windows::Win32::Graphics::Gdi::*;
     use windows::Win32::UI::WindowsAndMessaging::{
         GetSystemMetrics, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN,
@@ -601,7 +612,7 @@ fn capture_qr_text() -> Result<Vec<String>, String> {
             .chunks_exact(4)
             .map(|px| ((px[2] as u32 * 77 + px[1] as u32 * 150 + px[0] as u32 * 29) >> 8) as u8)
             .collect();
-        Ok(read(vw as u32, vh as u32, &luma))
+        Ok(Some(read(vw as u32, vh as u32, &luma)))
     }
 }
 

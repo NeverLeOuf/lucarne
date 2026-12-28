@@ -357,16 +357,8 @@ pub(super) fn windows(s: &S, json: &str) {
 /// Suit les fenêtres ; la bande surveillée a la hauteur réelle de la barre.
 pub(super) fn watch(c: &Config, zen: bool, screens: &[String]) {
     let z = c.zoom();
-    let side = |low: bool| {
-        let (main, pill) = (c.low_main() == low, c.low_pill() == low);
-        let top_row = !low && (c.side_top() || c.status_top() || !c.low_pill());
-        // Cachée même sans fenêtre dessous : le bord doit pouvoir l'appeler à tout moment.
-        let always = zen
-            || (main && c.mode == Show::Hidden)
-            || ((pill || top_row) && c.split && c.pill_mode == Show::Hidden);
-        json!({ "top": !low, "on": main || pill || top_row, "always": always, "band": (c.band(low) * z).round() })
-    };
-    let mut conf = json!({ "bars": screens, "sides": [side(false), side(true)], "center": (150.0 * z).round(), "delay": (c.delay.clamp(0.0, 1.0) * 1000.0).round(), "rule": match c.edge { Edge::Wide => "large", Edge::Never => "jamais", Edge::Smart => "malin" } });
+    let side = |low: bool| json!({ "top": !low, "on": true, "always": zen, "band": (c.band(low) * z).round() });
+    let mut conf = json!({ "bars": screens, "sides": [side(false), side(true)], "center": (150.0 * z).round(), "delay": 120, "rule": "malin" });
     let on = {
         let mut g = line();
         if let Some(l) = g.as_mut() {

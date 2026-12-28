@@ -20,7 +20,7 @@ fn words(t: Tip) -> &'static str {
         Tip::Hub => "Fais tourner la molette sur les onglets pour passer de l'un à l'autre.",
         Tip::Quick => "La molette sur l'icône du son règle le volume, sans rien ouvrir.",
         Tip::Edge => "Pousse la souris contre le bas de l'écran pour revoir la barre",
-        Tip::Pill => "Passe la souris ici : journée, musique, minuteur",
+        Tip::Pill => "Passe la souris ici : journée, notifications, contrôles",
     }
 }
 
@@ -49,7 +49,6 @@ impl Shell {
             Open::Search => Tip::Search,
             Open::Clip => Tip::Clip,
             Open::Hub => Tip::Hub,
-            Open::Quick => Tip::Quick,
             _ => return,
         };
         // Pendant l'accueil, une seule chose à la fois.
@@ -58,12 +57,7 @@ impl Shell {
                 let c = &self.s.get().cfg;
                 c.tip_due(tip)
             }
-            && !(o == Open::Clip && self.s.get().clips.is_empty())
-            // Les pilules montrent déjà quoi essayer : ce conseil attend qu'elles aient servi.
-            && !(o == Open::Search && {
-                let d = self.s.get();
-                d.store.known.is_empty() && !d.store.no_tips
-            });
+            && !(o == Open::Clip && self.s.get().clips.is_empty());
         if due {
             self.tips.foot = Some(tip);
             self.s.set(|c| c.tip_seen(tip))
@@ -87,12 +81,7 @@ impl Shell {
             return;
         }
         let c = &self.v.cfg;
-        let (i, tip) = if left
-            && !self.tips.said[0]
-            && c.edge != Edge::Never
-            && c.low_main()
-            && c.tip_due(Tip::Edge)
-        {
+        let (i, tip) = if left && !self.tips.said[0] && c.tip_due(Tip::Edge) {
             (0, Tip::Edge)
         } else if self.now > 20.0
             && !self.tips.said[1]
@@ -108,12 +97,11 @@ impl Shell {
         self.s.set(|c| c.tip_seen(tip));
         self.s.toast(words(tip));
     }
-    /// Le message à dire au pied du panneau ouvert : l'encoche, qui le dirait, est dessous. Le guide a sa propre ligne.
+    /// Le message à dire au pied du panneau ouvert : l'encoche, qui le dirait, est dessous.
     fn told(&self) -> Option<(&str, bool)> {
         let at = self.v.toast.as_ref()?.1;
         self.v.said().filter(|x| {
-            !matches!(self.open, Open::None | Open::Guide)
-                && (x.1 || self.tips.since.is_some_and(|t| at >= t))
+            self.open != Open::None && (x.1 || self.tips.since.is_some_and(|t| at >= t))
         })
     }
     pub(super) fn tip_h(&self, o: Open) -> f32 {

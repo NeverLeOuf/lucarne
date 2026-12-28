@@ -68,8 +68,8 @@ impl Peek {
         self.tex.get(id).map(|t| t.1.clone())
     }
     /// Demande des miniatures fraîches, au plus une fois par `every` secondes.
-    pub fn ask_thumbs(&mut self, ctx: &Context, wins: &[Win], every: f64, s: &S, v: &View) {
-        if !cfg!(target_os = "linux") || !v.cfg.previews || wins.is_empty() {
+    pub fn ask_thumbs(&mut self, ctx: &Context, wins: &[Win], every: f64, s: &S) {
+        if !cfg!(target_os = "linux") || wins.is_empty() {
             return;
         }
         let t = ctx.input(|i| i.time);
@@ -223,9 +223,7 @@ impl Shell {
         if on {
             self.peek.app = it.is_some()
         }
-        let wins: Vec<Win> = it
-            .filter(|_| self.v.cfg.previews)
-            .map_or(vec![], |i| i.wins.iter().take(5).cloned().collect());
+        let wins: Vec<Win> = it.map_or(vec![], |i| i.wins.iter().take(5).cloned().collect());
         // Première ligne : ce que c'est. Deuxième : ce qu'on peut en faire.
         let (label, hint) = label
             .split_once('\n')
@@ -291,15 +289,7 @@ impl Shell {
             u.disable()
         }
         let pn = u.painter().clone();
-        self.plate(
-            &pn,
-            5,
-            r,
-            r,
-            if wins.is_empty() { 15.0 } else { 20.0 },
-            &th,
-            0.4,
-        );
+        self.plate(&pn, r, if wins.is_empty() { 15.0 } else { 20.0 }, &th, 0.4);
         u.set_clip_rect(r.shrink(1.0));
         if let Some((ids, vol, muted)) = snd {
             let y = if wins.is_empty() {
@@ -351,7 +341,7 @@ impl Shell {
             );
         }
         if on {
-            self.peek.ask_thumbs(&ctx, &wins, 0.9, &self.s, &self.v)
+            self.peek.ask_thumbs(&ctx, &wins, 0.9, &self.s)
         }
         let Some(it) = it else { return };
         let ik = it.icon_key();
@@ -560,32 +550,4 @@ pub(super) fn notch_shape(
         p.add(m);
         p.add(Shape::line(arc, Stroke::new(0.8, c)));
     }
-}
-/// Tranche de l'encoche dépolie : un trait clair du bord de l'écran au bord de l'écran, sans toucher le haut.
-pub(super) fn notch_rim(p: &Painter, r: Rect, radius: f32, dark: bool, bottom: bool) {
-    let (edge, end, s) = if bottom {
-        (r.bottom(), r.top(), -1.0)
-    } else {
-        (r.top(), r.bottom(), 1.0)
-    };
-    let q = |c: Pos2, a: f32| c + vec2(a.cos(), s * a.sin()) * (radius - 0.5);
-    let arc = |n: usize| n as f32 / 10.0 * std::f32::consts::FRAC_PI_2;
-    let mut v = vec![pos2(r.left() + 0.5, edge + s * EAR)];
-    v.extend((0..=10).map(|n| {
-        q(
-            pos2(r.left() + radius, end - s * radius),
-            std::f32::consts::PI - arc(n),
-        )
-    }));
-    v.extend((0..=10).map(|n| {
-        q(
-            pos2(r.right() - radius, end - s * radius),
-            std::f32::consts::FRAC_PI_2 - arc(n),
-        )
-    }));
-    v.push(pos2(r.right() - 0.5, edge + s * EAR));
-    p.add(Shape::line(
-        v,
-        Stroke::new(1.0, Color32::from_white_alpha(if dark { 30 } else { 110 })),
-    ));
 }

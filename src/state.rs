@@ -120,15 +120,9 @@ pub struct Store {
     pub timer: Option<Timer>,
     pub usage: HashMap<String, u32>,
     pub recent: Vec<(String, i64)>, // « app:… », « file:… », et quand ; le dernier devant
-    pub favs: Vec<String>,          // éléments en tête de la recherche vide : « app:… », « file:… »
-    pub aliases: HashMap<String, String>, // mot tapé -> élément
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>, // la note libre de la Journée
     pub picks: HashMap<String, String>, // début de frappe -> dernier élément choisi
-    pub links: Vec<crate::launch::Link>,
-    pub texts: Vec<crate::launch::Snip>,
-    pub known: Vec<String>, // possibilités de la recherche déjà essayées
-    pub no_tips: bool,      // ne plus rien proposer d'essayer
-    pub opens: u32,         // ouvertures de la recherche, pour varier les propositions
-    pub engine: String,     // mot-clé du lien qui cherche sur le web par défaut
 }
 /// De quoi revenir sur ce qui vient d'être fait.
 #[derive(Clone)]
@@ -138,7 +132,6 @@ pub enum Back {
     Clips(Vec<ClipEntry>),
     Notifs(Vec<Notif>),
     Stash(Vec<PathBuf>),
-    Bar(Box<Config>), // la barre entière, avant d'être refaite
     Agenda(crate::agendas::Back),
 }
 /// Le temps de changer d'avis. Rien ne part vers un serveur avant.
@@ -157,6 +150,53 @@ impl Data {
 /// Ce que garde la réserve de l'encoche.
 pub const STASH: usize = 24;
 impl Store {
+    /// L'ancien bloc-notes à onglets, repris une fois dans la note de la Journée. Son fichier reste où il est.
+    fn with_notes(mut self, old: &Path) -> Store {
+        #[derive(Deserialize, Default)]
+        #[serde(default)]
+        struct Doc {
+            path: Option<PathBuf>,
+            text: String,
+            dirty: bool,
+        }
+        #[derive(Deserialize, Default)]
+        #[serde(default)]
+        struct Notes {
+            docs: Vec<Doc>,
+        }
+        if self.note.is_none()
+            && let Ok(b) = std::fs::read(old)
+            && let Ok(n) = serde_json::from_slice::<Notes>(&b)
+        {
+            // Un vrai fichier déjà enregistré est à sa place : seuls les brouillons viennent.
+            let v: Vec<&str> = n
+                .docs
+                .iter()
+                .filter(|d| d.path.is_none() || d.dirty)
+                .map(|d| d.text.trim())
+                .filter(|t| !t.is_empty())
+                .collect();
+            if !v.is_empty() {
+                self.note = Some(v.join("\n\n"))
+            }
+        }
+        self
+    }
+    /// Ajoute un texte au bout de la note, une seule fois.
+    pub fn jot(&mut self, s: &str) {
+        let s = s.trim_end().replace("\r\n", "\n");
+        if s.is_empty() {
+            return;
+        }
+        let n = self.note.get_or_insert_default();
+        // Des lignes entières : « lait » s'ajoute même si « laitue » y est.
+        if !format!("\n{n}\n").contains(&format!("\n{s}\n")) {
+            if !n.trim().is_empty() {
+                n.push_str("\n\n")
+            }
+            n.push_str(&s)
+        }
+    }
     /// Garde un fichier dans la réserve, le plus récent devant.
     pub fn keep(&mut self, f: PathBuf) {
         if !self.stash.contains(&f) {
@@ -287,29 +327,6 @@ pub struct Night {
     pub paused: bool,
     pub day: bool,
     pub next: i64,
-}
-/// Suivre le soleil, ou s'en tenir à une version. `Own` : ce qu'il y avait avant Lucarne.
-#[cfg(target_os = "linux")]
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub enum Pick {
-    Auto,
-    Light,
-    Dark,
-    #[default]
-    Own,
-}
-/// Cycle jour et nuit du bureau. Couleurs chaudes : `Auto` le soir, `Dark` toujours, `Light` jamais.
-#[cfg(target_os = "linux")]
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct Cycle {
-    pub sun: bool,
-    pub theme: Pick,
-    pub warm: Pick,
-    pub heat: u32,
-    pub wall: Option<Pick>,
-    pub light: String,
-    pub dark: String,
-    pub changed: bool,
 }
 /// Une application qui joue du son.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -458,7 +475,6 @@ pub struct Stats {
 pub enum Cmd {
     Search,
     Launcher, // la grille d'applications, sur la touche Super
-    Switch,
     Clip,
     Hub,
     Quick,
@@ -471,21 +487,20 @@ pub enum Cmd {
     Music,
     Desks,
     Codes,
+    Scanned, // un QR code lu à l'écran laisse une suite : la page des codes revient
     Phone,
     Link, // l'assistant qui relie un agenda
     Guide,
     Agents,
-    Stir, // un agent IA a changé d'état : ne concerne que son service
-    Studio,
+    Stir,               // un agent IA a changé d'état : ne concerne que son service
     Send(Vec<PathBuf>), // le panneau Téléphone, avec ces fichiers
-    Do(char),           // lettre du guide
+    Do(char),           // un raccourci, par sa lettre
     App(usize),         // n-ième icône de la barre
 }
 impl Cmd {
-    pub const ALL: [(&'static str, Cmd); 21] = [
+    pub const ALL: [(&'static str, Cmd); 19] = [
         ("search", Cmd::Search),
         ("launcher", Cmd::Launcher),
-        ("switch", Cmd::Switch),
         ("clip", Cmd::Clip),
         ("hub", Cmd::Hub),
         ("quick", Cmd::Quick),
@@ -503,7 +518,6 @@ impl Cmd {
         ("codes", Cmd::Codes),
         ("phone", Cmd::Phone),
         ("agenda", Cmd::Link),
-        ("studio", Cmd::Studio),
     ];
     pub fn parse(s: &str) -> Option<Cmd> {
         if let Some(c) = s.strip_prefix("do-").and_then(|c| c.chars().next()) {
@@ -544,7 +558,6 @@ pub enum Action {
     Seek(f64),           // secondes
     Awake(bool),         // ni veille ni verrouillage automatiques
     Quiet(bool),         // ne pas déranger
-    Pick,                // pipette
     Wifi(bool),
     Bluetooth(bool),
     Brightness(f32),
@@ -601,14 +614,7 @@ pub struct Data {
     pub link: crate::agendas::Link, // où en est la connexion d'un compte
     pub agenda: Arc<Vec<Event>>, // ce qu'ils contiennent, réuni et trié
     pub seed: Seed,
-    pub wall: Option<Arc<crate::glass::Wall>>, // fond d'écran, pour le verre liquide
     pub prefers_dark: Option<bool>,
-    #[cfg(target_os = "linux")]
-    pub cycle: Option<Cycle>,
-    #[cfg(target_os = "linux")]
-    pub cycle_busy: bool,
-    #[cfg(target_os = "linux")]
-    pub cycle_err: Option<String>,
     pub still: bool,                    // le système demande de couper les animations
     pub zen: bool,                      // tout est caché jusqu'à nouvel ordre
     pub screens: Vec<String>,           // écrans qui portent une barre
@@ -631,7 +637,6 @@ pub struct Data {
     pub media_pos: (f64, Option<Instant>),
     pub lyrics: Arc<Vec<(f64, String)>>,
     pub lyric_state: u8, // 1 recherche, 2 introuvables, 3 pas de réponse
-    pub guide_key: String,
     pub status: Status,
     pub streams: Vec<Stream>,
     pub outputs: Vec<(String, String, bool)>, // identifiant, nom, en cours
@@ -640,21 +645,17 @@ pub struct Data {
     pub want: u8, // qui regarde les mesures : 0 personne, 1 la barre, 2 un panneau détaillé
     pub blur: bool, // le compositeur sait flouter ce qu'il y a derrière
     pub looks: HashMap<usize, (u8, bool)>, // la même chose, barre par barre
-    pub screen: Arc<crate::screen::Day>, // temps d'écran du jour
-    pub away: bool, // plus personne devant l'écran ; suivi seulement pour le temps d'écran
-    pub want_net: bool, // panneau rapide ouvert
+    pub want_net: bool, // les contrôles sont ouverts
     pub weather: Option<Weather>,
     pub weather_err: Option<String>,
     pub rates: Rates,
     pub notifs: Vec<Notif>,
     pub notif_seq: u64,
-    pub vault: Arc<crate::vault::Vault>,   // codes à 6 chiffres
-    pub mail: Arc<crate::mail::MailState>, // codes de connexion reçus par e-mail
+    pub vault: Arc<crate::vault::Vault>, // codes à 6 chiffres
     pub clips: VecDeque<ClipEntry>,
     pub caught: Option<crate::vault::Caught>, // lien de double authentification copié, proposé au coffre
     pub share: Arc<crate::share::Share>,      // échanges avec le téléphone
-    /// Police essayée au survol, jamais enregistrée ; l'heure où l'essai s'arrête quand il vient d'une autre fenêtre.
-    pub font_try: Option<(crate::fonts::Face, Option<Instant>)>,
+    pub mirror: Option<Option<String>>,       // l'écran de l'iPhone : absent, éteint ou allumé
     pub unveil: bool, // « Montrer quand même », jusqu'à la fin de ce partage
     pub picked_color: Option<(u8, u8, u8)>, // dernière couleur capturée via /couleur
     pub own_copy: Option<String>,
@@ -666,14 +667,11 @@ pub struct Data {
     pub cmds: Vec<Cmd>,
     pub drag: crate::shelf::Drag,
     pub shelf: Arc<crate::shelf::Shelf>, // le dernier dépôt, et ce qu'on en fait
-    pub ai: Arc<crate::ai::Ai>,
     pub awake: bool,
     pub quiet: bool,
     pub agents: Arc<crate::agents::Agents>,
-    pub mcp: Arc<crate::mcp::Mcp>, // ce que les assistants IA ont demandé
     pub toast: Option<(String, Instant)>,
     pub back: Option<(Instant, Back)>, // ce que le dernier message permet d'annuler
-    pub squeezed: Vec<String>,         // demandé dans les réglages, mais sans place à l'écran
     #[cfg_attr(not(windows), allow(dead_code))]
     pub update: crate::update::Update,
 }
@@ -701,7 +699,7 @@ pub type S = Arc<Shared>;
 impl Data {
     /// L'écran est vu par d'autres : codes, notifications et notes se cachent, sauf si on vient de dire non.
     pub fn veiled(&self) -> bool {
-        self.cfg.discreet && !self.unveil && !self.status.seen_by.is_empty()
+        !self.unveil && !self.status.seen_by.is_empty()
     }
     /// Ceux qui voient l'écran. « Montrer quand même » ne vaut que pour eux : un nouveau venu remet le masque.
     #[cfg(any(target_os = "linux", test))]
@@ -711,22 +709,14 @@ impl Data {
         self.status.seen_by = v;
         new
     }
-    /// La police à montrer : celle qu'on essaie, sinon celle des réglages.
-    pub fn font(&self) -> crate::fonts::Face {
-        match &self.font_try {
-            Some((f, end)) if end.is_none_or(|t| t > Instant::now()) => f.clone(),
-            _ => self.cfg.font.clone(),
-        }
-    }
 }
 impl Shared {
     pub fn new() -> S {
         let file = File::open(crate::config::path());
         let d = Data {
             cfg: file.first(),
-            store: load(&store_path()),
+            store: load::<Store>(&store_path()).with_notes(&data_dir().join("notes.json")),
             feeds: crate::agendas::load_feeds(),
-            ai: crate::ai::load_ai(),
             prefers_dark: None,
             ..Default::default()
         };
@@ -869,7 +859,6 @@ impl Shared {
                     .collect();
                 d.store.stash = new.into_iter().chain(v).take(STASH).collect()
             }
-            Back::Bar(old) => self.set(|c| *c = *old),
             Back::Agenda(b) => crate::agendas::undo(self, b),
         }
         self.save_soon();
@@ -1068,6 +1057,33 @@ pub fn find_code(text: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// Les brouillons de l'ancien bloc-notes deviennent la note, une fois ; les vrais fichiers restent des fichiers.
+    #[test]
+    fn notes_reprises() {
+        let f = std::env::temp_dir().join(format!("lucarne-notes-{}.json", std::process::id()));
+        let old = r#"{"docs":[{"path":null,"text":"Courses\n- lait"},{"path":"/a.txt","text":"déjà rangé"},{"path":"/b.txt","text":"pas enregistré","dirty":true},{"text":"  "}],"cur":0}"#;
+        assert!(std::fs::write(&f, old).is_ok());
+        let mut s = Store::default().with_notes(&f);
+        assert_eq!(s.note.as_deref(), Some("Courses\n- lait\n\npas enregistré"));
+        s.jot("Une idée\n");
+        s.jot("Une idée");
+        assert!(
+            s.note
+                .as_deref()
+                .is_some_and(|n| n.ends_with("enregistré\n\nUne idée"))
+        );
+        s.jot("Une");
+        assert!(
+            s.note
+                .as_deref()
+                .is_some_and(|n| n.ends_with("Une idée\n\nUne"))
+        );
+        // Vidée exprès, elle ne revient pas.
+        s.note = Some(String::new());
+        assert_eq!(s.with_notes(&f).note.as_deref(), Some(""));
+        assert_eq!(std::fs::read_to_string(&f).ok().as_deref(), Some(old));
+        let _ = std::fs::remove_file(f);
+    }
     #[test]
     fn codes() {
         assert_eq!(

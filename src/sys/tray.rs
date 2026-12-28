@@ -95,12 +95,10 @@ pub fn start(s: &S) {
         let key = |g: &Config, zen: bool, on: &[String]| {
             (
                 format!(
-                    "{} {} {:?} {} {} {:?} {:?}",
+                    "{} {:?} {} {:?} {:?}",
                     g.zoom(),
-                    g.delay,
-                    g.edge,
-                    g.layout(),
-                    g.bar_h(),
+                    g.style,
+                    g.corner,
                     g.mode,
                     g.pill_mode
                 ),
@@ -745,6 +743,10 @@ pub fn replace_panel(on: bool) -> Result<(), String> {
     let _guard = PANEL_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     if on && STOPPING.load(std::sync::atomic::Ordering::SeqCst) {
         return Ok(());
+    }
+    // Son « pop » et son panneau de volume partent et reviennent avec elle.
+    if let Err(e) = super::osd::yields(on) {
+        eprintln!("lucarne : son de Plasma : {e}")
     }
     let f = saved_path();
     let keys = |a: &zbus::blocking::Proxy<'static>, id: &[&str; 4]| -> Vec<i32> {

@@ -1,13 +1,10 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 mod agendas;
 mod agents;
-mod ai;
 mod caldav;
 mod color;
 mod config;
-mod errand;
 mod fonts;
-mod glass;
 mod google;
 mod guard;
 mod haptic;
@@ -18,11 +15,9 @@ mod ics;
 mod index;
 mod knobs;
 mod launch;
-mod mail;
-mod mcp;
+mod mirror;
 mod qr;
 mod query;
-mod screen;
 mod services;
 mod share;
 mod shelf;
@@ -37,22 +32,15 @@ mod tools;
 mod ui;
 mod update;
 mod vault;
-#[cfg(target_os = "linux")]
-mod webcam;
 mod wifi;
 
 const HELP: &str = "lucarne                     lance la barre
-lucarne search|launcher|switch|clip|hub|quick|calendar|monitor|desks|agents|codes
-                   |phone|prefs|close|quit
+lucarne search|launcher|hub|quick|calendar|clip|desks|agents|codes|phone|prefs
+                   |close|quit
                             pilote la barre en cours
-lucarne files [dossier]     explorateur (« files --rendre » rend sa place à celui d'avant)
 lucarne tasks               moniteur (« tasks carte:memoire » : à cette page)
-lucarne notes [fichier]     bloc-notes
-lucarne calc                calculatrice
-lucarne photos [image]      visionneuse
 lucarne settings            réglages
 lucarne agent …             suit un agent IA (détail : lucarne agent)
-lucarne mcp                 répond aux assistants IA (à autoriser dans les réglages)
 lucarne hotkey [restore]    donne Alt+Espace à Lucarne, ou le rend
 lucarne remove              retire ce que l'AppImage a posé, garde notes et réglages
 lucarne --version           version
@@ -86,15 +74,16 @@ fn main() {
         #[cfg(target_os = "linux")]
         Some("remove") => sys::appimage::remove(),
         #[cfg(target_os = "linux")]
-        Some("files") if a.get(1).is_some_and(|x| x == "--rendre") => {
-            sys::desk::manager(Some(false)).map(|_| ())
+        // Lucarne a eu son explorateur : un dossier qu'on lui confie encore va à celui du bureau.
+        Some("files") => {
+            sys::desk::hand_back();
+            a.get(1)
+                .filter(|x| *x != "--rendre")
+                .map_or(Ok(()), |p| sys::open(std::path::Path::new(p)))
         }
         Some("agent") => agents::command(&a[1..]),
-        Some("mcp") => mcp::serve(),
         Some("settings") if sys::send("prefs") => Ok(()),
-        Some(t @ ("files" | "tasks" | "notes" | "calc" | "photos" | "settings")) => {
-            tools::run(t, a.get(1).map_or("", String::as_str))
-        }
+        Some(t @ ("tasks" | "settings")) => tools::run(t, a.get(1).map_or("", String::as_str)),
         #[cfg(target_os = "linux")]
         Some("kde") => sys::replace_panel(false),
         Some("hotkey") => sys::alt_space(a.get(1).is_none_or(|x| x != "restore")),

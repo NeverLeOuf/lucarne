@@ -12,7 +12,7 @@ Avant d'écrire la moindre ligne, tout agent raisonne comme un *Principal Produc
 ## 1. Vision & Intention
 - **Shell de bureau ultime** (barre des tâches, encoche dynamique, `Alt+Espace`, outils intégrés) pour Linux (KDE Plasma 6 Wayland) et Windows 11.
 - « Faire ce que Windows 11 aurait dû être » : fluide, dynamique, utile, léger, beau. À terme, remplacer la barre KDE du bas.
-- **Double cible** : aussi évident au premier clic pour un novice (onboarding interactif, presets clairs, langage humain) que puissant pour un power-user.
+- **Double cible** : aussi évident au premier clic pour un novice (accueil court, trois styles clairs, langage humain) que puissant pour un power-user.
 
 ## 2. Règles Rust & Performance
 - **Zéro blocage sur le thread UI (`Shell`, budget < 16,67 ms/frame)** : aucun I/O disque, aucune recherche synchrone et aucune attente presse-papiers bloquante sur le thread UI.
@@ -35,8 +35,9 @@ Avant d'écrire la moindre ligne, tout agent raisonne comme un *Principal Produc
   *(Appliquer strictement leurs principes de design, d'interaction et d'accessibilité au rendu natif Rust de Lucarne.)*
 - **Échelle stricte** : espacements (`4`, `8`, `12`, `16`, `24`, `32`, `48px`) et rayons (`8`, `12`, `16px`, `full`).
 - **Typographie** : `tabular-nums` obligatoire sur tous les chiffres.
-- **Lisibilité d'abord** : des mots plutôt que des icônes muettes, taille réglable, guide des raccourcis.
-- **Progressive Disclosure** : distinction claire entre mode Essentiel et mode Avancé ; pas de chiffres système affichés en permanence (ils vivent dans l'onglet Système de l'encoche).
+- **Lisibilité d'abord** : des mots plutôt que des icônes muettes, taille réglable, « ? » dans la recherche pour tout ce que Lucarne sait faire.
+- **Test du Scalpel** : chaque fonction gagne sa place par son usage quotidien ; à doute égal, retirer. Trois onglets dans l'encoche (Journée, Notifications, Contrôles), une seule page de réglages, un seul champ par geste. Un nouveau réglage doit d'abord prouver qu'aucune bonne valeur d'office ne suffit.
+- **Progressive Disclosure** : l'évident d'abord, le détail derrière un « › » ; pas de chiffres système affichés en permanence (l'état du PC tient en une phrase dans les Contrôles, le reste vit dans le Moniteur).
 - **Motion** : animations interruptibles respectant `prefers-reduced-motion`.
 - **Critères de validation UI** : Swap Test, Freeze Test et Hygiène au repos.
 

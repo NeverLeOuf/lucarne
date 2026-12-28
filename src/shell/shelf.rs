@@ -59,9 +59,8 @@ fn job(j: Job) -> &'static str {
         Job::Webp => "En WebP",
         Job::Read => "Copier le texte",
         Job::Blur => "Flouter",
-        Job::Sum => "Résumer",
-        Job::Translate => "Traduire",
         Job::Agenda => "Ajouter à mes rendez-vous",
+        Job::Accounts => "Ajouter les codes 2FA",
     }
 }
 
@@ -89,7 +88,8 @@ impl Panel for Shelf {
             (_, Some(Out::Files(..))) => 48.0 + ROW,
             (_, Some(Out::Text(..))) => TEXT + ROW,
             (_, Some(Out::Done(_))) => 48.0 + ROW,
-            (_, Some(Out::Bad(_))) => 56.0,
+            (_, Some(Out::Keys(..))) => 72.0, // les clés sont au coffre : il n'y a plus qu'à choisir le sort de l'image
+            (_, Some(Out::Bad(_))) => 88.0,
             _ => 0.0,
         };
         vec2(
@@ -263,7 +263,7 @@ fn magnet(ui: &mut Ui, r: Rect, cx: &mut Cx) -> Vec<(Rect, String)> {
         Kind::Text => (
             ic::TEXT_AA,
             "Dépose le texte ici",
-            "Pour le résumer ou le traduire",
+            "Pour le copier plus tard ou en faire une note",
         ),
         Kind::File => (
             ic::TRAY,
@@ -477,33 +477,17 @@ impl Shelf {
         let row = |y: f32| Rect::from_min_size(pos2(b.left(), y), vec2(b.width(), 32.0));
         // Ce qu'on peut en faire.
         let jobs = x.jobs();
-        let wants_ai = jobs.first().is_some_and(|j| j.needs_ai());
-        if wants_ai && !cx.s.get().ai.ready() {
-            let q = row(y);
-            text_clip(
-                &p,
-                q.left_center(),
-                Align2::LEFT_CENTER,
-                "Résumer, traduire : il faut une IA",
-                regular(13.0),
-                t.dim,
-                q.width() - 140.0,
-            );
-            if act(
-                ui,
-                q.with_min_x(q.right() - 128.0),
-                "Choisir une IA",
-                true,
-                cx,
-            ) {
-                cx.ask(Ask::Settings("Données"))
-            }
-            y += ROW;
-        } else if !jobs.is_empty() {
+        if !jobs.is_empty() {
             let hit = acts(
                 ui,
                 row(y),
-                &jobs.iter().map(|j| job(*j)).collect::<Vec<_>>(),
+                &jobs
+                    .iter()
+                    .map(|j| match j {
+                        Job::Accounts if x.about.starts_with("1 ") => "Ajouter le code 2FA",
+                        j => job(*j),
+                    })
+                    .collect::<Vec<_>>(),
                 x.busy.is_none(),
                 cx,
             );
@@ -518,7 +502,9 @@ impl Shelf {
             y += ROW;
         }
         // Ce qui vaut pour tout.
-        if let Some(f) = first {
+        if matches!(x.out, Some(Out::Keys(..))) {
+            y -= ROW
+        } else if let Some(f) = first {
             match acts(ui, row(y), &["Copier", "Ouvrir", "Montrer"], false, cx) {
                 Some(0) => copy_files(&x.files, cx),
                 Some(1) => cx.s.act(Action::Open(f.clone())),
@@ -546,21 +532,6 @@ impl Shelf {
                 semi(13.0),
                 t.text,
             );
-            if j.needs_ai() {
-                let ai = cx.s.get().ai.clone();
-                text(
-                    &p,
-                    pos2(b.right(), y + 14.0),
-                    Align2::RIGHT_CENTER,
-                    if ai.here() {
-                        "Sur ce PC".into()
-                    } else {
-                        format!("Envoyé à {}", ai.who.name())
-                    },
-                    regular(12.0),
-                    t.dim,
-                );
-            }
             // Une lueur qui passe : le travail avance, sans dire de combien.
             let bar = Rect::from_min_size(pos2(b.left(), y + 32.0), vec2(b.width(), 3.0));
             rr(&p, bar, FULL, t.raised);
@@ -594,13 +565,9 @@ impl Shelf {
                     t.text,
                 );
                 if let Some(job) = x.last {
-                    let q = Rect::from_min_size(pos2(b.left() + 28.0, y + 44.0), vec2(96.0, 28.0));
+                    let q = Rect::from_min_size(pos2(b.left() + 28.0, y + 48.0), vec2(96.0, 28.0));
                     if cx.chip(ui, q, "Réessayer", "depot-encore") {
                         crate::shelf::start(cx.s, job)
-                    }
-                    let q = Rect::from_min_size(pos2(q.right() + 8.0, q.top()), vec2(112.0, 28.0));
-                    if job.needs_ai() && cx.chip(ui, q, "Régler mon IA", "depot-ia") {
-                        cx.ask(Ask::Ai(Slot::Pill))
                     }
                 }
             }
@@ -623,7 +590,73 @@ impl Shelf {
                     b.width() - 28.0,
                 );
                 if acts(ui, row(y + 40.0), &["Voir mes rendez-vous"], true, cx).is_some() {
-                    cx.go(Open::Calendar)
+                    cx.ask(Ask::Day(cx.clock.date_naive()))
+                }
+            }
+            Some(Out::Keys(say, whole)) => {
+                text(
+                    &p,
+                    pos2(b.left() + 9.0, y + 16.0),
+                    Align2::CENTER_CENTER,
+                    ic::CHECK,
+                    icon(18.0),
+                    t.accent,
+                );
+                text_clip(
+                    &p,
+                    pos2(b.left() + 28.0, y + 16.0),
+                    Align2::LEFT_CENTER,
+                    say,
+                    semi(13.0),
+                    t.text,
+                    b.width() - 28.0,
+                );
+                let one = x.keys.len() < 2;
+                let image = x.keys.iter().all(|f| desk::picture(f));
+                let (why, drop) = match (image, one) {
+                    (true, true) => (
+                        "Cette image montre encore tes clés à qui l'ouvre.",
+                        "Supprimer l'image",
+                    ),
+                    (true, false) => (
+                        "Ces images montrent encore tes clés à qui les ouvre.",
+                        "Supprimer les images",
+                    ),
+                    (false, true) => (
+                        "Ce fichier montre encore tes clés à qui l'ouvre.",
+                        "Supprimer le fichier",
+                    ),
+                    _ => (
+                        "Ces fichiers montrent encore tes clés à qui les ouvre.",
+                        "Supprimer les fichiers",
+                    ),
+                };
+                let keep = if one { "Garder" } else { "Tout garder" };
+                // Tout n'a pas pu être repris : l'original est alors le seul à porter le reste.
+                let (why, names) = if *whole {
+                    (why, [drop, keep])
+                } else {
+                    (
+                        "Garde l'original : il porte des comptes que le coffre ne gère pas.",
+                        [keep, drop],
+                    )
+                };
+                text_clip(
+                    &p,
+                    pos2(b.left() + 28.0, y + 36.0),
+                    Align2::LEFT_CENTER,
+                    why,
+                    regular(12.0),
+                    t.dim,
+                    b.width() - 28.0,
+                );
+                if let Some(i) = acts(ui, row(y + 60.0), &names, true, cx) {
+                    if names[i] == drop {
+                        desk::erase(cx.s)
+                    } else {
+                        desk::settle(cx.s)
+                    }
+                    cx.go(Open::None)
                 }
             }
             Some(Out::Files(v, say)) => {
@@ -699,18 +732,15 @@ impl Shelf {
                                 .selectable(false),
                         );
                     });
-                // Un texte lu dans une image se résume ou se traduit à son tour.
-                let more = x.what() == What::Images && cx.s.get().ai.ready();
-                let names: &[&str] = if more {
-                    &["Copier", "En note", "Résumer", "Traduire"]
-                } else {
-                    &["Copier ce texte", "En faire une note"]
-                };
-                match acts(ui, row(y + TEXT - 8.0), names, true, cx) {
+                match acts(
+                    ui,
+                    row(y + TEXT - 8.0),
+                    &["Copier ce texte", "En faire une note"],
+                    true,
+                    cx,
+                ) {
                     Some(0) => copy(s, cx),
                     Some(1) => note(s, cx),
-                    Some(2) => desk::start(cx.s, Job::Sum),
-                    Some(3) => desk::start(cx.s, Job::Translate),
                     _ => {}
                 }
             }
@@ -774,7 +804,7 @@ impl Shell {
         let landed = std::mem::take(&mut self.pieces.shelf.landed);
         if landed {
             // Déposé pendant qu'on écrit ailleurs dans la barre : il attend dans la réserve, sans couper la frappe.
-            if self.open != Open::Shelf && !self.modal() {
+            if self.open != Open::Shelf && (!self.modal() || self.open == Open::Phone) {
                 self.set_open(Open::Shelf)
             }
             self.pieces.shelf.called = false;
@@ -826,7 +856,7 @@ impl Shell {
             self.pieces.shelf.leave = None;
             return;
         }
-        let wait = if self.v.shelf.out.is_some() {
+        let wait = if self.v.shelf.out.is_some() || !self.v.shelf.keys.is_empty() {
             20.0
         } else {
             4.0

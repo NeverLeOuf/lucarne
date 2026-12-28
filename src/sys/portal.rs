@@ -70,10 +70,6 @@ pub fn pick_file(title: &str) -> Result<Option<PathBuf>, String> {
 pub fn pick_dir(title: &str) -> Result<Option<PathBuf>, String> {
     choose("OpenFile", title, &[("directory", true.into())])
 }
-/// Fait choisir où enregistrer ; le bureau demande lui-même avant de remplacer un fichier.
-pub fn pick_save(title: &str, name: &str) -> Result<Option<PathBuf>, String> {
-    choose("SaveFile", title, &[("current_name", name.into())])
-}
 fn choose(
     method: &str,
     title: &str,

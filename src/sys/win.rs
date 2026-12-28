@@ -181,9 +181,6 @@ unsafe extern "system" fn wndproc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRES
 }
 
 // ---------- raccourcis ----------
-pub fn alt_held() -> bool {
-    unsafe { GetAsyncKeyState(VK_MENU.0 as i32) < 0 }
-}
 /// Touche muette : évite que Windows ouvre le menu Démarrer ou active la barre de menus.
 fn mask() {
     let k = |f| INPUT {
@@ -253,9 +250,7 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                 }
             } else if down {
                 ALONE.store(false, Relaxed);
-                let c = if alt && vk == VK_TAB {
-                    Some(Cmd::Switch)
-                } else if alt && vk == VK_SPACE {
+                let c = if alt && vk == VK_SPACE {
                     Some(Cmd::Search)
                 } else if WIN.load(Relaxed)
                     && vk == VK_V
@@ -350,7 +345,7 @@ pub fn shield(f: &eframe::Frame, on: bool) {
 }
 
 // ---------- fenêtre de la barre ----------
-pub fn host_window(f: &eframe::Frame, bottom: bool, keep: (bool, bool), px: [f32; 2]) {
+pub fn host_window(f: &eframe::Frame, keep: (bool, bool), px: [f32; 2]) {
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
     let Ok(RawWindowHandle::Win32(h)) = f.window_handle().map(|h| h.as_raw()) else {
         return;
@@ -359,7 +354,7 @@ pub fn host_window(f: &eframe::Frame, bottom: bool, keep: (bool, bool), px: [f32
     HWND_BAR.store(h, Relaxed);
     super::drag::accept(hw(h));
     static DONE: [AtomicIsize; 2] = [AtomicIsize::new(-1), AtomicIsize::new(-1)];
-    reserve(h, &DONE[0], bottom, keep.0, px[0] as i32);
+    reserve(h, &DONE[0], true, keep.0, px[0] as i32);
     // Windows ne donne qu'un bord par fenêtre : celui du haut passe par une fenêtre invisible, créée la première fois qu'il sert.
     if keep.1 && HWND_TOP_EDGE.load(Relaxed) == 0 {
         let t = unsafe {
@@ -519,8 +514,6 @@ pub fn start(s: &S) {
         }
     });
     spawn("keys", keys);
-    let c = s.clone();
-    spawn("demandes", move || super::ask_win::listen(&c));
     for (n, f) in [
         ("windows", win_loop as fn(&S)),
         ("status", super::sound_win::status_loop),
@@ -1309,16 +1302,6 @@ pub fn pick_dir(title: &str) -> Result<Option<PathBuf>, String> {
         shown(&d, title)
     }
 }
-/// Fait choisir où enregistrer ; Windows demande lui-même avant de remplacer un fichier.
-pub fn pick_save(title: &str, name: &str) -> Result<Option<PathBuf>, String> {
-    unsafe {
-        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
-        let d: IFileSaveDialog = CoCreateInstance(&FileSaveDialog, None, CLSCTX_ALL)
-            .map_err(|e| e.message().to_string())?;
-        let _ = d.SetFileName(&HSTRING::from(name));
-        shown(&d, title)
-    }
-}
 fn shown(d: &IFileDialog, title: &str) -> Result<Option<PathBuf>, String> {
     unsafe {
         let _ = d.SetTitle(&HSTRING::from(title));
@@ -1548,7 +1531,6 @@ pub fn act(s: &S, a: Action) -> Result<(), String> {
         Action::Output(id) => {
             super::headset::output(&id).or_else(|_| shell_open("ms-settings:sound", None))
         }
-        Action::Pick => Err("Pas de pipette sous Windows pour l'instant".into()),
         Action::Shots(_) => Err("Pas d'aperçu des fenêtres sous Windows pour l'instant".into()),
         Action::TrayScroll(..) | Action::TrayMenu(..) | Action::TrayPick(..) => {
             Err("Sous Windows, ces icônes n'ont que des clics".into())
@@ -1572,6 +1554,13 @@ pub fn act(s: &S, a: Action) -> Result<(), String> {
 }
 pub fn open(p: &Path) -> Result<(), String> {
     shell_open(&p.to_string_lossy(), None)
+}
+/// Le montre dans l'explorateur, choisi parmi les autres.
+pub fn reveal(p: &Path) -> Result<(), String> {
+    let mut c = Command::new("explorer.exe");
+    // L'explorateur lit lui-même sa ligne : le chemin reste entre guillemets après la virgule.
+    std::os::windows::process::CommandExt::raw_arg(&mut c, format!("/select,\"{}\"", p.display()));
+    detach(c)
 }
 pub fn terminal(dir: &Path) -> Result<(), String> {
     let mut c = Command::new("wt.exe");
@@ -1807,12 +1796,6 @@ pub fn icon(name: &str, px: u32) -> Option<egui::ColorImage> {
 }
 
 // ---------- apparence ----------
-pub fn wall_stamp() -> Option<std::time::SystemTime> {
-    None
-}
-pub fn plain_wall() -> bool {
-    true
-}
 pub fn wallpaper() -> Option<PathBuf> {
     let mut b = [0u16; 1024];
     unsafe {

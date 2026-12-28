@@ -916,11 +916,11 @@ impl Link {
             agendas::cancel(cx.s);
             self.way = Way::Pick;
             // Pendant l'accueil, c'est lui qui reprend ; sinon, ce qu'on vient d'ajouter.
-            cx.go(if cx.v.cfg.welcomed {
-                Open::Calendar
+            if cx.v.cfg.welcomed {
+                cx.ask(Ask::Day(cx.clock.date_naive()))
             } else {
-                Open::None
-            })
+                cx.go(Open::None)
+            }
         }
         y + 36.0
     }

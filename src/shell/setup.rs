@@ -6,7 +6,6 @@ use super::{
 };
 use crate::{
     agents::link::{self, Kind},
-    ai::{self, Ai, Who},
     config::{Answer, Step},
 };
 use std::sync::Mutex;
@@ -20,33 +19,26 @@ pub(super) struct Setup {
     pub plan: Vec<Step>,
     pub at: usize,
     town: String,
-    key: String,
     fault: Option<String>,
     pub found: Option<Arc<Mutex<Option<Vec<Kind>>>>>, // agents trouvés sur ce PC ; rien : on cherche encore
 }
 impl Setup {
     pub fn new(plan: Vec<Step>) -> Setup {
-        let mut s = Setup::default();
-        s.plan = plan;
-        s
+        Setup {
+            plan,
+            ..Default::default()
+        }
     }
     fn step(&self) -> Option<Step> {
         self.plan.get(self.at).copied()
     }
 }
-impl Drop for Setup {
-    fn drop(&mut self) {
-        // Une clé vaut un mot de passe : elle ne reste pas en mémoire.
-        zeroize::Zeroize::zeroize(&mut self.key);
-    }
-}
-
 /// Déjà en place, d'ici ou des réglages : rien à demander.
 fn settled(step: Step, d: &Data) -> bool {
     match step {
         Step::Day => (d.cfg.weather && !d.cfg.city.is_empty()) || !d.feeds.is_empty(),
         Step::Phone => phoned(d) || d.cfg.vault,
-        Step::Ai => d.cfg.mcp || d.ai.ready() || !d.agents.list.is_empty(),
+        Step::Ai => !d.agents.list.is_empty(),
     }
 }
 fn phoned(d: &Data) -> bool {
@@ -64,21 +56,11 @@ pub(super) fn pending(d: &Data, again: bool) -> Vec<Step> {
         .filter(|s| !settled(*s, d))
         .collect()
 }
-/// À qui est cette clé, d'après son début.
-fn owner(key: &str) -> Option<Who> {
-    if key.starts_with("sk-ant-") {
-        Some(Who::Claude)
-    } else if key.starts_with("AIza") || key.starts_with("AQ.") {
-        Some(Who::Gemini)
-    } else {
-        None
-    }
-}
 fn name(s: Step) -> &'static str {
     match s {
         Step::Day => "météo et agenda",
         Step::Phone => "téléphone et codes",
-        Step::Ai => "IA",
+        Step::Ai => "agents IA",
     }
 }
 
@@ -102,8 +84,8 @@ impl Welcome {
                 "Des fichiers sans câble, et tes codes de connexion sous la main.",
             ),
             Step::Ai => (
-                "Espace IA",
-                "« Configurer » relie ces agents à la barre. Une clé sert à résumer et traduire.",
+                "Agents IA",
+                "L'encoche dit quand ils travaillent, ont fini ou t'attendent. Rien ne quitte ce PC.",
             ),
         };
         // Tout passer, d'un clic.
@@ -214,15 +196,6 @@ impl Welcome {
                     if done { t.text } else { t.dim },
                     b.width() - 32.0,
                 );
-                enter |= entry(
-                    ui,
-                    row(1.0),
-                    0.0,
-                    ("Clé API", "Claude ou Gemini, facultative"),
-                    &mut self.setup.key,
-                    true,
-                    cx,
-                );
             }
         }
         // Le pied : trois réponses, et où l'on en est.
@@ -284,29 +257,11 @@ impl Welcome {
                 Ok(false)
             }
             Step::Ai => {
-                let key = m.key.trim().to_owned();
                 let kinds = m
                     .found
                     .as_ref()
                     .and_then(|f| f.lock().unwrap_or_else(|e| e.into_inner()).clone())
                     .unwrap_or_default();
-                if key.is_empty() && kinds.is_empty() {
-                    return Err(
-                        "Colle une clé, ou passe : tout se retrouve dans les réglages".into(),
-                    );
-                }
-                if !key.is_empty() {
-                    let who = owner(&key)
-                        .ok_or("Clé inconnue ici. Pour OpenAI et les autres : Réglages, Données")?;
-                    ai::set(
-                        cx.s,
-                        Ai {
-                            who,
-                            key,
-                            ..Default::default()
-                        },
-                    )
-                }
                 let s = cx.s.clone();
                 spawn("agents", move || {
                     for k in kinds {
@@ -471,17 +426,11 @@ impl Shell {
 mod tests {
     use super::*;
     #[test]
-    fn cles_reconnues() {
-        assert!(owner("sk-ant-x") == Some(Who::Claude) && owner("AIzaX") == Some(Who::Gemini));
-        assert!(owner("sk-proj-x").is_none() && owner("").is_none());
-    }
-    #[test]
     fn ce_qui_reste_a_proposer() {
         let s = Shared::demo();
         let mut d = s.get();
         d.cfg = Config::default();
-        (d.feeds, d.ai) = Default::default();
-        (d.share, d.agents) = Default::default();
+        (d.feeds, d.share, d.agents) = Default::default();
         assert_eq!(pending(&d, false), Step::ALL);
         assert!(pending(&d, true).is_empty(), "rien n'a été remis");
         d.cfg.answer(Step::Day, Answer::Later(0));

@@ -21,7 +21,7 @@ pub fn start(s: &S) {
         // `ready` : KWin nous montre ses fenêtres. Sans cela, se déclarer viderait les fenêtres de leurs menus pour rien.
         let (mut on, mut ready) = (false, false);
         loop {
-            let want = s.get().cfg.app_menu;
+            let want = s.get().cfg.app_menu();
             if want != on {
                 on = want;
                 // Une fois lancée, l'écoute reste : elle dort tant que KWin n'a rien à dire.
@@ -48,7 +48,7 @@ pub fn start(s: &S) {
                     };
                 }
             }
-            s.pause(Duration::from_secs(3600), |d| d.cfg.app_menu != on);
+            s.pause(Duration::from_secs(3600), |d| d.cfg.app_menu() != on);
         }
     });
 }

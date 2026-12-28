@@ -1,23 +1,28 @@
-//! Le panneau central : un sujet par onglet.
+//! Le panneau central : la journée, les notifications, les contrôles.
 use super::*;
-use crate::tools::mesures::{Kind, Page};
 use crate::{query::Intent, state::Back};
 
 /// Bande de musique de la Journée, écart compris.
 const STRIP: f32 = 66.0;
-/// Le détail qu'ouvre chaque repère de l'onglet Système, dans leur ordre.
-const PAGES: [Kind; 4] = [Kind::Cpu, Kind::Ram, Kind::Disk, Kind::Net];
 /// Minuteur de la Journée, écart compris.
 const QUICK: f32 = 48.0;
-/// Le téléphone, sous les outils, écart compris.
-const PHONE: f32 = 64.0;
+/// Les fichiers gardés sous la main, écart compris.
+const KEPT: f32 = 56.0;
+/// Le champ du bas, écart compris.
+const FIELD: f32 = 44.0;
+/// Ce qu'une note demande de plus que trois tâches.
+const PAGE: f32 = 96.0;
 
 #[derive(Default)]
 pub(super) struct Hub {
     pub tab: usize,
     left: Option<(usize, f64, f32)>, // onglet quitté, quand, et de quel côté il sort
     pub day: Option<NaiveDate>,      // jour choisi dans la Journée
+    pub month: Option<i32>,          // le mois est déplié, à tant de mois d'ici
     note: note::Note,                // ce qui est en train de s'écrire
+    ink: bool,                       // elle a le clavier
+    memo: bool,                      // la note libre, à la place des tâches
+    seen: Option<NaiveDate>,         // jour dont la liste s'est déjà placée
     line: rdv::Rdv,                  // supprimer, ou savoir pourquoi c'est impossible
     ticked: Option<(String, f64)>,   // tâche cochée, qui s'en va
     spin: f32,                       // glissement latéral entre les onglets
@@ -28,16 +33,10 @@ pub(super) fn band(page: Rect, k: f32) -> Rect {
 }
 /// L'écart sous le bandeau.
 const GAP: f32 = 12.0;
-/// Des mots courts : les six tiennent, quoi qu'il arrive.
-pub(super) const TABS: [&str; 6] = [
-    "Journée",
-    "Musique",
-    "Outils",
-    "Système",
-    "Notifs",
-    "Contrôles",
-];
-const NOTIFS: usize = 4;
+pub(super) const TABS: [&str; 3] = ["Journée", "Notifications", "Contrôles"];
+pub(super) const DAY: usize = 0;
+pub(super) const NOTIFS: usize = 1;
+pub(super) const CONTROLS: usize = 2;
 /// Combien de notifications attendent, en trois signes au plus.
 pub(super) fn tally(n: usize) -> String {
     match n {
@@ -55,10 +54,10 @@ pub(super) fn chip(p: &Painter, count: &str) -> f32 {
     }
 }
 /// Chaque onglet a la largeur de son mot : la place qui reste se partage entre eux.
-pub(super) fn tabs(p: &Painter, r: Rect, count: &str) -> [Rect; 6] {
+pub(super) fn tabs(p: &Painter, r: Rect, count: &str) -> [Rect; TABS.len()] {
     let mut w = TABS.map(|s| width(p, s, semi(13.0)));
     w[NOTIFS] += chip(p, count);
-    let gap = (r.width() - w.iter().sum::<f32>()) / 6.0;
+    let gap = (r.width() - w.iter().sum::<f32>()) / TABS.len() as f32;
     let mut x = r.left();
     w.map(|w| {
         let q = Rect::from_min_size(pos2(x, r.top()), vec2(w + gap, r.height()));
@@ -68,39 +67,39 @@ pub(super) fn tabs(p: &Painter, r: Rect, count: &str) -> [Rect; 6] {
 }
 impl Panel for Hub {
     fn size(&self, cx: &Look) -> Vec2 {
-        vec2(
-            680.0,
-            16.0 + 36.0
-                + 8.0
-                + 230.0
-                + 16.0
-                + if self.tab == 0 {
-                    let day = self.day.unwrap_or(cx.clock.date_naive());
-                    hours::tall(hours::busy(cx.v, day) as u8 as f32)
-                        + GAP
-                        + QUICK
-                        + if cx.v.media.is_some() { STRIP } else { 0.0 }
-                } else if self.tab == 2 {
-                    PHONE
-                } else if self.tab == 5 {
-                    44.0
-                } else {
-                    0.0
-                },
-        )
+        let body = match self.tab {
+            DAY => {
+                let day = self.day.unwrap_or(cx.clock.date_naive());
+                hours::tall(hours::busy(cx.v, day) as u8 as f32)
+                    + GAP
+                    + if self.month.is_some() {
+                        calendar::TALL + FIELD
+                    } else {
+                        230.0 + if self.memo { PAGE } else { 0.0 }
+                    }
+                    + QUICK
+                    + if cx.v.media.is_some() { STRIP } else { 0.0 }
+                    + if cx.v.stash.is_empty() { 0.0 } else { KEPT }
+            }
+            CONTROLS => controls::tall(cx),
+            _ => 230.0,
+        };
+        vec2(680.0, 16.0 + 36.0 + 8.0 + body + 16.0)
     }
     fn open(&mut self, cx: &mut Cx) {
-        self.day = None;
+        (self.day, self.month, self.memo, self.seen) = (None, None, false, None);
         self.note.close();
         self.tick(true, cx);
         crate::agendas::look(cx.s);
         let s = cx.s.clone();
-        spawn("fichiers", move || peek(&s))
+        spawn("encoche", move || {
+            crate::mirror::look(&s);
+            peek(&s)
+        })
     }
     fn back(&mut self) -> bool {
-        self.line.close() || self.note.close()
+        self.line.close() || self.note.close() || self.month.take().is_some()
     }
-    /// Panneau central : un sujet par onglet, toujours la même taille ; la Journée porte en plus le minuteur, et la musique quand il y en a.
     fn draw(&mut self, ui: &mut Ui, r: Rect, cx: &mut Cx) {
         let t = cx.t;
         let p = ui.painter().clone();
@@ -140,7 +139,8 @@ impl Panel for Hub {
             );
         }
         if resp.clicked() {
-            cx.go(Open::Calendar)
+            self.turn(DAY, cx);
+            self.unfold(cx)
         }
         let count = tally(cx.v.notifs.len());
         let cells = tabs(&p, bar.with_min_x(when.right() + 16.0), &count);
@@ -255,26 +255,11 @@ impl Panel for Hub {
 impl Hub {
     /// Quelque chose est commencé : on ne referme pas dessus.
     pub fn writing(&self) -> bool {
-        self.note.writing()
+        self.note.writing() || self.ink
     }
     /// Une heure choisie sur la ligne : il ne reste qu'à écrire ce que c'est.
     pub fn plan(&mut self, at: DateTime<Local>) {
         (self.note.pin, self.note.aim) = (Some(at), true)
-    }
-    /// Le fond d'une ligne : survolée, en train d'être changée, ou à peine arrivée.
-    fn row(&self, p: &Painter, q: Rect, e: &Event, h: f32, cx: &Cx) {
-        let on = self.note.editing(e);
-        rr(
-            p,
-            q,
-            R_CTRL,
-            if on {
-                cx.t.accent.gamma_multiply(0.2)
-            } else {
-                cx.t.raised.gamma_multiply(0.6 * h)
-            },
-        );
-        self.note.glow(p, q, &e.title, cx)
     }
     /// Une tâche cochée part une fois barrée, même si elle a quitté la vue entre-temps.
     fn tick(&mut self, now: bool, cx: &Cx) {
@@ -292,7 +277,7 @@ impl Hub {
         cx.s.offer(format!("« {what} » : fait"), Back::Todo(what))
     }
     pub fn turn(&mut self, i: usize, cx: &mut Cx) {
-        if i == self.tab || i > 5 {
+        if i == self.tab || i >= TABS.len() {
             return;
         }
         let side = if i > self.tab { 1.0 } else { -1.0 };
@@ -305,26 +290,61 @@ impl Hub {
     fn page(&mut self, ui: &mut Ui, b: Rect, cx: &mut Cx) {
         let base = ui.opacity();
         match self.tab {
-            0 => self.day(ui, b, cx),
-            1 => Self::music(ui, b, cx),
-            2 => self.tools(ui, b, cx),
-            3 => Self::sys(ui, b, cx),
-            4 => Self::notifs(ui, b, cx),
-            _ => Self::controls(ui, b, cx),
+            DAY => self.day(ui, b, cx),
+            NOTIFS => Self::notifs(ui, b, cx),
+            _ => controls::draw(ui, b, cx),
         }
         ui.set_opacity(base);
+    }
+    /// Montre un jour : dans la semaine s'il y est, sinon dans son mois.
+    pub fn show(&mut self, day: NaiveDate, unfold: bool, cx: &Cx) {
+        let today = cx.clock.date_naive();
+        self.day = Some(day);
+        if unfold || !(0..7).contains(&(day - today).num_days()) {
+            self.month = Some(calendar::away(day, today))
+        }
+    }
+    /// Déplie le mois, ou le replie sur la semaine.
+    fn unfold(&mut self, cx: &mut Cx) {
+        let today = cx.clock.date_naive();
+        let day = self.day.unwrap_or(today);
+        self.month = match self.month {
+            None => Some(calendar::away(day, today)),
+            Some(_) => {
+                // La semaine n'affiche que les sept jours qui viennent.
+                if !(0..7).contains(&(day - today).num_days()) {
+                    self.day = None
+                }
+                None
+            }
+        };
+        self.seen = None;
+        cx.wave = (cx.now, vec2(0.0, 12.0));
+    }
+    fn choose(&mut self, d: NaiveDate, now: DateTime<Local>) {
+        (self.day, self.seen) = (Some(d), None);
+        // Un rendez-vous en cours d'écriture suit le jour choisi.
+        self.note.pin = self
+            .note
+            .pin
+            .map(|p| hours::at(d, hours::hour_of(p)))
+            .filter(|p| *p > now)
     }
     fn day(&mut self, ui: &mut Ui, mut b: Rect, cx: &mut Cx) {
         let now = cx.clock;
         let t = cx.t;
         let base = ui.opacity();
-        let r = b.with_min_y(b.bottom() - QUICK + 8.0);
-        b.max.y -= QUICK;
-        timer_strip(ui, r, cx);
+        let mut strip = |tall: f32| {
+            let r = b.with_min_y(b.bottom() - tall + 8.0);
+            b.max.y -= tall;
+            r
+        };
+        timer_strip(ui, strip(QUICK), cx);
         if cx.v.media.is_some() {
-            let r = b.with_min_y(b.bottom() - STRIP + 8.0);
-            b.max.y -= STRIP;
-            music_strip(ui, r, cx);
+            music_strip(ui, strip(STRIP), cx);
+        }
+        if !cx.v.stash.is_empty() {
+            stash_strip(ui, strip(KEPT), cx)
         }
         let p0 = ui.painter().clone();
         let today = now.date_naive();
@@ -347,6 +367,54 @@ impl Hub {
             self.note.aim = true
         }
         b.min.y += hours::tall(k) + GAP;
+        let field = b.with_min_y(b.bottom() - FIELD + 8.0);
+        b.max.y -= FIELD;
+        let cw = (b.width() - 8.0) / 2.0;
+        // Deux colonnes sur le même verre, qu'un filet suffit à séparer.
+        let half = |i: f32, top: f32| {
+            Rect::from_min_size(
+                pos2(b.left() + i * (cw + 8.0), b.top() + top),
+                vec2(cw, b.height() - top),
+            )
+        };
+        let top = if self.month.is_some() { 0.0 } else { 70.0 };
+        vrule(
+            &p0,
+            half(1.0, top).left() - 4.0,
+            Rangef::new(b.top() + top + 12.0, b.bottom() - 4.0),
+            &t,
+        );
+        if let Some(mut shift) = self.month {
+            let (c, _) = cx.rise(ui, base, half(0.0, 0.0).with_max_x(b.left() + cw - 12.0), 0);
+            if let Some(d) = calendar::month(ui, c, &mut shift, sel, cx) {
+                self.choose(d, now)
+            }
+            self.month = Some(shift);
+            let (c, p) = cx.rise(ui, base, half(1.0, 0.0), 2);
+            self.agenda(ui, &p, c, sel, cx);
+        } else {
+            self.week(ui, b, sel, cx);
+            let (c, p) = cx.rise(ui, base, half(0.0, top), 5);
+            self.agenda(ui, &p, c, sel, cx);
+            // Ce qui n'a pas d'heure : des choses à faire, ou une note libre.
+            let (c, p) = cx.rise(ui, base, half(1.0, top), 6);
+            self.aside(ui, &p, c, cx);
+        }
+        let inked = self.ink;
+        // Un seul champ : il comprend si c'est un rendez-vous, une tâche ou un minuteur, et le dit.
+        let (q, p) = cx.rise(ui, base, field.shrink2(vec2(8.0, 0.0)), 7);
+        let wrote = self.note.draw(ui, &p, q, sel, cx);
+        // Le clavier n'est demandé au système que si on clique dans un champ, ou sur la ligne des heures.
+        cx.typing = wrote.typing || inked || told.picked.is_some();
+        if let Some(Intent::Event { at, .. }) = wrote.noted {
+            // On va voir le jour où il s'est posé.
+            self.show(at.date_naive(), self.month.is_some(), cx);
+            self.seen = None
+        }
+    }
+    /// Les sept jours qui viennent. Un second clic sur un jour déplie son mois.
+    fn week(&mut self, ui: &mut Ui, b: Rect, sel: NaiveDate, cx: &mut Cx) {
+        let (t, now, base) = (cx.t, cx.clock, ui.opacity());
         let dw = (b.width() - 6.0 * 8.0) / 7.0;
         for i in 0..7 {
             let d = now.date_naive() + chrono::Duration::days(i);
@@ -421,34 +489,20 @@ impl Hub {
             }
             if resp.clicked() {
                 if on {
-                    cx.ask(Ask::Day(d))
+                    self.unfold(cx)
                 } else {
-                    self.day = Some(d);
-                    // Un rendez-vous en cours d'écriture suit le jour choisi.
-                    self.note.pin = self
-                        .note
-                        .pin
-                        .map(|p| hours::at(d, hours::hour_of(p)))
-                        .filter(|p| *p > now)
+                    self.choose(d, now)
                 }
             }
         }
-        let cw = (b.width() - 8.0) / 2.0;
-        let card = |i: f32| {
-            Rect::from_min_max(
-                pos2(b.left() + i * (cw + 8.0), b.top() + 70.0),
-                pos2(b.left() + i * (cw + 8.0) + cw, b.bottom() - 44.0),
-            )
-        };
-        // Deux colonnes sur le même verre, qu'un filet suffit à séparer : ce qui a une heure, et ce qui n'en a pas.
-        vrule(
-            &p0,
-            card(1.0).left() - 4.0,
-            Rangef::new(b.top() + 82.0, b.bottom() - 48.0),
-            &t,
-        );
-        // Rendez-vous
-        let (c, p) = cx.rise(ui, base, card(0.0), 5);
+        ui.set_opacity(base)
+    }
+    /// Les rendez-vous d'un jour ; ceux qui viennent, pour aujourd'hui.
+    fn agenda(&mut self, ui: &mut Ui, p: &Painter, c: Rect, sel: NaiveDate, cx: &mut Cx) {
+        let (t, now, v) = (cx.t, cx.clock, cx.v);
+        let today = now.date_naive();
+        let whole = self.month.is_some();
+        let soon = !whole && sel == today;
         let day_name = |d: NaiveDate| {
             format!(
                 "{} {}",
@@ -456,62 +510,41 @@ impl Hub {
                 d.day()
             )
         };
-        let mut ev: Vec<&Event> =
-            cx.v.events
-                .iter()
-                .filter(|e| {
-                    if sel == today {
-                        e.ahead(now)
-                    } else {
-                        e.on(sel)
-                    }
-                })
-                .collect();
+        let mut ev: Vec<&Event> = v
+            .events
+            .iter()
+            .filter(|e| if soon { e.ahead(now) } else { e.on(sel) })
+            .collect();
         // Aujourd'hui, ce qui a une heure passe avant ce qui dure toute la journée.
-        if sel == today {
+        if soon {
             ev.sort_by_key(|e| (e.at.date_naive().max(today), e.all_day, e.at))
         }
         // Journée vide : le prochain, et lui seul. Le reste attend son tour.
-        let rest = sel == today && !ev.iter().any(|e| e.on(today));
-        if rest {
-            ev.truncate(1)
-        }
-        let more = ev.len().saturating_sub(3);
+        let rest = soon && !ev.is_empty() && !ev.iter().any(|e| e.on(today));
+        ev.truncate(if rest { 1 } else { 24 });
         title(
-            &p,
+            p,
             c.min + vec2(16.0, 20.0),
-            &if sel != today {
-                day_name(sel)
-            } else if rest && !ev.is_empty() {
+            &if rest {
                 "Prochain rendez-vous".into()
-            } else {
+            } else if soon {
                 "Rendez-vous".into()
+            } else {
+                calendar::cap(&day_name(sel))
             },
             &t,
         );
-        let all = Rect::from_min_max(
-            pos2(c.right() - 104.0, c.top() + 6.0),
-            pos2(c.right() - 8.0, c.top() + 34.0),
-        );
-        let (resp, h) = hot(ui, all, "hub-calendrier");
-        text(
-            &p,
-            pos2(all.right() - 8.0, all.center().y),
-            Align2::RIGHT_CENTER,
-            if more > 0 {
-                format!("{more} de plus")
-            } else {
-                "Calendrier".into()
-            },
-            semi(12.0),
-            t.dim.lerp_to_gamma(t.text, h),
-        );
-        if resp.clicked() {
-            cx.ask(Ask::Day(sel))
+        if word(
+            ui,
+            pos2(c.right() - 16.0, c.top() + 20.0),
+            if whole { "Replier" } else { "Calendrier" },
+            &t,
+        ) {
+            self.unfold(cx)
         }
         if ev.is_empty() {
             text(
-                &p,
+                p,
                 c.min + vec2(16.0, 48.0),
                 Align2::LEFT_CENTER,
                 "Rien de prévu.",
@@ -522,95 +555,173 @@ impl Hub {
             if cx.s.get().feeds.is_empty() && cx.chip(ui, q, "Ajouter ton agenda", "hub-agendas") {
                 cx.ask(Ask::Link(link::Way::Pick))
             }
+            return;
         }
-        // Sa couleur dit de quel agenda il vient.
-        let mark = |e: &Event, y: f32, h: f32| {
-            if let Some(hue) = e.hue {
-                rr(
-                    &p,
-                    Rect::from_min_size(pos2(c.left() + 8.0, y - h / 2.0), vec2(3.0, h)),
-                    FULL,
-                    feed_color(hue, &t),
-                )
-            }
-        };
-        let place =
-            |y: f32, h: f32| Rect::from_center_size(pos2(c.center().x, y), vec2(cw - 12.0, h));
-        if let Some(e) = ev.first().filter(|_| rest)
-            && !self.line.asks(ui, place(c.top() + 57.0, 40.0), e, cx)
-        {
-            let q = place(c.top() + 57.0, 40.0);
-            let (rq, h) = hot(ui, q, "rdv suivant");
-            self.row(&p, q, e, h, cx);
-            if rq.clicked() && !self.note.take(e, cx) {
-                self.line.tell(e)
-            }
-            let end_w = self.line.tail(ui, q, e, 0, h, cx);
-            let day = e.at.date_naive();
-            let when = if e.all_day {
-                day_name(day)
+        let list = Rect::from_min_max(c.min + vec2(4.0, 34.0), c.max - vec2(4.0, 0.0));
+        let tall = if rest { 44.0 } else { 28.0 };
+        let mut u = ui.new_child(UiBuilder::new().max_rect(list).id_salt(("rdv", sel, whole)));
+        u.spacing_mut().item_spacing.y = 0.0;
+        ScrollArea::vertical()
+            .auto_shrink(false)
+            .show(&mut u, |ui| {
+                for (i, e) in ev.iter().enumerate() {
+                    let (q, _) = ui.allocate_exact_size(vec2(list.width(), tall), Sense::hover());
+                    // Aujourd'hui, la liste s'ouvre sur ce qui vient, pas sur ce qui est passé.
+                    if self.seen != Some(sel) && !e.all_day && sel == today && e.ahead(now) {
+                        self.seen = Some(sel);
+                        ui.scroll_to_rect(q, Some(Align::Max))
+                    }
+                    if ui.is_rect_visible(q) && !self.line.asks(ui, q, e, cx) {
+                        self.event(ui, q, i, e, sel, cx)
+                    }
+                }
+            });
+    }
+    /// Une ligne de rendez-vous. Elle s'écrit sur deux étages quand elle est seule.
+    fn event(&mut self, ui: &mut Ui, q: Rect, i: usize, e: &Event, sel: NaiveDate, cx: &mut Cx) {
+        let (t, now) = (cx.t, cx.clock);
+        let today = now.date_naive();
+        let (resp, h) = hot(ui, q, ("rdv", i));
+        let p = ui.painter().clone();
+        let end = e
+            .end
+            .unwrap_or_else(|| e.at + chrono::Duration::minutes(30));
+        let past = !e.all_day && end < now;
+        let live = !e.all_day && e.at <= now && now <= end;
+        rr(
+            &p,
+            q,
+            R_CTRL,
+            if self.note.editing(e) {
+                t.accent.gamma_multiply(0.2)
+            } else if live {
+                t.accent.gamma_multiply(0.12 + 0.10 * h)
             } else {
-                format!("{} à {}", day_name(day), e.at.format("%H:%M"))
+                t.raised.gamma_multiply(0.7 * h)
+            },
+        );
+        self.note.glow(&p, q, &e.title, cx);
+        // Sa couleur dit de quel agenda il vient.
+        let hue = e.hue.map_or(t.accent, |h| feed_color(h, &t));
+        rr(
+            &p,
+            Rect::from_center_size(
+                pos2(q.left() + 5.5, q.center().y),
+                vec2(3.0, q.height() - 12.0),
+            ),
+            FULL,
+            hue.gamma_multiply(if past { 0.4 } else { 1.0 }),
+        );
+        let tail = self.line.tail(ui, q, e, i, h, cx);
+        let ink = if past { t.dim } else { t.text };
+        let x = q.left() + 12.0;
+        let room = q.right() - x - tail - 4.0;
+        if q.height() > 40.0 {
+            let day = e.at.date_naive();
+            let name = format!(
+                "{} {}",
+                DAYS[day.weekday().num_days_from_monday() as usize],
+                day.day()
+            );
+            let when = if e.all_day {
+                name
+            } else {
+                format!("{name} à {}", e.at.format("%H:%M"))
             };
-            mark(e, c.top() + 57.0, 36.0);
             for (s, y, f, k) in [
-                (&e.title, 48.0, semi(15.0), t.text),
-                (&when, 68.0, regular(13.0), t.dim),
+                (&e.title, -10.0, semi(15.0), t.text),
+                (&when, 10.0, regular(13.0), t.dim),
             ] {
                 text_clip(
                     &p,
-                    c.min + vec2(16.0, y),
+                    pos2(x, q.center().y + y),
                     Align2::LEFT_CENTER,
                     s,
                     f,
                     k,
-                    cw - 24.0 - end_w,
+                    room,
                 );
             }
-        }
-        for (i, e) in ev.iter().take(3).enumerate().filter(|_| !rest) {
-            let y = c.top() + 47.0 + i as f32 * 26.0;
-            let q = place(y, 26.0);
-            if self.line.asks(ui, q, e, cx) {
-                continue;
-            }
-            let (rq, h) = hot(ui, q, ("rdv jour", i));
-            self.row(&p, q, e, h, cx);
-            if rq.clicked() && !self.note.take(e, cx) {
-                self.line.tell(e)
-            }
-            let end_w = self.line.tail(ui, q, e, i, h, cx);
-            mark(e, y, 14.0);
+        } else {
             let on = e.at.date_naive().max(sel);
-            text(
+            let a = text(
                 &p,
-                pos2(c.left() + 16.0, y),
+                pos2(x, q.center().y),
                 Align2::LEFT_CENTER,
                 if on == sel {
                     e.hour(on)
                 } else {
                     format!("{} {}", day_short(on.weekday()), on.day())
                 },
-                regular(13.0),
-                t.dim,
+                if live { semi(13.0) } else { regular(13.0) },
+                if live { t.accent } else { t.dim },
             );
+            let x0 = (a.right() + 8.0).max(q.left() + 70.0);
             text_clip(
                 &p,
-                pos2(c.left() + 74.0, y),
+                pos2(x0, q.center().y),
                 Align2::LEFT_CENTER,
                 &e.title,
-                regular(13.0),
-                t.text,
-                cw - 82.0 - end_w,
+                if live { semi(13.0) } else { regular(13.0) },
+                ink,
+                (q.right() - x0 - tail - 4.0).max(32.0),
             );
         }
-        // À faire
-        let (c, p) = cx.rise(ui, base, card(1.0), 6);
-        title(&p, c.min + vec2(16.0, 20.0), "À faire", &t);
+        if resp.clicked() && !self.note.take(e, cx) {
+            self.line.tell(e)
+        }
+        let fin = if e.all_day || e.end.is_none() {
+            String::new()
+        } else {
+            format!("\n{} à {}", e.at.format("%H:%M"), end.format("%H:%M"))
+        };
+        let today = if live && sel == today {
+            "\nEn cours"
+        } else {
+            ""
+        };
+        resp.on_hover_text(format!(
+            "{}{fin}{today}{}",
+            e.title,
+            if e.locked {
+                ""
+            } else {
+                "\nClique pour le modifier"
+            }
+        ));
+    }
+    /// Les tâches, ou la note : deux mots, et la lumière passe de l'un à l'autre.
+    fn aside(&mut self, ui: &mut Ui, p: &Painter, c: Rect, cx: &mut Cx) {
+        let t = cx.t;
+        let mut x = c.left() + 8.0;
+        for (i, name) in ["À faire", "Note"].into_iter().enumerate() {
+            let on = self.memo == (i == 1);
+            let w = width(p, name, semi(12.0)) + 16.0;
+            let q = Rect::from_min_size(pos2(x, c.top() + 8.0), vec2(w, 24.0));
+            let (resp, h) = hot(ui, q, ("volet", i));
+            let k = fade(ui.ctx(), resp.id.with("on"), on, 0.16);
+            rr(p, q, FULL, t.raised.gamma_multiply(k));
+            text(
+                p,
+                q.center(),
+                Align2::CENTER_CENTER,
+                name,
+                semi(12.0),
+                t.dim.lerp_to_gamma(t.text, h.max(k)),
+            );
+            if resp.clicked() {
+                self.memo = i == 1
+            }
+            x += w + 4.0
+        }
+        let list = Rect::from_min_max(c.min + vec2(8.0, 36.0), c.max - vec2(8.0, 0.0));
+        if self.memo {
+            return self.sheet(ui, p, list, cx);
+        }
         let todo: Vec<Todo> = cx.v.todos.iter().filter(|t| !t.done).cloned().collect();
         if todo.len() > 3 {
             text(
-                &p,
+                p,
                 pos2(c.right() - 16.0, c.top() + 20.0),
                 Align2::RIGHT_CENTER,
                 todo.len(),
@@ -620,15 +731,14 @@ impl Hub {
         }
         if todo.is_empty() {
             text(
-                &p,
-                c.min + vec2(16.0, 48.0),
+                p,
+                list.min + vec2(8.0, 12.0),
                 Align2::LEFT_CENTER,
                 "Rien à faire.",
                 regular(13.0),
                 t.dim,
             );
         }
-        let list = Rect::from_min_max(c.min + vec2(8.0, 34.0), c.max - vec2(8.0, 0.0));
         let mut u = ui.new_child(UiBuilder::new().max_rect(list).id_salt("taches"));
         u.spacing_mut().item_spacing.y = 0.0;
         ScrollArea::vertical()
@@ -641,22 +751,53 @@ impl Hub {
                     }
                 }
             });
-        // Un seul champ : il comprend si c'est un rendez-vous, une tâche ou un minuteur, et le dit.
-        let q = Rect::from_min_max(
-            pos2(b.left() + 8.0, b.bottom() - 36.0),
-            b.max - vec2(8.0, 0.0),
-        );
-        let (q, p) = cx.rise(ui, base, q, 7);
-        let wrote = self.note.draw(ui, &p, q, sel, cx);
-        // Le clavier n'est demandé au système que si on clique dans un champ, ou sur la ligne des heures.
-        cx.typing = wrote.typing || told.picked.is_some();
-        if let Some(Intent::Event { at, .. }) = wrote.noted {
-            // Noté pour un des jours affichés : on y va, il est là.
-            let d = at.date_naive();
-            if (0..7).contains(&(d - today).num_days()) {
-                self.day = Some(d)
+    }
+    /// La note : du texte libre, gardé à mesure qu'il s'écrit.
+    fn sheet(&mut self, ui: &mut Ui, p: &Painter, r: Rect, cx: &mut Cx) {
+        let t = cx.t;
+        if cx.v.veil {
+            text(
+                p,
+                r.center() - vec2(0.0, 20.0),
+                Align2::CENTER_CENTER,
+                "Cachée pendant que ton écran est partagé.",
+                regular(13.0),
+                t.dim,
+            );
+            let q = Rect::from_center_size(r.center() + vec2(0.0, 16.0), vec2(168.0, 32.0));
+            if cx.chip(ui, q, "Montrer quand même", "note voilée") {
+                cx.s.get().unveil = true
             }
+            return;
         }
+        rr(p, r, R_CTRL, t.surface);
+        let mut s = cx.s.get().store.note.clone().unwrap_or_default();
+        let id = Id::unique("note libre");
+        let mut u = ui.new_child(UiBuilder::new().max_rect(r.shrink(8.0)).id_salt("note"));
+        ScrollArea::vertical()
+            .auto_shrink(false)
+            .show(&mut u, |ui| {
+                let e = ui.add_sized(
+                    ui.available_size(),
+                    TextEdit::multiline(&mut s)
+                        .id(id)
+                        .char_limit(200_000)
+                        .frame(Frame::NONE)
+                        .font(regular(13.0))
+                        .text_color(t.text)
+                        .desired_width(f32::INFINITY)
+                        .hint_text(
+                            RichText::new("Écris ici. Tout est gardé.")
+                                .font(regular(13.0))
+                                .color(t.dim),
+                        ),
+                );
+                if e.changed() {
+                    cx.s.get().store.note = Some(s);
+                    cx.s.save_soon()
+                }
+                self.ink = e.has_focus()
+            });
     }
     fn todo(&mut self, ui: &mut Ui, q: Rect, i: usize, td: &Todo, cx: &mut Cx) {
         let t = cx.t;
@@ -698,746 +839,6 @@ impl Hub {
             // La précédente n'attend pas la fin de son trait.
             self.tick(true, cx);
             self.ticked = Some((td.text.clone(), cx.now))
-        }
-    }
-    /// L'état du PC en un coup d'œil : une phrase, quatre repères, ce qui travaille.
-    fn sys(ui: &mut Ui, b: Rect, cx: &mut Cx) {
-        let t = cx.t;
-        let base = ui.opacity();
-        let (used, total, disk, temp, top, up) = {
-            let d = cx.s.get();
-            let s = &d.stats;
-            (
-                s.ram_used,
-                s.ram_total,
-                s.disks.first().cloned(),
-                s.temp,
-                s.top.clone(),
-                s.uptime,
-            )
-        };
-        let last = |v: &[f32]| v.last().copied().unwrap_or(0.0);
-        let (cpu, ram) = (last(&cx.v.cpu), used as f32 / total.max(1) as f32);
-        let full = disk
-            .as_ref()
-            .map_or(0.0, |d| d.1 as f32 / d.2.max(1) as f32);
-        let hot = temp.is_some_and(|x| x > 90.0);
-        let cards: [(&str, String, String, Option<f32>, bool); 4] = [
-            (
-                "Processeur",
-                format!("{:.0} %", cpu * 100.0),
-                temp.map_or(String::new(), |x| format!("{x:.0} °C")),
-                Some(cpu),
-                hot,
-            ),
-            (
-                "Mémoire",
-                format!("{:.0} %", ram * 100.0),
-                format!("sur {:.0} Go", total as f64 / (1u64 << 30) as f64),
-                Some(ram),
-                ram > 0.9,
-            ),
-            (
-                "Disque",
-                disk.as_ref().map_or("–".into(), |d| human(d.2 - d.1)),
-                "libres".into(),
-                Some(full),
-                full > 0.92,
-            ),
-            (
-                "Réseau",
-                format!("{}/s", human(last(&cx.v.down) as u64)),
-                String::new(),
-                None,
-                false,
-            ),
-        ];
-        let cw = (b.width() - 24.0) / 4.0;
-        for (i, (n, v, sub, bar, bad)) in cards.into_iter().enumerate() {
-            let (mut c, p) = cx.rise(
-                ui,
-                base,
-                Rect::from_min_size(
-                    pos2(b.left() + i as f32 * (cw + 8.0), b.top()),
-                    vec2(cw, 96.0),
-                ),
-                i,
-            );
-            let (resp, h) = tap(ui, &mut c, ("mesure", i));
-            rr(&p, c, R_CARD, t.raised.gamma_multiply(0.7 * h));
-            if i > 0 {
-                vrule(
-                    &p,
-                    c.left() - 5.0,
-                    Rangef::new(b.top() + 12.0, b.top() + 84.0),
-                    &t,
-                )
-            }
-            title(&p, c.min + vec2(16.0, 20.0), n, &t);
-            let a = text(
-                &p,
-                c.min + vec2(16.0, 48.0),
-                Align2::LEFT_CENTER,
-                v,
-                display(20.0),
-                if bad { t.warn } else { t.text },
-            );
-            text_clip(
-                &p,
-                pos2(c.right() - 16.0, c.top() + 50.0),
-                Align2::RIGHT_CENTER,
-                &sub,
-                regular(12.0),
-                t.dim,
-                c.right() - 20.0 - a.right(),
-            );
-            let q = Rect::from_min_size(
-                pos2(c.left() + 16.0, c.bottom() - 20.0),
-                vec2(cw - 32.0, 4.0),
-            );
-            match bar {
-                // La jauge glisse d'une mesure à l'autre au lieu de sauter.
-                Some(f) => {
-                    let f = glide(
-                        ui.ctx(),
-                        ui.scope_id().with(("jauge", i)),
-                        f.clamp(0.0, 1.0),
-                        0.5,
-                    );
-                    rr(&p, q, FULL, t.raised.lerp_to_gamma(t.line, h));
-                    rr(
-                        &p,
-                        q.with_max_x(q.left() + (q.width() * f).max(6.0)),
-                        FULL,
-                        if bad { t.warn } else { t.fill },
-                    );
-                }
-                None => {
-                    text(
-                        &p,
-                        q.left_center(),
-                        Align2::LEFT_CENTER,
-                        format!("envoi {}/s", human(last(&cx.v.up) as u64)),
-                        regular(12.0),
-                        t.dim,
-                    );
-                }
-            }
-            if resp.clicked() {
-                cx.s.act(match &disk {
-                    Some(d) if i == 2 => Action::Tool(vec!["files".into(), d.0.clone()]),
-                    _ => Action::Monitor(Page::One(PAGES[i])),
-                });
-                cx.go(Open::None);
-            }
-        }
-        let y = b.top() + 106.0;
-        hrule(ui.painter(), b.x_range(), y - 5.0, &t);
-        let (c, p) = cx.rise(
-            ui,
-            base,
-            Rect::from_min_max(
-                pos2(b.left(), y),
-                pos2(b.left() + 2.0 * cw + 60.0, b.bottom()),
-            ),
-            4,
-        );
-        title(&p, c.min + vec2(16.0, 20.0), "Ce qui travaille le plus", &t);
-        if top.is_empty() {
-            text(
-                &p,
-                c.min + vec2(16.0, 48.0),
-                Align2::LEFT_CENTER,
-                "Mesure en cours…",
-                regular(13.0),
-                t.dim,
-            );
-        }
-        for (i, (n, f, m)) in top.iter().take(3).enumerate() {
-            let y = c.top() + 46.0 + i as f32 * 26.0;
-            text_clip(
-                &p,
-                pos2(c.left() + 16.0, y),
-                Align2::LEFT_CENTER,
-                n,
-                regular(13.0),
-                t.text,
-                c.width() - 170.0,
-            );
-            text(
-                &p,
-                pos2(c.right() - 84.0, y),
-                Align2::RIGHT_CENTER,
-                if *f < 9.95 {
-                    format!("{f:.1} %").replace('.', ",")
-                } else {
-                    format!("{f:.0} %")
-                },
-                semi(12.0),
-                t.text,
-            );
-            text(
-                &p,
-                pos2(c.right() - 16.0, y),
-                Align2::RIGHT_CENTER,
-                human(*m),
-                regular(12.0),
-                t.dim,
-            );
-        }
-        let (c, p) = cx.rise(
-            ui,
-            base,
-            Rect::from_min_max(pos2(c.right() + 8.0, y), b.max),
-            5,
-        );
-        vrule(
-            &p,
-            c.left() - 5.0,
-            Rangef::new(c.top() + 12.0, c.bottom() - 6.0),
-            &t,
-        );
-        let (g, say, col) = if ram > 0.9 {
-            (ic::MEMORY, "Mémoire presque pleine", t.warn)
-        } else if full > 0.92 {
-            (ic::HARD_DRIVE, "Disque presque plein", t.warn)
-        } else if hot {
-            (ic::THERMOMETER, "Le processeur chauffe", t.warn)
-        } else if cpu > 0.85 {
-            (ic::CPU, "Ton PC travaille dur", t.accent)
-        } else {
-            (ic::CHECK_CIRCLE, "Tout va bien", t.accent)
-        };
-        text(
-            &p,
-            c.min + vec2(26.0, 28.0),
-            Align2::CENTER_CENTER,
-            g,
-            icon_fill(22.0),
-            col,
-        );
-        text_clip(
-            &p,
-            c.min + vec2(46.0, 28.0),
-            Align2::LEFT_CENTER,
-            say,
-            semi(15.0),
-            t.text,
-            c.width() - 58.0,
-        );
-        text(
-            &p,
-            c.min + vec2(16.0, 56.0),
-            Align2::LEFT_CENTER,
-            format!("Allumé depuis {} h {:02}", up / 3600, up / 60 % 60),
-            regular(12.0),
-            t.dim,
-        );
-        if cx.chip(
-            ui,
-            Rect::from_min_max(
-                pos2(c.left() + 8.0, c.bottom() - 42.0),
-                c.max - vec2(8.0, 8.0),
-            ),
-            "Moniteur complet",
-            "complet",
-        ) {
-            meters::watch(Page::All, cx)
-        }
-    }
-    fn music(ui: &mut Ui, b: Rect, cx: &mut Cx) {
-        let t = cx.t;
-        let base = ui.opacity();
-        let (b, p) = cx.rise(ui, base, b, 0);
-        let Some(m) = cx.v.media.clone() else {
-            text(
-                &p,
-                b.center() - vec2(0.0, 26.0),
-                Align2::CENTER_CENTER,
-                ic::MUSIC_NOTES,
-                icon_fill(28.0),
-                t.accent,
-            );
-            text(
-                &p,
-                b.center() + vec2(0.0, 8.0),
-                Align2::CENTER_CENTER,
-                "Aucune musique en cours",
-                semi(15.0),
-                t.text,
-            );
-            text(
-                &p,
-                b.center() + vec2(0.0, 30.0),
-                Align2::CENTER_CENTER,
-                "Lance un titre dans ton lecteur ou ton navigateur.",
-                regular(13.0),
-                t.dim,
-            );
-            return;
-        };
-        let hue = cx
-            .img
-            .tint(&m.art)
-            .map_or(t.fill, |c| pill::vivid(c, t.dark));
-        let art = Rect::from_min_size(b.min + vec2(0.0, 6.0), Vec2::splat(b.height() - 6.0));
-        cx.aura(&p, art.center(), vec2(420.0, 230.0), &m.art);
-        if let Some(x) = cx.img.get(&m.art, 256) {
-            cover(&p, art, R_CTRL, &x, 1.0)
-        } else {
-            rr(&p, art, R_CTRL, t.raised);
-            text(
-                &p,
-                art.center(),
-                Align2::CENTER_CENTER,
-                ic::MUSIC_NOTES,
-                icon_fill(56.0),
-                hue,
-            );
-        }
-        let (x, right) = (art.right() + 24.0, b.right() - 6.0);
-        let tw = right - x;
-        if m.playing {
-            cx.music_bars(&p, pos2(right - 9.0, art.top() + 18.0), 18.0, hue)
-        }
-        text_clip(
-            &p,
-            pos2(x, art.top() + 18.0),
-            Align2::LEFT_CENTER,
-            &m.title,
-            display(20.0),
-            t.text,
-            tw - 32.0,
-        );
-        text_clip(
-            &p,
-            pos2(x, art.top() + 42.0),
-            Align2::LEFT_CENTER,
-            &m.artist,
-            regular(13.0),
-            t.dim,
-            tw,
-        );
-        // La ligne chantée, si on la connaît.
-        if let Some((l, _)) = cx.v.lyric.as_ref().filter(|l| !l.0.is_empty()) {
-            text_clip(
-                &p,
-                pos2(x, art.top() + 76.0),
-                Align2::LEFT_CENTER,
-                l,
-                semi(15.0),
-                hue,
-                tw,
-            );
-        }
-        let pos = cx.v.media_at();
-        if let Some(len) = m.valid_len() {
-            let bar = Rect::from_min_size(pos2(x, art.top() + 106.0), vec2(tw, 4.0));
-            let s = seek(ui, bar, pos, len, hue, &t, "position");
-            if let Some(target) = s.commit {
-                cx.s.act(Action::Seek(target))
-            }
-            text(
-                &p,
-                bar.left_bottom() + vec2(0.0, 12.0),
-                Align2::LEFT_CENTER,
-                hms(s.shown.round() as i64),
-                regular(12.0),
-                t.dim,
-            );
-            text(
-                &p,
-                bar.right_bottom() + vec2(0.0, 12.0),
-                Align2::RIGHT_CENTER,
-                hms(len.round() as i64),
-                regular(12.0),
-                t.dim,
-            );
-        } else {
-            let badge = live_badge(&p, pos2(x, art.top() + 108.0), Align2::LEFT_CENTER, &t);
-            text(
-                &p,
-                pos2(badge.right() + 10.0, badge.center().y),
-                Align2::LEFT_CENTER,
-                "Diffusion en direct",
-                regular(12.0),
-                t.dim,
-            );
-        }
-        let y = art.bottom() - 24.0;
-        if icon_btn(ui, pos2(x + 16.0, y), 22.0, ic::SKIP_BACK, &t, "prec").clicked() {
-            cx.s.act(Action::Media("Previous"))
-        }
-        let c = pos2(x + 66.0, y);
-        let (resp, h) = hot(ui, Rect::from_center_size(c, Vec2::splat(46.0)), "lecture");
-        p.circle_filled(c, 22.0 + h * 1.5, hue);
-        text(
-            &p,
-            c,
-            Align2::CENTER_CENTER,
-            if m.playing { ic::PAUSE } else { ic::PLAY },
-            icon_fill(22.0),
-            over(hue),
-        );
-        if resp.clicked() {
-            cx.s.act(Action::Media("PlayPause"))
-        }
-        if icon_btn(ui, pos2(x + 116.0, y), 22.0, ic::SKIP_FORWARD, &t, "suiv").clicked() {
-            cx.s.act(Action::Media("Next"))
-        }
-        if cx.chip(
-            ui,
-            Rect::from_center_size(pos2(right - 42.0, y), vec2(84.0, 32.0)),
-            "Paroles",
-            "paroles",
-        ) {
-            cx.go(Open::Music)
-        }
-    }
-    fn tools(&mut self, ui: &mut Ui, b: Rect, cx: &mut Cx) {
-        let now = cx.clock;
-        let t = cx.t;
-        let base = ui.opacity();
-        let cw = (b.width() - 8.0) / 2.0;
-        let (c, p) = cx.rise(ui, base, Rect::from_min_size(b.min, vec2(cw, 148.0)), 0);
-        title(&p, c.min + vec2(16.0, 20.0), "Minuteur", &t);
-        let bw = (cw - 38.0) / 2.0;
-        let cell = |i: usize| {
-            Rect::from_min_size(
-                c.min
-                    + vec2(
-                        16.0 + (i % 2) as f32 * (bw + 8.0),
-                        38.0 + (i / 2) as f32 * 50.0,
-                    ),
-                vec2(bw, 44.0),
-            )
-        };
-        if let Some(tm) = cx.v.timer.clone() {
-            let left = (tm.end - now).num_milliseconds() as f32 / 1000.0;
-            let m = c.min + vec2(16.0 + bw / 2.0, 85.0);
-            ring(
-                &p,
-                m,
-                46.0,
-                left / tm.total.max(1) as f32,
-                5.0,
-                t.fill,
-                t.raised,
-            );
-            text(
-                &p,
-                m - vec2(0.0, 5.0),
-                Align2::CENTER_CENTER,
-                hms(left.ceil() as i64),
-                display(20.0),
-                t.text,
-            );
-            text(
-                &p,
-                m + vec2(0.0, 14.0),
-                Align2::CENTER_CENTER,
-                if tm.focus { "Focus" } else { "restant" },
-                regular(12.0),
-                t.dim,
-            );
-            if cx.chip(ui, cell(1), "+5 min", "plus") {
-                add_time(5, cx)
-            }
-            if cx.chip(ui, cell(3), "Arrêter", "arret") {
-                cx.s.get().store.timer = None;
-                cx.s.save_soon()
-            }
-            // Molette sur le cadran : une minute par cran.
-            let over = ui.input(|i| i.pointer.hover_pos().is_some_and(|x| x.distance(m) < 50.0));
-            if over {
-                let k = notch(ui);
-                if k != 0 {
-                    add_time(k as i64, cx)
-                }
-            }
-        } else {
-            for (i, (n, m, f)) in [
-                ("5 min", 5, false),
-                ("10 min", 10, false),
-                ("30 min", 30, false),
-                ("Focus 25", 25, true),
-            ]
-            .into_iter()
-            .enumerate()
-            {
-                if cx.chip(ui, cell(i), n, n) {
-                    cx.apply(Intent::Timer {
-                        secs: m * 60,
-                        focus: f,
-                    })
-                }
-            }
-        }
-        let (c, p) = cx.rise(
-            ui,
-            base,
-            Rect::from_min_size(b.min + vec2(cw + 8.0, 0.0), vec2(cw, 148.0)),
-            2,
-        );
-        vrule(
-            &p,
-            c.left() - 5.0,
-            Rangef::new(c.top() + 12.0, c.bottom() - 4.0),
-            &t,
-        );
-        hrule(&p, b.x_range(), b.top() + 153.0, &t);
-        let stash_len = cx.v.stash.len();
-        let stash_title = if stash_len > 3 {
-            format!("Réserve de fichiers · {stash_len}")
-        } else {
-            "Réserve de fichiers".into()
-        };
-        title(&p, c.min + vec2(16.0, 20.0), &stash_title, &t);
-        if stash_len > 0 {
-            let clr = Rect::from_min_size(pos2(c.right() - 56.0, c.top() + 8.0), vec2(46.0, 24.0));
-            let (rc, hc) = hot(ui, clr, "vider-reserve");
-            rr(&p, clr, FULL, t.raised.gamma_multiply(0.6 * hc));
-            text(
-                &p,
-                clr.center(),
-                Align2::CENTER_CENTER,
-                "Vider",
-                regular(12.0),
-                t.dim.lerp_to_gamma(t.text, hc),
-            );
-            if rc.clicked() {
-                let old = std::mem::take(&mut cx.s.get().store.stash);
-                cx.s.save_soon();
-                cx.s.offer("Réserve vidée", Back::Stash(old))
-            }
-        }
-        if cx.v.stash.is_empty() {
-            text(
-                &p,
-                c.center() - vec2(0.0, 20.0),
-                Align2::CENTER_CENTER,
-                ic::TRAY,
-                icon(22.0),
-                t.dim,
-            );
-            text_clip(
-                &p,
-                c.center() + vec2(0.0, 4.0),
-                Align2::CENTER_CENTER,
-                "Dépose un fichier sur l'encoche pour le garder ici",
-                regular(12.0),
-                t.dim,
-                c.width() - 24.0,
-            );
-            if cx.chip(
-                ui,
-                Rect::from_center_size(c.center() + vec2(0.0, 34.0), vec2(128.0, 28.0)),
-                "Ouvrir Fichiers",
-                "hub-reserve-fichiers",
-            ) {
-                cx.s.act(Action::Tool(vec!["files".into()]));
-                cx.go(Open::None);
-            }
-        }
-        let all = cx.v.stash.clone();
-        let list = Rect::from_min_size(c.min + vec2(8.0, 36.0), vec2(cw - 16.0, 108.0));
-        let mut u = ui.new_child(UiBuilder::new().max_rect(list).id_salt("reserve"));
-        u.spacing_mut().item_spacing.y = 0.0;
-        ScrollArea::vertical()
-            .auto_shrink(false)
-            .show(&mut u, |ui| {
-                let p = ui.painter().clone();
-                for (i, f) in all.iter().enumerate() {
-                    let (q, _) = ui.allocate_exact_size(vec2(list.width(), 36.0), Sense::hover());
-                    let q = q.with_max_y(q.bottom() - 2.0);
-                    if !ui.is_rect_visible(q) {
-                        continue;
-                    }
-                    let (resp, h) = hot(ui, q, ("reserve", i));
-                    rr(&p, q, R_CTRL, t.raised.gamma_multiply(h));
-                    let pic = Rect::from_center_size(
-                        pos2(q.left() + 18.0, q.center().y),
-                        vec2(26.0, 26.0),
-                    );
-                    let tex = crate::shelf::previewable(f)
-                        .then(|| cx.img.get(&format!("file:{}", f.to_string_lossy()), 128))
-                        .flatten();
-                    if let Some(tex) = tex {
-                        cover(&p, pic, R_CTRL, &tex, ui.opacity());
-                        p.rect_stroke(
-                            pic,
-                            CornerRadius::same(R_CTRL as u8),
-                            Stroke::new(1.0, t.line),
-                            StrokeKind::Inside,
-                        );
-                    } else {
-                        rr(&p, pic, R_CTRL, t.surface);
-                        text(
-                            &p,
-                            pic.center(),
-                            Align2::CENTER_CENTER,
-                            kind_icon(f, cx.is_dir(f)),
-                            icon(18.0),
-                            t.accent,
-                        );
-                    }
-                    text_clip(
-                        &p,
-                        pos2(q.left() + 38.0 + 2.0 * h, q.center().y),
-                        Align2::LEFT_CENTER,
-                        &f.file_name().unwrap_or_default().to_string_lossy(),
-                        regular(13.0),
-                        t.text,
-                        q.width() - 70.0 - 60.0 * h,
-                    );
-                    let x = Rect::from_center_size(
-                        pos2(q.right() - 16.0, q.center().y),
-                        vec2(24.0, 24.0),
-                    );
-                    let (rx, hx) = hot(ui, x, ("oter", i));
-                    text(
-                        &p,
-                        x.center(),
-                        Align2::CENTER_CENTER,
-                        ic::X,
-                        icon(14.0),
-                        t.dim.lerp_to_gamma(t.text, hx).gamma_multiply(h.max(hx)),
-                    );
-                    // Le même panneau qu'après un dépôt : alléger, convertir, lire le texte…
-                    let acts = Rect::from_min_max(
-                        pos2(x.left() - 60.0, q.top() + 4.0),
-                        pos2(x.left() - 4.0, q.bottom() - 4.0),
-                    );
-                    let (ra, ha) = hot(ui, acts, ("agir", i));
-                    text(
-                        &p,
-                        acts.center(),
-                        Align2::CENTER_CENTER,
-                        "Actions",
-                        regular(12.0),
-                        t.dim.lerp_to_gamma(t.accent, ha).gamma_multiply(h.max(ha)),
-                    );
-                    cx.carry(ui, &resp, std::slice::from_ref(f));
-                    // Retire seulement de la réserve : le fichier n'est pas touché.
-                    if rx.clicked() {
-                        cx.s.get().store.stash.retain(|s| s != f);
-                        cx.s.save_soon();
-                    } else if ra.clicked() {
-                        crate::shelf::put(cx.s, &mut cx.s.get(), vec![f.clone()], None);
-                        cx.ask(Ask::Open(Open::Shelf))
-                    } else if resp.clicked() {
-                        cx.s.act(Action::Open(f.clone()))
-                    } else if resp.secondary_clicked() {
-                        cx.s.act(Action::Reveal(f.clone()))
-                    }
-                }
-            });
-        let tw = (b.width() - 24.0) / 4.0;
-        let tools: [(&str, &str, char); 4] = if cfg!(target_os = "linux") {
-            [
-                (ic::EYEDROPPER, "Pipette", 'G'),
-                (ic::CAMERA, "Capture", 'I'),
-                (ic::ARROW_LINE_UP, "Garder devant", 'H'),
-                (ic::CLIPBOARD_TEXT, "Presse-papiers", 'V'),
-            ]
-        } else {
-            [
-                (ic::CALCULATOR, "Calculatrice", 'C'),
-                (ic::CAMERA, "Capture", 'I'),
-                (ic::NOTE_PENCIL, "Notes", 'N'),
-                (ic::CLIPBOARD_TEXT, "Presse-papiers", 'V'),
-            ]
-        };
-        for (i, (g, name, k)) in tools.into_iter().enumerate() {
-            let (mut q, p) = cx.rise(
-                ui,
-                base,
-                Rect::from_min_size(
-                    pos2(b.left() + i as f32 * (tw + 8.0), b.top() + 158.0),
-                    vec2(tw, 72.0),
-                ),
-                3 + i,
-            );
-            let (resp, h) = tap(ui, &mut q, name);
-            rr(&p, q, R_CARD, t.raised.gamma_multiply(0.7 * h));
-            text(
-                &p,
-                q.center() - vec2(0.0, 10.0),
-                Align2::CENTER_CENTER,
-                g,
-                icon(22.0),
-                t.text.lerp_to_gamma(t.accent, h),
-            );
-            text(
-                &p,
-                q.center() + vec2(0.0, 17.0),
-                Align2::CENTER_CENTER,
-                name,
-                regular(12.0),
-                t.dim,
-            );
-            if resp.clicked() {
-                cx.key(k)
-            }
-        }
-        // Le téléphone, qu'il soit déjà à portée ou pas encore relié.
-        let row = Rect::from_min_size(
-            pos2(b.left(), b.top() + 238.0),
-            vec2(b.width(), PHONE - 8.0),
-        );
-        hrule(&p, row.x_range(), row.top() - 1.0, &t);
-        let (mut q, p) = cx.rise(ui, base, row.with_min_y(row.top() + 8.0), 7);
-        let near =
-            cx.v.share
-                .peers
-                .iter()
-                .find(|x| x.kind == crate::share::Kind::Phone);
-        let (say, sub, go) = match near {
-            Some(x) => (
-                x.name.clone(),
-                "À portée. Glisse un fichier sur l'encoche pour l'envoyer.",
-                "Ouvrir",
-            ),
-            None => (
-                "Connecter mon iPhone ou Android".into(),
-                "Photos, fichiers et liens par le Wi-Fi, sans câble ni compte.",
-                "Connecter",
-            ),
-        };
-        let (resp, h) = tap(ui, &mut q, "téléphone");
-        rr(&p, q, R_CARD, t.raised.gamma_multiply(0.7 * h));
-        text(
-            &p,
-            pos2(q.left() + 24.0, q.center().y),
-            Align2::CENTER_CENTER,
-            ic::DEVICE_MOBILE,
-            icon(22.0),
-            t.accent,
-        );
-        for (s, y, f, k) in [
-            (say.as_str(), -9.0, semi(13.0), t.text),
-            (sub, 9.0, regular(12.0), t.dim),
-        ] {
-            text_clip(
-                &p,
-                pos2(q.left() + 48.0, q.center().y + y),
-                Align2::LEFT_CENTER,
-                s,
-                f,
-                k,
-                q.width() - 160.0,
-            );
-        }
-        text(
-            &p,
-            pos2(q.right() - 16.0, q.center().y),
-            Align2::RIGHT_CENTER,
-            go,
-            semi(13.0),
-            t.accent,
-        );
-        if resp.clicked() {
-            phone::pair(cx)
         }
     }
     fn notifs(ui: &mut Ui, b: Rect, cx: &mut Cx) {
@@ -1588,143 +989,6 @@ impl Hub {
             )
         {
             cx.s.get().unveil = true
-        }
-    }
-    /// Réseau, son et le reste, sans quitter l'encoche.
-    fn controls(ui: &mut Ui, b: Rect, cx: &mut Cx) {
-        let t = cx.t;
-        // Les icônes de notification viennent ici quand elles n'ont plus de barre.
-        let tray = cx.v.cfg.status_in_pill() && !cx.tray_items().is_empty();
-        let (th, sh, ch, gap) = if tray {
-            (50.0, 34.0, 30.0, 6.0)
-        } else {
-            (60.0, 40.0, 34.0, 8.0)
-        };
-        quick::tiles(ui, b.min, b.width(), 3, th, cx);
-        let mut y = b.top() + 2.0 * th + 8.0 + gap;
-        let half = (b.width() - 8.0) / 2.0;
-        let light = cx.v.st.brightness;
-        quick::volume_row(
-            ui,
-            Rect::from_min_size(
-                pos2(b.left(), y),
-                vec2(if light.is_some() { half } else { b.width() }, sh),
-            ),
-            cx,
-        );
-        if let Some(l) = light
-            && let Some(v) = slider(
-                ui,
-                Rect::from_min_size(pos2(b.left() + half + 8.0, y), vec2(half, sh)),
-                l,
-                ic::SUN,
-                &t,
-                "lum",
-            )
-        {
-            cx.s.get().status.brightness = Some(v);
-            cx.s.act(Action::Brightness(v))
-        }
-        y += sh + gap;
-        let names = [
-            "Son par appli",
-            "Widget Studio",
-            "Capture",
-            "Verrouiller",
-            if cfg!(target_os = "linux") {
-                "Éteindre…"
-            } else {
-                "Veille"
-            },
-        ];
-        let cw = (b.width() - 32.0) / 5.0;
-        for (i, n) in names.into_iter().enumerate() {
-            if !cx.chip(
-                ui,
-                Rect::from_min_size(pos2(b.left() + i as f32 * (cw + 8.0), y), vec2(cw, ch)),
-                n,
-                n,
-            ) {
-                continue;
-            }
-            match i {
-                0 => cx.go(Open::Sound),
-                1 => cx.go(Open::Studio),
-                2 => cx.key('I'),
-                3 => cx.key('L'),
-                _ => {
-                    cx.go(Open::None);
-                    cx.s.act(if cfg!(target_os = "linux") {
-                        Action::Power("promptAll")
-                    } else {
-                        Action::Suspend
-                    })
-                }
-            }
-        }
-        let mut fy = y + ch + 8.0;
-        if tray {
-            let tr = Rect::from_min_size(pos2(b.left() - 6.0, fy), vec2(b.width() + 12.0, 26.0));
-            tray::icons(ui, tr, cx);
-            fy += 28.0;
-        }
-        let p = ui.painter().clone();
-        hrule(&p, b.x_range(), fy, &t);
-        let foot_y = fy + 8.0;
-        let btn_h = (b.bottom() - foot_y).clamp(28.0, 34.0);
-        // Réglages à gauche, Quitter Lucarne bien lisible à droite (distinct de Éteindre le PC).
-        let mut reg_r = Rect::from_min_size(pos2(b.left(), foot_y), vec2(140.0, btn_h));
-        let (r_reg, h_reg) = tap(ui, &mut reg_r, "hub-reglages");
-        rr(&p, reg_r, R_CTRL, t.raised.lerp_to_gamma(t.line, h_reg));
-        text(
-            &p,
-            pos2(reg_r.left() + 18.0, reg_r.center().y),
-            Align2::CENTER_CENTER,
-            ic::GEAR_SIX,
-            icon(14.0),
-            t.accent,
-        );
-        text(
-            &p,
-            pos2(reg_r.left() + 34.0, reg_r.center().y),
-            Align2::LEFT_CENTER,
-            "Réglages",
-            semi(12.0),
-            t.text,
-        );
-        if r_reg.clicked() {
-            cx.go(Open::Prefs);
-        }
-        let mut quit_r = Rect::from_min_size(pos2(b.right() - 168.0, foot_y), vec2(168.0, btn_h));
-        let (r_quit, h_quit) = tap(ui, &mut quit_r, "hub-quitter");
-        rr(
-            &p,
-            quit_r,
-            R_CTRL,
-            t.warn.gamma_multiply(0.10 + 0.16 * h_quit),
-        );
-        text(
-            &p,
-            pos2(quit_r.left() + 18.0, quit_r.center().y),
-            Align2::CENTER_CENTER,
-            ic::SIGN_OUT,
-            icon(14.0),
-            t.warn,
-        );
-        text(
-            &p,
-            pos2(quit_r.left() + 36.0, quit_r.center().y),
-            Align2::LEFT_CENTER,
-            "Quitter Lucarne",
-            semi(12.0),
-            t.warn.lerp_to_gamma(t.text, 0.2 * (1.0 - h_quit)),
-        );
-        if r_quit.clicked() {
-            cx.go(Open::None);
-            cx.s.update(|d| {
-                d.cmds.push(Cmd::Quit);
-                true
-            });
         }
     }
 }
@@ -1957,4 +1221,111 @@ fn add_time(m: i64, cx: &Look) {
         }
     }
     cx.s.save_soon();
+}
+/// Un mot qui se clique, calé à droite.
+fn word(ui: &Ui, at: Pos2, s: &str, t: &Theme) -> bool {
+    let w = width(ui.painter(), s, semi(12.0));
+    let q = Rect::from_center_size(at - vec2(w / 2.0, 0.0), vec2(w + 16.0, 28.0));
+    let (resp, h) = hot(ui, q, s);
+    text(
+        ui.painter(),
+        at,
+        Align2::RIGHT_CENTER,
+        s,
+        semi(12.0),
+        t.dim.lerp_to_gamma(t.text, h),
+    );
+    resp.clicked()
+}
+/// Les fichiers gardés : un clic ouvre, glisser les emporte. Rien à montrer, pas de bande.
+fn stash_strip(ui: &mut Ui, r: Rect, cx: &mut Cx) {
+    let (t, base) = (cx.t, ui.opacity());
+    let (r, p) = cx.rise(ui, base, r, 7);
+    hrule(&p, r.x_range(), r.top() - 1.0, &t);
+    let all = cx.v.stash.clone();
+    let y = r.center().y;
+    let end = r.right() - 152.0;
+    let cell = |i: f32, w: f32| Rect::from_min_size(pos2(end + 8.0 + i, y - 15.0), vec2(w, 30.0));
+    if cx.chip(ui, cell(0.0, 72.0), "Actions", "réserve actions") {
+        crate::shelf::put(cx.s, &mut cx.s.get(), all.clone(), None);
+        cx.go(Open::Shelf)
+    }
+    if cx.chip(ui, cell(80.0, 64.0), "Vider", "réserve vider") {
+        let old = std::mem::take(&mut cx.s.get().store.stash);
+        cx.s.save_soon();
+        cx.s.offer("Fichiers retirés d'ici, pas de ton PC", Back::Stash(old))
+    }
+    const W: f32 = 156.0;
+    let mut room = ui.new_child(
+        UiBuilder::new()
+            .max_rect(Rect::from_min_max(r.min, pos2(end, r.bottom())))
+            .id_salt("réserve"),
+    );
+    room.spacing_mut().item_spacing.x = 4.0;
+    ScrollArea::horizontal()
+        .auto_shrink(false)
+        .scroll_bar_visibility(scroll_area::ScrollBarVisibility::AlwaysHidden)
+        .show_viewport(&mut room, |ui, _| {
+            ui.horizontal(|ui| {
+                let p = ui.painter().clone();
+                for (i, f) in all.iter().enumerate() {
+                    let (q, _) = ui.allocate_exact_size(vec2(W, r.height()), Sense::hover());
+                    if !ui.is_rect_visible(q) {
+                        continue;
+                    }
+                    let q = Rect::from_center_size(q.center(), vec2(W, 40.0));
+                    let (resp, h) = hot(ui, q, ("réserve", i));
+                    rr(&p, q, R_CTRL, t.raised.gamma_multiply(h));
+                    let pic = Rect::from_center_size(pos2(q.left() + 20.0, y), Vec2::splat(28.0));
+                    let tex = crate::shelf::previewable(f)
+                        .then(|| cx.img.get(&format!("file:{}", f.to_string_lossy()), 128))
+                        .flatten();
+                    if let Some(tex) = tex {
+                        cover(&p, pic, R_CTRL, &tex, ui.opacity());
+                    } else {
+                        rr(&p, pic, R_CTRL, t.surface);
+                        text(
+                            &p,
+                            pic.center(),
+                            Align2::CENTER_CENTER,
+                            kind_icon(f, cx.is_dir(f)),
+                            icon(18.0),
+                            t.accent,
+                        );
+                    }
+                    let name = f.file_name().unwrap_or_default().to_string_lossy();
+                    text_clip(
+                        &p,
+                        pos2(q.left() + 40.0, y),
+                        Align2::LEFT_CENTER,
+                        &name,
+                        regular(12.0),
+                        t.text,
+                        W - 48.0 - 20.0 * h,
+                    );
+                    let x = Rect::from_center_size(pos2(q.right() - 14.0, y), Vec2::splat(24.0));
+                    let (rx, hx) = hot(ui, x, ("ôter", i));
+                    text(
+                        &p,
+                        x.center(),
+                        Align2::CENTER_CENTER,
+                        ic::X,
+                        icon(12.0),
+                        t.dim.lerp_to_gamma(t.text, hx).gamma_multiply(h.max(hx)),
+                    );
+                    cx.carry(ui, &resp, std::slice::from_ref(f));
+                    // Retire seulement d'ici : le fichier n'est pas touché.
+                    if rx.clicked() {
+                        cx.s.get().store.stash.retain(|s| s != f);
+                        cx.s.save_soon();
+                    } else if resp.clicked() {
+                        cx.s.act(Action::Open(f.clone()))
+                    } else if resp.secondary_clicked() {
+                        cx.s.act(Action::Reveal(f.clone()))
+                    }
+                    resp.on_hover_text(format!("{name}\nClic : ouvrir · Glisser : l'emporter"));
+                }
+            })
+        });
+    ui.set_opacity(base);
 }
