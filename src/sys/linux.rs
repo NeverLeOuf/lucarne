@@ -504,17 +504,27 @@ pub fn stop() {
 
 /// Les programmes reliés à ce port de ce PC.
 pub fn peers(port: u16) -> Vec<u32> {
-    // Adresse distante 127.0.0.1, et liaison établie.
-    let to = format!("0100007F:{port:04X}");
-    let socks: HashSet<String> = read("/proc/net/tcp")
-        .unwrap_or_default()
-        .lines()
-        .filter_map(|l| {
-            let v: Vec<&str> = l.split_whitespace().collect();
-            let on = v.get(2) == Some(&to.as_str()) && v.get(3) == Some(&"01");
-            v.get(9)
-                .filter(|_| on)
-                .map(|inode| format!("socket:[{inode}]"))
+    // Adresse distante : ce PC, écrit des trois façons possibles ; et liaison établie.
+    let to = [
+        "0100007F",
+        "00000000000000000000000001000000",
+        "0000000000000000FFFF00000100007F",
+    ]
+    .map(|a| format!("{a}:{port:04X}"));
+    let socks: HashSet<String> = ["/proc/net/tcp", "/proc/net/tcp6"]
+        .iter()
+        .filter_map(read)
+        .flat_map(|all| {
+            all.lines()
+                .filter_map(|l| {
+                    let v: Vec<&str> = l.split_whitespace().collect();
+                    let on =
+                        to.iter().any(|t| v.get(2) == Some(&t.as_str())) && v.get(3) == Some(&"01");
+                    v.get(9)
+                        .filter(|i| on && **i != "0")
+                        .map(|inode| format!("socket:[{inode}]"))
+                })
+                .collect::<Vec<_>>()
         })
         .collect();
     if socks.is_empty() {

@@ -67,6 +67,14 @@ struct Item {
     on: Option<(Mode, bool)>,
 }
 impl Item {
+    /// A-t-il d'autres actions que la sienne ? L'aide, elle, n'a rien de plus à offrir.
+    fn more(&self) -> bool {
+        self.key.is_some()
+            || !matches!(
+                self.run,
+                Do::Fill(_) | Do::StopTimer | Do::Try(_) | Do::Rates
+            )
+    }
     fn new(
         glyph: &'static str,
         title: impl Into<String>,
@@ -208,7 +216,7 @@ impl Search {
         }
         let fix = HEAD + FILTERS + MAX as f32 * ROW + FOOT;
         let need = HEAD
-            + FILTERS
+            + self.filters()
             + self.items.len().min(self.rows()) as f32 * ROW
             + self.heads() as f32 * TITLE
             + FOOT;
@@ -605,7 +613,7 @@ impl Panel for Search {
             ui,
             list,
             n,
-            self.heads(),
+            self.rows(),
             |scroll, row| tops(&self.items, scroll, row),
             cx,
         ) {
@@ -787,6 +795,8 @@ impl Panel for Search {
             ],
             Some(i) if self.guide() && matches!(i.run, Do::Try(_)) => &[("Entrée", "Essayer")],
             Some(i) if matches!(i.run, Do::Try(_)) => &[("Entrée", "Essayer"), ("Tab", "Filtrer")],
+            // Un geste se lit : il n'y a rien à valider.
+            Some(i) if self.guide() && matches!(i.run, Do::Fill(_)) => &[],
             _ if self.guide() => &[("Entrée", "Valider"), ("Alt 1 à 9", "Choisir")],
             _ if self.tune => &[("Entrée", "Valider")],
             _ if rest => &[("Entrée", "Valider"), ("Tab", "Fichiers")],
@@ -831,7 +841,11 @@ impl Panel for Search {
                 right = c.left() - 4.0;
                 resp.clicked()
             };
-            if link(ui, "Actions", "Ctrl K", "actions") {
+            let more = self
+                .items
+                .get(self.pick.sel as usize)
+                .is_some_and(Item::more);
+            if more && link(ui, "Actions", "Ctrl K", "actions") {
                 self.open_actions(self.pick.sel as usize, cx);
                 return;
             }
@@ -1744,10 +1758,7 @@ impl Search {
             return;
         };
         self.pick.sel = i as i32;
-        // L'aide n'a rien de plus à offrir.
-        if matches!(it.run, Do::Fill(_) | Do::StopTimer | Do::Try(_) | Do::Rates)
-            && it.key.is_none()
-        {
+        if !it.more() {
             return;
         }
         cx.learn(Tip::Search);

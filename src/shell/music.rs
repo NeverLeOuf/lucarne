@@ -115,9 +115,8 @@ impl Panel for Music {
         let pos = cx.v.media_at();
         if m.playing {
             // Le temps qui passe et la ligne qui vient, même dans un silence ou sans animations.
-            let next = cx.v.next_line().map_or(1.0, |n| n - LEAD as f32);
-            ui.ctx()
-                .request_repaint_after_secs(if next > 0.0 { next.min(1.0) } else { 0.1 })
+            let next = cx.v.next_line(LEAD).map_or(1.0, |n| n.min(1.0));
+            ui.ctx().request_repaint_after_secs(next)
         }
         if let Some(len) = m.valid_len() {
             let bar = Rect::from_min_size(pos2(a.left(), a.bottom() + 68.0), vec2(a.width(), 6.0));
@@ -264,7 +263,8 @@ impl Panel for Music {
 /// Les paroles : la ligne chantée en grand, les autres en retrait, chacune portée par son propre ressort.
 #[derive(Default)]
 struct Verse {
-    song: usize, // les paroles suivies : d'autres repartent de zéro
+    song: usize,                 // les paroles suivies : d'autres repartent de zéro
+    cut: (usize, f32, Vec<f32>), // où couper chaque ligne : calculé une fois par chanson et par largeur
     at: Vec<Spring>,
     lit: Vec<Spring>,
     look: Option<(f32, f64)>, // décalage choisi à la molette, et jusqu'à quand
@@ -281,7 +281,7 @@ const BROWSE: f64 = 3.0;
 const MELT: f32 = 40.0;
 /// Le texte par bandes fines, de plus en plus claires vers le bord. Loin des bords, il se dessine d'un seul tenant.
 fn melt(p: &Painter, r: Rect, q: Rect, s: egui::epaint::TextShape) {
-    const BANDS: usize = 10;
+    const BANDS: usize = 8;
     let inner = r.shrink2(vec2(0.0, MELT));
     if inner.top() <= q.top() && q.bottom() <= inner.bottom() {
         p.add(s);
@@ -306,22 +306,22 @@ fn melt(p: &Painter, r: Rect, q: Rect, s: egui::epaint::TextShape) {
     }
 }
 /// Une ligne trop longue se partage en parts égales : jamais un mot tout seul à la fin.
-fn verse(p: &Painter, s: &str, c: Color32, wrap: f32) -> Arc<Galley> {
-    let lay = |w: f32| p.layout(s.to_owned(), display(BIG), c, w);
+/// Rend la largeur où la couper.
+fn verse(p: &Painter, s: &str, wrap: f32) -> f32 {
+    let lay = |w: f32| p.layout(s.to_owned(), display(BIG), Color32::WHITE, w);
     let g = lay(wrap);
     let n = g.rows.len();
     if n < 2 {
-        return g;
+        return wrap;
     }
     let whole: f32 = g.rows.iter().map(|r| r.rect().width()).sum();
-    // Le premier partage qui tient sur autant de lignes ; egui garde la mise en page d'une image à l'autre.
+    // Le premier partage qui tient sur autant de lignes.
     [1.04, 1.12, 1.22]
         .iter()
         .map(|k| whole / n as f32 * k)
         .filter(|w| *w < wrap)
-        .map(lay)
-        .find(|g| g.rows.len() <= n && g.size().x <= wrap)
-        .unwrap_or(g)
+        .find(|w| lay(*w).rows.len() <= n)
+        .unwrap_or(wrap)
 }
 impl Verse {
     /// Dessine, et rend l'instant de la ligne cliquée.
@@ -338,11 +338,17 @@ impl Verse {
         let sung = ly.partition_point(|l| l.0 <= pos + LEAD).checked_sub(1);
         let i = sung.unwrap_or(0);
         let wrap = r.width() - 40.0;
+        let song = Arc::as_ptr(ly) as usize;
+        if (self.cut.0, self.cut.1, self.cut.2.len()) != (song, wrap, ly.len()) {
+            let cut = ly.iter().map(|l| verse(&p, l.1.trim(), wrap)).collect();
+            self.cut = (song, wrap, cut)
+        }
         let lines: Vec<_> = ly
             .iter()
-            .map(|(_, s)| {
-                let quiet = s.trim().is_empty();
-                (!quiet).then(|| verse(&p, s.trim(), t.text, wrap))
+            .zip(&self.cut.2)
+            .map(|((_, s), w)| {
+                let s = s.trim();
+                (!s.is_empty()).then(|| p.layout(s.to_owned(), display(BIG), t.text, *w))
             })
             .collect();
         // Le haut de chaque ligne, sur toute la chanson. En retrait, une ligne prend moins de place qu'en grand.
@@ -353,7 +359,6 @@ impl Verse {
             tops.push(y);
             y += high(n) * if n == i { 1.0 } else { SMALL } + GAP;
         }
-        let song = Arc::as_ptr(ly) as usize;
         let fresh = self.song != song || self.at.len() != ly.len();
         if fresh {
             self.song = song;

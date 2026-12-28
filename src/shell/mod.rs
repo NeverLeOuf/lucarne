@@ -551,9 +551,18 @@ impl Shell {
     /// Laissée ouverte derrière la fenêtre où l'on est, elle ne compte plus. Une petite fenêtre posée dessus ne change rien.
     fn fullscreen_here(&self) -> bool {
         let here = || self.v.windows.iter().filter(|w| self.here(w));
-        !self.v.desktop
-            && here().any(|w| w.fullscreen)
-            && !here().any(|w| w.id == self.v.front && !w.fullscreen && (w.top || w.low))
+        let Some(big) = here().find(|w| w.fullscreen) else {
+            return false;
+        };
+        // Sa surface, et non les bords qu'elle touche : réserver la place de la barre l'en écarte, et tout recommencerait.
+        let covers = |w: &Win| match (w.area, big.area) {
+            (Some(w), Some(b)) => {
+                let size = |a: [i32; 4]| a[2] as f32 * a[3] as f32;
+                size(w) >= size(b) * 0.4
+            }
+            _ => w.top || w.low,
+        };
+        !self.v.desktop && !here().any(|w| w.id == self.v.front && !w.fullscreen && covers(w))
     }
     /// Les bords où une barre toujours visible réserve sa place, les fenêtres s'arrêtent dessous : celui de la barre principale,
     /// puis le haut de l'écran quand il a la sienne. Cachée (plein écran, tout cacher), elle rend la place.
@@ -829,7 +838,8 @@ impl Shell {
         v.desktop = d.desktop;
         v.blur = d.blur;
         if v.windows != d.windows {
-            v.windows = d.windows.clone()
+            v.windows = d.windows.clone();
+            crate::agents::t3::note(&v.windows)
         }
         // KDE prend toute écoute pour celle d'un micro. Quand c'est la nôtre, et que personne n'ouvre le micro, son icône mentirait.
         let ours = |t: &Tray| t.mic && d.status.mic_by.is_empty() && self.s.meter.busy();
@@ -4622,6 +4632,7 @@ mod essais {
                 w.active = k == i
             }
             b.s.get().windows[1].top = top;
+            b.s.get().windows[1].area = None;
             b.images(3, vec![]);
             b.shell.fullscreen_here()
         };
@@ -4629,6 +4640,17 @@ mod essais {
         assert!(devant(1, false), "une petite fenêtre par-dessus");
         assert!(!devant(1, true), "le navigateur");
         assert!(devant(0, true), "retour au jeu");
+        // Agrandi sous une barre qui réserve sa place, il ne touche plus aucun bord : elle ne doit pas clignoter.
+        for (area, loin) in [([0, 40, 1920, 1040], false), ([600, 300, 700, 400], true)] {
+            {
+                let mut d = b.s.get();
+                (d.windows[0].area, d.windows[1].area) = (Some([0, 0, 1920, 1080]), Some(area));
+                (d.windows[0].active, d.windows[1].active) = (false, true);
+                (d.windows[1].top, d.windows[1].low) = (false, false)
+            }
+            b.images(3, vec![]);
+            assert_eq!(b.shell.fullscreen_here(), loin, "{area:?}");
+        }
     }
     /// Barre cachée par une fenêtre : une notification descend quand même, se lit, puis repart. Pas devant un jeu ni en silence.
     #[test]

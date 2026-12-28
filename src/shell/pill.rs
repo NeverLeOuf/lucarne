@@ -1437,9 +1437,6 @@ impl Pill {
                 }
                 Cell::Media => {
                     let (a, b) = cx.v.media_line();
-                    if let Some(n) = cx.v.next_line() {
-                        p.ctx().request_repaint_after_secs(n)
-                    }
                     let (art, valid_len, live) =
                         cx.v.media
                             .as_ref()
@@ -1502,6 +1499,9 @@ impl Pill {
                         room = right - 18.0 - 12.0 - tx;
                     }
                     if room > 20.0 {
+                        if let Some(n) = cx.v.next_line(0.0) {
+                            p.ctx().request_repaint_after_secs(n)
+                        }
                         let w = text_clip(
                             &p,
                             pos2(tx, y),

@@ -11,14 +11,14 @@ pub fn hosts(up: &[(u32, String, u64)]) -> bool {
 }
 /// Sa fenêtre : l'application, ou le navigateur où son onglet est devant. Celle du bon projet d'abord.
 pub fn window<'a>(folder: &str, wins: &'a [Win]) -> Option<&'a Win> {
-    let mine = |w: &&Win| {
-        let app = w.app.to_lowercase();
-        w.title.contains(NAME) || app.contains("t3code") || app.contains("t3-code")
-    };
     wins.iter()
         .filter(mine)
         .find(|w| on(folder, w))
         .or_else(|| wins.iter().find(mine))
+}
+fn mine(w: &&Win) -> bool {
+    let app = w.app.to_lowercase();
+    w.title.contains(NAME) || app.contains("t3code") || app.contains("t3-code")
 }
 /// Le titre commence par le projet ouvert : « projet / discussion - T3 Code ».
 pub fn on(folder: &str, w: &Win) -> bool {
@@ -27,11 +27,14 @@ pub fn on(folder: &str, w: &Win) -> bool {
 /// La fenêtre où on l'a vue pour la dernière fois.
 static LAST: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
 pub fn note(wins: &[Win]) {
-    if let Some(w) = window("", wins) {
-        let mut l = LAST.lock().unwrap_or_else(|e| e.into_inner());
-        if *l != w.id {
-            l.clone_from(&w.id)
-        }
+    let mut l = LAST.lock().unwrap_or_else(|e| e.into_inner());
+    // Celle où l'on est ; sinon celle qu'on connaît déjà, tant qu'elle la montre.
+    let w = wins
+        .iter()
+        .filter(mine)
+        .max_by_key(|w| (w.active, w.id == *l));
+    if let Some(w) = w.filter(|w| w.id != *l) {
+        l.clone_from(&w.id)
     }
 }
 /// Son onglet est derrière un autre, et aucun titre ne la nomme : la fenêtre du navigateur qui lui parle.
@@ -41,6 +44,10 @@ pub fn behind(wins: &[Win]) -> Option<String> {
     let port = port(&v)?;
     let server = v["pid"].as_u64().unwrap_or(0) as u32;
     let mut procs = Procs::default();
+    // Fermée brutalement, elle laisse son adresse : un autre programme a pu prendre la place.
+    if server != 0 && procs.born(server).is_none() {
+        return None;
+    }
     let owners: Vec<u32> = crate::sys::peers(port)
         .into_iter()
         .filter_map(|p| {

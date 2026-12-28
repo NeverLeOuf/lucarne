@@ -231,10 +231,10 @@ impl View {
             _ => Default::default(),
         }
     }
-    /// Dans combien de temps la prochaine ligne se chante. Le son seul ne réveille pas la barre dans un silence.
-    pub fn next_line(&self) -> Option<f32> {
+    /// Dans combien de temps la prochaine ligne se chante, `lead` secondes en avance. Le son seul ne réveille pas la barre dans un silence.
+    pub fn next_line(&self, lead: f64) -> Option<f32> {
         let m = self.media.as_ref().filter(|m| m.playing)?;
-        let pos = self.media_at();
+        let pos = self.media_at() + lead;
         let l = self
             .lyrics
             .get(self.lyrics.partition_point(|l| l.0 <= pos))?;

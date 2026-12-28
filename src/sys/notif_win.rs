@@ -36,28 +36,36 @@ fn list(l: &Listener) -> R<Vec<UserNotification>> {
         .into_iter()
         .collect())
 }
+/// Attend que le réglage soit allumé et que Windows donne son accord. Il se donne aussi plus tard, dans ses paramètres.
+fn agreed(s: &S, l: &Listener) {
+    let no = |x: bool| {
+        s.update(|d| {
+            let c = d.notif_no != x;
+            d.notif_no = x;
+            c
+        })
+    };
+    loop {
+        // Elles ne se lisent que si le réglage est allumé : l'accord n'est pas demandé avant.
+        while !s.get().cfg.notifications {
+            no(false);
+            s.pause(Duration::from_secs(3600), |d| d.cfg.notifications)
+        }
+        // Sans réponse, la question se repose ; un refus, lui, ne se redemande pas.
+        let now = match l.GetAccessStatus() {
+            Ok(Access::Unspecified) => l.RequestAccessAsync().and_then(|a| a.join()),
+            x => x,
+        };
+        if matches!(now, Ok(Access::Allowed)) {
+            return no(false);
+        }
+        no(true);
+        s.pause(Duration::from_secs(15), |d| !d.cfg.notifications)
+    }
+}
 pub(super) fn notif_loop(s: &S) {
     let Ok(l) = Listener::Current() else { return };
-    // Elles ne se lisent que si le réglage est allumé : l'accord n'est pas demandé avant.
-    while !s.get().cfg.notifications {
-        s.pause(Duration::from_secs(3600), |d| d.cfg.notifications)
-    }
-    let ok = l.RequestAccessAsync().and_then(|a| a.join());
-    if !matches!(ok, Ok(Access::Allowed)) {
-        eprintln!("lucarne : Windows ne laisse pas lire les notifications ({ok:?})");
-        let no = |x: bool| {
-            s.update(|d| {
-                d.notif_no = x;
-                true
-            })
-        };
-        no(true);
-        // L'accord se donne aussi plus tard, dans les paramètres de Windows : il est alors pris sans relancer.
-        while !matches!(l.GetAccessStatus(), Ok(Access::Allowed)) {
-            std::thread::sleep(Duration::from_secs(15))
-        }
-        no(false)
-    }
+    agreed(s, &l);
     // Une application sans paquet du Store n'est pas toujours prévenue : dans ce cas, un coup d'œil de temps en temps.
     let told = l
         .NotificationChanged(&TypedEventHandler::new(|_, _| {
@@ -73,6 +81,9 @@ pub(super) fn notif_loop(s: &S) {
         .collect();
     loop {
         NOTIFS.wait(Duration::from_secs(if told { 600 } else { 3 }));
+        if !matches!(l.GetAccessStatus(), Ok(Access::Allowed)) {
+            agreed(s, &l); // l'accord vient d'être retiré
+        }
         let Ok(v) = list(&l) else { continue };
         for n in v
             .iter()

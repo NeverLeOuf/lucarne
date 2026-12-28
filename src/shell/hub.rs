@@ -984,7 +984,9 @@ impl Hub {
         } else if resp.clicked() {
             // La précédente n'attend pas la fin de son trait.
             self.tick(true, cx);
-            self.ticked = Some((td.text.clone(), cx.now))
+            self.ticked = Some((td.text.clone(), cx.now));
+            self.tick(false, cx); // sans animations, elle part tout de suite
+            ui.ctx().request_repaint()
         }
     }
     fn notifs(ui: &mut Ui, b: Rect, cx: &mut Cx) {

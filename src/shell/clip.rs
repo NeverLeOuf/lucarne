@@ -252,9 +252,10 @@ impl Panel for Clip {
                 self.pick.q.clear();
             }
         }
+        let rows = ((list.height() / ROW).round() as usize).max(1);
         let mut go = self
             .pick
-            .list(ui, list, all.len(), 0, |_, row| row as f32 * ROW, cx);
+            .list(ui, list, all.len(), rows, |_, row| row as f32 * ROW, cx);
         if enter && ui.is_enabled() {
             go = Some(self.pick.sel as usize)
         }

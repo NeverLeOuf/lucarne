@@ -891,18 +891,7 @@ fn web(s: &S) {
                 continue;
             }
         }
-        let (city, lyr, media) = {
-            let d = s.get();
-            (
-                if d.cfg.weather {
-                    d.cfg.city.clone()
-                } else {
-                    String::new()
-                },
-                d.cfg.lyrics,
-                d.media.clone(),
-            )
-        };
+        let city = town(&s.get());
         if city != wkey
             || (!city.is_empty() && wat.is_none_or(|t| t.elapsed() > Duration::from_secs(1800)))
         {
@@ -932,6 +921,11 @@ fn web(s: &S) {
                 true
             });
         }
+        // La météo a pu prendre du temps : ce qui joue, et l'accord, se relisent maintenant.
+        let (lyr, media) = {
+            let d = s.get();
+            (d.cfg.lyrics, d.media.clone())
+        };
         let key = media
             .as_ref()
             .filter(|_| lyr)
@@ -944,11 +938,10 @@ fn web(s: &S) {
             if new {
                 gap = LYRICS
             }
-            {
-                let mut d = s.get();
-                d.lyrics = Default::default();
-                d.lyric_state = 0;
-            }
+            s.update(|d| {
+                (d.lyrics, d.lyric_state) = (Default::default(), 0);
+                true
+            });
             if let Some(m) = media.filter(|m| lyr && !m.title.is_empty()) {
                 s.update(|d| {
                     d.lyric_state = 1;
@@ -960,6 +953,15 @@ fn web(s: &S) {
                     gap = (gap * 2).min(Duration::from_secs(600))
                 }
                 s.update(|d| {
+                    // Un autre morceau, ou les paroles coupées entre-temps : celles-ci ne valent plus.
+                    let still = d.cfg.lyrics
+                        && d.media
+                            .as_ref()
+                            .is_some_and(|n| (&n.artist, &n.title) == (&m.artist, &m.title));
+                    if !still {
+                        d.lyric_state = 0;
+                        return true;
+                    }
                     d.lyric_state = match &r {
                         Ok(l) if l.is_empty() => 2,
                         Ok(_) => 0,
