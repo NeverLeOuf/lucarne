@@ -115,6 +115,8 @@ impl Island for Status {
                         .max_by(|a, b| a.used.total_cmp(&b.used))
                 })
                 .flatten();
+            let media_live =
+                wid == Module::Media && cx.v.media.as_ref().is_some_and(|m| m.is_live());
             if let Some(qt) = ai_quota {
                 ring(
                     &p,
@@ -124,6 +126,12 @@ impl Island for Status {
                     2.2,
                     agents::heat(qt, &t),
                     t.raised,
+                );
+            } else if media_live {
+                p.circle_filled(
+                    pos2(q.left() + 14.0, r.center().y),
+                    4.0,
+                    Color32::from_rgb(220, 38, 38),
                 );
             } else {
                 text(

@@ -283,6 +283,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
         let mut d = s.get();
         d.media = Some(Media {
             player: "x".into(),
+            track_id: String::new(),
             title: "Clair de lune".into(),
             artist: "Claude Debussy".into(),
             playing: true,

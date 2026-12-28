@@ -33,9 +33,23 @@ pub(super) fn live_modes(w: Module, cx: &Look) -> (&'static str, String, String,
                 } else {
                     ic::PAUSE
                 },
-                clean_cut(&m.title, 20),
-                clean_cut(&m.title, 10),
-                if m.artist.is_empty() {
+                if m.is_live() {
+                    format!("LIVE · {}", clean_cut(&m.title, 15))
+                } else {
+                    clean_cut(&m.title, 20)
+                },
+                if m.is_live() {
+                    "LIVE".into()
+                } else {
+                    clean_cut(&m.title, 10)
+                },
+                if m.is_live() {
+                    if m.artist.is_empty() {
+                        "● LIVE · En direct".into()
+                    } else {
+                        format!("● LIVE · {}", m.artist)
+                    }
+                } else if m.artist.is_empty() {
                     if m.playing {
                         "En lecture".into()
                     } else {

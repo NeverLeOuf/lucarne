@@ -374,213 +374,290 @@ impl AiPanel {
         ui: &mut Ui,
         l: f32,
         w: f32,
-        mut y: f32,
+        y: f32,
         bottom: f32,
         probe: &LocalProbe,
         cx: &mut Cx,
     ) {
         let t = cx.t;
-        let p = ui.painter().clone();
-        let quotas: Vec<_> =
-            cx.v.agents
-                .quotas
-                .iter()
-                .filter(|q| q.alive(cx.clock))
-                .take(2)
-                .cloned()
-                .collect();
-        if !quotas.is_empty() {
-            title(&p, pos2(l, y + 4.0), "Quotas en direct", &t);
-            y += 18.0;
-            for (i, qt) in quotas.iter().enumerate() {
-                let row = Rect::from_min_size(pos2(l, y), vec2(w, 36.0));
-                let (resp, h) = hot(ui, row, ("ia-quota-row", i));
-                rr(&p, row, R_CTRL, t.surface.lerp_to_gamma(t.raised, 0.7 * h));
-                ring(
-                    &p,
-                    pos2(row.left() + 18.0, row.center().y),
-                    8.0,
-                    qt.used / 100.0,
-                    2.5,
-                    agents::heat(qt, &t),
-                    t.raised,
-                );
-                let pct = text(
-                    &p,
-                    pos2(row.right() - 12.0, row.center().y),
-                    Align2::RIGHT_CENTER,
-                    format!("Reste {:.0} %", (100.0 - qt.used).max(0.0)),
-                    semi(12.0),
-                    if qt.used >= crate::agents::Quota::HIGH {
-                        t.warn
-                    } else {
-                        t.text
-                    },
-                );
-                let room = (pct.left() - (row.left() + 34.0) - 8.0).max(40.0);
-                text_clip(
-                    &p,
-                    pos2(row.left() + 34.0, row.center().y),
-                    Align2::LEFT_CENTER,
-                    &format!("{} · {}", qt.who, qt.name),
-                    semi(12.0),
-                    t.text,
-                    room,
-                );
-                if resp.clicked() {
-                    cx.go(Open::Agents);
-                }
-                y += 40.0;
-            }
-            y += 4.0;
-        }
-        let web_sessions = detect_web_ai(&cx.v.windows);
-        if !web_sessions.is_empty() {
-            title(&p, pos2(l, y + 4.0), "Dans ton navigateur", &t);
-            y += 18.0;
-            for (i, wai) in web_sessions.iter().take(3).enumerate() {
-                let row = Rect::from_min_size(pos2(l, y), vec2(w, 36.0));
-                let (resp, h) = hot(ui, row, ("ia-web-row", i));
-                rr(&p, row, R_CTRL, t.surface.lerp_to_gamma(t.raised, 0.7 * h));
-                text(
-                    &p,
-                    pos2(row.left() + 18.0, row.center().y),
-                    Align2::CENTER_CENTER,
-                    ic::GLOBE,
-                    icon(14.0),
-                    if wai.active { t.accent } else { t.dim },
-                );
-                let tag = if wai.active { "Actif" } else { "Ouvrir" };
-                let st_r = text(
-                    &p,
-                    pos2(row.right() - 12.0, row.center().y),
-                    Align2::RIGHT_CENTER,
-                    tag,
-                    semi(12.0),
-                    if wai.active { t.accent } else { t.dim },
-                );
-                let room = (st_r.left() - (row.left() + 34.0) - 8.0).max(40.0);
-                let line = if wai.tab_title.eq_ignore_ascii_case(wai.service) {
-                    wai.service.to_owned()
-                } else {
-                    format!("{} · {}", wai.service, wai.tab_title)
-                };
-                text_clip(
-                    &p,
-                    pos2(row.left() + 34.0, row.center().y),
-                    Align2::LEFT_CENTER,
-                    &line,
-                    semi(12.0),
-                    t.text,
-                    room,
-                );
-                if resp.clicked() {
-                    cx.s.act(Action::Focus(wai.win_id.clone()));
-                    cx.go(Open::None);
-                }
-                y += 40.0;
-            }
-            y += 4.0;
-        }
-        if !probe.ready {
-            text(
-                &p,
-                pos2(l + w / 2.0, y + 48.0),
-                Align2::CENTER_CENTER,
-                "Détection des agents locaux…",
-                regular(13.0),
-                t.dim,
-            );
-            return;
-        }
-        for ag in &probe.agents {
-            let card = Rect::from_min_size(pos2(l, y), vec2(w, 48.0));
-            rr(&p, card, R_CARD, t.surface);
-            p.circle_filled(
-                pos2(card.left() + 16.0, card.center().y),
-                4.0,
-                if ag.active { t.accent } else { t.dim },
-            );
-            let st_r = text(
-                &p,
-                pos2(card.right() - 12.0, card.center().y),
-                Align2::RIGHT_CENTER,
-                &ag.status,
-                semi(12.0),
-                if ag.active { t.accent } else { t.dim },
-            );
-            let room = (st_r.left() - (card.left() + 30.0) - 10.0).max(60.0);
-            text_clip(
-                &p,
-                pos2(card.left() + 30.0, card.center().y - 8.0),
-                Align2::LEFT_CENTER,
-                ag.name,
-                semi(13.0),
-                t.text,
-                room,
-            );
-            text_clip(
-                &p,
-                pos2(card.left() + 30.0, card.center().y + 10.0),
-                Align2::LEFT_CENTER,
-                &ag.detail,
-                regular(12.0),
-                t.dim,
-                room,
-            );
-            y += 56.0;
-        }
-
-        hrule(&p, Rangef::new(l, l + w), y, &t);
-        y += 8.0;
-
-        // Bascule directe du partage local avec les assistants IA
-        let mcp = cx.v.cfg.mcp;
-        let mut row = Rect::from_min_size(pos2(l, y), vec2(w, 48.0));
-        let (resp, h) = tap(ui, &mut row, "ia-mcp-bascule");
-        rr(&p, row, R_CARD, t.raised.gamma_multiply(0.55 * h));
-        text_clip(
-            &p,
-            pos2(row.left() + 12.0, row.center().y - 8.0),
-            Align2::LEFT_CENTER,
-            "Partager avec mes assistants IA",
-            semi(13.0),
-            t.text,
-            w - 68.0,
-        );
-        let allowed = cx.v.cfg.mcp_allow.len();
-        let sub = if mcp {
-            format!(
-                "Actif · {allowed} autorisation{} · {} demande{}",
-                if allowed > 1 { "s" } else { "" },
-                cx.v.mcp.log.len(),
-                if cx.v.mcp.log.len() > 1 { "s" } else { "" }
-            )
-        } else {
-            "Autorise Claude Code ou Antigravity à lire la barre".into()
-        };
-        text_clip(
-            &p,
-            pos2(row.left() + 12.0, row.center().y + 10.0),
-            Align2::LEFT_CENTER,
-            &sub,
-            regular(12.0),
-            t.dim,
-            w - 68.0,
-        );
-        let k = fade(ui.ctx(), resp.id.with("on"), mcp, 0.16);
-        switch(
-            &p,
-            Rect::from_center_size(pos2(row.right() - 28.0, row.center().y), vec2(42.0, 24.0)),
-            k,
-            &t,
-        );
-        if resp.clicked() {
-            cx.s.set(|c| c.mcp = !mcp);
-        }
-
-        // Actions rapides en pied de panneau
         let fy = bottom - 32.0;
+        let scroll_r = Rect::from_min_max(pos2(l, y), pos2(l + w, (fy - 10.0).max(y + 40.0)));
+        let mut go_tab: Option<usize> = None;
+        let mut u = ui.new_child(
+            UiBuilder::new()
+                .max_rect(scroll_r)
+                .id_salt("ia-agents-scroll"),
+        );
+        u.spacing_mut().item_spacing.y = 4.0;
+        ScrollArea::vertical()
+            .auto_shrink(false)
+            .show(&mut u, |ui| {
+                let quotas: Vec<_> =
+                    cx.v.agents
+                        .quotas
+                        .iter()
+                        .filter(|q| q.alive(cx.clock))
+                        .take(2)
+                        .cloned()
+                        .collect();
+                if !quotas.is_empty() {
+                    let (hdr, _) = ui.allocate_exact_size(vec2(w, 16.0), Sense::hover());
+                    title(
+                        ui.painter(),
+                        pos2(hdr.left(), hdr.center().y),
+                        "Quotas en direct",
+                        &t,
+                    );
+                    for (i, qt) in quotas.iter().enumerate() {
+                        let (row, _) = ui.allocate_exact_size(vec2(w, 36.0), Sense::hover());
+                        let (resp, h) = hot(ui, row, ("ia-quota-row", i));
+                        let p = ui.painter();
+                        rr(p, row, R_CTRL, t.surface.lerp_to_gamma(t.raised, 0.7 * h));
+                        ring(
+                            p,
+                            pos2(row.left() + 18.0, row.center().y),
+                            8.0,
+                            qt.used / 100.0,
+                            2.5,
+                            agents::heat(qt, &t),
+                            t.raised,
+                        );
+                        let pct = text(
+                            p,
+                            pos2(row.right() - 12.0, row.center().y),
+                            Align2::RIGHT_CENTER,
+                            format!("Reste {:.0} %", (100.0 - qt.used).max(0.0)),
+                            semi(12.0),
+                            if qt.used >= crate::agents::Quota::HIGH {
+                                t.warn
+                            } else {
+                                t.text
+                            },
+                        );
+                        let room = (pct.left() - (row.left() + 34.0) - 8.0).max(40.0);
+                        text_clip(
+                            p,
+                            pos2(row.left() + 34.0, row.center().y),
+                            Align2::LEFT_CENTER,
+                            &format!("{} · {}", qt.who, qt.name),
+                            semi(12.0),
+                            t.text,
+                            room,
+                        );
+                        if resp.clicked() {
+                            cx.go(Open::Agents);
+                        }
+                    }
+                    ui.add_space(4.0);
+                }
+                let web_sessions = detect_web_ai(&cx.v.windows);
+                if !web_sessions.is_empty() {
+                    let (hdr, _) = ui.allocate_exact_size(vec2(w, 16.0), Sense::hover());
+                    title(
+                        ui.painter(),
+                        pos2(hdr.left(), hdr.center().y),
+                        "Dans ton navigateur",
+                        &t,
+                    );
+                    for (i, wai) in web_sessions.iter().take(3).enumerate() {
+                        let (row, _) = ui.allocate_exact_size(vec2(w, 36.0), Sense::hover());
+                        let (resp, h) = hot(ui, row, ("ia-web-row", i));
+                        let p = ui.painter();
+                        rr(p, row, R_CTRL, t.surface.lerp_to_gamma(t.raised, 0.7 * h));
+                        text(
+                            p,
+                            pos2(row.left() + 18.0, row.center().y),
+                            Align2::CENTER_CENTER,
+                            ic::GLOBE,
+                            icon(14.0),
+                            if wai.active { t.accent } else { t.dim },
+                        );
+                        let tag = if wai.active { "Actif" } else { "Ouvrir" };
+                        let st_r = text(
+                            p,
+                            pos2(row.right() - 12.0, row.center().y),
+                            Align2::RIGHT_CENTER,
+                            tag,
+                            semi(12.0),
+                            if wai.active { t.accent } else { t.dim },
+                        );
+                        let room = (st_r.left() - (row.left() + 34.0) - 8.0).max(40.0);
+                        let line = if wai.tab_title.eq_ignore_ascii_case(wai.service) {
+                            wai.service.to_owned()
+                        } else {
+                            format!("{} · {}", wai.service, wai.tab_title)
+                        };
+                        text_clip(
+                            p,
+                            pos2(row.left() + 34.0, row.center().y),
+                            Align2::LEFT_CENTER,
+                            &line,
+                            semi(12.0),
+                            t.text,
+                            room,
+                        );
+                        if resp.clicked() {
+                            cx.s.act(Action::Focus(wai.win_id.clone()));
+                            cx.go(Open::None);
+                        }
+                    }
+                    ui.add_space(4.0);
+                }
+                if !probe.ready {
+                    let (box_r, _) = ui.allocate_exact_size(vec2(w, 80.0), Sense::hover());
+                    text(
+                        ui.painter(),
+                        box_r.center(),
+                        Align2::CENTER_CENTER,
+                        "Détection des agents locaux…",
+                        regular(13.0),
+                        t.dim,
+                    );
+                } else {
+                    for (idx, ag) in probe.agents.iter().enumerate() {
+                        let (mut card, _) = ui.allocate_exact_size(vec2(w, 48.0), Sense::hover());
+                        let (resp, h) = tap(ui, &mut card, ("ia-local-card", idx));
+                        let p = ui.painter();
+                        rr(p, card, R_CARD, t.surface.lerp_to_gamma(t.raised, 0.75 * h));
+                        p.circle_filled(
+                            pos2(card.left() + 16.0, card.center().y),
+                            4.0,
+                            if ag.active { t.accent } else { t.dim },
+                        );
+                        let action_lbl = if h > 0.35 {
+                            match idx {
+                                0 => "Copier commande",
+                                1 => "Copier config",
+                                _ if probe.ollama_up => "Utiliser",
+                                _ => "Installer",
+                            }
+                        } else {
+                            ag.status.as_str()
+                        };
+                        let st_r = text(
+                            p,
+                            pos2(card.right() - 12.0, card.center().y),
+                            Align2::RIGHT_CENTER,
+                            action_lbl,
+                            semi(12.0),
+                            if ag.active || h > 0.35 {
+                                t.accent
+                            } else {
+                                t.dim
+                            },
+                        );
+                        let room = (st_r.left() - (card.left() + 30.0) - 10.0).max(60.0);
+                        text_clip(
+                            p,
+                            pos2(card.left() + 30.0, card.center().y - 8.0),
+                            Align2::LEFT_CENTER,
+                            ag.name,
+                            semi(13.0),
+                            t.text,
+                            room,
+                        );
+                        text_clip(
+                            p,
+                            pos2(card.left() + 30.0, card.center().y + 10.0),
+                            Align2::LEFT_CENTER,
+                            &ag.detail,
+                            regular(12.0),
+                            t.dim,
+                            room,
+                        );
+                        if resp.clicked() {
+                            match idx {
+                                0 => {
+                                    cx.s.set(|c| c.mcp = true);
+                                    cx.s.act(Action::Copy(crate::mcp::claude_command()));
+                                    cx.s.toast("Commande Claude Code copiée · partage activé");
+                                }
+                                1 => {
+                                    cx.s.set(|c| c.mcp = true);
+                                    cx.s.act(Action::Copy(crate::mcp::json_config()));
+                                    cx.s.toast("Bloc MCP Antigravity copié · partage activé");
+                                }
+                                _ if probe.ollama_up => {
+                                    ai::set(
+                                        cx.s,
+                                        Ai {
+                                            who: Who::Ollama,
+                                            ..Default::default()
+                                        },
+                                    );
+                                    cx.s.toast("Ollama activé comme assistant texte local");
+                                    go_tab = Some(1);
+                                }
+                                _ => {
+                                    cx.s.act(Action::Url("https://ollama.com".into()));
+                                    cx.go(Open::None);
+                                }
+                            }
+                        }
+                    }
+                    ui.add_space(4.0);
+                    let (sep_r, _) = ui.allocate_exact_size(vec2(w, 4.0), Sense::hover());
+                    hrule(
+                        ui.painter(),
+                        Rangef::new(sep_r.left(), sep_r.right()),
+                        sep_r.center().y,
+                        &t,
+                    );
+                    // Bascule directe du partage local avec les assistants IA
+                    let mcp = cx.v.cfg.mcp;
+                    let (mut row, _) = ui.allocate_exact_size(vec2(w, 48.0), Sense::hover());
+                    let (resp, h) = tap(ui, &mut row, "ia-mcp-bascule");
+                    let p = ui.painter();
+                    rr(p, row, R_CARD, t.raised.gamma_multiply(0.55 * h));
+                    text_clip(
+                        p,
+                        pos2(row.left() + 12.0, row.center().y - 8.0),
+                        Align2::LEFT_CENTER,
+                        "Partager avec mes assistants IA",
+                        semi(13.0),
+                        t.text,
+                        w - 68.0,
+                    );
+                    let allowed = cx.v.cfg.mcp_allow.len();
+                    let sub = if mcp {
+                        format!(
+                            "Actif · {allowed} autorisation{} · {} demande{}",
+                            if allowed > 1 { "s" } else { "" },
+                            cx.v.mcp.log.len(),
+                            if cx.v.mcp.log.len() > 1 { "s" } else { "" }
+                        )
+                    } else {
+                        "Autorise Claude Code ou Antigravity à lire la barre".into()
+                    };
+                    text_clip(
+                        p,
+                        pos2(row.left() + 12.0, row.center().y + 10.0),
+                        Align2::LEFT_CENTER,
+                        &sub,
+                        regular(12.0),
+                        t.dim,
+                        w - 68.0,
+                    );
+                    let k = fade(ui.ctx(), resp.id.with("on"), mcp, 0.16);
+                    switch(
+                        p,
+                        Rect::from_center_size(
+                            pos2(row.right() - 28.0, row.center().y),
+                            vec2(42.0, 24.0),
+                        ),
+                        k,
+                        &t,
+                    );
+                    if resp.clicked() {
+                        cx.s.set(|c| c.mcp = !mcp);
+                    }
+                }
+            });
+        if let Some(tab) = go_tab {
+            self.tab = tab;
+        }
+
+        // Actions rapides en pied de panneau (ancrées, jamais chevauchées)
         let cw = (w - 8.0) / 2.0;
         if !cx.v.agents.list.is_empty()
             || !cx.v.agents.quotas.is_empty()

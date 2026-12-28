@@ -929,16 +929,17 @@ impl Hub {
             );
         }
         let pos = cx.v.media_at();
-        if m.len > 0.0 {
+        if let Some(len) = m.valid_len() {
             let bar = Rect::from_min_size(pos2(x, art.top() + 106.0), vec2(tw, 4.0));
-            if let Some(x) = seek(ui, bar, pos, m.len, hue, &t, "position") {
-                cx.s.act(Action::Seek(x))
+            let s = seek(ui, bar, pos, len, hue, &t, "position");
+            if let Some(target) = s.commit {
+                cx.s.act(Action::Seek(target))
             }
             text(
                 &p,
                 bar.left_bottom() + vec2(0.0, 12.0),
                 Align2::LEFT_CENTER,
-                hms(pos.min(m.len) as i64),
+                hms(s.shown.round() as i64),
                 regular(12.0),
                 t.dim,
             );
@@ -946,7 +947,17 @@ impl Hub {
                 &p,
                 bar.right_bottom() + vec2(0.0, 12.0),
                 Align2::RIGHT_CENTER,
-                hms(m.len as i64),
+                hms(len.round() as i64),
+                regular(12.0),
+                t.dim,
+            );
+        } else {
+            let badge = live_badge(&p, pos2(x, art.top() + 108.0), Align2::LEFT_CENTER, &t);
+            text(
+                &p,
+                pos2(badge.right() + 10.0, badge.center().y),
+                Align2::LEFT_CENTER,
+                "Diffusion en direct",
                 regular(12.0),
                 t.dim,
             );
@@ -1557,17 +1568,18 @@ fn music_strip(ui: &mut Ui, r: Rect, cx: &mut Cx) {
     if resp.clicked() {
         cx.go(Open::Music)
     }
-    if m.len > 0.0 {
-        let pos = cx.v.media_at().min(m.len);
+    if let Some(len) = m.valid_len() {
+        let pos = cx.v.media_at().min(len);
         let bar = Rect::from_min_max(pos2(mid + 42.0, y - 2.0), pos2(bx - 50.0, y + 2.0));
-        if let Some(x) = seek(ui, bar, pos, m.len, hue, &t, "position journee") {
-            cx.s.act(Action::Seek(x))
+        let s = seek(ui, bar, pos, len, hue, &t, "position journee");
+        if let Some(target) = s.commit {
+            cx.s.act(Action::Seek(target))
         }
         text(
             &p,
             pos2(bar.left() - 8.0, y),
             Align2::RIGHT_CENTER,
-            hms(pos as i64),
+            hms(s.shown.round() as i64),
             regular(12.0),
             t.dim,
         );
@@ -1575,13 +1587,16 @@ fn music_strip(ui: &mut Ui, r: Rect, cx: &mut Cx) {
             &p,
             pos2(bar.right() + 8.0, y),
             Align2::LEFT_CENTER,
-            hms(m.len as i64),
+            hms(len.round() as i64),
             regular(12.0),
             t.dim,
         );
         if m.playing {
             ui.ctx().request_repaint_after_secs(1.0)
         }
+    } else {
+        let mid_bar = (mid + bx) * 0.5;
+        live_badge(&p, pos2(mid_bar, y), Align2::CENTER_CENTER, &t);
     }
     for (i, (g, id, act)) in [
         (ic::SKIP_BACK, "prec", "Previous"),
@@ -1627,11 +1642,33 @@ fn timer_strip(ui: &mut Ui, r: Rect, cx: &mut Cx) {
     };
     if let Some(tm) = cx.v.timer.clone() {
         let left = (tm.end - now).num_milliseconds() as f32 / 1000.0;
+        let dial_r = Rect::from_min_max(
+            pos2(r.left() + 8.0, r.top() + 4.0),
+            pos2(cell(1).left() - 8.0, r.bottom() - 4.0),
+        );
+        let over_dial = ui.rect_contains_pointer(dial_r);
+        if over_dial {
+            let dy = ui.input(|i| i.smooth_scroll_delta().y);
+            if dy.abs() > 0.5 {
+                let id = ui.scope_id().with("strip-dial");
+                let mut acc = ui.ctx().data(|d| d.get_temp::<f32>(id)).unwrap_or(0.0) + dy;
+                if acc.abs() >= 38.0 {
+                    add_time(acc.signum() as i64, cx);
+                    acc = 0.0;
+                }
+                ui.ctx().data_mut(|d| d.insert_temp(id, acc));
+            }
+            cx.peek.hover = Some((
+                "timer-strip-wheel".into(),
+                "Molette : ±1 min".into(),
+                dial_r.center().x,
+            ));
+        }
         ring(
             &p,
             lead,
             9.0,
-            left / tm.total.max(1) as f32,
+            (left / tm.total.max(1) as f32).clamp(0.0, 1.0),
             2.5,
             t.fill,
             t.raised,
@@ -1644,7 +1681,7 @@ fn timer_strip(ui: &mut Ui, r: Rect, cx: &mut Cx) {
             semi(15.0),
             t.text,
         );
-        text(
+        text_clip(
             &p,
             pos2(a.right() + 8.0, y),
             Align2::LEFT_CENTER,
@@ -1655,7 +1692,11 @@ fn timer_strip(ui: &mut Ui, r: Rect, cx: &mut Cx) {
             },
             regular(13.0),
             t.dim,
+            (cell(1).left() - a.right() - 16.0).max(24.0),
         );
+        if cx.chip(ui, cell(1), "-1 min", "moins") {
+            add_time(-1, cx)
+        }
         if cx.chip(ui, cell(2), "+5 min", "plus") {
             add_time(5, cx)
         }

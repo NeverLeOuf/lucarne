@@ -188,11 +188,26 @@ pub struct Badge {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Media {
     pub player: String,
+    pub track_id: String, // mpris:trackid (Linux) pour SetPosition absolu
     pub title: String,
     pub artist: String,
     pub playing: bool,
     pub len: f64,
     pub art: String, // URL ou chemin
+}
+impl Media {
+    /// Au-delà de 24 h (ou durée absente/nulle/négative/infinie), on considère que c'est un direct (Live).
+    pub const MAX_VOD_SECS: f64 = 86_400.0;
+
+    /// Vrai pour un flux en direct (YouTube Live, Twitch, radio) dont la durée est absente, nulle, négative ou aberrante (> 24 h).
+    pub fn is_live(&self) -> bool {
+        !self.len.is_finite() || self.len <= 0.0 || self.len > Self::MAX_VOD_SECS
+    }
+
+    /// Durée exploitable en secondes pour une barre de progression, `None` pour un direct.
+    pub fn valid_len(&self) -> Option<f64> {
+        (!self.is_live()).then_some(self.len)
+    }
 }
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Status {
@@ -844,5 +859,23 @@ mod tests {
         assert_eq!(find_code("Rendez-vous en 2026"), None);
         assert_eq!(find_code("code promo : 1500€ offerts"), None);
         assert_eq!(find_code("aucun code ici"), None);
+    }
+    #[test]
+    fn detection_media_live() {
+        let with_len = |len: f64| Media {
+            title: "Flux".into(),
+            len,
+            ..Default::default()
+        };
+        assert!(with_len(0.0).is_live());
+        assert!(with_len(-10.0).is_live());
+        assert!(with_len(f64::NAN).is_live());
+        assert!(with_len(f64::INFINITY).is_live());
+        assert!(with_len(i64::MAX as f64 / 1e6).is_live());
+        assert!(with_len(86_401.0).is_live());
+        assert_eq!(with_len(0.0).valid_len(), None);
+        assert!(!with_len(215.0).is_live());
+        assert_eq!(with_len(215.0).valid_len(), Some(215.0));
+        assert!(!with_len(86_400.0).is_live());
     }
 }

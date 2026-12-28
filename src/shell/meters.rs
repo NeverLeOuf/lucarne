@@ -173,6 +173,8 @@ impl Island for Meters {
                                 .max_by(|a, b| a.used.total_cmp(&b.used))
                         })
                         .flatten();
+                    let media_live =
+                        wid == Module::Media && cx.v.media.as_ref().is_some_and(|m| m.is_live());
                     if let Some(qt) = ai_quota {
                         ring(
                             ui.painter(),
@@ -182,6 +184,12 @@ impl Island for Meters {
                             2.2,
                             agents::heat(qt, &t),
                             t.raised,
+                        );
+                    } else if media_live {
+                        ui.painter().circle_filled(
+                            pos2(x + 4.0, r.center().y),
+                            4.0,
+                            Color32::from_rgb(220, 38, 38),
                         );
                     } else {
                         text(

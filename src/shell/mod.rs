@@ -894,25 +894,19 @@ impl Shell {
                     Module::ScreenTime,
                 ];
                 self.s.set(|c| {
-                    let same_side = c.studio_on(side);
                     let cur = STACK.iter().position(|m| *m == wid).unwrap_or(0);
                     let step = if dir >= 0 { 1usize } else { STACK.len() - 1 };
-                    // Cherche la prochaine carte Smart Stack non encore affichée de ce côté.
+                    // Cherche la prochaine carte Smart Stack libre (ni à gauche ni à droite) pour ne jamais voler un widget de l'autre côté.
                     let pick = (1..STACK.len())
                         .map(|k| STACK[(cur + k * step) % STACK.len()])
-                        .find(|cand| !same_side.contains(cand));
+                        .find(|cand| !c.studio.contains(cand));
                     if let Some(next) = pick {
                         c.studio_sides.insert(next, side);
-                        if let Some(pos) = c.studio.iter().position(|x| *x == wid) {
-                            c.studio.retain(|x| *x != next);
-                            if pos < c.studio.len() {
-                                c.studio[pos] = next;
-                            } else {
-                                c.studio.push(next);
-                            }
+                        if let Some(slot) = c.studio.iter_mut().find(|x| **x == wid) {
+                            *slot = next;
                         }
-                    } else if same_side.len() > 1 {
-                        // Toutes les cartes sont déjà là : fait tourner leur ordre sur ce côté.
+                    } else {
+                        // Toutes les cartes sont déjà affichées dans la barre : on fait tourner l'ordre de ce côté sans jamais supprimer de widget.
                         let positions: Vec<usize> = c
                             .studio
                             .iter()
@@ -920,15 +914,17 @@ impl Shell {
                             .filter(|(_, m)| c.module_side(**m) == side)
                             .map(|(i, _)| i)
                             .collect();
-                        let mut mods: Vec<Module> =
-                            positions.iter().map(|&i| c.studio[i]).collect();
-                        if dir >= 0 {
-                            mods.rotate_left(1);
-                        } else {
-                            mods.rotate_right(1);
-                        }
-                        for (pos, m) in positions.into_iter().zip(mods) {
-                            c.studio[pos] = m;
+                        if positions.len() > 1 {
+                            let mut mods: Vec<Module> =
+                                positions.iter().map(|&i| c.studio[i]).collect();
+                            if dir >= 0 {
+                                mods.rotate_left(1);
+                            } else {
+                                mods.rotate_right(1);
+                            }
+                            for (pos, m) in positions.into_iter().zip(mods) {
+                                c.studio[pos] = m;
+                            }
                         }
                     }
                 });
@@ -4312,7 +4308,32 @@ mod essais {
             vec![Module::Perf],
             "un coup de molette sur Média bascule l'emplacement sur Performances"
         );
+        // Un deuxième coup de molette saute Météo (déjà à droite) pour passer à IA sans jamais vider le côté droit.
+        b.shell.now = 2.0;
+        b.shell.obey(Ask::CycleWidget(Side::Left, Module::Perf, 1));
+        b.images(5, vec![]);
+        assert_eq!(b.shell.v.cfg.studio_on(Side::Left), vec![Module::Ai]);
+        assert_eq!(
+            b.shell.v.cfg.studio_on(Side::Right),
+            vec![Module::Weather],
+            "faire tourner la pile de gauche ne vole jamais le widget de droite"
+        );
+        // Sur Productivité Pro (5 widgets déjà posés), la molette fait tourner sans jamais réduire le nombre de widgets.
+        b.s.get().cfg.choose(crate::config::PRO);
+        b.images(10, vec![]);
+        let before_n = b.shell.v.cfg.studio.len();
+        b.shell.now = 3.0;
+        b.shell.obey(Ask::CycleWidget(Side::Left, Module::Media, 1));
+        b.images(5, vec![]);
+        assert_eq!(b.shell.v.cfg.studio.len(), before_n);
+        assert_eq!(
+            b.shell.v.cfg.studio_on(Side::Right).len(),
+            3,
+            "les 3 widgets de droite restent intacts"
+        );
         // Bandeau supérieur continu actif sur FLUID mais dock bas toujours flottant.
+        b.s.get().cfg.choose(crate::config::FLUID);
+        b.images(5, vec![]);
         assert!(b.shell.v.cfg.top_bar_continuous());
         assert_eq!(b.shell.strips().len(), 1);
         assert!(
@@ -4625,6 +4646,7 @@ mod essais {
         assert!(b.shell.body[Slot::Pill].rect.rect().width() > rest_w + 10.0);
         b.s.get().media = Some(Media {
             player: "spotify".into(),
+            track_id: String::new(),
             title: "Clair de Lune".into(),
             artist: "Debussy".into(),
             playing: true,

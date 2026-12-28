@@ -239,8 +239,15 @@ impl View {
             _ => Default::default(),
         }
     }
-    /// Où en est le morceau, en secondes.
+    /// Où en est le morceau, en secondes (toujours fini et borné).
     pub fn media_at(&self) -> f64 {
-        self.media_pos.0 + self.media_pos.1.map_or(0.0, |t| t.elapsed().as_secs_f64())
+        let raw = self.media_pos.0 + self.media_pos.1.map_or(0.0, |t| t.elapsed().as_secs_f64());
+        if !raw.is_finite() || raw <= 0.0 {
+            return 0.0;
+        }
+        match self.media.as_ref().and_then(|m| m.valid_len()) {
+            Some(len) => raw.min(len),
+            None => raw,
+        }
     }
 }
