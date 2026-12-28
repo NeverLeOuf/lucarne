@@ -1,6 +1,6 @@
 //! Couleurs (dérivées du fond d'écran, en OKLCH) et polices.
-use egui::{Color32, FontData, FontDefinitions, FontFamily, FontId};
-use std::{path::Path, sync::Arc};
+use egui::{Color32, FontFamily, FontId};
+use std::path::Path;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Theme {
@@ -545,70 +545,6 @@ pub fn over(fill: Color32) -> Color32 {
     } else {
         ink
     }
-}
-
-fn first_font(paths: &[&str]) -> Option<Vec<u8>> {
-    paths.iter().find_map(|p| std::fs::read(p).ok())
-}
-
-pub fn install_fonts(ctx: &egui::Context) {
-    static INTER: &[u8] = include_bytes!("../assets/InterVariable.ttf");
-    static PH: &[u8] = include_bytes!("../assets/Phosphor.ttf");
-    static PHF: &[u8] = include_bytes!("../assets/Phosphor-Fill.ttf");
-    let mut d = FontDefinitions::empty();
-    for (name, wght, opsz) in [
-        ("inter", 440.0, 14.0),
-        ("inter-semi", 600.0, 16.0),
-        ("inter-display", 650.0, 32.0),
-    ] {
-        let mut f = FontData::from_static(INTER);
-        f.tweak.coords =
-            egui::epaint::text::VariationCoords::new([(b"wght", wght), (b"opsz", opsz)]);
-        d.font_data.insert(name.into(), Arc::new(f));
-    }
-    d.font_data
-        .insert("ph".into(), Arc::new(FontData::from_static(PH)));
-    d.font_data
-        .insert("phf".into(), Arc::new(FontData::from_static(PHF)));
-    let mut fallback = vec!["ph".to_string()];
-    // Police système de secours : écritures non latines et symboles.
-    if let Some(b) = first_font(&[
-        "/usr/share/fonts/noto/NotoSans-Regular.ttf",
-        "/usr/share/fonts/TTF/DejaVuSans.ttf",
-        "C:\\Windows\\Fonts\\seguisym.ttf",
-    ]) {
-        d.font_data
-            .insert("sys".into(), Arc::new(FontData::from_owned(b)));
-        fallback.push("sys".into());
-    }
-    let mut mono = vec!["inter".to_string()];
-    if let Some(b) = first_font(&[
-        "C:\\Windows\\Fonts\\CascadiaMono.ttf",
-        "C:\\Windows\\Fonts\\consola.ttf",
-        "/usr/share/fonts/TTF/JetBrainsMono-Regular.ttf",
-        "/usr/share/fonts/noto/NotoSansMono-Regular.ttf",
-        "/usr/share/fonts/TTF/DejaVuSansMono.ttf",
-        "/usr/share/fonts/TTF/Hack-Regular.ttf",
-    ]) {
-        d.font_data
-            .insert("mono".into(), Arc::new(FontData::from_owned(b)));
-        mono.insert(0, "mono".into());
-    }
-    for (fam, first) in [
-        (FontFamily::Proportional, "inter"),
-        (FontFamily::Name("semi".into()), "inter-semi"),
-        (FontFamily::Name("display".into()), "inter-display"),
-    ] {
-        let mut v = vec![first.to_string()];
-        v.extend(fallback.iter().cloned());
-        d.families.insert(fam, v);
-    }
-    d.families.insert(FontFamily::Monospace, mono);
-    d.families
-        .insert(FontFamily::Name("icon".into()), vec!["ph".into()]);
-    d.families
-        .insert(FontFamily::Name("icon-fill".into()), vec!["phf".into()]);
-    ctx.set_fonts(d);
 }
 
 #[cfg(test)]

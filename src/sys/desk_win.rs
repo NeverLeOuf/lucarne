@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 
 pub enum Clip {
     Files(Vec<PathBuf>, bool),
+    #[allow(dead_code)] // seul Linux en lit
     Image(Vec<u8>),
     Empty,
     Unknown,
@@ -37,6 +38,7 @@ pub fn ask_app(p: &Path) -> Result<(), String> {
     std::os::windows::process::CommandExt::raw_arg(c.arg("shell32.dll,OpenAs_RunDLL"), p);
     crate::services::detach(c)
 }
+#[allow(dead_code)] // « Ouvrir avec » passe par la fenêtre de Windows
 pub fn openers(_: &Path) -> (String, Vec<App>, Vec<App>) {
     (String::new(), vec![], apps())
 }

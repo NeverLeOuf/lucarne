@@ -8,6 +8,7 @@ mod ops;
 mod photos;
 mod settings;
 mod tasks;
+mod typo;
 use crate::{state::*, theme::*};
 use std::sync::Arc;
 
@@ -81,6 +82,7 @@ struct Win {
     s: S,
     t: Theme,
     z: f32,
+    worn: crate::fonts::Worn,
     paste: crate::services::Paste,
 }
 impl eframe::App for Win {
@@ -98,7 +100,11 @@ impl eframe::App for Win {
         }
         {
             let d = self.s.get();
-            crate::ui::set_pace(d.cfg.pace(d.still))
+            crate::ui::set_pace(d.cfg.pace(d.still));
+            crate::haptic::follow(&d);
+            let f = d.font();
+            drop(d);
+            self.worn.follow(ui.ctx(), &f)
         }
         if crate::guard::catch(|| self.tool.ui(ui)).is_none() {
             self.fell(ui.ctx())
@@ -179,7 +185,8 @@ pub fn run(name: &str, arg: &str) -> Result<(), String> {
         title,
         opt,
         Box::new(move |cc| {
-            install_fonts(&cc.egui_ctx);
+            let mut worn = crate::fonts::Worn::default();
+            worn.follow(&cc.egui_ctx, &look.get().font());
             let ctx = cc.egui_ctx.clone();
             let _ = look.wake.set(Box::new(move || ctx.request_repaint()));
             let l = look.clone();
@@ -199,6 +206,7 @@ pub fn run(name: &str, arg: &str) -> Result<(), String> {
                 s: look,
                 t,
                 z: 0.0,
+                worn,
                 paste: Default::default(),
             }))
         }),

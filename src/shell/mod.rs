@@ -223,6 +223,8 @@ pub(crate) struct View {
 
 pub struct Shell {
     pub(crate) s: S,
+    worn: crate::fonts::Worn,
+    seen: Open, // le panneau de l'image d'avant
     img: Images,
     pub(crate) t: Theme,
     from: Theme,
@@ -288,10 +290,13 @@ impl Drop for Shell {
 }
 impl Shell {
     pub fn new(ctx: &Context, s: S) -> Shell {
-        install_fonts(ctx);
+        let mut worn = crate::fonts::Worn::default();
+        worn.follow(ctx, &s.get().font());
         let t = Self::target(&s);
         t.apply(ctx);
         Shell {
+            worn,
+            seen: Open::None,
             img: Images::new(ctx),
             s,
             t,
@@ -1272,6 +1277,22 @@ impl Shell {
         // Sous Wayland, la touche tenue ne nous est connue qu'une fois le clavier reçu, juste après l'ouverture.
         if self.open == Open::Switch && self.super_held && self.now < self.held_until {
             self.pieces.switch.held = true
+        }
+        // Le panneau où l'on essayait une police s'est fermé : la sienne revient.
+        let was = std::mem::replace(&mut self.seen, self.open);
+        if was != self.open && matches!(was, Open::Prefs | Open::Search) {
+            self.s.get().font_try = None;
+            crate::fonts::forget()
+        }
+        {
+            let d = self.s.get();
+            crate::haptic::follow(&d);
+            let (f, end) = (d.font(), d.font_try.as_ref().and_then(|t| t.1));
+            drop(d);
+            self.worn.follow(&ctx, &f);
+            if let Some(t) = end.and_then(|t| t.checked_duration_since(Instant::now())) {
+                ctx.request_repaint_after(t + std::time::Duration::from_millis(20))
+            }
         }
         let tgt = Self::target(&self.s);
         if tgt != self.to {

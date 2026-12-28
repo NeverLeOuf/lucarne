@@ -212,7 +212,12 @@ fn read_streams(s: &S, l: &mut Link) -> Res<()> {
     } else {
         vec![]
     };
-    let v: Vec<Stream> = inputs.iter().filter_map(|x| stream(x, &clients)).collect();
+    // Nos propres sons ne sont pas une application à régler.
+    let v: Vec<Stream> = inputs
+        .iter()
+        .filter(|x| prop(&x.props, "media.name") != "Retour haptique")
+        .filter_map(|x| stream(x, &clients))
+        .collect();
     let mut moved = false;
     s.update(|d| {
         moved = d.outputs != sinks;
@@ -506,6 +511,69 @@ fn listen(s: &S, l: &mut Link) -> Res<()> {
             read_recorders(s, l)?
         }
     }
+}
+
+/// Joue les sons de Lucarne tant que `mix` en a. Le serveur demande, on remplit : rien n'est écrit d'avance, un cran part aussitôt.
+pub fn play(mix: &mut crate::haptic::Mix) -> Res<()> {
+    let mut l = Link::open()?;
+    let mut props = Props::new();
+    props.set(Prop::MediaName, c"Retour haptique");
+    props.set(Prop::MediaRole, c"event");
+    // 20 ms d'avance : assez pour ne jamais craquer, trop peu pour se sentir en retard.
+    let ahead = crate::haptic::RATE / 50 * 4;
+    let r: CreatePlaybackStreamReply =
+        l.ask(Command::CreatePlaybackStream(PlaybackStreamParams {
+            sample_spec: SampleSpec {
+                format: SampleFormat::Float32Le,
+                channels: 1,
+                sample_rate: crate::haptic::RATE,
+            },
+            channel_map: ChannelMap::mono(),
+            cvolume: Some(ChannelVolume::norm(1)),
+            // Comme tout programme du bureau : PULSE_SINK choisit une autre sortie.
+            sink_name: std::env::var("PULSE_SINK")
+                .ok()
+                .and_then(|x| std::ffi::CString::new(x).ok()),
+            props,
+            buffer_attr: stream::BufferAttr {
+                max_length: u32::MAX,
+                target_length: ahead,
+                pre_buffering: ahead / 2,
+                minimum_request_length: ahead / 4,
+                ..Default::default()
+            },
+            flags: stream::StreamFlags {
+                adjust_latency: true,
+                ..Default::default()
+            },
+            ..Default::default()
+        }))?;
+    let mut want = r.requested_bytes;
+    let (mut f, mut b) = (vec![], vec![]);
+    loop {
+        if want >= 4 {
+            f.resize((want / 4).min(crate::haptic::RATE) as usize, 0.0);
+            let more = mix.fill(&mut f);
+            b.clear();
+            b.extend(f.iter().flat_map(|x| x.to_le_bytes()));
+            write_memblock(l.io.get_mut(), r.channel, &b, 0).map_err(z)?;
+            if !more {
+                break;
+            }
+        }
+        let (k, _, m) = l.next()?;
+        // Chaque nombre est précédé de l'octet de son type : le flux, puis les octets demandés.
+        want = if k == CommandTag::Request as u32 {
+            m.get(6..10)
+                .and_then(|x| x.try_into().ok())
+                .map_or(0, u32::from_be_bytes)
+        } else if k == CommandTag::PlaybackStreamKilled as u32 {
+            return Ok(());
+        } else {
+            0
+        }
+    }
+    l.send(Command::DeletePlaybackStream(r.channel)).map(|_| ())
 }
 
 /// Le son qui sort du PC, lu sur l'écho de la sortie en cours : le micro n'est jamais ouvert. Une liaison à part, fermée avec lui.

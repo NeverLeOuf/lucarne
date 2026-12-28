@@ -361,7 +361,7 @@ impl Pill {
             self.finish(t.focus);
             cx.s.get().store.timer = None;
             cx.s.save_store();
-            spawn("son", crate::sys::chime);
+            crate::haptic::play(crate::haptic::Cue::Done);
             p.ctx().request_repaint();
         }
         let w = |s: &str| width(p, s, semi(13.0));
@@ -530,7 +530,7 @@ impl Island for Pill {
         if resp.hovered() {
             let d = ui.input(|i| i.smooth_scroll_delta());
             if d.y != 0.0 && d.x.abs() < d.y.abs() {
-                let v = (cx.v.st.vol + d.y / 900.0).clamp(0.0, 1.0);
+                let v = felt(cx.v.st.vol, cx.v.st.vol + d.y / 900.0);
                 cx.s.get().status.vol = v;
                 cx.s.act(Action::Volume(v));
             }

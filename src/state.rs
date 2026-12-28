@@ -242,7 +242,7 @@ pub struct Night {
     pub next: i64,
 }
 /// Suivre le soleil, ou s'en tenir à une version. `Own` : ce qu'il y avait avant Lucarne.
-#[cfg_attr(windows, allow(dead_code))]
+#[cfg(target_os = "linux")]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum Pick {
     Auto,
@@ -252,6 +252,7 @@ pub enum Pick {
     Own,
 }
 /// Cycle jour et nuit du bureau. Couleurs chaudes : `Auto` le soir, `Dark` toujours, `Light` jamais.
+#[cfg(target_os = "linux")]
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Cycle {
     pub sun: bool,
@@ -284,7 +285,12 @@ impl Stream {
 #[derive(Clone, Debug, PartialEq)]
 pub enum ClipEntry {
     Text(String),
-    Image { path: PathBuf, w: u32, h: u32 },
+    #[cfg_attr(windows, allow(dead_code))]
+    Image {
+        path: PathBuf,
+        w: u32,
+        h: u32,
+    },
     Files(Vec<PathBuf>),
 }
 impl ClipEntry {
@@ -336,8 +342,6 @@ impl From<&str> for ClipEntry {
 
 #[derive(Clone, Debug)]
 pub struct Notif {
-    #[allow(dead_code)] // qui l'envoie : reçu des deux systèmes, pas encore montré
-    pub app: String,
     pub title: String,
     pub body: String,
     pub at: DateTime<Local>,
@@ -547,8 +551,11 @@ pub struct Data {
     pub seed: Seed,
     pub wall: Option<Arc<crate::glass::Wall>>, // fond d'écran, pour le verre liquide
     pub prefers_dark: Option<bool>,
+    #[cfg(target_os = "linux")]
     pub cycle: Option<Cycle>,
+    #[cfg(target_os = "linux")]
     pub cycle_busy: bool,
+    #[cfg(target_os = "linux")]
     pub cycle_err: Option<String>,
     pub still: bool,                    // le système demande de couper les animations
     pub zen: bool,                      // tout est caché jusqu'à nouvel ordre
@@ -594,7 +601,9 @@ pub struct Data {
     pub clips: VecDeque<ClipEntry>,
     pub caught: Option<crate::vault::Caught>, // lien de double authentification copié, proposé au coffre
     pub share: Arc<crate::share::Share>,      // échanges avec le téléphone
-    pub picked_color: Option<(u8, u8, u8)>,   // dernière couleur capturée via /couleur
+    /// Police essayée au survol, jamais enregistrée ; l'heure où l'essai s'arrête quand il vient d'une autre fenêtre.
+    pub font_try: Option<(crate::fonts::Face, Option<Instant>)>,
+    pub picked_color: Option<(u8, u8, u8)>, // dernière couleur capturée via /couleur
     pub own_copy: Option<String>,
     pub apps: Arc<Vec<App>>,
     pub index: Arc<Index>,
@@ -635,6 +644,15 @@ pub struct Shared {
 }
 pub type S = Arc<Shared>;
 
+impl Data {
+    /// La police à montrer : celle qu'on essaie, sinon celle des réglages.
+    pub fn font(&self) -> crate::fonts::Face {
+        match &self.font_try {
+            Some((f, end)) if end.is_none_or(|t| t > Instant::now()) => f.clone(),
+            _ => self.cfg.font.clone(),
+        }
+    }
+}
 impl Shared {
     pub fn new() -> S {
         let file = File::open(crate::config::path());
@@ -655,6 +673,7 @@ impl Shared {
             meter: Default::default(),
         })
     }
+    #[cfg(any(test, target_os = "linux"))]
     pub fn demo() -> S {
         Arc::new(Shared {
             data: Mutex::new(Data::default()),

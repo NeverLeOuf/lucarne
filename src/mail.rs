@@ -153,6 +153,9 @@ fn update(s: &S, f: impl FnOnce(&mut MailState)) {
         f(&mut st);
         let changed = st != *d.mail;
         if changed {
+            if st.code.is_some() && st.code != d.mail.code {
+                crate::haptic::play(crate::haptic::Cue::Code)
+            }
             d.mail = Arc::new(st);
         }
         changed

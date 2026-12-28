@@ -14,13 +14,8 @@ use windows::{
     core::Result as R,
 };
 
-/// Application, titre et texte : la première ligne d'une notification est son titre.
-fn read(n: &UserNotification) -> R<(String, String, String)> {
-    let app = n
-        .AppInfo()
-        .and_then(|a| a.DisplayInfo()?.DisplayName())
-        .map(|t| t.to_string_lossy())
-        .unwrap_or_default();
+/// Titre et texte : la première ligne d'une notification est son titre.
+fn read(n: &UserNotification) -> R<(String, String)> {
     let v: Vec<String> = n
         .Notification()?
         .Visual()?
@@ -31,7 +26,6 @@ fn read(n: &UserNotification) -> R<(String, String, String)> {
         .collect();
     let mut v = v.into_iter();
     Ok((
-        app,
         v.next().unwrap_or_default(),
         v.collect::<Vec<_>>().join("\n"),
     ))
@@ -73,8 +67,8 @@ pub(super) fn notif_loop(s: &S) {
             .iter()
             .filter(|n| n.Id().is_ok_and(|i| !seen.contains(&i)))
         {
-            if let Ok((app, title, body)) = read(n) {
-                super::notified(s, app, title, body)
+            if let Ok((title, body)) = read(n) {
+                super::notified(s, title, body)
             }
         }
         seen = v.iter().filter_map(|n| n.Id().ok()).collect();

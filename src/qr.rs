@@ -1,6 +1,5 @@
 //! QR codes : ceux qu'on montre au téléphone, écrits ici, et ceux qu'on lit à l'écran, sur une photo ou à la webcam (`rqrr`).
 use egui::{Color32, CornerRadius, Painter, Rect, pos2, vec2};
-use std::path::Path;
 
 /// Matrice carrée d'un QR Code (`true` = module sombre).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -466,7 +465,7 @@ pub fn read(w: u32, h: u32, luma: &[u8]) -> Vec<String> {
     look(w, h, resize(&img, w, h, FilterType::Triangle).as_raw())
 }
 #[cfg(target_os = "linux")]
-fn read_file(path: &Path) -> Vec<String> {
+fn read_file(path: &std::path::Path) -> Vec<String> {
     image::open(path)
         .map(|i| i.to_luma8())
         .map(|i| read(i.width(), i.height(), i.as_raw()))

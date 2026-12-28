@@ -34,9 +34,8 @@ use windows::{
         },
         Storage::FileSystem::*,
         System::{
-            Com::*, DataExchange::*, Diagnostics::Debug::MessageBeep,
-            LibraryLoader::GetModuleHandleW, Power::*, Registry::*, Shutdown::LockWorkStation,
-            Threading::*,
+            Com::*, DataExchange::*, LibraryLoader::GetModuleHandleW, Power::*, Registry::*,
+            Shutdown::LockWorkStation, Threading::*,
         },
         UI::{
             Accessibility::{HWINEVENTHOOK, SetWinEventHook},
@@ -1564,11 +1563,7 @@ pub fn recents(_: &App) -> Vec<PathBuf> {
 pub fn launch(a: &App) -> Result<(), String> {
     shell_open(&a.exec, None)
 }
-pub fn chime() {
-    unsafe {
-        let _ = MessageBeep(MB_ICONASTERISK);
-    }
-}
+pub use super::sound_win::play;
 
 // ---------- applications et icônes ----------
 pub(super) unsafe fn take(p: PWSTR) -> String {

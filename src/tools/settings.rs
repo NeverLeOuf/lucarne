@@ -25,6 +25,7 @@ pub struct Settings {
     naming: Option<(String, String)>,     // l'agenda qu'on renomme : son adresse, son nom
     agents: agents::Card,
     brain: super::brain::Brain,
+    fonts: Option<super::typo::Picker>, // le choix d'une police, ouvert
     page: usize,
     deep: bool,
     #[cfg_attr(windows, allow(dead_code))]
@@ -46,6 +47,7 @@ impl Settings {
             naming: None,
             agents: Default::default(),
             brain: Default::default(),
+            fonts: None,
             page: 0,
             deep: false,
             asked: false,
@@ -71,6 +73,14 @@ impl Settings {
         });
     }
     /// Ouvert sur une page : « lucarne settings apparence ».
+    /// Échap dans le choix d'une police revient aux réglages au lieu de tout fermer.
+    pub fn back(&mut self) -> bool {
+        if self.fonts.take().is_none() {
+            return false;
+        }
+        self.s.get().font_try = None;
+        true
+    }
     pub fn at(s: &S, page: &str) -> Settings {
         let mut o = Settings::new(s);
         if let Some(i) = PAGES
@@ -78,6 +88,9 @@ impl Settings {
             .position(|p| p.to_lowercase() == page.to_lowercase())
         {
             (o.page, o.deep) = (i, true)
+        }
+        if page == "polices" {
+            o.fonts = Some(Default::default())
         }
         o
     }
@@ -773,6 +786,16 @@ impl Settings {
         // Repart toujours de l'état courant : la barre épingle aussi des applications.
         self.c = self.s.get().cfg.clone();
         let before = self.c.clone();
+        if let Some(f) = &mut self.fonts {
+            if f.ui(ui, &t, &self.s, &mut self.c, panel) {
+                self.fonts = None
+            }
+            if self.c != before {
+                self.s.set(|c| c.adopt(&before, &self.c));
+                ui.ctx().request_repaint();
+            }
+            return;
+        }
         // Deux niveaux : l'essentiel en images, ou tout. Une page demandée par son nom s'ouvre quoi qu'il en soit.
         let mut all = self.c.expert || self.deep;
         ui.horizontal(|ui| {
@@ -1531,6 +1554,17 @@ impl Settings {
             line(
                 ui,
                 t,
+                "Police",
+                "Cinq polices choisies pour l'écran, et toutes celles du PC.",
+                |ui| {
+                    if button(ui, ic::TEXT_AA, self.c.font.name(), false, t).clicked() {
+                        self.fonts = Some(Default::default())
+                    }
+                },
+            );
+            line(
+                ui,
+                t,
                 "Matière",
                 if self.c.frost && self.c.liquid {
                     "Le fond d'écran se courbe sur les bords, comme sous une goutte. Devant une fenêtre, un simple flou."
@@ -1621,6 +1655,50 @@ impl Settings {
                             &[("Lente", on(0)), ("Normale", on(1)), ("Rapide", on(2))],
                         ) {
                             self.c.pace = v[i]
+                        }
+                    },
+                );
+            }
+        });
+        card(ui, t, "Sons", |ui| {
+            use crate::haptic::{Cue, try_on};
+            let o = [Feel::Silk, Feel::Tactile, Feel::Silent];
+            let say = match self.c.feel {
+                Feel::Silk => "Ronds et lointains, comme étouffés par un tissu.",
+                Feel::Tactile => "Courts et boisés, comme une touche sous le doigt.",
+                Feel::Silent => "Lucarne ne fait aucun bruit.",
+            };
+            line(ui, t, "Toucher", say, |ui| {
+                let now = self.c.feel;
+                if let Some(i) = choice(
+                    ui,
+                    t,
+                    &[
+                        ("Soie", now == o[0]),
+                        ("Tactile", now == o[1]),
+                        ("Silencieux", now == o[2]),
+                    ],
+                ) {
+                    self.c.feel = o[i];
+                    try_on(Cue::Notice, o[i], self.c.feel_volume)
+                }
+            });
+            if self.c.feel != Feel::Silent {
+                line(
+                    ui,
+                    t,
+                    "Volume des effets",
+                    "Curseurs, notifications, codes et minuteur. Sous de la musique, les curseurs se taisent.",
+                    |ui| {
+                        if button(ui, "", "Écouter", false, t).clicked() {
+                            try_on(Cue::Done, self.c.feel, self.c.feel_volume)
+                        }
+                        ui.add_space(8.0);
+                        let (r, _) = ui.allocate_exact_size(vec2(170.0, 30.0), Sense::hover());
+                        if let Some(v) =
+                            slider(ui, r, self.c.feel_volume, ic::SPEAKER_HIGH, t, "effets")
+                        {
+                            self.c.feel_volume = v
                         }
                     },
                 );

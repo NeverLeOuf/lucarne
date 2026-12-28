@@ -853,6 +853,24 @@ pub fn segments(ui: &mut Ui, t: &Theme, opts: &[(&str, bool)], full: bool) -> Op
     hit
 }
 
+/// Un mot déjà dessiné, en blanc : posé à gauche de `at`, au milieu de sa hauteur `h`, coupé à `w`, dans la couleur `c`.
+pub fn stamp(p: &Painter, at: Pos2, tex: &TextureHandle, h: f32, w: f32, c: Color32) {
+    let s = tex.resolution_vec2();
+    let full = h * s.x / s.y.max(1.0);
+    let k = (w / full.max(1.0)).min(1.0);
+    p.image(
+        tex.id(),
+        Rect::from_min_size(at - vec2(0.0, h / 2.0), vec2(full * k, h)),
+        Rect::from_min_max(pos2(0.0, 0.0), pos2(k, 1.0)),
+        c,
+    );
+}
+/// La valeur qu'un curseur prend, entre 0 et 1, avec un cran sous le doigt.
+pub fn felt(old: f32, new: f32) -> f32 {
+    let new = new.clamp(0.0, 1.0);
+    crate::haptic::slide(old, new);
+    new
+}
 /// Curseur épais, façon îlot. Renvoie la nouvelle valeur si elle change.
 pub fn slider(ui: &Ui, r: Rect, v: f32, glyph: &str, t: &Theme, id: &str) -> Option<f32> {
     slider_muted(ui, r, v, false, glyph, t, id)
@@ -911,12 +929,12 @@ pub fn slider_muted(
     if (resp.dragged() || resp.clicked())
         && let Some(m) = resp.interact_pointer_pos()
     {
-        return Some(((m.x - r.left()) / r.width()).clamp(0.0, 1.0));
+        return Some(felt(v, (m.x - r.left()) / r.width()));
     }
     if resp.hovered() {
         let d = ui.input(|i| i.smooth_scroll_delta().y);
         if d != 0.0 {
-            return Some((v + d / 900.0).clamp(0.0, 1.0));
+            return Some(felt(v, v + d / 900.0));
         }
     }
     None
@@ -965,14 +983,14 @@ pub fn fader(ui: &Ui, r: Rect, v: f32, off: bool, t: &Theme, id: &str) -> Option
     if (resp.dragged() || resp.clicked())
         && let Some(m) = resp.interact_pointer_pos()
     {
-        return Some(((m.x - b.left()) / b.width()).clamp(0.0, 1.0));
+        return Some(felt(v, (m.x - b.left()) / b.width()));
     }
     let d = if resp.hovered() {
         ui.input(|i| i.smooth_scroll_delta().y)
     } else {
         0.0
     };
-    (d != 0.0).then(|| (v + d / 900.0).clamp(0.0, 1.0))
+    (d != 0.0).then(|| felt(v, v + d / 900.0))
 }
 pub fn toggle(ui: &mut Ui, on: &mut bool, t: &Theme) -> Response {
     let (r, mut resp) = ui.allocate_exact_size(vec2(42.0, 24.0), Sense::click());
@@ -1342,7 +1360,7 @@ mod tests {
     #[test]
     fn chiffres_fixes() {
         let ctx = Context::default();
-        crate::theme::install_fonts(&ctx);
+        crate::fonts::wear_now(&ctx, &Default::default());
         ctx.run_ui(Default::default(), |ui| {
             for f in [regular(13.0), semi(13.0), display(20.0)] {
                 let w: Vec<f32> = (0..10)

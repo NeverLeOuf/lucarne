@@ -301,7 +301,6 @@ pub fn run(args: &[String]) -> Result<(), String> {
     if args.iter().any(|a| a == "--foule") {
         s.get().notifs = (0..120)
             .map(|i| state::Notif {
-                app: "Discord".into(),
                 title: format!("Message {i}"),
                 body: String::new(),
                 at: chrono::Local::now(),
@@ -418,7 +417,6 @@ pub fn run(args: &[String]) -> Result<(), String> {
     if name == "code" {
         let mut d = s.get();
         d.notifs.push(Notif {
-            app: "x".into(),
             title: "Banque".into(),
             body: "Votre code est 482913".into(),
             at: chrono::Local::now(),

@@ -1107,10 +1107,10 @@ fn notif_loop(s: &S) -> zbus::Result<()> {
             HashMap<String, OwnedValue>,
             i32,
         );
-        let Ok((app, _, _, title, body, ..)) = m.body().deserialize::<N>() else {
+        let Ok((_, _, _, title, body, ..)) = m.body().deserialize::<N>() else {
             continue;
         };
-        super::notified(s, app, title, strip_tags(&body));
+        super::notified(s, title, strip_tags(&body));
     }
     Ok(())
 }
@@ -1146,6 +1146,7 @@ pub(super) fn sh(cmd: &str, args: &[&str]) -> Result<(), String> {
         ))
     }
 }
+pub use super::sound::play;
 pub fn act(s: &S, a: Action) -> Result<(), String> {
     let z = |e: zbus::Error| e.to_string();
     match a {
@@ -2335,17 +2336,6 @@ pub fn prefers_dark() -> Option<bool> {
         1 => Some(true),
         2 => Some(false),
         _ => None,
-    }
-}
-pub fn chime() {
-    for f in [
-        "/usr/share/sounds/ocean/stereo/completion-success.oga",
-        "/usr/share/sounds/freedesktop/stereo/complete.oga",
-    ] {
-        if Path::new(f).exists() {
-            let _ = Command::new("pw-play").arg(f).status();
-            return;
-        }
     }
 }
 /// Couleurs du fond d'écran, pour ouvrir un outil directement avec la bonne palette.

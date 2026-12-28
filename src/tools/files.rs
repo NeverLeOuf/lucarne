@@ -109,6 +109,7 @@ enum News {
     Say(String, bool),
     Go(PathBuf),
     Bin(Result<Vec<Item>, String>),
+    #[cfg_attr(windows, allow(dead_code))]
     With(PathBuf, String, Vec<App>, Vec<App>),
 }
 /// Fichiers en cours de glisser-déposer.
@@ -3485,7 +3486,7 @@ mod tests {
                 std::fs::write(d.join(n), n).unwrap()
             }
             let (c, s) = (Context::default(), Shared::demo());
-            crate::theme::install_fonts(&c);
+            crate::fonts::wear_now(&c, &Default::default());
             {
                 let g = &mut s.get().cfg;
                 g.files_asked = true;

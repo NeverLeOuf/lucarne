@@ -49,6 +49,19 @@ pub enum Shade {
     #[serde(rename = "clair")]
     Light,
 }
+/// Le toucher des sons : curseurs, notifications, codes, minuteur.
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Feel {
+    /// Ronds et lointains.
+    #[default]
+    #[serde(rename = "soie")]
+    Silk,
+    /// Secs et boisés, sous le doigt.
+    #[serde(rename = "tactile")]
+    Tactile,
+    #[serde(rename = "silencieux")]
+    Silent,
+}
 /// Quand une barre se montre.
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum Show {
@@ -477,7 +490,10 @@ pub struct Config {
     pub thick: bool,     // grandes icônes en bas
     pub auto_hide: bool, // la barre du système a été rangée par le choix d'une disposition
     pub edge: Edge,      // où le bord appelle la barre
-    pub zoom: f32,       // taille de toute l'interface
+    pub font: crate::fonts::Face,
+    pub feel: Feel,
+    pub feel_volume: f32, // des sons de Lucarne, de 0 à 1
+    pub zoom: f32,        // taille de toute l'interface
     pub motion: Moves,
     pub pace: f32,                     // vitesse des animations
     pub live: bool,                    // micro et caméra en service signalés dans la pilule
@@ -1108,6 +1124,9 @@ impl Config {
             thick: true,
             auto_hide: false,
             edge: Edge::Smart,
+            font: Default::default(),
+            feel: Default::default(),
+            feel_volume: 0.6,
             zoom: 1.2,
             screens: true,
             motion: Moves::Auto,
