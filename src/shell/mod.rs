@@ -218,6 +218,7 @@ pub(crate) struct View {
     edge_held: [bool; 2],
     edge_kwin: bool,
     cpu: Vec<f32>,
+    room: Option<f32>, // place de l'encoche entre ses voisins, si elle lui est comptée
     effort: Option<[u8; 2]>, // ce que font le processeur et la mémoire, en seizièmes
     ram: Vec<f32>,
     down: Vec<f32>,
@@ -1601,7 +1602,7 @@ impl Shell {
     /// Décide si la barre se montre : jamais devant une application, sauf appel du curseur au bord.
     fn visibility(&mut self, ctx: &Context, g: Band) {
         let low = g == Band::Main;
-        // Rien ne vit au bord opposé à la barre unique.
+        // Rien ne vit au bord opposé aux îlots flottants.
         if self.band(low) == 0.0 {
             self.vis[g] = Vis::default();
             return;
@@ -2166,7 +2167,8 @@ impl Shell {
     /// Demande sa part à chaque îlot, partage, puis dit à chacun ce qu'il a obtenu.
     fn plan(&mut self, p: &Painter, pill: f32) -> place::Plan {
         let width = self.width;
-        self.lend(|pieces, cx| {
+        let mut room = 0.0;
+        let plan = self.lend(|pieces, cx| {
             let mut want = place::Want {
                 pill,
                 single: cx.v.cfg.single(),
@@ -2177,6 +2179,7 @@ impl Shell {
                     x.want(p, cx, &mut want)
                 }
             }
+            room = place::pill_room(width, &want);
             let plan = place::solve(width, &want);
             for i in Slot::FIXED {
                 if let Some(x) = pieces.island(i) {
@@ -2184,7 +2187,13 @@ impl Shell {
                 }
             }
             plan
-        })
+        });
+        // Elle choisit quoi dire avec la place d'ici ; à l'image suivante, elle tient dedans.
+        if self.v.room != Some(room) {
+            self.v.room = Some(room);
+            p.ctx().request_repaint()
+        }
+        plan
     }
     /// Case de la barre sous un point.
     fn item_at(&self, m: Pos2) -> Option<DockItem> {
@@ -5191,7 +5200,7 @@ mod essais {
         b.images(40, vec![]);
         assert!(b.shell.open == Open::App && b.shell.seen(Slot::Bubble).top() < 100.0);
     }
-    /// La barre unique tient entière d'un seul côté, ses panneaux avec elle, et ne réserve rien en face.
+    /// Les îlots flottants tiennent d'un seul côté, leurs panneaux avec eux, et ne réservent rien en face.
     #[test]
     fn barre_unique_d_un_bord_a_l_autre() {
         use crate::config::Edge;

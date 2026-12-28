@@ -51,6 +51,21 @@ pub(super) struct Plan {
     pub words: Vec<Option<f32>>, // largeur obtenue ; rien : pas de place
 }
 
+/// Ce qui reste à l'encoche entre ses voisins, les icônes serrées au plus. Ne dépend pas de ce qu'elle demande : sinon elle et
+/// les icônes se céderaient la place à tour de rôle.
+pub(super) fn pill_room(width: f32, want: &Want) -> f32 {
+    if !want.single {
+        return WIDE;
+    }
+    let bare = want.ends + want.desks + if want.icons > 0 { 6.0 } else { 0.0 };
+    let bw = if want.buttons > 0.0 {
+        GAP + want.buttons
+    } else {
+        0.0
+    };
+    let left = width - 2.0 * M - bw - 2.0 * GAP - bare - want.icons as f32 * SMALL.min(want.unit);
+    left.clamp(72.0, WIDE)
+}
 /// Mêmes demandes, mêmes places. L'encoche est au milieu de l'écran, les mots et les boutons dans les coins ; les
 /// applications au milieu de leur propre bord, ou à gauche quand il n'y a qu'une barre : la première ne bouge alors jamais.
 pub(super) fn solve(width: f32, want: &Want) -> Plan {
@@ -165,7 +180,7 @@ mod tests {
             }
         }
     }
-    /// Sur une barre unique, ouvrir une application ne déplace pas les précédentes, et l'heure reste au milieu.
+    /// Avec les îlots flottants, ouvrir une application ne déplace pas les précédentes, et l'heure reste au milieu.
     #[test]
     fn barre_unique_stable() {
         for n in 1..=9 {

@@ -1659,7 +1659,8 @@ fn cells(p: &Painter, cx: &Look, seen: &agents::Seen) -> Vec<(Cell, f32)> {
         v.push((Cell::Controls, 72.0))
     }
     let playing = cx.v.media.as_ref().is_some_and(|m| m.playing);
-    squeeze(&mut v, if playing { WIDE - 78.0 } else { WIDE });
+    let wide = cx.v.room.unwrap_or(WIDE);
+    squeeze(&mut v, if playing { wide - 78.0 } else { wide });
     if playing {
         let (a, b) = cx.v.media_line();
         let want = 12.0
@@ -1674,7 +1675,7 @@ fn cells(p: &Painter, cx: &Look, seen: &agents::Seen) -> Vec<(Cell, f32)> {
             + 12.0
             + 18.0
             + 16.0;
-        let room = WIDE - v.iter().map(|c| c.1).sum::<f32>();
+        let room = wide - v.iter().map(|c| c.1).sum::<f32>();
         let at = if v.first().is_some_and(|x| x.0 == Cell::Clock) {
             1
         } else {

@@ -87,7 +87,7 @@ impl Style {
         ),
     ];
 }
-/// Où se tient la barre unique.
+/// Où se tiennent les îlots flottants.
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum Edge {
     #[default]
@@ -224,8 +224,8 @@ impl<'de> Deserialize<'de> for Colors {
 #[serde(default)]
 pub struct Config {
     pub style: Style,
-    pub edge: Edge,      // de la barre unique
-    pub mode: Show,      // la barre du bas, ou la barre unique
+    pub edge: Edge,      // des îlots flottants
+    pub mode: Show,      // la barre du bas, ou les îlots flottants
     pub pill_mode: Show, // l'encoche, et ce qui l'entoure
     pub notch: bool,     // soudée au bord ; sinon, une pilule
     pub corner: bool,    // réseau, son, batterie et notifications en haut à droite
@@ -341,7 +341,7 @@ impl Config {
     pub fn app_menu(&self) -> bool {
         self.style == Style::Mac
     }
-    /// Les applications et leurs panneaux vivent en bas, le reste en haut ; la barre unique met tout du même côté. Une bulle
+    /// Les applications et leurs panneaux vivent en bas, le reste en haut ; les îlots flottants mettent tout du même côté. Une bulle
     /// suit l'îlot qui l'appelle : à lui de répondre.
     pub fn low(&self, i: Slot) -> bool {
         if self.single() {
@@ -376,7 +376,7 @@ impl Config {
     pub fn bar_h(&self) -> f32 {
         self.row(true).1
     }
-    /// Ce qu'un bord occupe, marges comprises ; rien au bord opposé à la barre unique.
+    /// Ce qu'un bord occupe, marges comprises ; rien au bord opposé aux îlots flottants.
     pub fn band(&self, low: bool) -> f32 {
         let (y, h) = self.row(low);
         if self.single() && low != self.low(Slot::Dock) {
@@ -809,7 +809,7 @@ mod tests {
             assert_eq!(Slot::FIXED.map(|n| c.low(n)), places);
             assert_eq!(c.app_menu(), style == Style::Mac);
             assert!(!c.corner && c.corners() == (style != Style::Lucarne));
-            // Un seul bord occupé par la barre unique, celui qu'on a choisi.
+            // Un seul bord occupé par les îlots flottants, celui qu'on a choisi.
             for (edge, low) in [(Edge::Bottom, true), (Edge::Top, false)] {
                 c.edge = edge;
                 let empty = c.band(!low) == 0.0;

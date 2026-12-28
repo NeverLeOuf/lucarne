@@ -189,7 +189,7 @@ Un autre outil peut se signaler avec `lucarne agent start|wait|done|end "Nom" "d
 ## Régler
 
 Une page, un aperçu en direct. **Trois styles** : Lucarne (l'encoche et une barre d'icônes, qui s'effacent devant une fenêtre et reviennent au bord), Façon Mac (menus de l'application, encoche et état du PC sur une fine
-barre en haut, grand dock en bas), Barre unique (applications à gauche, heure au centre, état du PC à droite ; en bas ou en haut). **Trois
+barre en haut, grand dock en bas), Îlots flottants (trois îlots de verre décollés du bord, en bas ou en haut : applications, encoche, état du PC). **Trois
 thèmes**, chacun clair et sombre, **deux polices**, le verre dépoli, et les **sons** : oui ou non. Les animations suivent le réglage du système.
 
 « Remplacer la barre de KDE » range celle de Plasma, et Lucarne répond aux touches et à la molette de volume à sa place : un petit cran au lieu du « pop », et le niveau dans
@@ -198,6 +198,9 @@ endormi, rend alors la barre du bureau (KDE ou Windows) en deux ou trois seconde
 
 **Presse-papiers.** Entrée colle la ligne choisie là où tu écrivais, Maj+Entrée sans mise en forme, Ctrl+Entrée copie seulement. Les terminaux reçoivent leur propre raccourci (Ctrl+Maj+V).
 Si rien ne peut recevoir le texte, il reste copié et l'encoche le dit. Une application qui demande ton attention saute une fois et prend un point ambre.
+
+**Îlots flottants.** Le verre prend la teinte de ton fond d'écran. L'icône survolée grandit et ses voisines s'écartent ; un îlot se gonfle un peu sous la souris et cède à l'appui.
+À droite, la météo ouvre ta journée (si tu l'as activée) et un anneau montre l'effort du PC, sans chiffre ; un clic ouvre le Moniteur. Il passe à l'ambre au-delà de 90 %.
 
 ## Vie privée
 
@@ -211,7 +214,9 @@ Si rien ne peut recevoir le texte, il reste copié et l'encoche le dit. Une appl
 
 ## Limites connues
 
-**0.28.0** : pas encore publiée ; installée sur un PC KDE. Barre rendue après un arrêt brutal : essayée pour de vrai. Collage : essayé dans un KWin à part (`scripts/essai-collage.sh`), en AZERTY et en Bépo. Windows : compilé seulement.
+**0.29.0** (Îlots flottants) : pas encore publiée. Essayée en images de 1280 à 1920 pixels de large ; Windows : compilé seulement.
+
+**0.28.0** : pas encore publiée. Barre rendue après un arrêt brutal : essayée pour de vrai. Collage : essayé dans un KWin à part (`scripts/essai-collage.sh`), en AZERTY et en Bépo. Windows : compilé seulement.
 
 - Collage par Entrée : xterm et quelques vieux terminaux n'ont pas de raccourci sûr, Lucarne y copie seulement. Sous Windows, une fenêtre lancée en administrateur refuse ses touches.
 - La barre rendue après un arrêt brutal ne l'est pas si la sentinelle (« lucarne-garde ») est tuée aussi : `lucarne kde`, ou relancer Lucarne, la remet.
@@ -234,7 +239,8 @@ Si rien ne peut recevoir le texte, il reste copié et l'encoche le dit. Une appl
 - Linux : fenêtres, miniatures et bureaux virtuels demandent KDE. Ailleurs, la barre s'affiche sans eux ; sous GNOME, comme une simple fenêtre X11.
 - Menus des applications (Façon Mac) : KDE et Qt surtout ; les autres ne montrent que leur nom, qui ouvre leurs fenêtres. Il faut relancer les applications déjà ouvertes.
 - Images glissées depuis Discord : essayées avec un serveur local, pas encore à la souris depuis Discord. Une image privée d'un site où il faut être connecté peut être refusée.
-- Barre unique : la 0.26 ne montre plus le titre de chaque fenêtre ni le processeur et la mémoire. Le survol montre les fenêtres, le Moniteur le reste.
+- Îlots flottants : ils remplacent la « Barre unique », et qui l'avait choisie y passe d'office. Les titres des fenêtres se voient au survol, les chiffres du PC dans le Moniteur. L'anneau se met à jour toutes les dix secondes.
+- « LIVE » : reconnu à l'adresse (Twitch, Kick…), au lecteur (radio) ou aux mots du titre. Un direct que rien n'annonce s'affiche comme un morceau sans durée.
 - AppImage : 64 bits, glibc 2.35 au moins (Ubuntu 22.04, Debian 12, Fedora 36 et après).
 - Windows : l'ouverture et le setup sont essayés chez GitHub, jamais sur un vrai PC. Il faut OpenGL. Pas de luminosité, ni d'aperçu des fenêtres ; une seule barre, sur l'écran
   principal ; notifications soumises à l'accord de Windows.
@@ -253,7 +259,8 @@ Publier une version : changer `version` dans `Cargo.toml` et fusionner dans `mai
 setup, puis les publie. Sans nouveau numéro, rien n'est publié.
 
 Plusieurs idées (barre qui sort depuis la souris, îlots qui se penchent vers elle, lumière au clic, recette du verre) viennent de
-[Smooth](https://github.com/fursonek/smooth) ; aucun code n'en est repris.
+[Smooth](https://github.com/fursonek/smooth) et de sa variante [Smooth Desktop](https://github.com/laroping/smooth-desktop) ; l'icône active qui s'étire et les
+îlots de largeur stable, de [Pilune](https://github.com/JunnDung/pilune). Aucun code n'en est repris.
 
 L'idée du menu des applications dans la barre vient de [Lickintosh](https://github.com/kelian-4/lickintosh), sans code repris.
 
