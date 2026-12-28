@@ -146,8 +146,8 @@ pub struct Palette {
     dark: [u32; 8],
     light: [u32; 8],
 }
-/// Graphite et Encre sont de Lucarne. Les autres reprennent des palettes libres (licence MIT, voir assets/PALETTES.md).
-pub static PALETTES: [Palette; 11] = [
+/// Avec les couleurs du fond d'écran, les trois thèmes de Lucarne.
+pub static PALETTES: [Palette; 2] = [
     Palette {
         id: "graphite",
         name: "Graphite",
@@ -166,96 +166,6 @@ pub static PALETTES: [Palette; 11] = [
         ],
         light: [
             0xf5f5f5, 0xffffff, 0xe8e8e8, 0x0a0a0a, 0x525252, 0x171717, 0x737373, 0xdc2626,
-        ],
-    },
-    Palette {
-        id: "catppuccin",
-        name: "Catppuccin",
-        dark: [
-            0x1e1e2e, 0x313244, 0x45475a, 0xcdd6f4, 0xa6adc8, 0xcba6f7, 0x89b4fa, 0xf38ba8,
-        ],
-        light: [
-            0xe6e9ef, 0xeff1f5, 0xccd0da, 0x4c4f69, 0x6c6f85, 0x8839ef, 0x1e66f5, 0xd20f39,
-        ],
-    },
-    Palette {
-        id: "rose-pine",
-        name: "Rosé Pine",
-        dark: [
-            0x191724, 0x26233a, 0x403d52, 0xe0def4, 0x908caa, 0xebbcba, 0xc4a7e7, 0xeb6f92,
-        ],
-        light: [
-            0xfaf4ed, 0xfffaf3, 0xf2e9e1, 0x575279, 0x797593, 0xd7827e, 0x907aa9, 0xb4637a,
-        ],
-    },
-    Palette {
-        id: "tokyo-night",
-        name: "Tokyo Night",
-        dark: [
-            0x1a1b26, 0x24283b, 0x3b4261, 0xc0caf5, 0xa9b1d6, 0x7aa2f7, 0xbb9af7, 0xf7768e,
-        ],
-        light: [
-            0xe6e7ed, 0xf2f3f7, 0xd5d6db, 0x343b58, 0x6172b0, 0x34548a, 0x7847bd, 0x8c4351,
-        ],
-    },
-    Palette {
-        id: "nord",
-        name: "Nord",
-        dark: [
-            0x2e3440, 0x3b4252, 0x4c566a, 0xeceff4, 0xd8dee9, 0x88c0d0, 0x81a1c1, 0xbf616a,
-        ],
-        light: [
-            0xe5e9f0, 0xf4f6f9, 0xd8dee9, 0x2e3440, 0x4c566a, 0x5e81ac, 0xb48ead, 0xbf616a,
-        ],
-    },
-    Palette {
-        id: "gruvbox",
-        name: "Gruvbox",
-        dark: [
-            0x282828, 0x3c3836, 0x504945, 0xebdbb2, 0xbdae93, 0xfabd2f, 0x83a598, 0xfb4934,
-        ],
-        light: [
-            0xf2e5bc, 0xfbf1c7, 0xebdbb2, 0x3c3836, 0x665c54, 0xaf3a03, 0x076678, 0x9d0006,
-        ],
-    },
-    Palette {
-        id: "everforest",
-        name: "Everforest",
-        dark: [
-            0x2d353b, 0x3d484d, 0x475258, 0xd3c6aa, 0x9da9a0, 0xa7c080, 0x7fbbb3, 0xe67e80,
-        ],
-        light: [
-            0xefebd4, 0xfdf6e3, 0xe6e2cc, 0x5c6a72, 0x829181, 0x8da101, 0x3a94c5, 0xf85552,
-        ],
-    },
-    Palette {
-        id: "kanagawa",
-        name: "Kanagawa",
-        dark: [
-            0x1f1f28, 0x2a2a37, 0x363646, 0xdcd7ba, 0xc8c093, 0x7e9cd8, 0x957fb8, 0xe82424,
-        ],
-        light: [
-            0xf2ecbc, 0xf9f5da, 0xe4d794, 0x545464, 0x716e61, 0x4d699b, 0xb35b79, 0xc84053,
-        ],
-    },
-    Palette {
-        id: "dracula",
-        name: "Dracula",
-        dark: [
-            0x282a36, 0x343746, 0x44475a, 0xf8f8f2, 0x6272a4, 0xbd93f9, 0xff79c6, 0xff5555,
-        ],
-        light: [
-            0xf5f0de, 0xfffbeb, 0xe6e2d3, 0x1f1f1f, 0x6c664b, 0x644ac9, 0xa3144d, 0xcb3a2a,
-        ],
-    },
-    Palette {
-        id: "ayu",
-        name: "Ayu",
-        dark: [
-            0x1f2430, 0x282e3b, 0x3a4254, 0xcccac2, 0x707a8c, 0xffcc66, 0x6acdff, 0xff6666,
-        ],
-        light: [
-            0xf3f4f5, 0xfcfcfc, 0xe7e9eb, 0x5c6166, 0x787b80, 0xf29718, 0x21a1e2, 0xe65050,
         ],
     },
 ];
@@ -317,29 +227,6 @@ impl Theme {
             warn: fit(warn, surface, 3.6),
             line: raised.lerp_to_gamma(text, 0.08),
         }
-    }
-    /// Un accent choisi à la main, sur n'importe quel thème.
-    pub fn accented(mut self, h: f32) -> Theme {
-        self.accent = fit(
-            fit(
-                oklch(
-                    if self.dark { 0.82 } else { 0.53 },
-                    if self.dark { 0.13 } else { 0.175 },
-                    h,
-                ),
-                self.surface,
-                3.6,
-            ),
-            self.bg,
-            3.6,
-        );
-        self.fill = if self.dark {
-            self.accent
-        } else {
-            vivid(0.18, h)
-        };
-        self.on_accent = over(self.fill);
-        self
     }
     pub fn from_seed(s: Seed, dark: bool) -> Theme {
         let (h, c) = (s.base_h, s.base_c);
@@ -569,11 +456,6 @@ mod tests {
         for p in &PALETTES {
             for dark in [true, false] {
                 let t = Theme::from_palette(p, dark);
-                let base = t;
-                for t in [0, 40, 95, 150, 200, 250, 300]
-                    .map(|h| base.accented(h as f32))
-                    .into_iter()
-                    .chain([base])
                 {
                     let n = format!("{} sombre={dark}", p.name);
                     assert!(

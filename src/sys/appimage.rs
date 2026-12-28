@@ -12,15 +12,13 @@ use std::{
 
 /// Où trouver l'AppImage, une fois ses propres variables retirées.
 const FROM: &str = "LUCARNE_APPIMAGE";
-const TOOLS: [(&str, &str, &str); 7] = [
+const TOOLS: [(&str, &str, &str); 4] = [
     ("", "Lucarne", ""),
-    ("-files", "Fichiers (Lucarne)", " files %f"),
     ("-tasks", "Moniteur (Lucarne)", " tasks"),
     ("-notes", "Notes (Lucarne)", " notes %f"),
-    ("-calc", "Calculatrice (Lucarne)", " calc"),
-    ("-photos", "Photos (Lucarne)", " photos %f"),
     ("-settings", "Réglages de Lucarne", " settings"),
 ];
+const GONE: [&str; 3] = ["-files", "-calc", "-photos"];
 
 fn home() -> PathBuf {
     data_dir().join("app")
@@ -116,12 +114,14 @@ fn place(exe: &Path, bin: &Path, menus: &Path) -> io::Result<()> {
     fs::rename(&tmp, bin)?;
     let icon = dir.join("lucarne.svg");
     fs::write(&icon, include_bytes!("../../assets/lucarne.svg"))?;
+    // D'anciens outils : leur entrée de menu n'ouvrirait plus rien.
+    for id in GONE {
+        let f = menus.join(file(id));
+        if ours(&f, bin) {
+            let _ = fs::remove_file(f);
+        }
+    }
     for (id, name, arg) in TOOLS {
-        let mime = if id == "-files" {
-            "MimeType=inode/directory;\n"
-        } else {
-            ""
-        };
         let f = menus.join(file(id));
         if f.exists() && !ours(&f, bin) {
             continue;
@@ -129,7 +129,7 @@ fn place(exe: &Path, bin: &Path, menus: &Path) -> io::Result<()> {
         fs::write(
             f,
             format!(
-                "[Desktop Entry]\nType=Application\nName={name}\nExec=\"{}\"{arg}\nIcon={}\nNoDisplay=true\nTerminal=false\n{mime}X-KDE-DBUS-Restricted-Interfaces=org.kde.KWin.ScreenShot2\nX-KDE-Wayland-Interfaces=org_kde_plasma_window_management\n",
+                "[Desktop Entry]\nType=Application\nName={name}\nExec=\"{}\"{arg}\nIcon={}\nNoDisplay=true\nTerminal=false\nX-KDE-DBUS-Restricted-Interfaces=org.kde.KWin.ScreenShot2\nX-KDE-Wayland-Interfaces=org_kde_plasma_window_management\n",
                 bin.display(),
                 icon.display()
             ),
@@ -154,10 +154,10 @@ pub fn remove() -> Result<(), String> {
     super::send("quit");
     let _ = super::replace_panel(false);
     let _ = super::alt_space(false);
-    let _ = super::desk::manager(Some(false));
+    super::desk::hand_back();
     let _ = crate::agents::command(&["unlink".into()]);
     let bin = home().join("lucarne");
-    for (id, ..) in TOOLS {
+    for id in TOOLS.iter().map(|t| t.0).chain(GONE) {
         let f = menus().join(file(id));
         if ours(&f, &bin) {
             let _ = fs::remove_file(f);
@@ -203,7 +203,7 @@ mod tests {
         );
         assert!(
             ours(&m.join("lucarne-kwin.desktop"), &bin)
-                && ours(&m.join("lucarne-files.desktop"), &bin)
+                && ours(&m.join("lucarne-tasks.desktop"), &bin)
         );
         assert!(
             fs::read_to_string(m.join("lucarne-notes.desktop"))

@@ -1,11 +1,7 @@
-//! Le coffre : codes 2FA à 6 chiffres, scan QR code à l'écran en 1 clic et codes reçus par e-mail (Gmail, Outlook, iCloud, IMAP).
+//! Le coffre : codes à 6 chiffres, ajoutés en lisant leur QR code à l'écran, depuis une autre application ou à la main.
 use super::*;
-use crate::{
-    mail::{self, MailConfig, MailProvider},
-    vault::{self, Hush, State, Wanted, import},
-};
+use crate::vault::{self, Hush, State, Wanted, import};
 use std::sync::{Arc, Mutex};
-use zeroize::Zeroizing;
 
 const LINE: f32 = 56.0;
 const ROWS: usize = 6;
@@ -27,16 +23,11 @@ struct ScanSlot {
     busy: bool,
     /// Lu, et s'il manque encore des QR codes au même export.
     done: Option<Result<bool, String>>,
-    /// Une webcam lisible est branchée.
-    cam: bool,
 }
 
 pub(super) struct Codes {
     adding: bool,
     importing: bool, // depuis une autre application
-    #[cfg(target_os = "linux")]
-    cam: Option<(crate::webcam::Cam, Option<TextureHandle>)>,
-    mail_wizard: bool,
     site: String,
     key: String,
     focus: bool, // le premier champ prend le clavier à l'ouverture du formulaire
@@ -45,21 +36,12 @@ pub(super) struct Codes {
     top: f32,             // défilement de la liste
     sel: usize,           // ligne choisie ; après la dernière, « Ajouter »
     scan: Arc<Mutex<ScanSlot>>,
-    // Champs de l'assistant e-mail (Gmail, Outlook, iCloud, IMAP)
-    mail_provider: MailProvider,
-    mail_email: String,
-    leaving: bool, // le bouton demande confirmation
-    mail_pass: String,
-    mail_host: String,
 }
 impl Default for Codes {
     fn default() -> Self {
         Self {
             adding: false,
             importing: false,
-            #[cfg(target_os = "linux")]
-            cam: None,
-            mail_wizard: false,
             site: String::new(),
             key: String::new(),
             focus: false,
@@ -68,57 +50,19 @@ impl Default for Codes {
             top: 0.0,
             sel: 0,
             scan: Arc::new(Mutex::new(ScanSlot::default())),
-            mail_provider: MailProvider::Gmail,
-            mail_email: String::new(),
-            leaving: false,
-            mail_pass: String::new(),
-            mail_host: String::new(),
         }
     }
 }
 impl Codes {
     fn form(&self, v: &vault::Vault) -> bool {
-        !self.mail_wizard
-            && !self.importing
-            && (self.adding || (v.state == State::Ready && v.list.is_empty()))
+        !self.importing && (self.adding || (v.state == State::Ready && v.list.is_empty()))
     }
     fn clear(&mut self) {
         zeroize::Zeroize::zeroize(&mut self.key);
-        zeroize::Zeroize::zeroize(&mut self.mail_pass);
         self.site.clear();
         self.err = None;
         self.adding = false;
         self.importing = false;
-        #[cfg(target_os = "linux")]
-        {
-            self.cam = None
-        }
-        self.mail_wizard = false;
-    }
-    fn open_import(&mut self, cx: &Look) {
-        self.clear();
-        self.importing = true;
-        #[cfg(target_os = "linux")]
-        {
-            let (slot, s) = (self.scan.clone(), cx.s.clone());
-            spawn("webcams", move || {
-                let on = !crate::webcam::list().is_empty();
-                slot.lock().unwrap_or_else(|e| e.into_inner()).cam = on;
-                s.wake()
-            })
-        }
-        #[cfg(windows)]
-        let _ = cx;
-    }
-    fn open_mail_wizard(&mut self, cx: &Look) {
-        self.clear();
-        self.mail_wizard = true;
-        self.focus = true;
-        if let Some(cfg) = &cx.v.mail.config {
-            self.mail_provider = cfg.provider;
-            self.mail_email = cfg.email.clone();
-            self.mail_host = cfg.host.clone();
-        }
     }
     fn start_scan(&mut self, cx: &mut Cx) {
         {
@@ -165,31 +109,14 @@ impl Codes {
 impl Panel for Codes {
     fn size(&self, cx: &Look) -> Vec2 {
         let v = &cx.v.vault;
-        let mail_card = if cx.v.mail.code.is_some() || cx.v.mail.config.is_some() {
-            58.0
-        } else {
-            0.0
-        };
-        let h = if self.mail_wizard {
-            let extra = match self.mail_provider {
-                MailProvider::Imap => 8.0,
-                p if p.closed() => -148.0,
-                _ => 16.0,
-            };
-            378.0 + extra
-        } else if self.importing {
-            #[cfg(target_os = "linux")]
-            if self.cam.is_some() {
-                return vec2(464.0, 420.0f32.min(cx.high - 2.0 * cx.band - BACK));
-            }
-            let cam = self.scan.lock().unwrap_or_else(|e| e.into_inner()).cam;
-            if cam { 392.0 } else { 348.0 }
+        let h = if self.importing {
+            348.0
         } else if self.form(v) {
-            488.0
+            444.0
         } else if v.state != State::Ready {
             176.0
         } else {
-            64.0 + mail_card + v.list.len().min(ROWS) as f32 * LINE + 68.0
+            64.0 + v.list.len().min(ROWS) as f32 * LINE + 68.0
         };
         vec2(464.0, h.min(cx.high - 2.0 * cx.band - BACK))
     }
@@ -204,16 +131,13 @@ impl Panel for Codes {
         .unwrap_or(0);
         self.top = (self.sel + 1).saturating_sub(ROWS) as f32 * LINE;
         vault::open(cx.s, true);
-        if cx.v.mail.config.is_some() && !cx.v.mail.busy {
-            mail::check(cx.s);
-        }
     }
     /// Une clé tapée puis abandonnée ne reste pas en mémoire.
     fn shut(&mut self) {
         self.clear()
     }
     fn back(&mut self) -> bool {
-        let had = self.adding || self.importing || self.mail_wizard || self.gone.is_some();
+        let had = self.adding || self.importing || self.gone.is_some();
         self.clear();
         self.gone = None;
         had
@@ -227,9 +151,7 @@ impl Panel for Codes {
             ui.painter(),
             pos2(l + 4.0, r.top() + 30.0),
             Align2::LEFT_CENTER,
-            if self.mail_wizard {
-                "Codes reçus par e-mail"
-            } else if self.importing {
+            if self.importing {
                 "Importer mes comptes"
             } else {
                 "Codes de connexion"
@@ -237,9 +159,6 @@ impl Panel for Codes {
             semi(15.0),
             t.text,
         );
-        if self.mail_wizard {
-            return self.draw_mail_wizard(ui, r, cx);
-        }
         if self.importing && v.state == State::Ready {
             return self.draw_import(ui, r, scanning, cx);
         }
@@ -264,14 +183,6 @@ impl Panel for Codes {
                 if cx.chip(
                     ui,
                     q.translate(vec2(120.0, 0.0)),
-                    "Codes par e-mail",
-                    "trousseau-mail",
-                ) {
-                    self.open_mail_wizard(cx);
-                }
-                if cx.chip(
-                    ui,
-                    Rect::from_min_size(pos2(l + 240.0, cx.brim - 48.0), vec2(96.0, 32.0)),
                     "Réglages",
                     "reglages trousseau",
                 ) {
@@ -280,13 +191,7 @@ impl Panel for Codes {
             }
             return;
         }
-        let mut list_top = r.top() + 54.0;
-        // Carte e-mail (code récent détecté ou statut boîte connectée)
-        if cx.v.mail.code.is_some() || cx.v.mail.config.is_some() {
-            let card = Rect::from_min_size(pos2(l, list_top), vec2(w, 50.0));
-            self.draw_mail_banner(ui, card, cx);
-            list_top += 58.0;
-        }
+        let list_top = r.top() + 54.0;
         let at = vault::now();
         let list_h = (cx.brim - 62.0 - list_top).max(LINE);
         let list = Rect::from_min_size(
@@ -394,7 +299,6 @@ impl Panel for Codes {
         ui.set_clip_rect(clip);
         ui.set_opacity(base);
         let y = cx.brim - 48.0;
-        // 3 actions directes : Scanner un QR à l'écran, Ajouter une clé, Codes par e-mail
         let scan_r = Rect::from_min_size(pos2(l, y), vec2(150.0, 32.0));
         if action_pill(
             ui,
@@ -421,18 +325,6 @@ impl Panel for Codes {
             self.clear();
             (self.adding, self.focus) = (true, true)
         }
-        let mail_r = Rect::from_min_size(
-            pos2(plus.right() + 8.0, y),
-            vec2((r.right() - 16.0 - (plus.right() + 8.0)).max(110.0), 32.0),
-        );
-        let mail_lbl = if cx.v.mail.config.is_some() {
-            "Boîte e-mail"
-        } else {
-            "Codes par e-mail"
-        };
-        if action_pill(ui, mail_r, ic::ENVELOPE, mail_lbl, false, "coffre-mail", &t) {
-            self.open_mail_wizard(cx);
-        }
         // Une image par seconde : l'anneau n'a pas besoin de plus.
         ui.ctx().request_repaint_after(Duration::from_millis(
             1000 - (at.fract() * 1000.0) as u64 % 1000 + 5,
@@ -440,114 +332,6 @@ impl Panel for Codes {
     }
 }
 impl Codes {
-    fn draw_mail_banner(&mut self, ui: &mut Ui, card: Rect, cx: &mut Cx) {
-        let t = cx.t;
-        let p = ui.painter().clone();
-        let m = cx.v.mail.clone();
-        rr(&p, card, R_CARD, t.surface);
-        text(
-            &p,
-            pos2(card.left() + 20.0, card.center().y),
-            Align2::CENTER_CENTER,
-            ic::ENVELOPE,
-            icon_fill(18.0),
-            t.accent,
-        );
-        let ref_r =
-            Rect::from_center_size(pos2(card.right() - 22.0, card.center().y), vec2(28.0, 28.0));
-        if icon_btn(
-            ui,
-            ref_r.center(),
-            14.0,
-            ic::ARROW_CLOCKWISE,
-            &t,
-            "rafraichir-mail",
-        )
-        .on_hover_text("Vérifier les nouveaux codes e-mail")
-        .clicked()
-        {
-            mail::check(cx.s);
-        }
-        if let Some(code) = &m.code {
-            let copy_r = Rect::from_center_size(
-                pos2(ref_r.left() - 62.0, card.center().y),
-                vec2(108.0, 28.0),
-            );
-            let (resp, h) = hot(ui, copy_r, "copier-code-mail");
-            rr(&p, copy_r, R_CTRL, t.fill.lerp_to_gamma(t.text, 0.14 * h));
-            text(
-                &p,
-                copy_r.center(),
-                Align2::CENTER_CENTER,
-                if cx.v.veil {
-                    piece::HIDDEN.into()
-                } else {
-                    vault::spaced(&code.code)
-                },
-                semi(13.0),
-                t.on_accent,
-            );
-            if resp
-                .on_hover_text("Copier ce code reçu par e-mail")
-                .clicked()
-            {
-                cx.s.act(Action::Secret(Hush::new(code.code.clone())));
-                cx.s.toast("Code e-mail copié");
-                cx.go(Open::None);
-            }
-            let room = (copy_r.left() - (card.left() + 38.0) - 8.0).max(60.0);
-            text_clip(
-                &p,
-                pos2(card.left() + 38.0, card.center().y - 8.0),
-                Align2::LEFT_CENTER,
-                &format!("Code e-mail · {}", code.from),
-                semi(12.0),
-                t.text,
-                room,
-            );
-            text_clip(
-                &p,
-                pos2(card.left() + 38.0, card.center().y + 9.0),
-                Align2::LEFT_CENTER,
-                &code.subject,
-                regular(12.0),
-                t.dim,
-                room,
-            );
-        } else {
-            let who = m
-                .config
-                .as_ref()
-                .map(|c| format!("{} · {}", c.provider.name(), c.email))
-                .unwrap_or_default();
-            let sub = if m.busy {
-                "Vérification de la boîte de réception…".to_owned()
-            } else if let Some(e) = &m.err {
-                e.clone()
-            } else {
-                "Aucun code reçu récemment · clic ↻ pour actualiser".to_owned()
-            };
-            let room = (ref_r.left() - (card.left() + 38.0) - 8.0).max(80.0);
-            text_clip(
-                &p,
-                pos2(card.left() + 38.0, card.center().y - 8.0),
-                Align2::LEFT_CENTER,
-                &who,
-                semi(12.0),
-                t.text,
-                room,
-            );
-            text_clip(
-                &p,
-                pos2(card.left() + 38.0, card.center().y + 9.0),
-                Align2::LEFT_CENTER,
-                &sub,
-                regular(12.0),
-                if m.err.is_some() { t.warn } else { t.dim },
-                room,
-            );
-        }
-    }
     fn confirm(
         &mut self,
         ui: &mut Ui,
@@ -617,29 +401,18 @@ impl Codes {
         if action_pill(
             ui,
             wide(top_y + 44.0),
-            ic::ENVELOPE,
-            "Recevoir mes codes par e-mail",
-            false,
-            "form-mail-wizard",
-            &t,
-        ) {
-            self.open_mail_wizard(cx);
-            return;
-        }
-        if action_pill(
-            ui,
-            wide(top_y + 88.0),
             ic::DOWNLOAD_SIMPLE,
             "Importer depuis Google Authenticator / Authy",
             false,
             "form-import",
             &t,
         ) {
-            self.open_import(cx);
+            self.clear();
+            self.importing = true;
             return;
         }
-        say(ui, top_y + 136.0, SMS, t.dim);
-        top_y += 132.0;
+        say(ui, top_y + 92.0, SMS, t.dim);
+        top_y += 88.0;
         say(
             ui,
             top_y + 44.0,
@@ -775,7 +548,7 @@ impl Codes {
                 if cfg!(windows) {
                     " → Transférer des comptes → Exporter.\nPrends le QR code en photo, puis choisis cette photo ci-dessous."
                 } else {
-                    " → Transférer des comptes → Exporter.\nScanne le QR code avec ta webcam ou une capture."
+                    " → Transférer des comptes → Exporter.\nPrends le QR code en photo ou en capture, puis choisis-la ci-dessous."
                 },
                 regular(12.0),
             ),
@@ -787,83 +560,17 @@ impl Codes {
         ui.painter()
             .galley(pos2(l + 4.0, r.top() + 52.0), g, t.text);
         let leave = Rect::from_min_size(pos2(l, cx.brim - 48.0), vec2(w, 32.0));
-        #[cfg(target_os = "linux")]
-        if let Some((cam, tex)) = &mut self.cam {
-            let (image, line, over) = {
-                let mut v = cam.view();
-                (v.image.take(), v.say.clone(), v.over.take())
-            };
-            if let Some(i) = image {
-                match tex {
-                    Some(x) => x.set(i, Default::default()),
-                    None => *tex = Some(ui.ctx().load_texture("webcam", i, Default::default())),
-                }
-            }
-            let q = Rect::from_min_size(pos2(l, y), vec2(w, (w * 9.0 / 16.0).min(220.0)));
-            rr(ui.painter(), q, R_CARD, t.raised);
-            match tex {
-                Some(x) => cover(ui.painter(), q, R_CARD, x, 1.0),
-                None => {
-                    text(
-                        ui.painter(),
-                        q.center(),
-                        Align2::CENTER_CENTER,
-                        "Ouverture de la webcam…",
-                        regular(12.0),
-                        t.dim,
-                    );
-                }
-            }
-            say(
-                ui,
-                q.bottom() + 8.0,
-                if line.is_empty() {
-                    "Montre le QR code à la webcam, bien en face."
-                } else {
-                    &line
-                },
-                t.dim,
-            );
-            match over {
-                Some(Ok(())) => return self.clear(),
-                Some(Err(e)) => (self.cam, self.err) = (None, Some(e)),
-                None => {
-                    if cx.chip(ui, leave, "Arrêter la webcam", "webcam non") {
-                        self.cam = None
-                    }
-                }
-            }
-            return;
-        }
         let mut wide = |ui: &Ui, ico: &str, name: &str, first: bool| {
             let q = Rect::from_min_size(pos2(l, y), vec2(w, 36.0));
             y += 44.0;
             action_pill(ui, q, ico, name, first, name, &t)
         };
-        #[cfg(target_os = "linux")]
-        let cam = self.scan.lock().unwrap_or_else(|e| e.into_inner()).cam;
-        #[cfg(windows)]
-        let cam = false;
-        #[cfg(target_os = "linux")]
-        if cam && wide(ui, ic::VIDEO_CAMERA, "Scanner avec ma webcam", true) {
-            let (s, w) = (cx.s.clone(), cx.s.clone());
-            self.err = None;
-            let open = crate::webcam::Cam::open(
-                move || w.wake(),
-                move |c| {
-                    let more = tell(&s, import::codes(c)?)?;
-                    Ok(("Lu. Passe au QR code suivant.".into(), more))
-                },
-            );
-            self.cam = Some((open, None));
-            return;
-        }
         let shot = if scanning {
             "Encadre le QR code…"
         } else {
             "Capturer le QR code à l'écran"
         };
-        if wide(ui, ic::CAMERA, shot, !cam) && !scanning {
+        if wide(ui, ic::CAMERA, shot, true) && !scanning {
             self.start_scan(cx)
         }
         if wide(
@@ -906,218 +613,6 @@ impl Codes {
         }
         if cx.chip(ui, leave, "Retour", "import retour") {
             self.clear()
-        }
-    }
-    fn draw_mail_wizard(&mut self, ui: &mut Ui, r: Rect, cx: &mut Cx) {
-        let t = cx.t;
-        let p = ui.painter().clone();
-        let (l, w) = (r.left() + 16.0, r.width() - 32.0);
-        let m = cx.v.mail.clone();
-
-        // Étape 1 : choix rapide du fournisseur (Gmail, Outlook, iCloud, IMAP)
-        let mut y = r.top() + 50.0;
-        title(&p, pos2(l + 4.0, y + 6.0), "1. Choisis ta messagerie", &t);
-        y += 18.0;
-        let pw = (w - 24.0) / 4.0;
-        for (i, prov) in MailProvider::ALL.into_iter().enumerate() {
-            let q = Rect::from_min_size(pos2(l + i as f32 * (pw + 8.0), y), vec2(pw, 30.0));
-            let on = self.mail_provider == prov;
-            let (resp, h) = hot(ui, q, ("mail-prov", i));
-            rr(
-                &p,
-                q,
-                R_CTRL,
-                if on {
-                    t.fill
-                } else {
-                    t.raised.gamma_multiply(0.45 + 0.45 * h)
-                },
-            );
-            text(
-                &p,
-                q.center(),
-                Align2::CENTER_CENTER,
-                prov.name(),
-                semi(12.0),
-                if on { t.on_accent } else { t.text },
-            );
-            if resp.clicked() {
-                self.mail_provider = prov;
-                if prov != MailProvider::Imap {
-                    self.mail_host.clear();
-                }
-            }
-        }
-        y += 40.0;
-
-        // Explication guidée + lien direct pour créer le mot de passe d'application
-        let g = p.layout(
-            self.mail_provider.guide().into(),
-            regular(12.0),
-            t.dim,
-            w - 8.0,
-        );
-        let gh = g.size().y;
-        p.galley(pos2(l + 4.0, y), g, t.dim);
-        y += gh + 8.0;
-        if let Some(url) = self.mail_provider.help_url() {
-            let help_r = Rect::from_min_size(pos2(l, y), vec2(w, 30.0));
-            if action_pill(
-                ui,
-                help_r,
-                ic::ARROW_SQUARE_OUT,
-                &if self.mail_provider.closed() {
-                    "Faire suivre mes messages Outlook".to_owned()
-                } else {
-                    format!(
-                        "Créer un mot de passe d'application {}",
-                        self.mail_provider.name()
-                    )
-                },
-                true,
-                "mail-help-url",
-                &t,
-            ) {
-                cx.s.act(Action::Url(url.into()));
-            }
-            y += 38.0;
-        }
-
-        let fy = cx.brim - 48.0;
-        if self.mail_provider.closed() {
-            // Rien à remplir ici : la boîte qui reçoit, elle, se relie.
-            let q = Rect::from_min_size(pos2(l, fy), vec2(174.0, 32.0));
-            if cx.chip(ui, q, "Relier Gmail", "mail-vers-gmail") {
-                (self.mail_provider, self.focus) = (MailProvider::Gmail, true);
-                self.mail_email.clear()
-            }
-            let q = Rect::from_min_size(pos2(q.right() + 8.0, fy), vec2(88.0, 32.0));
-            if cx.chip(ui, q, "Retour", "mail-retour") {
-                self.mail_wizard = false
-            }
-            return;
-        }
-        // Étape 2 : champs (Adresse, Mot de passe d'application, Serveur si IMAP)
-        let mut field = |id_n: usize, s: &mut String, label: &str, hint: &str, hide: bool| {
-            title(ui.painter(), pos2(l + 4.0, y + 6.0), label, &t);
-            let q = Rect::from_min_size(pos2(l, y + 18.0), vec2(w, 32.0));
-            rr(ui.painter(), q, R_CTRL, t.raised);
-            let e = ui.put(
-                q.shrink2(vec2(12.0, 4.0)),
-                TextEdit::singleline(s)
-                    .id(Id::unique(("mail-field", id_n)))
-                    .char_limit(320)
-                    .password(hide)
-                    .frame(Frame::NONE)
-                    .font(regular(13.0))
-                    .align(Align2::LEFT_CENTER)
-                    .hint_text(RichText::new(hint).color(t.dim)),
-            );
-            if e.has_focus() {
-                ui.painter()
-                    .rect_stroke(q, R_CTRL, Stroke::new(1.0, t.accent), StrokeKind::Inside);
-            }
-            y += 56.0;
-            e
-        };
-        let first = field(
-            0,
-            &mut self.mail_email,
-            "Adresse e-mail",
-            "prenom.nom@gmail.com",
-            false,
-        );
-        field(
-            1,
-            &mut self.mail_pass,
-            "Mot de passe d'application",
-            "Colle le mot de passe d'app (jamais stocké en clair)",
-            true,
-        );
-        if self.mail_provider == MailProvider::Imap {
-            field(
-                2,
-                &mut self.mail_host,
-                "Serveur de réception, donné par ta messagerie",
-                "imap.exemple.fr",
-                false,
-            );
-        }
-        if std::mem::take(&mut self.focus) {
-            first.request_focus();
-        }
-        // L'adresse dit déjà le service : rien à choisir.
-        if first.changed()
-            && let Some(p) = MailProvider::of(&self.mail_email)
-        {
-            self.mail_provider = p
-        }
-
-        let status = if m.busy {
-            ("Connexion sécurisée en cours…", t.accent)
-        } else if let Some(e) = &m.err {
-            (e.as_str(), t.warn)
-        } else if m.config.is_some() {
-            (
-                "Boîte connectée en lecture seule (ne marque aucun mail comme lu).",
-                t.accent,
-            )
-        } else {
-            (
-                "Lucarne lit seulement les codes. Le mot de passe reste dans le trousseau du PC.",
-                t.dim,
-            )
-        };
-        let sg = p.layout(status.0.to_owned(), regular(12.0), status.1, w - 8.0);
-        p.galley(pos2(l + 4.0, y), sg, status.1);
-
-        let conn_r = Rect::from_min_size(pos2(l, fy), vec2(174.0, 32.0));
-        if action_pill(
-            ui,
-            conn_r,
-            ic::CHECK,
-            if m.busy {
-                "Vérification…"
-            } else {
-                "Tester et connecter"
-            },
-            true,
-            "mail-connect-btn",
-            &t,
-        ) && !m.busy
-        {
-            let cfg = MailConfig {
-                provider: self.mail_provider,
-                email: self.mail_email.clone(),
-                host: self.mail_host.clone(),
-                port: 993,
-            };
-            let pass = Zeroizing::new(self.mail_pass.clone());
-            mail::connect(cx.s, cfg, pass);
-        }
-        let back_r = Rect::from_min_size(pos2(conn_r.right() + 8.0, fy), vec2(88.0, 32.0));
-        if cx.chip(ui, back_r, "Retour", "mail-retour") {
-            self.mail_wizard = false;
-        }
-        if m.config.is_some() {
-            let disc_r = Rect::from_min_size(
-                pos2(back_r.right() + 8.0, fy),
-                vec2((r.right() - 16.0 - (back_r.right() + 8.0)).max(96.0), 32.0),
-            );
-            let say = if self.leaving {
-                "Oui, déconnecter"
-            } else {
-                "Déconnecter"
-            };
-            if cx.chip(ui, disc_r, say, "mail-deconnecter") {
-                if std::mem::replace(&mut self.leaving, true) {
-                    self.leaving = false;
-                    mail::disconnect(cx.s);
-                    self.mail_pass.clear();
-                }
-            } else if self.leaving && ui.input(|i| i.pointer.any_pressed()) {
-                self.leaving = false
-            }
         }
     }
 }

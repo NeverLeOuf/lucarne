@@ -1,4 +1,4 @@
-//! Menu contextuel (clic droit) sur la pilule ou la barre : réglages, Studio, visibilité et Quitter Lucarne.
+//! Menu contextuel (clic droit) sur la pilule ou la barre : réglages, visibilité et Quitter Lucarne.
 use super::*;
 
 pub(super) struct BarMenu {
@@ -12,8 +12,8 @@ impl Default for BarMenu {
 
 impl Panel for BarMenu {
     fn size(&self, _: &Look) -> Vec2 {
-        // 5 actions (5×36) + filet (12) + 2 bascules (2×40) + filet (12) + Quitter (48) + marges (24)
-        vec2(272.0, 356.0)
+        // 3 actions (3×36) + filet (12) + 2 bascules (2×40) + filet (12) + Quitter (48) + marges (24)
+        vec2(272.0, 284.0)
     }
     fn from(&self) -> Option<Slot> {
         Some(self.anchor)
@@ -23,39 +23,6 @@ impl Panel for BarMenu {
         let p = ui.painter().clone();
         let (l, w) = (r.left() + 12.0, r.width() - 24.0);
         let mut y = r.top() + 12.0;
-
-        let mut row = Rect::from_min_size(pos2(l, y), vec2(w, 36.0));
-        let (r_ed, h_ed) = tap(ui, &mut row, "menu-reorganiser");
-        rr(&p, row, R_CTRL, t.raised.gamma_multiply(0.7 * h_ed));
-        text(
-            &p,
-            pos2(row.left() + 18.0, row.center().y),
-            Align2::CENTER_CENTER,
-            ic::ARROWS_DOWN_UP,
-            icon(18.0),
-            t.accent,
-        );
-        text(
-            &p,
-            pos2(row.left() + 38.0, row.center().y),
-            Align2::LEFT_CENTER,
-            if cx.edit_widgets {
-                "Terminer la réorganisation"
-            } else {
-                "Réorganiser les widgets"
-            },
-            semi(13.0),
-            t.text,
-        );
-        if r_ed.clicked() {
-            if !cx.edit_widgets && cx.v.cfg.studio.is_empty() {
-                cx.go(Open::Studio);
-            } else {
-                cx.ask(Ask::EditWidgets(!cx.edit_widgets));
-                cx.go(Open::None);
-            }
-        }
-        y += 36.0;
 
         let actions = [
             (
@@ -69,12 +36,6 @@ impl Panel for BarMenu {
                 "Contrôles rapides",
                 Open::Quick,
                 "menu-rapide",
-            ),
-            (
-                ic::SQUARES_FOUR,
-                "Widget Studio",
-                Open::Studio,
-                "menu-studio",
             ),
             (ic::GEAR_SIX, "Réglages", Open::Prefs, "menu-reglages"),
         ];
@@ -109,8 +70,7 @@ impl Panel for BarMenu {
         y += 6.0;
 
         // Bascule « Toujours visible » (fixe sauf plein écran) <-> « Masquage auto ».
-        let fixed =
-            cx.v.cfg.mode == Show::Fixed && (!cx.v.cfg.split || cx.v.cfg.pill_mode == Show::Fixed);
+        let fixed = cx.v.cfg.mode == Show::Fixed && cx.v.cfg.pill_mode == Show::Fixed;
         let mut vis_row = Rect::from_min_size(pos2(l, y), vec2(w, 40.0));
         let (r_vis, h_vis) = tap(ui, &mut vis_row, "menu-toujours");
         rr(&p, vis_row, R_CTRL, t.raised.gamma_multiply(0.7 * h_vis));
@@ -143,10 +103,7 @@ impl Panel for BarMenu {
         if r_vis.clicked() {
             let next = if fixed { Show::Dodge } else { Show::Fixed };
             cx.s.set(|c| {
-                c.mode = next;
-                if c.split {
-                    c.pill_mode = next;
-                }
+                (c.mode, c.pill_mode) = (next, next);
             });
         }
         y += 40.0;

@@ -1,17 +1,13 @@
 //! Hôte en fenêtre (Windows, et repli Linux sans layer-shell) : une bande transparente
-//! toujours au-dessus, agrandie seulement quand un panneau s'ouvre.
-use crate::{
-    shell::{BAR, HEIGHT, Shell},
-    state::*,
-};
+//! toujours au-dessus, grande comme l'écran et découpée au contour des îlots.
+use crate::{shell::Shell, state::*};
 use egui::{Rect, ViewportCommand as V, pos2, vec2};
 
 struct Host {
     shell: Shell,
     s: S,
-    tall: bool,
     kb: bool,
-    bottom: Option<(bool, bool)>,
+    placed: bool,
     screen: egui::Vec2,
     paste: crate::services::Paste,
 }
@@ -37,7 +33,7 @@ impl eframe::App for Host {
         let z = self.s.get().cfg.zoom();
         if ctx.zoom_factor() != z {
             ctx.set_zoom_factor(z);
-            self.bottom = None
+            self.placed = false
         }
         if let Some(m) = ctx
             .input(|i| i.viewport().monitor_size)
@@ -48,39 +44,18 @@ impl eframe::App for Host {
         #[cfg(windows)]
         {
             // Un seul verrou à la fois : deux dans la même expression bloqueraient tout.
-            let (low, band) = {
+            let band = {
                 let g = self.s.get();
-                (
-                    g.cfg.low_main(),
-                    [g.cfg.band(g.cfg.low_main()), g.cfg.band(false)],
-                )
+                [g.cfg.band(true), g.cfg.band(false)]
             };
             crate::sys::host_window(
                 _frame,
-                low,
                 self.shell.reserves(),
                 band.map(|b| b * ctx.pixels_per_point()),
             );
-            self.shell.super_held = crate::sys::alt_held();
-            if self.shell.open == crate::shell::Open::Switch {
-                ctx.request_repaint_after_secs(0.03)
-            }
         }
-        // La fenêtre n'est qu'une bande de l'écran : le verre a besoin de savoir où est le reste.
         #[cfg(windows)]
         let kept = self.shell.reserves();
-        let h = ctx.viewport_rect().height();
-        self.shell.full = Some(Rect::from_min_size(
-            pos2(
-                0.0,
-                if self.s.get().cfg.low_main() {
-                    h - self.screen.y
-                } else {
-                    0.0
-                },
-            ),
-            self.screen,
-        ));
         #[cfg(windows)]
         crate::sys::sheet::open(ui);
         self.shell.ui(ui);
@@ -109,39 +84,21 @@ impl eframe::App for Host {
                 ctx.pixels_per_point(),
             );
         }
-        let (low, split) = {
-            let g = self.s.get();
-            (g.cfg.low_main(), g.cfg.split)
-        };
-        let (tall, bottom) = (self.shell.expanded(), (low, split));
-        // Deux bords à la fois : toute la hauteur, découpée au contour des îlots.
-        let h = if split {
-            self.screen.y
-        } else if tall {
-            HEIGHT.min(self.screen.y)
-        } else if cfg!(windows) {
-            BAR + 24.0
-        } else {
-            BAR
-        }; // sous Windows, de la place pour l'ombre
         // Exactement à la taille de l'écran, certains pilotes passent en plein écran et noircissent tout : un pixel de plus l'évite.
-        let more = if cfg!(windows) && split {
+        let more = if cfg!(windows) {
             1.0 / ctx.pixels_per_point()
         } else {
             0.0
         };
-        let want = Rect::from_min_size(
-            pos2(0.0, if low { self.screen.y - h } else { 0.0 }),
-            vec2(self.screen.x + more, h),
-        );
+        let want = Rect::from_min_size(egui::Pos2::ZERO, self.screen + vec2(more, 0.0));
         // En réservant sa bande d'écran, la barre fixe en est elle-même chassée par Windows : elle y revient.
         let away = cfg!(windows)
             && ctx.input(|i| i.viewport().outer_rect).is_some_and(|r| {
                 (r.min - want.min).abs().max_elem() > 1.5
                     || (r.size() - want.size()).abs().max_elem() > 1.5
             });
-        if tall != self.tall || self.bottom != Some(bottom) || away {
-            (self.tall, self.bottom) = (tall, Some(bottom));
+        if !self.placed || away {
+            self.placed = true;
             ctx.send_viewport_cmd(V::InnerSize(want.size()));
             ctx.send_viewport_cmd(V::OuterPosition(want.min));
             // Windows déplace la barre un peu après, sans toujours le dire.
@@ -182,7 +139,7 @@ pub fn run(s: S) -> Result<(), String> {
         .with_taskbar(false)
         .with_resizable(false)
         .with_position(pos2(0.0, 0.0))
-        .with_inner_size(vec2(1280.0, BAR))
+        .with_inner_size(vec2(1280.0, 720.0))
         .with_drag_and_drop(true);
     // Une barre, pour le gestionnaire de fenêtres : devant, sur tous les bureaux, hors de la liste des fenêtres.
     #[cfg(target_os = "linux")]
@@ -211,9 +168,8 @@ pub fn run(s: S) -> Result<(), String> {
             Ok(Box::new(Host {
                 shell: Shell::new(&cc.egui_ctx, s.clone()),
                 s,
-                tall: false,
                 kb: false,
-                bottom: None,
+                placed: false,
                 screen: vec2(1280.0, 720.0),
                 paste: Default::default(),
             }))

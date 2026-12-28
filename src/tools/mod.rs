@@ -1,18 +1,11 @@
 //! Les outils : une fenêtre chacun, même binaire, même thème que la barre.
-mod brain;
-mod calc;
-mod files;
 pub mod mesures;
 pub mod notes;
-mod ops;
-mod photos;
 mod settings;
 mod tasks;
-mod typo;
 use crate::{state::*, theme::*};
-use std::sync::Arc;
 
-pub use settings::{LAYOUTS, Settings as Prefs, layout_tiles};
+pub use settings::Settings as Prefs;
 pub trait Tool {
     fn ui(&mut self, ui: &mut egui::Ui);
     /// Appelé à la fermeture de la fenêtre.
@@ -23,11 +16,8 @@ pub trait Tool {
 
 pub fn make(name: &str, arg: &str, ctx: &egui::Context, s: &S) -> Option<Box<dyn Tool>> {
     Some(match name {
-        "files" => Box::new(files::Files::new(ctx, s, arg)),
         "tasks" => Box::new(tasks::Tasks::new(ctx, s, arg)),
         "notes" => Box::new(notes::Notes::new(ctx, s, arg)),
-        "calc" => Box::new(calc::Calc::new(s)),
-        "photos" => Box::new(photos::Photos::new(ctx, s, arg)),
         "settings" => Box::new(settings::Settings::at(s, arg)),
         _ => return None,
     })
@@ -40,25 +30,15 @@ pub fn theme(s: &S) -> Theme {
         Shade::Light => false,
         Shade::Auto => d.prefers_dark.unwrap_or(true),
     };
-    let hue = d.cfg.accent.hue();
-    if let Some(p) = d.cfg.palette.palette() {
-        let t = Theme::from_palette(p, dark);
-        return hue.map_or(t, |h| t.accented(h));
+    match d.cfg.palette.palette() {
+        Some(p) => Theme::from_palette(p, dark),
+        None => Theme::from_seed(d.seed, dark),
     }
-    let mut seed = d.seed;
-    if let Some(h) = hue {
-        seed.accent_h = h;
-        seed.accent_c = seed.accent_c.max(0.12)
-    }
-    Theme::from_seed(seed, dark)
 }
 
-pub const TITLES: [(&str, &str); 6] = [
-    ("files", "Fichiers"),
+pub const TITLES: [(&str, &str); 3] = [
     ("tasks", "Moniteur"),
     ("notes", "Notes"),
-    ("calc", "Calculatrice"),
-    ("photos", "Photos"),
     ("settings", "Réglages de Lucarne"),
 ];
 pub fn icon() -> egui::IconData {
@@ -104,12 +84,12 @@ impl eframe::App for Win {
             let d = self.s.get();
             crate::ui::set_pace(d.cfg.pace(d.still));
             crate::haptic::follow(&d);
-            let f = d.font();
+            let f = d.cfg.font;
             drop(d);
-            self.worn.follow(ui.ctx(), &f)
+            self.worn.follow(ui.ctx(), f)
         }
         #[cfg(windows)]
-        crate::sys::shield(_frame, self.private && self.s.get().cfg.discreet);
+        crate::sys::shield(_frame, self.private);
         if crate::guard::catch(|| self.tool.ui(ui)).is_none() {
             self.fell(ui.ctx())
         }
@@ -154,11 +134,8 @@ pub fn run(name: &str, arg: &str) -> Result<(), String> {
         .ok_or(format!("commande inconnue : {name}"))?
         .1;
     let size = match name {
-        "files" => [1080.0, 700.0],
         "tasks" => [980.0, 700.0],
         "notes" => [900.0, 640.0],
-        "calc" => [380.0, 600.0],
-        "photos" => [1100.0, 760.0],
         _ => [720.0, 720.0],
     };
     crate::guard::install(|| {});
@@ -190,14 +167,11 @@ pub fn run(name: &str, arg: &str) -> Result<(), String> {
         opt,
         Box::new(move |cc| {
             let mut worn = crate::fonts::Worn::default();
-            worn.follow(&cc.egui_ctx, &look.get().font());
+            worn.follow(&cc.egui_ctx, look.get().cfg.font);
             let ctx = cc.egui_ctx.clone();
             let _ = look.wake.set(Box::new(move || ctx.request_repaint()));
             let l = look.clone();
-            crate::guard::service("look", move || crate::services::look(&l, false));
-            if matches!(&*name, "files" | "photos") {
-                crate::services::spawn("vignettes", || crate::services::trim_thumbs(100 << 20))
-            }
+            crate::guard::service("look", move || crate::services::look(&l));
             #[cfg(windows)]
             let private = name == "notes";
             #[cfg(target_os = "linux")]
@@ -241,32 +215,3 @@ pub fn plain(e: &std::io::Error) -> String {
     }
     .into()
 }
-/// « 1 élément », « 3 éléments ».
-pub fn elems(n: usize) -> String {
-    format!("{n} élément{}", if n > 1 { "s" } else { "" })
-}
-
-/// Une tâche longue (copie, déplacement…) suivie par l'interface.
-pub struct Job {
-    pub label: String,
-    pub said: String, // à dire une fois fini
-    pub back: bool,   // cela s'annule
-    pub done: bool,
-    pub error: Option<String>,
-    pub prog: Arc<ops::Prog>,
-    pub at: std::time::Instant,
-}
-impl Default for Job {
-    fn default() -> Self {
-        Job {
-            label: String::new(),
-            said: String::new(),
-            back: false,
-            done: false,
-            error: None,
-            prog: Default::default(),
-            at: std::time::Instant::now(),
-        }
-    }
-}
-pub type JobRef = Arc<std::sync::Mutex<Job>>;

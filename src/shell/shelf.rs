@@ -59,8 +59,6 @@ fn job(j: Job) -> &'static str {
         Job::Webp => "En WebP",
         Job::Read => "Copier le texte",
         Job::Blur => "Flouter",
-        Job::Sum => "Résumer",
-        Job::Translate => "Traduire",
         Job::Agenda => "Ajouter à mes rendez-vous",
     }
 }
@@ -263,7 +261,7 @@ fn magnet(ui: &mut Ui, r: Rect, cx: &mut Cx) -> Vec<(Rect, String)> {
         Kind::Text => (
             ic::TEXT_AA,
             "Dépose le texte ici",
-            "Pour le résumer ou le traduire",
+            "Pour le copier plus tard ou en faire une note",
         ),
         Kind::File => (
             ic::TRAY,
@@ -477,29 +475,7 @@ impl Shelf {
         let row = |y: f32| Rect::from_min_size(pos2(b.left(), y), vec2(b.width(), 32.0));
         // Ce qu'on peut en faire.
         let jobs = x.jobs();
-        let wants_ai = jobs.first().is_some_and(|j| j.needs_ai());
-        if wants_ai && !cx.s.get().ai.ready() {
-            let q = row(y);
-            text_clip(
-                &p,
-                q.left_center(),
-                Align2::LEFT_CENTER,
-                "Résumer, traduire : il faut une IA",
-                regular(13.0),
-                t.dim,
-                q.width() - 140.0,
-            );
-            if act(
-                ui,
-                q.with_min_x(q.right() - 128.0),
-                "Choisir une IA",
-                true,
-                cx,
-            ) {
-                cx.ask(Ask::Settings("Données"))
-            }
-            y += ROW;
-        } else if !jobs.is_empty() {
+        if !jobs.is_empty() {
             let hit = acts(
                 ui,
                 row(y),
@@ -546,21 +522,6 @@ impl Shelf {
                 semi(13.0),
                 t.text,
             );
-            if j.needs_ai() {
-                let ai = cx.s.get().ai.clone();
-                text(
-                    &p,
-                    pos2(b.right(), y + 14.0),
-                    Align2::RIGHT_CENTER,
-                    if ai.here() {
-                        "Sur ce PC".into()
-                    } else {
-                        format!("Envoyé à {}", ai.who.name())
-                    },
-                    regular(12.0),
-                    t.dim,
-                );
-            }
             // Une lueur qui passe : le travail avance, sans dire de combien.
             let bar = Rect::from_min_size(pos2(b.left(), y + 32.0), vec2(b.width(), 3.0));
             rr(&p, bar, FULL, t.raised);
@@ -597,10 +558,6 @@ impl Shelf {
                     let q = Rect::from_min_size(pos2(b.left() + 28.0, y + 44.0), vec2(96.0, 28.0));
                     if cx.chip(ui, q, "Réessayer", "depot-encore") {
                         crate::shelf::start(cx.s, job)
-                    }
-                    let q = Rect::from_min_size(pos2(q.right() + 8.0, q.top()), vec2(112.0, 28.0));
-                    if job.needs_ai() && cx.chip(ui, q, "Régler mon IA", "depot-ia") {
-                        cx.ask(Ask::Ai(Slot::Pill))
                     }
                 }
             }
@@ -699,18 +656,15 @@ impl Shelf {
                                 .selectable(false),
                         );
                     });
-                // Un texte lu dans une image se résume ou se traduit à son tour.
-                let more = x.what() == What::Images && cx.s.get().ai.ready();
-                let names: &[&str] = if more {
-                    &["Copier", "En note", "Résumer", "Traduire"]
-                } else {
-                    &["Copier ce texte", "En faire une note"]
-                };
-                match acts(ui, row(y + TEXT - 8.0), names, true, cx) {
+                match acts(
+                    ui,
+                    row(y + TEXT - 8.0),
+                    &["Copier ce texte", "En faire une note"],
+                    true,
+                    cx,
+                ) {
                     Some(0) => copy(s, cx),
                     Some(1) => note(s, cx),
-                    Some(2) => desk::start(cx.s, Job::Sum),
-                    Some(3) => desk::start(cx.s, Job::Translate),
                     _ => {}
                 }
             }

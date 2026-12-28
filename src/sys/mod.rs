@@ -14,11 +14,6 @@ pub mod drag;
 #[path = "headset_linux.rs"]
 mod headset;
 #[cfg(target_os = "linux")]
-#[path = "idle_linux.rs"]
-mod idle;
-#[cfg(target_os = "linux")]
-pub use idle::{categories, watch_away};
-#[cfg(target_os = "linux")]
 #[path = "keyring_linux.rs"]
 pub mod keyring;
 #[cfg(target_os = "linux")]
@@ -60,10 +55,6 @@ pub mod portal;
 #[cfg(target_os = "linux")]
 pub use portal::{pick_dir, pick_file, pick_save};
 #[cfg(windows)]
-mod ask_win;
-#[cfg(windows)]
-pub use ask_win::ask;
-#[cfg(windows)]
 #[path = "desk_win.rs"]
 pub mod desk;
 #[cfg(windows)]
@@ -72,11 +63,6 @@ pub mod drag;
 #[cfg(windows)]
 #[path = "headset_win.rs"]
 mod headset;
-#[cfg(windows)]
-#[path = "idle_win.rs"]
-mod idle;
-#[cfg(windows)]
-pub use idle::{categories, watch_away};
 #[cfg(windows)]
 #[path = "keyring_win.rs"]
 pub mod keyring;

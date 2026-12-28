@@ -20,12 +20,10 @@ entry() { # fichier nom commentaire arguments catégories
   printf '[Desktop Entry]\nType=Application\nName=%s\nComment=%s\nExec="%s" %s\nIcon=lucarne\nCategories=%s\nTerminal=false\nX-KDE-DBUS-Restricted-Interfaces=org.kde.KWin.ScreenShot2\nX-KDE-Wayland-Interfaces=org_kde_plasma_window_management\n' "$2" "$3" "$bin" "$4" "$5" > "$apps/$1.desktop"
 }
 entry lucarne "Lucarne" "Barre et recherche" "" "Utility;"
-entry lucarne-files "Fichiers (Lucarne)" "Explorateur à onglets" "files %f" "System;FileManager;"
-echo "MimeType=inode/directory;" >> "$apps/lucarne-files.desktop"
+"$bin" files --rendre 2>/dev/null || true # les dossiers reviennent à l'explorateur du bureau
+rm -f "$apps"/lucarne-files.desktop "$apps"/lucarne-calc.desktop "$apps"/lucarne-photos.desktop
 entry lucarne-tasks "Moniteur (Lucarne)" "Processus et performances" "tasks" "System;Monitor;"
 entry lucarne-notes "Notes (Lucarne)" "Bloc-notes à onglets" "notes %f" "Utility;TextEditor;"
-entry lucarne-calc "Calculatrice (Lucarne)" "Calculs et conversions" "calc" "Utility;Calculator;"
-entry lucarne-photos "Photos (Lucarne)" "Visionneuse d'images" "photos %f" "Graphics;Viewer;"
 entry lucarne-settings "Réglages de Lucarne" "Barre, widgets, thème" "settings" "Settings;"
 # KWin relit ses droits ici : sans cela, pas de miniatures avant la prochaine session.
 command -v kbuildsycoca6 >/dev/null && kbuildsycoca6 >/dev/null 2>&1 || true

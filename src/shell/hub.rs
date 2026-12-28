@@ -825,7 +825,7 @@ impl Hub {
             }
             if resp.clicked() {
                 cx.s.act(match &disk {
-                    Some(d) if i == 2 => Action::Tool(vec!["files".into(), d.0.clone()]),
+                    Some(d) if i == 2 => Action::Open(d.0.clone().into()),
                     _ => Action::Monitor(Page::One(PAGES[i])),
                 });
                 cx.go(Open::None);
@@ -1232,10 +1232,10 @@ impl Hub {
             if cx.chip(
                 ui,
                 Rect::from_center_size(c.center() + vec2(0.0, 34.0), vec2(128.0, 28.0)),
-                "Ouvrir Fichiers",
+                "Ouvrir mes fichiers",
                 "hub-reserve-fichiers",
             ) {
-                cx.s.act(Action::Tool(vec!["files".into()]));
+                cx.s.act(Action::Open(dirs::home_dir().unwrap_or_default()));
                 cx.go(Open::None);
             }
         }
@@ -1594,7 +1594,7 @@ impl Hub {
     fn controls(ui: &mut Ui, b: Rect, cx: &mut Cx) {
         let t = cx.t;
         // Les icônes de notification viennent ici quand elles n'ont plus de barre.
-        let tray = cx.v.cfg.status_in_pill() && !cx.tray_items().is_empty();
+        let tray = !cx.v.tray.is_empty();
         let (th, sh, ch, gap) = if tray {
             (50.0, 34.0, 30.0, 6.0)
         } else {
@@ -1628,7 +1628,6 @@ impl Hub {
         y += sh + gap;
         let names = [
             "Son par appli",
-            "Widget Studio",
             "Capture",
             "Verrouiller",
             if cfg!(target_os = "linux") {
@@ -1637,7 +1636,7 @@ impl Hub {
                 "Veille"
             },
         ];
-        let cw = (b.width() - 32.0) / 5.0;
+        let cw = (b.width() - 24.0) / 4.0;
         for (i, n) in names.into_iter().enumerate() {
             if !cx.chip(
                 ui,
@@ -1649,9 +1648,8 @@ impl Hub {
             }
             match i {
                 0 => cx.go(Open::Sound),
-                1 => cx.go(Open::Studio),
-                2 => cx.key('I'),
-                3 => cx.key('L'),
+                1 => cx.key('I'),
+                2 => cx.key('L'),
                 _ => {
                     cx.go(Open::None);
                     cx.s.act(if cfg!(target_os = "linux") {

@@ -288,7 +288,6 @@ struct Bar {
     focused: bool,
     region: Vec<egui::Rect>,
     cursor: egui::CursorIcon,
-    bottom: bool,
     fixed: bool,
     zoom: f32,
     band: i32,
@@ -471,8 +470,8 @@ fn turn(h: &mut Host, el: &mut EventLoop<Host>, qh: &QueueHandle<Host>) -> Resul
     Ok(())
 }
 
-fn place(l: &LayerSurface, bottom: bool, fixed: bool, band: i32) {
-    l.set_anchor(Anchor::LEFT | Anchor::RIGHT | if bottom { Anchor::BOTTOM } else { Anchor::TOP });
+fn place(l: &LayerSurface, fixed: bool, band: i32) {
+    l.set_anchor(Anchor::LEFT | Anchor::RIGHT | Anchor::BOTTOM);
     // Hors mode fixe, rien n'est réservé : les fenêtres gardent tout l'écran.
     l.set_exclusive_zone(if fixed { band } else { 0 });
     l.set_keyboard_interactivity(KeyboardInteractivity::None);
@@ -577,14 +576,13 @@ impl Host {
         self.name();
     }
     fn add(&mut self, on: Option<WlOutput>, qh: &QueueHandle<Host>) {
-        let (bottom, fixed, zoom, band) = {
+        let (fixed, zoom, band) = {
             let d = self.s.get();
             let c = &d.cfg;
             (
-                c.low_main(),
                 c.mode == Show::Fixed,
                 c.zoom(),
-                (c.band(c.low_main()) * c.zoom()) as i32,
+                (c.band(true) * c.zoom()) as i32,
             )
         };
         // « dock » : KWin la garde quand on affiche le bureau
@@ -595,7 +593,7 @@ impl Host {
             Some("dock"),
             on.as_ref(),
         );
-        place(&layer, bottom, fixed, band);
+        place(&layer, fixed, band);
         layer.set_size(0, crate::shell::HEIGHT as u32); // ajustée dès que l'écran est connu
         let fx = self
             .fx
@@ -650,7 +648,6 @@ impl Host {
             focused: false,
             region: vec![],
             cursor: Default::default(),
-            bottom,
             fixed,
             zoom,
             band,
@@ -732,14 +729,13 @@ impl Host {
         if b.fresh {
             b.resize(&self.gfx)?
         }
-        let bottom = self.s.get().cfg.low_main();
         let z = self.s.get().cfg.zoom();
-        let band = (self.s.get().cfg.band(bottom) * z) as i32;
-        if (bottom, z, band) != (b.bottom, b.zoom, b.band) {
-            (b.bottom, b.zoom, b.band) = (bottom, z, band);
+        let band = (self.s.get().cfg.band(true) * z) as i32;
+        if (z, band) != (b.zoom, b.band) {
+            (b.zoom, b.band) = (z, band);
             b.region.clear();
             b.full = FRESH;
-            place(&b.layer, bottom, b.fixed, band);
+            place(&b.layer, b.fixed, band);
             b.kb = false;
         }
         b.dirty = false;
@@ -1297,7 +1293,6 @@ impl KeyboardHandler for Host {
         let Some(b) = self.of(s) else { return };
         b.focused = false;
         // Le relâchement ne nous parviendra pas.
-        b.shell.super_held = false;
         b.events.push(Event::ModifiersChanged(Default::default()));
         b.events.push(Event::WindowFocused(false));
         b.dirty = true;
@@ -1350,7 +1345,6 @@ impl KeyboardHandler for Host {
         };
         let mods = self.mods;
         for b in self.bars.iter_mut().filter(|b| b.focused) {
-            b.shell.super_held = m.logo || m.alt;
             b.events.push(Event::ModifiersChanged(mods));
             b.dirty = true;
         }

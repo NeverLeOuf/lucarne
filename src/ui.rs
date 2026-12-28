@@ -252,25 +252,6 @@ pub fn island(p: &Painter, r: Rect, radius: f32, t: &Theme, lift: f32) {
         rim(p, r, cr, t.dark)
     }
 }
-/// Ombre du verre liquide : large et douce, puis serrée au contact. Elle s'allège quand le bureau floute derrière, où elle se verrait à travers.
-pub fn shade(p: &Painter, r: Rect, radius: f32, dark: bool, lift: f32, clear: f32) {
-    let cr = CornerRadius::same(radius.min(r.height() / 2.0) as u8);
-    let k = if dark { 1.0 } else { 0.55 } * lerp(0.5..=1.0, clear);
-    for (y, blur, a) in [
-        (4.0 + 6.0 * lift, 18.0 + 22.0 * lift, 84.0),
-        (1.0, 5.0, 60.0),
-    ] {
-        p.add(
-            epaint::Shadow {
-                offset: [0, y as i8],
-                blur: blur as u8,
-                spread: 0,
-                color: Color32::from_black_alpha((a * k) as u8),
-            }
-            .as_shape(r, cr),
-        );
-    }
-}
 /// Tranche d'une plaque dépolie : claire en haut, là où tombe la lumière, presque éteinte en bas. Ni reflet ni relief.
 pub fn rim(p: &Painter, r: Rect, cr: CornerRadius, dark: bool) {
     // Un îlot qui naît ou s'efface n'a pas encore d'intérieur : son contour n'aurait pas de sens.
@@ -853,18 +834,6 @@ pub fn segments(ui: &mut Ui, t: &Theme, opts: &[(&str, bool)], full: bool) -> Op
     hit
 }
 
-/// Un mot déjà dessiné, en blanc : posé à gauche de `at`, au milieu de sa hauteur `h`, coupé à `w`, dans la couleur `c`.
-pub fn stamp(p: &Painter, at: Pos2, tex: &TextureHandle, h: f32, w: f32, c: Color32) {
-    let s = tex.resolution_vec2();
-    let full = h * s.x / s.y.max(1.0);
-    let k = (w / full.max(1.0)).min(1.0);
-    p.image(
-        tex.id(),
-        Rect::from_min_size(at - vec2(0.0, h / 2.0), vec2(full * k, h)),
-        Rect::from_min_max(pos2(0.0, 0.0), pos2(k, 1.0)),
-        c,
-    );
-}
 /// La valeur qu'un curseur prend, entre 0 et 1, avec un cran sous le doigt.
 pub fn felt(old: f32, new: f32) -> f32 {
     let new = new.clamp(0.0, 1.0);
@@ -888,10 +857,6 @@ pub fn slider_muted(
 ) -> Option<f32> {
     let (new, on) = thick(ui, r, v, muted, glyph, t, id);
     new.or_else(|| on.then(|| rolled(ui, v)).flatten())
-}
-/// Dans une page qui défile, la molette fait défiler : la traverser ne dérègle rien au passage.
-pub fn slider_page(ui: &Ui, r: Rect, v: f32, glyph: &str, t: &Theme, id: &str) -> Option<f32> {
-    thick(ui, r, v, false, glyph, t, id).0
 }
 /// Le curseur épais : sa nouvelle valeur s'il est tiré, et si la souris est dessus.
 #[allow(clippy::too_many_arguments)]
@@ -1191,6 +1156,21 @@ pub fn feed_color(hue: u16, t: &Theme) -> Color32 {
     }
 }
 
+/// Coupe proprement à une limite de mot (jamais un mot coupé en deux comme « GP… » ou « Sugar Talking - Li »).
+pub fn clean_cut(s: &str, max: usize) -> String {
+    let chars: Vec<char> = s.trim().chars().collect();
+    if chars.len() <= max {
+        return s.trim().to_owned();
+    }
+    let slice: String = chars[..max].iter().collect();
+    if let Some(i) = slice.rfind(|c: char| c.is_whitespace() || c == '·' || c == '-')
+        && i >= max / 2
+    {
+        return format!("{}…", slice[..i].trim_end_matches([' ', '-', '·', ',']));
+    }
+    format!("{}…", slice.trim_end())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1377,7 +1357,7 @@ mod tests {
     #[test]
     fn chiffres_fixes() {
         let ctx = Context::default();
-        crate::fonts::wear_now(&ctx, &Default::default());
+        crate::fonts::wear_now(&ctx, Default::default());
         ctx.run_ui(Default::default(), |ui| {
             for f in [regular(13.0), semi(13.0), display(20.0)] {
                 let w: Vec<f32> = (0..10)

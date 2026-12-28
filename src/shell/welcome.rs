@@ -313,7 +313,7 @@ impl Shell {
             self.tips = Default::default();
             self.pieces.welcome = Welcome {
                 facts: Some(slot.clone()),
-                pinned: self.v.cfg.base.is_some() || self.open == Open::Prefs,
+                pinned: self.v.cfg.welcomed || self.open == Open::Prefs,
                 ..Default::default()
             };
             let s = self.s.clone();
@@ -338,8 +338,7 @@ impl Shell {
     /// Une barre neuve n'arrive pas vide : le navigateur, les fichiers et les grands classiques, s'ils sont installés.
     fn first_pins(&mut self) {
         let c = &self.v.cfg;
-        if c.expert
-            || !c.pinned.is_empty()
+        if !c.pinned.is_empty()
             || self.v.apps.is_empty()
             || std::mem::replace(&mut self.pieces.welcome.pinned, true)
         {
@@ -406,8 +405,8 @@ impl Shell {
         self.s.set(|c| c.welcomed = true);
         self.set_open(Open::None);
     }
-    /// Pendant l'accueil, la barre reste sous les yeux même si une fenêtre la touche. « Minimaliste » se montre tel qu'il est : caché.
-    pub(super) fn staged(&self, g: Band) -> Option<bool> {
+    /// Pendant l'accueil, la barre reste sous les yeux même si une fenêtre la touche.
+    pub(super) fn staged(&self) -> Option<bool> {
         if !self.welcoming()
             || self.v.zen
             || self.fullscreen_here()
@@ -415,11 +414,7 @@ impl Shell {
         {
             return None;
         }
-        let shy = match g {
-            Band::Main => self.v.cfg.mode,
-            Band::Top => self.v.cfg.pill_mode,
-        } == Show::Hidden;
-        (!shy).then_some(false)
+        Some(false)
     }
 }
 

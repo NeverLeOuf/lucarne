@@ -52,11 +52,6 @@ struct Session {
     size: f32,
 }
 
-/// Les brouillons, tels que la dernière session les a gardés, et le nombre de vrais fichiers ouverts à côté, laissés de côté.
-/// Ne touche à rien, même si la session est illisible.
-pub fn drafts() -> (Vec<String>, usize) {
-    drafts_in(&data_dir().join("notes.json"))
-}
 /// Garde ce texte dans un nouveau brouillon. Une fenêtre de Notes ouverte le montre dès qu'on y revient.
 pub fn add(text: &str) -> bool {
     add_in(&data_dir().join("notes.json"), text)
@@ -79,20 +74,6 @@ fn add_in(p: &Path, text: &str) -> bool {
         }
     };
     save(p, &st)
-}
-fn drafts_in(p: &Path) -> (Vec<String>, usize) {
-    let st: Session = std::fs::read(p)
-        .ok()
-        .and_then(|b| serde_json::from_slice(&b).ok())
-        .unwrap_or_default();
-    let (files, mine): (Vec<Doc>, Vec<Doc>) = st.docs.into_iter().partition(|d| d.path.is_some());
-    (
-        mine.into_iter()
-            .map(|d| d.text)
-            .filter(|t| !t.trim().is_empty())
-            .collect(),
-        files.len(),
-    )
 }
 
 pub struct Notes {

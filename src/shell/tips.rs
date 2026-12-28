@@ -58,12 +58,7 @@ impl Shell {
                 let c = &self.s.get().cfg;
                 c.tip_due(tip)
             }
-            && !(o == Open::Clip && self.s.get().clips.is_empty())
-            // Les pilules montrent déjà quoi essayer : ce conseil attend qu'elles aient servi.
-            && !(o == Open::Search && {
-                let d = self.s.get();
-                d.store.known.is_empty() && !d.store.no_tips
-            });
+            && !(o == Open::Clip && self.s.get().clips.is_empty());
         if due {
             self.tips.foot = Some(tip);
             self.s.set(|c| c.tip_seen(tip))
@@ -87,12 +82,7 @@ impl Shell {
             return;
         }
         let c = &self.v.cfg;
-        let (i, tip) = if left
-            && !self.tips.said[0]
-            && c.edge != Edge::Never
-            && c.low_main()
-            && c.tip_due(Tip::Edge)
-        {
+        let (i, tip) = if left && !self.tips.said[0] && c.tip_due(Tip::Edge) {
             (0, Tip::Edge)
         } else if self.now > 20.0
             && !self.tips.said[1]

@@ -2,31 +2,26 @@
 use super::*;
 
 /// Une fonction = une lettre, dans le guide comme avec Meta+Ctrl.
-pub(crate) const KEYS: [(char, &str, &str, &str); 25] = [
+pub(crate) const KEYS: [(char, &str, &str, &str); 20] = [
     ('R', "Rechercher", "Applis, fichiers…", ic::MAGNIFYING_GLASS),
     ('E', "Événements", "Calendrier", ic::CALENDAR_BLANK),
     ('D', "Bureau", "Cacher les fenêtres", ic::DESKTOP),
     ('V', "Copies", "Ce que tu as copié", ic::CLIPBOARD_TEXT),
     ('O', "Options", "Taille, couleurs…", ic::GEAR_SIX),
-    ('W', "Fenêtres", "Changer d'appli", ic::STACK),
-    ('M', "Musique", "Lecture et paroles", ic::MUSIC_NOTES),
-    ('U', "Vue globale", "Toutes les fenêtres", ic::SQUARES_FOUR),
-    ('I', "Image d'écran", "Capturer une zone", ic::CAMERA),
-    ('J', "Disposition", "Haut, bas ou séparé", ic::LAYOUT),
-    ('F', "Fichiers", "Explorateur", ic::FOLDER),
-    ('S', "Son", "Volume par appli", ic::SPEAKER_HIGH),
-    ('Q', "Place nette", "Un bureau vide", ic::SPARKLE),
-    ('G', "Pipette", "Copier une couleur", ic::EYEDROPPER),
-    ('B', "Tout cacher", "Plein écran total", ic::EYE_SLASH),
     ('N', "Notes", "Bloc-notes", ic::NOTE_PENCIL),
-    ('P', "Panneau", "Wi-Fi, éteindre…", ic::SLIDERS_HORIZONTAL),
-    ('H', "Garder devant", "La fenêtre active", ic::ARROW_LINE_UP),
-    ('K', "Focus 25 min", "Lancer le minuteur", ic::TARGET),
+    ('M', "Musique", "Lecture et paroles", ic::MUSIC_NOTES),
+    ('Q', "Place nette", "Un bureau vide", ic::SPARKLE),
+    ('I', "Image d'écran", "Capturer une zone", ic::CAMERA),
     ('Y', "Rester éveillé", "Ni veille ni verrou", ic::COFFEE),
-    ('C', "Calculatrice", "Et conversions", ic::CALCULATOR),
     ('T', "Tâches", "Ce qui ralentit le PC", ic::GAUGE),
-    ('X', "Couper le son", "De l'appli active", ic::SPEAKER_X),
+    ('S', "Son", "Volume par appli", ic::SPEAKER_HIGH),
+    ('H', "Garder devant", "La fenêtre active", ic::ARROW_LINE_UP),
+    ('G', "Pipette", "Copier une couleur", ic::EYEDROPPER),
     ('L', "Verrouiller", "Bloquer l'écran", ic::LOCK),
+    ('P', "Panneau", "Wi-Fi, éteindre…", ic::SLIDERS_HORIZONTAL),
+    ('X', "Couper le son", "De l'appli active", ic::SPEAKER_X),
+    ('B', "Tout cacher", "Plein écran total", ic::EYE_SLASH),
+    ('K', "Focus 25 min", "Lancer le minuteur", ic::TARGET),
     ('Z', "Silence", "Notifs en attente", ic::BELL_SLASH),
 ];
 /// Une famille par colonne de `KEYS`.
@@ -44,17 +39,11 @@ fn about(c: char) -> &'static str {
         'R' => {
             "Une application, un fichier, un calcul, un réglage : tape les premières lettres, Entrée ouvre. Alt+Espace y va directement."
         }
-        'W' => {
-            "Toutes tes fenêtres ouvertes, la dernière utilisée en tête. Tape un nom pour filtrer, Entrée pour y aller."
-        }
         'S' => {
             "Un curseur par application qui joue du son : baisse la musique sans toucher à l'appel. Flèches pour régler, M pour couper."
         }
         'M' => {
             "Ce qui joue en ce moment, avec sa pochette et ses paroles si tu les as activées. Clique une ligne pour y sauter."
-        }
-        'F' => {
-            "L'explorateur de fichiers, dans sa fenêtre : onglets, deux volets, aperçu avec Espace, copier-coller avec les autres applications. F1 y montre tout."
         }
         'T' => {
             "Le moniteur, dans sa fenêtre : une phrase dit ce qui ralentit le PC et à cause de quelle application."
@@ -62,7 +51,6 @@ fn about(c: char) -> &'static str {
         'N' => {
             "Un bloc-notes, dans sa fenêtre. Rien à enregistrer : tes brouillons sont là au prochain lancement."
         }
-        'C' => "Une calculatrice, dans sa fenêtre, qui convertit aussi : tape « 10 km en miles ».",
         'V' => {
             "Tes dernières copies, textes et images. Choisis-en une pour la recopier, puis colle-la où tu veux."
         }
@@ -83,10 +71,6 @@ fn about(c: char) -> &'static str {
         'Z' => "Les notifications attendent sans s'afficher. Un deuxième appui les rétablit.",
         'B' => {
             "Retire toutes les barres, pour un vrai plein écran. Refais Meta+Ctrl+B pour les retrouver."
-        }
-        'J' => "Change l'emplacement des barres, en images. Le choix s'applique tout de suite.",
-        'U' => {
-            "Toutes les fenêtres d'un coup d'œil, avec la vue d'ensemble de KDE. Échap pour en sortir."
         }
         'K' => {
             "Vingt-cinq minutes de concentration, décomptées dans l'encoche. Ici, un deuxième appui l'arrête."
@@ -138,19 +122,18 @@ pub(super) struct Guide {
 }
 /// Sur un petit écran, les gestes du bas laissent la place aux fonctions.
 fn tips(cx: &Look) -> bool {
-    cx.high >= 674.0 + BACK
+    cx.high >= 608.0 + BACK
 }
 impl Panel for Guide {
     fn size(&self, cx: &Look) -> Vec2 {
         vec2(
             1040.0f32.min(cx.width - 2.0 * M),
-            if tips(cx) { 652.0 } else { 548.0 },
+            if tips(cx) { 586.0 } else { 482.0 },
         )
     }
     fn draw(&mut self, ui: &mut Ui, r: Rect, cx: &mut Cx) {
         let t = cx.t;
         let p = ui.painter().clone();
-        let tried = KEYS.iter().filter(|k| cx.v.cfg.tried.contains(k.0)).count();
         text(
             &p,
             r.min + vec2(20.0, 30.0),
@@ -168,12 +151,10 @@ impl Panel for Guide {
         if told.is_some() {
             ui.ctx().request_repaint_after_secs(0.5)
         }
-        let sub = match (&told, tried) {
-            (Some(s), _) => s.clone(),
-            (_, 0) => "Survole pour lire, clique ou appuie sur la lettre pour essayer. Tu reviendras ici ensuite.".into(),
-            (_, n) if n == KEYS.len() => "Tu as tout essayé. Après chaque essai, Échap ou le bouton Guide ramène ici.".into(),
-            (_, n) => format!("{n} sur {} essayées. Après chaque essai, Échap ou le bouton Guide ramène ici.", KEYS.len()),
-        };
+        let sub = told.clone().unwrap_or_else(|| {
+            "Survole pour lire, clique ou appuie sur la lettre pour essayer. Tu reviendras ici ensuite."
+                .into()
+        });
         text(
             &p,
             r.min + vec2(20.0, 56.0),
@@ -219,7 +200,7 @@ impl Panel for Guide {
             vrule(
                 &p,
                 l + i as f32 * (cw + 8.0) - 4.0,
-                Rangef::new(top - 20.0, top + 5.0 * (ch + 8.0) - 12.0),
+                Rangef::new(top - 20.0, top + 4.0 * (ch + 8.0) - 12.0),
                 &t,
             )
         }
@@ -275,16 +256,6 @@ impl Panel for Guide {
                 t.dim
                     .lerp_to_gamma(t.accent, if i == self.sel { 1.0 } else { h }),
             );
-            if cx.v.cfg.tried.contains(c) {
-                text(
-                    &p,
-                    pos2(q.right() - 18.0, q.bottom() - 16.0),
-                    Align2::CENTER_CENTER,
-                    ic::CHECK,
-                    icon(12.0),
-                    t.dim,
-                );
-            }
             text_clip(
                 &p,
                 pos2(q.left() + 48.0, q.center().y - 9.0),
@@ -310,7 +281,7 @@ impl Panel for Guide {
         ui.set_opacity(base);
         // La fonction choisie, expliquée : on lit ici, on essaie, on y revient.
         let (c, name, _, g) = KEYS[self.sel];
-        let y = top + 5.0 * (ch + 8.0) + 4.0;
+        let y = top + 4.0 * (ch + 8.0) + 4.0;
         let d = Rect::from_min_size(pos2(l, y), vec2(r.width() - 32.0, 90.0));
         hrule(&p, d.x_range(), d.top(), &t);
         gleam(&p, pos2(d.left() + 32.0, d.top()), 26.0, 14.0, &t, 1.0);
@@ -397,10 +368,6 @@ impl Shell {
         };
         match c {
             'R' => self.toggle(Open::Search),
-            'W' => {
-                self.toggle(Open::Switch);
-                self.pieces.switch.pick.sel = 1
-            }
             'S' => self.toggle(Open::Sound),
             'M' => self.toggle(Open::Music),
             'V' => self.toggle(Open::Clip),
@@ -452,7 +419,6 @@ impl Shell {
                     self.s.toast("Barres de retour")
                 }
             }
-            'J' => self.toggle(Open::Layout),
             // Dans le guide, un essai doit pouvoir se défaire.
             'K' if self.open == Open::Guide && self.v.timer.is_some() => {
                 self.s.get().store.timer = None;
@@ -476,7 +442,6 @@ impl Shell {
                 self.s.act(Action::Fresh)
             }
             'G' => quick(self, Action::Pick),
-            'U' => quick(self, Action::Kwin("Overview")),
             'H' => quick(self, Action::Kwin("Window Above Other Windows")),
             'X' => {
                 self.leave();
@@ -522,9 +487,6 @@ impl Shell {
     }
     /// Essaie une fonction depuis le guide. Si elle a besoin de l'écran, l'encoche garde un « ‹ Guide » trois minutes.
     pub(super) fn guide_try(&mut self, c: char) {
-        if !self.v.cfg.tried.contains(c) {
-            self.s.set(|x| x.tried.push(c));
-        }
         self.trying = true;
         self.guide_do(c);
         self.trying = false;

@@ -1,4 +1,4 @@
-//! QR codes : ceux qu'on montre au téléphone, écrits ici, et ceux qu'on lit à l'écran, sur une photo ou à la webcam (`rqrr`).
+//! QR codes : ceux qu'on montre au téléphone, écrits ici, et ceux qu'on lit à l'écran ou sur une photo (`rqrr`).
 use egui::{Color32, CornerRadius, Painter, Rect, pos2, vec2};
 
 /// Matrice carrée d'un QR Code (`true` = module sombre).

@@ -26,12 +26,7 @@ pub(super) struct Dock {
 }
 impl Island for Dock {
     fn want(&mut self, _: &Painter, cx: &Look, w: &mut place::Want) {
-        let c = &cx.v.cfg;
-        self.items = if c.show_apps {
-            cx.v.dock(c.labels)
-        } else {
-            vec![]
-        };
+        self.items = cx.v.dock(cx.v.cfg.labels());
         (w.icons, w.titled) = (
             self.items.len(),
             self.items.iter().filter(|d| d.titled).count(),
@@ -60,7 +55,7 @@ impl Dock {
         if !r.contains(m) {
             return None;
         }
-        v.dock(v.cfg.labels).into_iter().find(|i| {
+        v.dock(v.cfg.labels()).into_iter().find(|i| {
             self.anim
                 .get(&i.id())
                 .is_some_and(|a| (a.x.x..a.x.x + a.w.x).contains(&(m.x - r.left())))
@@ -469,7 +464,7 @@ impl Dock {
                 cx.peek.dismiss();
                 if ui.input(|i| i.modifiers.command) && !ids.is_empty() {
                     cx.set_streams(ids, None, Some(!muted))
-                } else if cx.v.cfg.middle_close && !it.wins.is_empty() {
+                } else if !it.wins.is_empty() {
                     let w = it.wins.iter().find(|w| w.active).unwrap_or(&it.wins[0]);
                     cx.s.act(Action::CloseWin(w.id.clone()))
                 } else if let Some(a) = &it.app {

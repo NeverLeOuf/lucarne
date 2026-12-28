@@ -140,34 +140,6 @@ impl Bus {
             self.0.order(c)
         }
     }
-    /// Une demande qui attend une réponse. Faite à part : le disque peut tarder, et KWin parle par la même porte.
-    async fn ask(&self, line: String) -> String {
-        type Slot = std::sync::Arc<std::sync::Mutex<(Option<String>, Option<std::task::Waker>)>>;
-        let (slot, s) = (Slot::default(), self.0.clone());
-        let out = slot.clone();
-        spawn("demande", move || {
-            let r = crate::errand::answer(&s, &line);
-            let w = {
-                let mut g = out.lock().unwrap_or_else(|e| e.into_inner());
-                g.0 = Some(r);
-                g.1.take()
-            };
-            if let Some(w) = w {
-                w.wake()
-            }
-        });
-        std::future::poll_fn(move |c| {
-            let mut g = slot.lock().unwrap_or_else(|e| e.into_inner());
-            match g.0.take() {
-                Some(r) => std::task::Poll::Ready(r),
-                None => {
-                    g.1 = Some(c.waker().clone());
-                    std::task::Poll::Pending
-                }
-            }
-        })
-        .await
-    }
     /// Appelé par notre script KWin à chaque changement de fenêtre.
     fn windows(&self, json: &str) {
         super::kwin::windows(&self.0, json)
@@ -217,16 +189,6 @@ pub fn send(cmd: &str) -> bool {
         gone(c)
     }
     true
-}
-
-/// Pose une question à l'instance en cours. Rien si aucune ne tourne, ou si elle ne connaît pas encore les questions.
-pub fn ask(line: &str) -> Option<String> {
-    session()?
-        .call_method(Some(NAME), "/", Some(NAME), "Ask", &(line,))
-        .ok()?
-        .body()
-        .deserialize()
-        .ok()
 }
 
 /// Attend l'arrêt réel : relancée aussitôt, Lucarne se croirait sinon déjà ouverte. Figée, elle est arrêtée de force.
@@ -369,7 +331,7 @@ pub fn start(s: &S) {
     super::clip_wl::start(s);
     super::appmenu::start(s);
     super::drag::watch(s);
-    super::desk::serve(s);
+    crate::services::spawn("explorateur", super::desk::hand_back);
     let c = s.get().cfg.clone();
     super::kwin::watch(&c, false, &[]);
     super::tray::start(s); // après : il donne ses ordres au script
@@ -1559,7 +1521,7 @@ pub fn act(s: &S, a: Action) -> Result<(), String> {
         }
         // Coupées dans KDE : un raccourci n'y ferait rien, on les allume.
         Action::NightLight if super::cycle::night().is_some_and(|n| !n.on) => {
-            super::cycle::set_warm(Pick::Auto)
+            super::cycle::enable()
         }
         Action::NightLight => session()
             .ok_or("Le bureau ne répond pas")?
@@ -1964,6 +1926,23 @@ pub fn open(p: &Path) -> Result<(), String> {
     c.arg(p);
     detach(c)
 }
+/// Le montre dans l'explorateur du bureau, choisi parmi les autres. S'il ne sait pas faire, son dossier s'ouvre.
+pub fn reveal(p: &Path) -> Result<(), String> {
+    let asked = session().is_some_and(|c| {
+        c.call_method(
+            Some("org.freedesktop.FileManager1"),
+            "/org/freedesktop/FileManager1",
+            Some("org.freedesktop.FileManager1"),
+            "ShowItems",
+            &(vec![super::desk::uri(p)], ""),
+        )
+        .is_ok()
+    });
+    if asked {
+        return Ok(());
+    }
+    open(p.parent().filter(|_| !p.is_dir()).unwrap_or(p))
+}
 pub fn terminal(dir: &Path) -> Result<(), String> {
     let t = [
         "konsole",
@@ -2298,36 +2277,6 @@ pub(super) fn ini(p: &Path, sec: &str, key: &str) -> Option<String> {
     None
 }
 // ---------- apparence ----------
-fn applets() -> Option<PathBuf> {
-    Some(dirs::config_dir()?.join("plasma-org.kde.plasma.desktop-appletsrc"))
-}
-/// Change quand Plasma enregistre un autre réglage de fond d'écran.
-pub fn wall_stamp() -> Option<std::time::SystemTime> {
-    std::fs::metadata(applets()?).ok()?.modified().ok()
-}
-/// Vrai si tous les écrans montrent la même image, rognée pour les remplir : le verre liquide sait alors ce qu'il a derrière lui.
-pub fn plain_wall() -> bool {
-    if std::env::var_os("LUCARNE_WALLPAPER").is_some()
-        || !std::env::var("XDG_CURRENT_DESKTOP")
-            .unwrap_or_default()
-            .contains("KDE")
-    {
-        return true;
-    }
-    let js = "print(JSON.stringify(desktops().filter(d => d.screen >= 0).map(d => { d.currentConfigGroup = ['Wallpaper', 'org.kde.image', 'General']; return [String(d.wallpaperPlugin), String(d.readConfig('Image')), String(d.readConfig('FillMode'))] })))";
-    // Plasma pas encore prêt : on fait confiance au cas le plus courant, il écrira sa configuration bientôt.
-    super::tray::plasma(js)
-        .ok()
-        .and_then(|t| serde_json::from_str::<Vec<[String; 3]>>(t.trim()).ok())
-        .is_none_or(|v: Vec<[String; 3]>| plain(&v))
-}
-fn plain(v: &[[String; 3]]) -> bool {
-    v.iter().all(|w| {
-        w[0] == "org.kde.image"
-            && w[1] == v[0][1]
-            && matches!(w[2].as_str(), "" | "2" | "undefined" | "null")
-    })
-}
 pub fn wallpaper() -> Option<PathBuf> {
     if let Some(p) = std::env::var_os("LUCARNE_WALLPAPER") {
         return Some(p.into());
@@ -2515,17 +2464,6 @@ mod tests {
         let w = wifi().map(|w| (w.name.clone(), w.key.show().to_owned(), w.wep, w.hidden));
         let want = ("Maison été".to_owned(), "clé;1234".to_owned(), false, true);
         assert_eq!(w, Ok(want));
-    }
-    #[test]
-    fn fond_que_le_verre_peut_dessiner() {
-        let w = |p: &str, i: &str, m: &str| [p, i, m].map(String::from);
-        let k = "org.kde.image";
-        assert!(plain(&[]) && plain(&[w(k, "a", "2"), w(k, "a", "")]));
-        assert!(
-            !plain(&[w(k, "a", "2"), w(k, "b", "2")])
-                && !plain(&[w(k, "a", "1")])
-                && !plain(&[w("org.kde.slideshow", "a", "2")])
-        );
     }
     #[test]
     fn commande_muette_arretee() {

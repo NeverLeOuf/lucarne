@@ -86,7 +86,6 @@ fn quietly<T: Send>(f: impl FnOnce() -> T + Send) -> T {
 #[derive(Clone, Debug)]
 pub struct Hit {
     pub path: PathBuf,
-    pub name: String,
     pub dir: bool,
     pub score: i32,
 }
@@ -309,18 +308,6 @@ impl Index {
         !self.parent.is_empty()
             && self.roots == roots
             && now().saturating_sub(self.born) < 3 * 86400
-    }
-    /// À jour, au plus court : l'index `old`, sinon celui du disque, sinon une lecture complète.
-    pub fn fresh(old: Option<&Index>, roots: &[PathBuf]) -> Index {
-        let kept = if old.is_some_and(|o| o.covers(roots)) {
-            None
-        } else {
-            Index::load(roots)
-        };
-        match old.filter(|o| o.covers(roots)).or(kept.as_ref()) {
-            Some(o) => o.refresh(&o.stale()),
-            None => Index::build(roots),
-        }
     }
 
     /// Parcours en largeur : chaque niveau est lu en parallèle, puis fusionné.
@@ -758,7 +745,6 @@ impl Index {
                 let path = self.path(i);
                 Hit {
                     score: s + boost(&path),
-                    name: self.name(i).to_owned(),
                     dir: self.parent[i] & DIR != 0,
                     path,
                 }

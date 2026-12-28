@@ -95,12 +95,10 @@ pub fn start(s: &S) {
         let key = |g: &Config, zen: bool, on: &[String]| {
             (
                 format!(
-                    "{} {} {:?} {} {} {:?} {:?}",
+                    "{} {:?} {} {:?} {:?}",
                     g.zoom(),
-                    g.delay,
-                    g.edge,
-                    g.layout(),
-                    g.bar_h(),
+                    g.style,
+                    g.corner,
                     g.mode,
                     g.pill_mode
                 ),

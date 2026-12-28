@@ -128,7 +128,6 @@ pub struct Link {
     pub kind: Kind,
     pub found: bool,
     pub on: bool,
-    pub quotas: Option<bool>, // rien : pas de réglage à part
 }
 pub fn all() -> Vec<Link> {
     Kind::ALL
@@ -137,13 +136,6 @@ pub fn all() -> Vec<Link> {
             kind,
             found: kind.home().is_dir(),
             on: read(&kind.hooks()).is_ok_and(|m| old_exe(&m, kind).is_some()),
-            quotas: kind.line().map(|p| {
-                read(&p).is_ok_and(|m| {
-                    m.get("statusLine")
-                        .and_then(|l| l["command"].as_str())
-                        .is_some_and(|c| our_line(c, kind))
-                })
-            }),
         })
         .collect()
 }
@@ -250,6 +242,7 @@ pub fn set(k: Kind, on: bool) -> Result<(), String> {
 }
 /// Au lancement : Lucarne a pu changer de place, ou apprendre un nouveau moment.
 pub fn refresh() {
+    tidy();
     let Ok(exe) = std::env::current_exe() else {
         return;
     };
@@ -262,133 +255,78 @@ pub fn refresh() {
             continue;
         }
         let _ = set(k, true);
-        if old != exe && all().iter().any(|l| l.kind == k && l.quotas == Some(true)) {
-            let _ = set_line(k, true);
-        }
     }
 }
 
-// ---------- ligne d'état ----------
+// ---------- ce que Lucarne posait avant ----------
+/// Jusqu'à la 0.23, Lucarne lisait les quotas dans la ligne d'état des agents et leur prêtait ses propres outils.
+/// Chaque fichier retrouve ce qu'il avait avant ; ce qui vient de quelqu'un d'autre n'est pas touché.
+fn tidy() {
+    for k in Kind::ALL {
+        let _ = line_back(k);
+    }
+    let home = dirs::home_dir().unwrap_or_default();
+    let p = home.join(".gemini/config/mcp_config.json");
+    if let Ok(mut m) = read(&p)
+        && untool(&mut m)
+    {
+        let _ = write(&p, &m);
+    }
+    // Claude Code tient lui-même ce fichier-là : c'est à lui qu'on demande.
+    if read(&home.join(".claude.json")).is_ok_and(|mut m| untool(&mut m)) {
+        commands("claude").into_iter().any(|mut c| {
+            c.args(["mcp", "remove", "--scope", "user", "lucarne"])
+                .output()
+                .is_ok()
+        });
+    }
+}
+/// Retire nos outils. Faux : il n'y en avait pas.
+fn untool(m: &mut Fields) -> bool {
+    let Some(x) = m.get_mut("mcpServers").and_then(Value::as_object_mut) else {
+        return false;
+    };
+    let ours = x.get("lucarne").is_some_and(|l| {
+        l["args"] == json!(["mcp"])
+            && l["command"]
+                .as_str()
+                .is_some_and(|c| c.to_lowercase().contains("lucarne"))
+    });
+    if ours {
+        x.shift_remove("lucarne");
+    }
+    ours
+}
 fn our_line(c: &str, k: Kind) -> bool {
     c.ends_with(&format!(" agent line {}", k.id())) && c.to_lowercase().contains("lucarne")
 }
 fn kept_path() -> PathBuf {
     data_dir().join("agents-lignes.json")
 }
-/// La commande que l'utilisateur avait mise avant la nôtre.
-pub fn before(k: Kind) -> Option<String> {
-    read(&kept_path()).ok()?.get(k.id())?["command"]
-        .as_str()
-        .map(String::from)
-}
-fn edit_line(m: &mut Fields, k: Kind, exe: Option<&str>, kept: &mut Fields) {
-    let old = m.get("statusLine").cloned();
-    let mine = old
-        .as_ref()
+/// Remet la ligne d'état d'avant, ou aucune. Changée à la main entre-temps, elle n'est plus à nous.
+fn unline(m: &mut Fields, k: Kind, kept: &mut Fields) {
+    let mine = m
+        .get("statusLine")
         .and_then(|l| l["command"].as_str())
         .is_some_and(|c| our_line(c, k));
-    match exe {
-        Some(exe) => {
-            // Déjà la nôtre : celle d'avant est gardée depuis longtemps.
-            if !mine {
-                match &old {
-                    Some(l) => kept.insert(k.id().into(), l.clone()),
-                    None => kept.shift_remove(k.id()),
-                };
-            }
-            let mut l = old.filter(Value::is_object).unwrap_or_else(|| json!({}));
-            l["type"] = "command".into();
-            l["command"] = format!("{exe} agent line {}", k.id()).into();
-            // Sans ligne à elle, Antigravity garde la sienne au-dessus de la nôtre, qui est vide.
-            if k == Kind::Agy && !kept.contains_key(k.id()) {
-                l["stack_with_default"] = true.into()
-            }
-            m.insert("statusLine".into(), l);
-        }
-        None if mine => {
-            match kept.shift_remove(k.id()) {
-                Some(l) => m.insert("statusLine".into(), l),
-                None => m.shift_remove("statusLine"),
-            };
-        }
-        None => {}
+    if !mine {
+        return;
     }
+    match kept.shift_remove(k.id()) {
+        Some(l) => m.insert("statusLine".into(), l),
+        None => m.shift_remove("statusLine"),
+    };
 }
-pub fn set_line(k: Kind, on: bool) -> Result<(), String> {
+fn line_back(k: Kind) -> Result<(), String> {
     let Some(p) = k.line() else { return Ok(()) };
     let (was, mut kept) = (read(&p)?, read(&kept_path())?);
-    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-    let exe = exe.to_string_lossy();
-    let exe = if cfg!(windows) {
-        // Bash ou PowerShell, selon le PC : seul un chemin sans espace se lit pareil dans les deux.
-        if on && exe.contains(' ') {
-            return Err(
-                "Impossible ici : le dossier de Lucarne contient une espace dans son nom".into(),
-            );
-        }
-        exe.replace('\\', "/")
-    } else {
-        format!("\"{exe}\"")
-    };
     let mut m = was.clone();
-    edit_line(&mut m, k, on.then_some(exe.as_str()), &mut kept);
-    if m == was {
-        return Ok(());
-    }
-    // Celle d'avant est à l'abri avant d'être remplacée ; au retour, elle n'est oubliée qu'une fois remise.
-    if on {
+    unline(&mut m, k, &mut kept);
+    if m != was {
+        // Elle n'est oubliée qu'une fois remise.
+        write(&p, &m)?;
         crate::state::save_private(&kept_path(), &kept)
     }
-    write(&p, &m)?;
-    if !on {
-        crate::state::save_private(&kept_path(), &kept)
-    }
-    Ok(())
-}
-
-// ---------- outils de Lucarne ----------
-/// Donne à cet assistant les outils de Lucarne. Claude Code s'en charge lui-même ; Antigravity lit un fichier.
-pub fn tools(k: Kind) -> Result<(), String> {
-    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-    let exe = exe.to_string_lossy();
-    match k {
-        Kind::Agy => {
-            let p = dirs::home_dir()
-                .unwrap_or_default()
-                .join(".gemini/config/mcp_config.json");
-            let mut m = read(&p)?;
-            serve(&mut m, &exe)?;
-            write(&p, &m)
-        }
-        _ => {
-            let args = [
-                "mcp", "add", "--scope", "user", "lucarne", "--", &exe, "mcp",
-            ];
-            let r = commands(k.id())
-                .into_iter()
-                .find_map(|mut c| c.args(args).output().ok())
-                .ok_or_else(|| format!("{} ne se lance pas", k.name()))?;
-            if r.status.success() {
-                Ok(())
-            } else {
-                Err(format!("{} a refusé", k.name()))
-            }
-        }
-    }
-}
-/// Cet outil connaît-il déjà Lucarne ? Son nom ailleurs dans le fichier, un dossier de projet par exemple, ne compte pas.
-pub fn served(p: &Path) -> bool {
-    read(p).is_ok_and(|m| knows(&m))
-}
-fn knows(m: &Fields) -> bool {
-    m.get("mcpServers").and_then(|x| x.get("lucarne")).is_some()
-}
-fn serve(m: &mut Fields, exe: &str) -> Result<(), String> {
-    m.entry("mcpServers")
-        .or_insert_with(|| json!({}))
-        .as_object_mut()
-        .ok_or("Son fichier est écrit d'une façon que Lucarne ne connaît pas")?
-        .insert("lucarne".into(), json!({"command": exe, "args": ["mcp"]}));
     Ok(())
 }
 
@@ -435,19 +373,27 @@ mod tests {
     fn obj(v: Value) -> Fields {
         v.as_object().unwrap().clone()
     }
-    /// Branché puis débranché, le fichier revient mot pour mot, dans le même ordre.
+    /// Ce que les versions d'avant avaient posé s'en va, et rien d'autre.
     #[test]
-    fn outils_sans_toucher_aux_autres() {
-        let mut m: Fields =
-            serde_json::from_str(r#"{"a":1,"mcpServers":{"autre":{"command":"x"}}}"#).unwrap();
-        let far = json!({"projects": {"/home/x/lucarne": {}}});
-        assert!(!knows(far.as_object().unwrap()) && !knows(&m));
-        serve(&mut m, "/bin/lucarne").unwrap();
-        assert!(knows(&m));
-        assert!(m["a"] == 1 && m["mcpServers"]["autre"]["command"] == "x");
-        assert_eq!(m["mcpServers"]["lucarne"]["args"][0], "mcp");
-        let mut odd: Fields = serde_json::from_str(r#"{"mcpServers":3}"#).unwrap();
-        assert!(serve(&mut odd, "x").is_err());
+    fn anciens_ajouts_retires() {
+        let old = json!({"type": "command", "command": "\"/x/lucarne\" agent line claude"});
+        let mine = json!({"type": "command", "command": "ma-ligne.sh", "padding": 2});
+        let mut m = obj(json!({"a": 1, "statusLine": old}));
+        unline(&mut m, Kind::Claude, &mut Fields::new());
+        assert_eq!(m, obj(json!({"a": 1})));
+        let mut m = obj(json!({"statusLine": old}));
+        let mut kept = obj(json!({"claude": mine}));
+        unline(&mut m, Kind::Claude, &mut kept);
+        assert!(m["statusLine"] == mine && kept.is_empty());
+        unline(&mut m, Kind::Claude, &mut kept);
+        assert_eq!(m["statusLine"], mine, "celle de quelqu'un d'autre reste");
+        let mut m = obj(
+            json!({"mcpServers": {"autre": {"command": "x"}, "lucarne": {"command": "/x/lucarne", "args": ["mcp"]}}}),
+        );
+        assert!(untool(&mut m) && !untool(&mut m));
+        assert_eq!(m, obj(json!({"mcpServers": {"autre": {"command": "x"}}})));
+        let far = json!({"projects": {"/home/x/lucarne": {}}, "mcpServers": {"lucarne": {"command": "ailleurs"}}});
+        assert!(!untool(&mut obj(far)));
     }
     #[test]
     fn aller_retour() {
@@ -477,27 +423,6 @@ mod tests {
         }
         let mut odd = obj(json!({"hooks": []}));
         assert!(edit(&mut odd, Kind::Claude, Some(exe)).is_err());
-    }
-    #[test]
-    fn ligne_d_avant_rendue() {
-        let mine = json!({"type": "command", "command": "ma-ligne.sh", "padding": 2});
-        for was in [obj(json!({"statusLine": mine})), obj(json!({"a": 1}))] {
-            let (mut m, mut kept) = (was.clone(), Fields::new());
-            for _ in 0..2 {
-                edit_line(&mut m, Kind::Claude, Some("\"/x/lucarne\""), &mut kept);
-                assert_eq!(
-                    m["statusLine"]["command"],
-                    "\"/x/lucarne\" agent line claude"
-                );
-            }
-            assert_eq!(kept.contains_key("claude"), was.contains_key("statusLine"));
-            edit_line(&mut m, Kind::Claude, None, &mut kept);
-            assert_eq!((m, kept.len()), (was, 0));
-        }
-        // Changée à la main entre-temps : elle n'est plus à nous, on n'y touche pas.
-        let mut m = obj(json!({"statusLine": mine}));
-        edit_line(&mut m, Kind::Claude, None, &mut Fields::new());
-        assert_eq!(m["statusLine"], mine);
     }
     #[test]
     fn fichier_abime_laisse_tel_quel() {

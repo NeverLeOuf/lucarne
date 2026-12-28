@@ -113,39 +113,6 @@ impl Panel for Power {
         }
         y += 56.0;
 
-        // Mode économe
-        let frugal = cx.v.cfg.frugal();
-        let mut r2 = Rect::from_min_size(pos2(l, y), vec2(w, 48.0));
-        let (resp2, h2) = tap(ui, &mut r2, "energie econome");
-        rr(&p, r2, R_CARD, t.raised.gamma_multiply(0.55 * h2));
-        text(
-            &p,
-            pos2(r2.left() + 12.0, r2.center().y - 8.0),
-            Align2::LEFT_CENTER,
-            "Mode économe",
-            semi(13.0),
-            t.text,
-        );
-        text(
-            &p,
-            pos2(r2.left() + 12.0, r2.center().y + 10.0),
-            Align2::LEFT_CENTER,
-            "Moins d'effets, plus d'autonomie",
-            regular(12.0),
-            t.dim,
-        );
-        let k2 = fade(ui.ctx(), resp2.id.with("on"), frugal, 0.16);
-        switch(
-            &p,
-            Rect::from_center_size(pos2(r2.right() - 28.0, r2.center().y), vec2(42.0, 24.0)),
-            k2,
-            &t,
-        );
-        if resp2.clicked() {
-            cx.s.set(|c| c.set_frugal(!frugal));
-        }
-        y += 60.0;
-
         // Actions d'alimentation
         let cw = (w - 8.0) / 2.0;
         if cx.chip(

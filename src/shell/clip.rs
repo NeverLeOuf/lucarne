@@ -258,13 +258,6 @@ impl Panel for Clip {
         if enter && ui.is_enabled() {
             go = Some(self.pick.sel as usize)
         }
-        if go.is_some()
-            && ui.input(|i| i.modifiers.ctrl)
-            && let Some(ClipEntry::Text(c)) = go.and_then(|i| all.get(i))
-        {
-            cx.ask(Ask::Name(c.clone()));
-            return;
-        }
         // Un texte choisi devient une note, qui reste après l'arrêt de Lucarne.
         let mut kept = note
             .then(|| all.get(self.pick.sel.max(0) as usize))
@@ -448,7 +441,7 @@ impl Panel for Clip {
                     let preview: String = raw
                         .lines()
                         .take(4)
-                        .map(|l| studio::clean_cut(l, 64))
+                        .map(|l| clean_cut(l, 64))
                         .collect::<Vec<_>>()
                         .join("\n");
                     cx.peek.hover =

@@ -1,12 +1,12 @@
 //! Le toucher de Lucarne : des sons courts, calculés en mémoire (48 kHz) et joués sans passer par un fichier ni un lecteur.
 //! Tout naît et meurt en silence, donc sans clic ; les fréquences restent basses. La sortie ne s'ouvre qu'au premier son et se
 //! referme peu après le dernier : au repos, rien ne tourne.
-use crate::{config::Feel, state::Data};
+use crate::state::Data;
 use std::{
     f32::consts::{PI, TAU},
     sync::{
         Mutex,
-        atomic::{AtomicBool, AtomicU32, Ordering::Relaxed},
+        atomic::{AtomicBool, Ordering::Relaxed},
         mpsc::{Receiver, Sender, channel},
     },
     time::{Duration, Instant},
@@ -19,6 +19,8 @@ const TICK: usize = 576;
 const LINGER: Duration = Duration::from_millis(1500);
 /// Deux crans plus proches ne font qu'un bourdonnement.
 const APART: Duration = Duration::from_millis(28);
+/// Un seul volume, discret ; celui du PC fait le reste.
+const LOUD: f32 = 0.36;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Cue {
@@ -34,21 +36,14 @@ pub enum Cue {
 
 // ---------- ce qui se joue ----------
 /// Une lame qu'on frappe doucement : une note, ses partiels qui s'éteignent plus vite qu'elle.
-fn strike(out: &mut Vec<f32>, at: f32, hz: f32, secs: f32, gain: f32, feel: Feel) {
+fn strike(out: &mut Vec<f32>, at: f32, hz: f32, secs: f32, gain: f32) {
     let n = (secs * RATE as f32) as usize;
     let start = (at * RATE as f32) as usize;
     if out.len() < start + n {
         out.resize(start + n, 0.0)
     }
-    // Soie : presque un sinus, une attaque lente. Tactile : du bois, plus sec, avec un peu de matière au départ.
-    let (rise, fall, parts): (f32, f32, &[(f32, f32, f32)]) = match feel {
-        Feel::Silk => (0.014, 4.5, &[(1.0, 1.0, 1.0), (2.0, 0.10, 2.2)]),
-        _ => (
-            0.004,
-            7.5,
-            &[(1.0, 1.0, 1.0), (2.76, 0.16, 5.0), (4.1, 0.05, 9.0)],
-        ),
-    };
+    // Presque un sinus, une attaque lente.
+    let (rise, fall, parts) = (0.014, 4.5, [(1.0, 1.0, 1.0), (2.0, 0.10, 2.2)]);
     for (i, x) in out[start..start + n].iter_mut().enumerate() {
         let (t, k) = (i as f32 / RATE as f32, i as f32 / n as f32);
         let open = (t / rise).min(1.0);
@@ -61,61 +56,44 @@ fn strike(out: &mut Vec<f32>, at: f32, hz: f32, secs: f32, gain: f32, feel: Feel
         *x += gain * shape * tone
     }
 }
-/// Le son d'un moment, entre -1 et 1. Vide si tout est silencieux.
-pub fn synth(cue: Cue, feel: Feel, volume: f32) -> Vec<f32> {
+/// Le son d'un moment, entre -1 et 1.
+pub fn synth(cue: Cue) -> Vec<f32> {
     let mut v = vec![];
-    if feel == Feel::Silent || volume <= 0.0 {
-        return v;
-    }
-    let silk = feel == Feel::Silk;
     match cue {
         Cue::Tick => {
-            let (hz, body) = if silk { (170.0, 0.0) } else { (230.0, 0.22) };
             v = (0..TICK)
                 .map(|i| {
                     let (t, k) = (i as f32 / RATE as f32, i as f32 / (TICK - 1) as f32);
                     // Une bosse douce, plus raide au départ qu'à l'arrivée.
                     let shape = (PI * k.powf(0.6)).sin().powi(2);
-                    0.55 * shape * ((TAU * hz * t).sin() + body * (TAU * 3.1 * hz * t).sin())
+                    0.55 * shape * (TAU * 170.0 * t).sin()
                 })
                 .collect()
         }
-        Cue::Notice if silk => {
-            strike(&mut v, 0.0, 329.63, 0.42, 0.34, feel);
-            strike(&mut v, 0.09, 440.0, 0.50, 0.26, feel)
+        Cue::Notice => {
+            strike(&mut v, 0.0, 329.63, 0.42, 0.34);
+            strike(&mut v, 0.09, 440.0, 0.50, 0.26)
         }
-        Cue::Notice => strike(&mut v, 0.0, 293.66, 0.26, 0.46, feel),
         Cue::Code => {
-            strike(&mut v, 0.0, 392.0, 0.30, 0.32, feel);
-            strike(&mut v, 0.11, 523.25, 0.42, 0.32, feel)
+            strike(&mut v, 0.0, 392.0, 0.30, 0.32);
+            strike(&mut v, 0.11, 523.25, 0.42, 0.32)
         }
         Cue::Done => {
             for (i, hz) in [261.63, 329.63, 392.0].into_iter().enumerate() {
-                strike(&mut v, 0.16 * i as f32, hz, 1.0, 0.27, feel)
+                strike(&mut v, 0.16 * i as f32, hz, 1.0, 0.27)
             }
         }
     }
-    // L'oreille entend en puissances : à mi-course, moitié moins fort.
-    let g = volume.clamp(0.0, 1.0).powi(2);
-    v.iter_mut().for_each(|x| *x = (*x * g).clamp(-1.0, 1.0));
+    v.iter_mut().for_each(|x| *x = (*x * LOUD).clamp(-1.0, 1.0));
     v
 }
 
 // ---------- quand ----------
-static FEEL: AtomicU32 = AtomicU32::new(2); // muet tant que les réglages ne sont pas lus
-static LOUD: AtomicU32 = AtomicU32::new(0);
+static ON: AtomicBool = AtomicBool::new(false); // muet tant que les réglages ne sont pas lus
 static MUSIC: AtomicBool = AtomicBool::new(false);
-/// Reprend les réglages et ce qui joue. Appelé à chaque image : trois nombres à ranger, rien de plus.
+/// Reprend les réglages et ce qui joue. Appelé à chaque image : deux valeurs à ranger, rien de plus.
 pub fn follow(d: &Data) {
-    FEEL.store(
-        match d.cfg.feel {
-            Feel::Silk => 0,
-            Feel::Tactile => 1,
-            Feel::Silent => 2,
-        },
-        Relaxed,
-    );
-    LOUD.store(d.cfg.feel_volume.to_bits(), Relaxed);
+    ON.store(d.cfg.sounds, Relaxed);
     MUSIC.store(d.media.as_ref().is_some_and(|m| m.playing), Relaxed)
 }
 /// Un curseur va de `a` à `b` : un cran tous les vingtièmes. Sous de la musique, il se tait.
@@ -132,31 +110,23 @@ pub fn slide(a: f32, b: f32) {
     }
 }
 pub fn play(cue: Cue) {
-    let feel = match FEEL.load(Relaxed) {
-        0 => Feel::Silk,
-        1 => Feel::Tactile,
-        _ => Feel::Silent,
-    };
-    try_on(cue, feel, f32::from_bits(LOUD.load(Relaxed)))
+    if ON.load(Relaxed) {
+        sound(cue)
+    }
 }
-/// Fait entendre un réglage avant de le garder.
-pub fn try_on(cue: Cue, feel: Feel, volume: f32) {
+/// Joue sans regarder l'interrupteur : c'est lui qui se fait entendre quand on l'allume.
+pub fn sound(cue: Cue) {
     // Les essais ne font pas de bruit chez la personne qui les lance.
     if cfg!(test) {
         return;
     }
-    let v = synth(cue, feel, volume);
-    if v.is_empty() {
-        return;
-    }
     static OUT: Mutex<Option<Sender<Vec<f32>>>> = Mutex::new(None);
     let mut o = OUT.lock().unwrap_or_else(|e| e.into_inner());
-    let v = match o.as_ref().map(|s| s.send(v)) {
-        Some(Ok(())) => return,
-        Some(Err(e)) => e.0,
-        None => return start(&mut o, synth(cue, feel, volume)),
-    };
-    start(&mut o, v)
+    let v = synth(cue);
+    match o.as_ref().map(|s| s.send(v.clone())) {
+        Some(Ok(())) => {}
+        _ => start(&mut o, v),
+    }
 }
 fn start(o: &mut Option<Sender<Vec<f32>>>, first: Vec<f32>) {
     let (tx, rx) = channel();
@@ -209,24 +179,19 @@ mod tests {
     /// Sans clic (début, fin et pas entre deux points tout en douceur), jamais trop fort, et grave.
     #[test]
     fn sons_doux() {
-        for feel in [Feel::Silk, Feel::Tactile] {
-            for cue in ALL {
-                let v = synth(cue, feel, 1.0);
-                let name = format!("{feel:?} {cue:?}");
-                let top = v.iter().fold(0.0f32, |m, x| m.max(x.abs()));
-                assert!((0.1..=0.95).contains(&top), "{name} : crête {top}");
-                assert!(v[0].abs() < 1e-3 && v[v.len() - 1].abs() < 1e-3, "{name}");
-                let jump = v.windows(2).fold(0.0f32, |m, w| m.max((w[1] - w[0]).abs()));
-                assert!(jump < 0.08, "{name} : marche de {jump}");
-                // Passages par zéro : la hauteur moyenne reste sous 700 Hz.
-                let turns = v.windows(2).filter(|w| w[0] * w[1] < 0.0).count();
-                let hz = turns as f32 / 2.0 / (v.len() as f32 / RATE as f32);
-                assert!(hz < 700.0, "{name} : {hz} Hz");
-                assert!(synth(cue, feel, 0.0).is_empty());
-                assert!(synth(cue, Feel::Silent, 1.0).is_empty());
-            }
-            assert_eq!(synth(Cue::Tick, feel, 1.0).len(), 576, "12 ms à 48 kHz");
+        for cue in ALL {
+            let v = synth(cue);
+            let top = v.iter().fold(0.0f32, |m, x| m.max(x.abs()));
+            assert!((0.05..=0.5).contains(&top), "{cue:?} : crête {top}");
+            assert!(v[0].abs() < 1e-3 && v[v.len() - 1].abs() < 1e-3, "{cue:?}");
+            let jump = v.windows(2).fold(0.0f32, |m, w| m.max((w[1] - w[0]).abs()));
+            assert!(jump < 0.04, "{cue:?} : marche de {jump}");
+            // Passages par zéro : la hauteur moyenne reste sous 700 Hz.
+            let turns = v.windows(2).filter(|w| w[0] * w[1] < 0.0).count();
+            let hz = turns as f32 / 2.0 / (v.len() as f32 / RATE as f32);
+            assert!(hz < 700.0, "{cue:?} : {hz} Hz");
         }
+        assert_eq!(synth(Cue::Tick).len(), 576, "12 ms à 48 kHz");
     }
     /// Le vrai chemin jusqu'à la carte son : `cargo test sortie_reelle -- --ignored`.
     #[test]
@@ -234,7 +199,7 @@ mod tests {
     fn sortie_reelle() {
         let (tx, rx) = channel();
         for c in ALL {
-            tx.send(synth(c, Feel::Silk, 0.6)).unwrap()
+            tx.send(synth(c)).unwrap()
         }
         let t = Instant::now();
         crate::sys::play(&mut Mix::new(rx)).unwrap();
@@ -246,7 +211,7 @@ mod tests {
         let (tx, rx) = channel();
         let mut m = Mix::new(rx);
         for _ in 0..20 {
-            tx.send(synth(Cue::Done, Feel::Tactile, 1.0)).unwrap()
+            tx.send(synth(Cue::Done)).unwrap()
         }
         let mut b = [0.0; 480];
         let mut heard = false;

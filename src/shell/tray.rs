@@ -1,11 +1,12 @@
-//! Les icônes de notification, et le menu de l'une d'elles ou de l'application au premier plan.
+//! Le menu d'une icône de notification ou de l'application au premier plan.
 use super::*;
 
+const STEP: f32 = 32.0; // d'une icône à la suivante
 pub(super) fn icons(ui: &mut Ui, r: Rect, cx: &mut Cx) {
     let t = cx.t;
     let mut x = r.left() + 22.0;
-    for i in cx.tray_items().to_vec() {
-        let q = Rect::from_center_size(pos2(x, r.center().y), vec2(place::TRAY, r.height()));
+    for i in cx.v.tray.clone() {
+        let q = Rect::from_center_size(pos2(x, r.center().y), vec2(STEP, r.height()));
         let (resp, h) = hot(ui, cx.reach(q, Slot::Status), ("zone", &i.id));
         let s = 17.0 + 2.0 * h;
         let ic_r = Rect::from_center_size(q.center(), Vec2::splat(s));
@@ -73,14 +74,7 @@ pub(super) fn icons(ui: &mut Ui, r: Rect, cx: &mut Cx) {
             cx.peek.dismiss();
             cx.ask(Ask::Menu(i.id.clone()))
         }
-        x += place::TRAY;
-    }
-    if !cx.v.cfg.status_in_pill() {
-        ui.painter().vline(
-            x - 7.0,
-            (r.center().y - 7.0)..=(r.center().y + 7.0),
-            Stroke::new(1.0, t.line),
-        );
+        x += STEP;
     }
 }
 

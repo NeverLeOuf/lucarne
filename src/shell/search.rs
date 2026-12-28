@@ -11,9 +11,7 @@ use crate::{
 };
 use std::path::PathBuf;
 
-const CHIPS: f32 = 42.0; // pilules de la recherche vide
-const FILTERS: f32 = 36.0; // la ligne de filtres, qui prend leur place dès qu'on tape
-const TURN: f64 = 12.0; // secondes que reste chacune
+const FILTERS: f32 = 36.0; // la ligne de filtres, là dès qu'on tape
 const FOOT: f32 = 46.0; // pied : filet, touches, actions
 const MAX: usize = 9;
 /// Ce qu'une image peut attendre les fichiers sans que l'œil le voie.
@@ -39,28 +37,16 @@ enum Do {
     Many(Vec<Action>),
     Key(char),    // une fonction du guide
     Fill(String), // complète la frappe
-    Text(String), // un texte gardé, à copier une fois ses modèles remplis
-    NewLink(launch::Link),
-    NewText(launch::Snip),
-    Fav(String),
-    AskAlias(String, String),
-    Alias(String, String),
     Pin(String),
     Stash(std::path::PathBuf),
-    Engine(String),
-    DropLink(String),
-    DropText(String),
     Forget,
     Knob(&'static str),
     Way(&'static str, usize), // un réglage de la barre, et une de ses valeurs
     Try(&'static launch::Skill),
-    Known(&'static str),
-    Tips(bool),
     StopTimer,
     PickColor,
-    Font(crate::fonts::Face),
 }
-/// `key` désigne l'élément pour les favoris, les alias et la mémoire des choix.
+/// `key` désigne l'élément dans la mémoire des choix.
 #[derive(Clone)]
 struct Item {
     glyph: &'static str,
@@ -107,11 +93,10 @@ impl Item {
         self
     }
 }
-/// Second niveau : les actions d'un résultat, ou le choix de son alias. La frappe d'avant attend.
+/// Second niveau : les actions d'un résultat, ou les valeurs d'un réglage. La frappe d'avant attend.
 struct Sub {
     title: String,
     list: Vec<Item>,
-    alias: Option<String>,
     knob: Option<&'static str>,
     q: String,
     sel: i32,
@@ -195,20 +180,17 @@ pub(super) struct Search {
     kind: Kind,
     items: Vec<Item>,
     sub: Option<Sub>,
-    chips: bool,      // rien de tapé : les pilules sont là
-    spun: (f64, f64), // temps passé à les faire tourner, et dernière image
-    tune: bool,       // « / » : la liste des réglages de la barre
+    bare: bool, // rien de tapé : pas encore de filtres
+    tune: bool, // « / » : la liste des réglages de la barre
     rank: f32,
     turn: f64,
     from: f32, // filtre en place, depuis quand, et de quel côté il vient
     took: f32,
-    faces: crate::fonts::Swatches,
-    trying: Option<crate::fonts::Face>, // la police essayée sur la barre
     facts: Option<(PathBuf, Arc<std::sync::Mutex<Option<Facts>>>)>,
 }
 impl Search {
     fn height(&self) -> f32 {
-        HEAD + if self.chips { CHIPS } else { FILTERS }
+        HEAD + if self.bare { 0.0 } else { FILTERS }
             + self
                 .items
                 .len()
@@ -243,7 +225,7 @@ impl Search {
     fn side(&self) -> bool {
         self.kind != Kind::All && self.sub.is_none() && !self.items.is_empty()
     }
-    fn enter(&mut self, title: String, list: Vec<Item>, alias: Option<String>) {
+    fn enter(&mut self, title: String, list: Vec<Item>) {
         // D'un second niveau à l'autre, on garde la toute première frappe.
         let (q, sel, scroll) = match self.sub.take() {
             Some(s) => (s.q, s.sel, s.scroll),
@@ -256,7 +238,6 @@ impl Search {
         self.sub = Some(Sub {
             title,
             list,
-            alias,
             knob: None,
             q,
             sel,
@@ -291,8 +272,7 @@ impl Search {
     }
 }
 
-pub(super) const TOOLS: [(&str, &str, &str, &str); 6] = [
-    ("files", "Fichiers", "Explorateur à onglets", ic::FOLDER),
+pub(super) const TOOLS: [(&str, &str, &str, &str); 3] = [
     (
         "tasks",
         "Moniteur",
@@ -301,16 +281,9 @@ pub(super) const TOOLS: [(&str, &str, &str, &str); 6] = [
     ),
     ("notes", "Notes", "Bloc-notes à onglets", ic::NOTE_PENCIL),
     (
-        "calc",
-        "Calculatrice",
-        "Calculs et conversions",
-        ic::CALCULATOR,
-    ),
-    ("photos", "Photos", "Visionneuse d'images", ic::IMAGE),
-    (
         "settings",
         "Réglages de Lucarne",
-        "Barre, widgets, thème",
+        "Barre, couleurs, agendas",
         ic::SLIDERS_HORIZONTAL,
     ),
 ];
@@ -324,10 +297,6 @@ impl Panel for Search {
             hunt: self.hunt.take(),
             ..Default::default()
         };
-        {
-            let mut d = cx.s.get();
-            d.store.opens = d.store.opens.wrapping_add(1);
-        }
         let s = cx.s.clone();
         spawn("index", move || reindex(&s));
         let s = cx.s.clone();
@@ -355,10 +324,7 @@ impl Panel for Search {
         if more && !self.back() {
             self.open_actions(self.pick.sel.max(0) as usize, cx)
         }
-        let sub = self
-            .sub
-            .as_ref()
-            .map(|s| (s.title.clone(), s.alias.is_some()));
+        let sub = self.sub.as_ref().map(|s| s.title.clone());
         if ui.is_enabled() && sub.is_none() {
             let d = ui.input_mut(|i| {
                 i.count_and_consume_key(Modifiers::NONE, Key::Tab) as i32
@@ -373,12 +339,10 @@ impl Panel for Search {
             ui,
             Rect::from_min_size(r.min, vec2(r.width(), HEAD)),
             match &sub {
-                Some((_, true)) => "Un mot court, comme « ff »",
                 Some(_) => "Que faire ?",
                 None => "Chercher, calculer, lancer, ranger…",
             },
             match &sub {
-                Some((_, true)) => ic::TAG,
                 Some(_) => ic::LIST,
                 None => ic::MAGNIFYING_GLASS,
             },
@@ -391,14 +355,12 @@ impl Panel for Search {
         }
         // Filtres
         let mut x = r.left() + 16.0;
-        if let Some((title, alias)) = &sub {
+        if let Some(title) = &sub {
             text_clip(
                 ui.painter(),
                 pos2(x + 6.0, r.top() + HEAD + 13.0),
                 Align2::LEFT_CENTER,
-                &if *alias {
-                    format!("Un mot pour {title}")
-                } else if self.sub.as_ref().is_some_and(|s| s.knob.is_some()) {
+                &if self.sub.as_ref().is_some_and(|s| s.knob.is_some()) {
                     format!("{title}. Entrée essaie, Échap revient.")
                 } else {
                     format!("Actions : {title}")
@@ -419,7 +381,7 @@ impl Panel for Search {
                 t.dim,
             );
         }
-        if sub.is_none() && !self.tune && !self.chips {
+        if sub.is_none() && !self.tune && !self.bare {
             // La sélection passe d'un filtre à l'autre sous les mots, sans disparaître.
             let cells = KINDS.map(|(k, name)| {
                 let c = Rect::from_min_size(
@@ -477,7 +439,7 @@ impl Panel for Search {
         let mut list = Rect::from_min_max(
             pos2(
                 r.left() + 8.0,
-                r.top() + HEAD + if self.chips { 0.0 } else { FILTERS },
+                r.top() + HEAD + if self.bare { 0.0 } else { FILTERS },
             ),
             pos2(r.right() - 8.0, r.bottom() - FOOT),
         );
@@ -491,9 +453,7 @@ impl Panel for Search {
         }
         ui.set_opacity(base * new);
         if self.items.is_empty() {
-            let m = if sub.as_ref().is_some_and(|s| s.1) {
-                "Tape le mot, puis Entrée"
-            } else if self.pick.q.is_empty() {
+            let m = if self.pick.q.is_empty() {
                 "Tape pour chercher partout"
             } else if self.hunt.as_ref().is_some_and(|h| h.pending()) {
                 "Recherche…"
@@ -508,21 +468,6 @@ impl Panel for Search {
                 regular(13.0),
                 t.dim,
             );
-        }
-        if self.chips {
-            let c = Rect::from_min_size(
-                pos2(r.left() + 12.0, list.top()),
-                vec2(r.width() - 24.0, 30.0),
-            );
-            list.min.y += CHIPS;
-            if let Some(x) = self.sparks(ui, c, cx) {
-                match x.id {
-                    "stash" => cx.ask(Ask::Hub(2)),
-                    "clip" => cx.go(Open::Clip),
-                    _ => self.fill(x.ask.into()),
-                }
-                return;
-            }
         }
         let n = self.items.len();
         let mut run = None;
@@ -557,8 +502,7 @@ impl Panel for Search {
             let ic_r =
                 Rect::from_center_size(pos2(q.left() + 26.0, q.center().y), vec2(28.0, 28.0));
             let p = ui.painter().clone();
-            let sign = it.tex.strip_prefix("signe:");
-            match (!it.tex.is_empty() && sign.is_none())
+            match (!it.tex.is_empty())
                 .then(|| cx.img.get(&it.tex, 96))
                 .flatten()
             {
@@ -584,32 +528,16 @@ impl Panel for Search {
                         &p,
                         ic_r.center(),
                         Align2::CENTER_CENTER,
-                        sign.unwrap_or(it.glyph),
-                        if sign.is_some() {
-                            semi(15.0)
-                        } else {
-                            icon_fill(18.0)
-                        },
+                        it.glyph,
+                        icon_fill(18.0),
                         t.text.lerp_to_gamma(t.on_accent, on),
                     );
                 }
             }
-            // Une police se présente avec ses propres lettres.
-            let own = match &it.run {
-                Do::Font(f) => {
-                    let px = (24.0 * ui.ctx().pixels_per_point()).round() as u32;
-                    self.faces.get(ui.ctx(), f, px)
-                }
-                _ => None,
-            };
             let hero = matches!(it.run, Do::Intent(_));
             let tw = width(&p, it.tag, regular(12.0));
             let w = q.width() - 62.0 - tw - 32.0;
-            if let Some(own) = &own {
-                for (tex, y, c) in [(&own[0], -9.0, t.text), (&own[1], 11.0, t.dim)] {
-                    stamp(&p, pos2(q.left() + 52.0, q.center().y + y), tex, 24.0, w, c)
-                }
-            } else if it.sub.is_empty() {
+            if it.sub.is_empty() {
                 text_clip(
                     &p,
                     pos2(q.left() + 52.0, q.center().y),
@@ -655,28 +583,23 @@ impl Panel for Search {
                     semi(12.0),
                     t.text,
                 );
-            } else if let Some((mode @ (Mode::Flip | Mode::Many), on)) = it.on {
+            } else if let Some((Mode::Flip, on)) = it.on {
                 let k = fade(ui.ctx(), ui.scope_id().with(("état", &it.title)), on, 0.16);
-                if mode == Mode::Flip {
-                    switch(
-                        &p,
-                        Rect::from_center_size(
-                            pos2(q.right() - 35.0, q.center().y),
-                            vec2(42.0, 24.0),
-                        ),
-                        k,
-                        &t,
-                    )
-                } else if k > 0.0 {
-                    text(
-                        &p,
-                        pos2(q.right() - 24.0, q.center().y),
-                        Align2::CENTER_CENTER,
-                        ic::CHECK,
-                        icon(18.0),
-                        t.accent.gamma_multiply(k),
-                    );
-                }
+                switch(
+                    &p,
+                    Rect::from_center_size(pos2(q.right() - 35.0, q.center().y), vec2(42.0, 24.0)),
+                    k,
+                    &t,
+                )
+            } else if let (Some((Mode::One, true)), Do::Way(..)) = (it.on, &it.run) {
+                text(
+                    &p,
+                    pos2(q.right() - 24.0, q.center().y),
+                    Align2::CENTER_CENTER,
+                    ic::CHECK,
+                    icon(18.0),
+                    t.accent,
+                );
             } else {
                 // Une même étiquette répétée à chaque ligne ne dit rien : à l'accueil, seule la ligne choisie la porte.
                 let me = i as i32 == self.pick.sel;
@@ -708,15 +631,6 @@ impl Panel for Search {
             foot_at - FOOT + 6.0,
             Stroke::new(1.0, t.line),
         );
-        let want = match self.items.get(self.pick.sel as usize).map(|i| &i.run) {
-            Some(Do::Font(f)) => Some(f.clone()),
-            _ => None,
-        };
-        if want != self.trying {
-            cx.s.get().font_try = want.clone().map(|f| (f, None));
-            self.trying = want;
-            ui.ctx().request_repaint()
-        }
         let foot: &[(&str, &str)] = match self.items.get(self.pick.sel as usize) {
             Some(i) if matches!(i.run, Do::Way(..)) => {
                 if sub.is_some() {
@@ -817,16 +731,8 @@ impl Panel for Search {
     }
 }
 impl Search {
-    /// Donne un nom à une copie, pour la retrouver plus tard en le tapant.
-    pub fn name(&mut self, copy: &str) {
-        self.enter(
-            copy.trim().chars().take(80).collect(),
-            vec![],
-            Some(format!("clip:{copy}")),
-        )
-    }
     /// L'élément derrière une clé, s'il existe encore.
-    fn resolve(cx: &Look, key: &str, store: &Store) -> Option<Item> {
+    fn resolve(cx: &Look, key: &str) -> Option<Item> {
         let (kind, id) = key.split_once(':')?;
         match kind {
             "app" => {
@@ -840,16 +746,6 @@ impl Search {
                 let dir = cx.known(&p)?;
                 Some(Self::file_row(p, dir, 0))
             }
-            "link" => launch::links(&store.links)
-                .iter()
-                .find(|l| l.key == id)
-                .map(|l| Self::link_row(l, 0)),
-            "text" => store
-                .texts
-                .iter()
-                .find(|x| x.key == id)
-                .map(|x| Self::text_row(x, 0)),
-            "sign" => launch::sign_name(id).map(|_| Self::sign_row(id)),
             "tool" => TOOLS
                 .iter()
                 .find(|t| t.0 == id)
@@ -915,64 +811,25 @@ impl Search {
         i
     }
     fn link_row(l: &launch::Link, score: i32) -> Item {
-        let run = if l.url.contains("{q}") {
-            Do::Fill(format!("{} ", l.key))
-        } else {
-            Do::Act(Action::Url(l.url.clone()))
-        };
-        let sub = if l.url.contains("{q}") {
-            format!("Tape « {} » puis ta recherche", l.key)
-        } else {
-            l.url.clone()
-        };
-        Item::new(ic::GLOBE, &l.name, sub, "Lien", run, score).key(format!("link:{}", l.key))
-    }
-    fn text_row(x: &launch::Snip, score: i32) -> Item {
         Item::new(
-            ic::QUOTES,
-            &x.key,
-            x.body.trim(),
-            "Texte",
-            Do::Text(x.body.clone()),
+            ic::GLOBE,
+            l.name,
+            format!("Tape « {} » puis ta recherche", l.key),
+            "Lien",
+            Do::Fill(format!("{} ", l.key)),
             score,
         )
-        .key(format!("text:{}", x.key))
     }
     /// Une possibilité à essayer, avec ce qu'il faut taper.
     fn skill_row(s: &'static launch::Skill, score: i32) -> Item {
         Item::new(
             s.glyph,
             s.what,
-            if s.id == "actions" {
-                "Choisis un résultat, puis Ctrl+K ou clic droit".into()
-            } else {
-                format!("Tape « {} »", s.ask)
-            },
+            format!("Tape « {} »", s.ask),
             "Essayer",
             Do::Try(s),
             score,
         )
-    }
-    /// Un symbole ou un émoji, que Entrée copie.
-    fn sign_row(c: &str) -> Item {
-        let mut i = Item::new(
-            ic::TEXT_AA,
-            launch::sign_name(c).unwrap_or(c),
-            "",
-            "Copier",
-            Do::Act(Action::Copy(c.into())),
-            0,
-        )
-        .key(format!("sign:{c}"));
-        i.tex = format!(
-            "{}:{c}",
-            if launch::SYMBOLS.iter().any(|s| s.0 == c) {
-                "signe"
-            } else {
-                "emoji"
-            }
-        );
-        i
     }
     fn knob_row(k: &knobs::Knob, score: i32) -> Item {
         let mut i = Item::new(
@@ -989,7 +846,7 @@ impl Search {
     }
     fn way_row(k: &knobs::Knob, n: usize, title: String, score: i32) -> Item {
         let mut i = Item::new(k.glyph, title, "", "", Do::Way(k.id, n), score);
-        i.on = Some((Mode::Many, k.ways[n].on));
+        i.on = Some((Mode::One, k.ways[n].on));
         i
     }
     fn tool_row(t: &(&'static str, &'static str, &'static str, &'static str), score: i32) -> Item {
@@ -1002,50 +859,6 @@ impl Search {
             score,
         )
         .key(format!("tool:{}", t.0))
-    }
-    /// La possibilité que ce choix met en œuvre : une fois essayée, l'accueil cesse de la proposer.
-    fn skill_of(run: &Do, key: Option<&str>) -> Option<&'static str> {
-        Some(match run {
-            Do::Try(s) => s.id,
-            Do::Intent(Intent::Value(v))
-                if v.ends_with(|c: char| c.is_ascii_uppercase())
-                    && v.len() > 4
-                    && v.as_bytes()[v.len() - 4] == b' ' =>
-            {
-                "money"
-            }
-            Do::Knob(_) | Do::Way(..) => "tune",
-            Do::Intent(Intent::Value(_)) => "calc",
-            Do::Intent(Intent::Timer { focus, .. }) => {
-                if *focus {
-                    "focus"
-                } else {
-                    "timer"
-                }
-            }
-            Do::Intent(Intent::Event { .. }) => "event",
-            Do::Intent(Intent::Todo(_)) => "todo",
-            Do::Go(Open::Clip) => "clip",
-            Do::NewLink(_) => "link",
-            Do::NewText(_) => "text",
-            Do::Act(Action::Volume(_)) => "volume",
-            Do::Act(Action::Mute) => "sound",
-            Do::Act(Action::Kwin(n)) if n.contains("Tile") => "win",
-            Do::Act(Action::Copy(_)) if key.is_some_and(|k| k.starts_with("sign:")) => "emoji",
-            Do::Act(Action::Launch(a)) if a.id.is_empty() => "shell",
-            Do::Act(Action::Url(u)) => {
-                if u.contains("youtube.com") {
-                    "yt"
-                } else if u.contains("/maps/") {
-                    "map"
-                } else if u.contains("deepl.com") {
-                    "tr"
-                } else {
-                    "web"
-                }
-            }
-            _ => return None,
-        })
     }
     /// Les réglages qui répondent à une frappe : par leur nom, ou par une de leurs valeurs (« nord », « animations calmes »).
     fn knob_rows(cx: &Look, q: &str) -> Vec<Item> {
@@ -1210,7 +1023,7 @@ impl Search {
             self.pick.sel = 0;
             self.pick.scroll = 0
         }
-        (self.tune, self.chips) = (false, false);
+        (self.tune, self.bare) = (false, false);
         if self.sub.is_some() {
             self.items = self.sub_items(cx);
             return;
@@ -1225,7 +1038,6 @@ impl Search {
         let q = self.pick.q.trim().to_owned();
         let all = self.kind == Kind::All;
         let mut v: Vec<Item> = vec![];
-        let links = launch::links(&store.links);
         let web = |l: &launch::Link, q: &str, score| {
             Item::new(
                 ic::GLOBE,
@@ -1245,28 +1057,15 @@ impl Search {
                         || "pipette".starts_with(&f)
                         || "color".starts_with(&f))
             });
-        // « /police » : chacune écrite avec elle-même, et la ligne choisie s'essaie sur toute la barre.
-        let font_cmd = all.then(|| q.strip_prefix('/')).flatten().and_then(|f| {
-            let (w, rest) = f.trim().split_once(' ').unwrap_or((f.trim(), ""));
-            let w = index::fold(w);
-            (w.len() > 1 && ("police".starts_with(&w) || "font".starts_with(&w)))
-                .then(|| index::fold(rest.trim()))
-        });
         let parsed_color = all.then(|| crate::color::PickedColor::parse(&q)).flatten();
-        let tune = if all && !color_cmd && font_cmd.is_none() {
+        let tune = if all && !color_cmd {
             q.strip_prefix('/')
                 .map(|f| Self::tuning(cx, f.trim()))
                 .unwrap_or_default()
         } else {
             vec![]
         };
-        let mut reading = false;
-        if let Some(f) = font_cmd {
-            self.tune = true;
-            let pc = crate::fonts::installed(ctx);
-            reading = pc.is_none();
-            v = Self::fonts(cx, pc, &f)
-        } else if color_cmd || parsed_color.is_some() {
+        if color_cmd || parsed_color.is_some() {
             v = vec![];
             if color_cmd {
                 v.push(Item::new(
@@ -1333,26 +1132,12 @@ impl Search {
                     .filter(|c| launch::command(c.0, c.1, f).is_some())
                     .map(|c| Item::new(c.2, c.0, "", "Action", c.3, 0).key(format!("cmd:{}", c.0))),
             );
-        } else if all && let Some(s) = q.strip_prefix(':').or_else(|| q.strip_prefix("emoji ")) {
-            v = launch::symbols(s)
-                .into_iter()
-                .chain(launch::emojis(s))
-                .map(|(c, _)| Self::sign_row(c))
-                .collect();
-            // Ceux dont on se sert passent devant.
-            v.sort_by_cached_key(|i| {
-                let k = i.key.as_deref().unwrap_or("");
-                std::cmp::Reverse(
-                    store.usage.get(k).copied().unwrap_or(0) as i32 + store.learned(&q, k),
-                )
-            });
-            v.truncate(400);
         } else if all && q.is_empty() {
-            self.chips = !store.no_tips;
+            self.bare = true;
             v = Self::home(&store, clip.as_deref(), cx);
         } else {
             if all {
-                Self::named(&q, &store, &links, clip.as_deref(), &web, &mut v, cx)
+                Self::named(&q, &store, &web, &mut v, cx)
             }
             let boost = |usage: &std::collections::HashMap<String, u32>, p: &std::path::Path| {
                 usage
@@ -1397,67 +1182,17 @@ impl Search {
             v.sort_by_key(|i| std::cmp::Reverse(i.score));
             v.truncate(80);
             if all {
-                // L'alias exact passe devant tout ; chercher sur le web reste sur la première page.
-                if let Some(k) = store.aliases.get(&index::fold(&q))
-                    && let Some(i) = Self::resolve(cx, k, &store)
-                {
-                    v.retain(|x| x.key.as_ref() != Some(k));
-                    v.insert(0, i)
-                }
-                if launch::ask(&q, &links, clip.as_deref()).is_none()
-                    && !q.starts_with('>')
-                    && let Some(l) = launch::engine(&links, &store.engine)
-                {
-                    v.insert(v.len().min(MAX - 1), web(&l, &q, 0))
+                // Chercher sur le web reste sur la première page.
+                if launch::ask(&q).is_none() && !q.starts_with('>') {
+                    v.insert(v.len().min(MAX - 1), web(&launch::LINKS[0], &q, 0))
                 }
             }
         }
         self.items = v;
-        // La liste du PC arrive un instant plus tard : elle se redemande à la prochaine image.
-        if reading {
-            self.last = None
-        }
     }
-    /// Les polices : celle en place d'abord, celles de Lucarne, puis celles du PC dès qu'elles sont lues.
-    fn fonts(cx: &Look, pc: Option<Arc<Vec<String>>>, f: &str) -> Vec<Item> {
-        use crate::fonts::Face;
-        let now = cx.s.get().cfg.font.clone();
-        let mut all = vec![now.clone()];
-        all.extend(Face::CHOICE.into_iter().filter(|x| *x != now));
-        all.extend(
-            pc.iter()
-                .flat_map(|v| v.iter().cloned().map(Face::Installed))
-                .filter(|x| *x != now),
-        );
-        all.into_iter()
-            .filter(|x| index::fold(x.name()).contains(f))
-            .map(|x| {
-                let tag = if x == now { "En place" } else { "Choisir" };
-                let mut i = Item::new(
-                    ic::TEXT_AA,
-                    x.name(),
-                    crate::fonts::SAMPLE,
-                    tag,
-                    Do::Font(x.clone()),
-                    0,
-                );
-                i.on = Some((Mode::Many, x == now));
-                i
-            })
-            .collect()
-    }
-    /// Sans frappe : ce qui sert le plus, ce qui se passe maintenant, et les outils. Les pilules, au-dessus, font découvrir le reste.
+    /// Sans frappe : ce qui sert le plus, ce qui se passe maintenant, et les outils.
     fn home(store: &Store, clip: Option<&str>, cx: &Look) -> Vec<Item> {
         let now = cx.clock;
-        let favs: Vec<Item> = store
-            .favs
-            .iter()
-            .filter_map(|k| Self::resolve(cx, k, store))
-            .map(|mut i| {
-                i.tag = "Favori";
-                i
-            })
-            .collect();
         let n = |k: &str| store.usage.get(k).copied().unwrap_or(0);
         let mut used: Vec<(u32, Item)> =
             cx.v.apps
@@ -1475,11 +1210,11 @@ impl Search {
             .collect();
         files.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(b.0)));
         used.extend(
-            files.into_iter().take(6).filter_map(|(k, n)| {
-                Self::resolve(cx, &format!("file:{k}"), store).map(|i| (n, i))
-            }),
+            files
+                .into_iter()
+                .take(6)
+                .filter_map(|(k, n)| Self::resolve(cx, &format!("file:{k}")).map(|i| (n, i))),
         );
-        used.retain(|x| x.1.key.as_ref().is_none_or(|k| !store.favs.contains(k)));
         used.sort_by_key(|x| std::cmp::Reverse(x.0));
         let mut live = vec![];
         if let Some(t) = &store.timer
@@ -1538,18 +1273,12 @@ impl Search {
             ))
         }
         live.truncate(2);
-        // Huit lignes en tout : rien à faire défiler, sauf si les favoris débordent d'eux-mêmes.
-        let mut often = favs;
-        often.extend(
-            used.into_iter()
-                .map(|x| x.1)
-                .take(4usize.saturating_sub(often.len())),
-        );
+        // Huit lignes en tout : rien à faire défiler.
+        let often: Vec<Item> = used.into_iter().map(|x| x.1).take(4).collect();
         let left = (MAX - 1).saturating_sub(often.len() + live.len());
         let tools: Vec<Item> = TOOLS
             .iter()
             .map(|t| Self::tool_row(t, 0))
-            .filter(|i| i.key.as_ref().is_none_or(|k| !store.favs.contains(k)))
             .take(left)
             .collect();
         let mut v = vec![];
@@ -1569,12 +1298,9 @@ impl Search {
         v
     }
     /// Tout ce qui se trouve par son nom ou par un mot-clé, hors fichiers.
-    #[allow(clippy::too_many_arguments)]
     fn named(
         q: &str,
         store: &Store,
-        links: &[launch::Link],
-        clip: Option<&str>,
         web: &dyn Fn(&launch::Link, &str, i32) -> Item,
         v: &mut Vec<Item>,
         cx: &Look,
@@ -1586,7 +1312,7 @@ impl Search {
                 .get(k)
                 .map_or(0, |n| ((*n as f32 + 1.0).log2() * 14.0) as i32)
         };
-        let ask = launch::ask(q, links, clip);
+        let ask = launch::ask(q);
         if ask.is_none()
             && let Some((n, from, to)) = query::money(q)
         {
@@ -1665,28 +1391,12 @@ impl Search {
                     .split_whitespace()
                     .next()
                     .is_some_and(|h| launch::long(h) != h);
-                let mut i = web(&l, &r, if full { 300 } else { 12_000 });
+                let mut i = web(l, &r, if full { 300 } else { 12_000 });
                 if full {
                     i.sub += &format!(". Plus court : « {} {r} »", l.key)
                 }
                 v.push(i)
             }
-            Some(launch::Ask::NewLink(l)) => v.push(Item::new(
-                ic::LINK,
-                format!("Créer le raccourci « {} »", l.key),
-                l.url.clone(),
-                "Garder",
-                Do::NewLink(l),
-                12_000,
-            )),
-            Some(launch::Ask::NewText(x)) => v.push(Item::new(
-                ic::QUOTES,
-                format!("Garder le texte « {} »", x.key),
-                x.body.trim().to_owned(),
-                "Garder",
-                Do::NewText(x),
-                12_000,
-            )),
             Some(launch::Ask::Volume(n)) => v.push(Item::new(
                 ic::SPEAKER_HIGH,
                 format!("Volume à {:.0} %", n * 100.0),
@@ -1765,21 +1475,16 @@ impl Search {
                 }
             }
         }
-        for l in links {
+        for l in &launch::LINKS {
             if let Some(s) = if index::fold(q) == l.key {
                 Some(300)
             } else {
-                index::fuzzy(&l.name, q)
+                index::fuzzy(l.name, q)
             } {
                 v.push(Self::link_row(l, s + 30))
             }
         }
-        for x in &store.texts {
-            if let Some(s) = launch::command(&x.key, &x.body, q) {
-                v.push(Self::text_row(x, s + 100))
-            }
-        }
-        // Sans clé : une copie ne doit jamais finir dans le fichier des favoris par mégarde.
+        // Sans clé : une copie ne doit jamais finir dans la mémoire des choix par mégarde.
         // Seul le début compte : le presse-papiers, lui, cherche dans la copie entière.
         if q.chars().count() > 2 {
             let f = index::fold(q);
@@ -1822,10 +1527,9 @@ impl Search {
         let mut first = it.clone();
         (first.title, first.sub, first.tag) = (
             match it.tag {
-                "Copier" | "Texte" | "Copie" => "Copier",
+                "Copier" | "Copie" => "Copier",
                 "Basculer" => "Basculer dessus",
                 "Action" | "Lancer" => "Lancer",
-                "Garder" => "Garder",
                 "Ajouter" => "Ajouter",
                 "Régler" => "Régler",
                 _ if matches!(it.run, Do::Knob(_)) => "Changer",
@@ -1837,23 +1541,6 @@ impl Search {
             "Entrée",
         );
         let mut v = vec![first];
-        if let Do::Try(s) = &it.run {
-            v[0].title = "Essayer".into();
-            v.push(row(
-                ic::CHECK,
-                "Je connais déjà",
-                "Ne plus me la proposer",
-                Do::Known(s.id),
-            ));
-            v.push(row(
-                ic::EYE_SLASH,
-                "Masquer toutes les propositions",
-                "« Montrer les propositions » les ramène",
-                Do::Tips(false),
-            ));
-            return v;
-        }
-        let d = cx.s.get();
         if let Some(id) = &it.pin
             && let Some(a) = cx.v.apps.iter().find(|a| a.id == *id)
         {
@@ -1953,16 +1640,6 @@ impl Search {
                 act(Action::CloseWin(w.clone())),
             ));
         }
-        if it.tag == "Copie"
-            && let Do::Act(Action::Copy(c)) = &it.run
-        {
-            v.push(row(
-                ic::QUOTES,
-                "Garder sous un nom",
-                "Pour le recopier plus tard en le tapant",
-                Do::AskAlias(format!("clip:{c}"), it.title.clone()),
-            ))
-        }
         if let Do::Act(Action::Url(u)) = &it.run {
             v.push(row(
                 ic::COPY,
@@ -1970,79 +1647,6 @@ impl Search {
                 u,
                 act(Action::Copy(u.clone())),
             ))
-        }
-        if let Some(k) = &it.key {
-            let fav = d.store.favs.contains(k);
-            v.push(row(
-                ic::STAR,
-                if fav {
-                    "Retirer des favoris"
-                } else {
-                    "Ajouter aux favoris"
-                },
-                "Les favoris s'affichent dès l'ouverture",
-                Do::Fav(k.clone()),
-            ));
-            let al = d.store.alias_of(k).map(|a| format!("Actuel : {a}"));
-            v.push(row(
-                ic::TAG,
-                if al.is_some() {
-                    "Changer l'alias"
-                } else {
-                    "Donner un alias"
-                },
-                al.as_deref()
-                    .unwrap_or("Un mot court qui le met toujours en premier"),
-                Do::AskAlias(k.clone(), it.title.clone()),
-            ));
-            if let Some(l) = k.strip_prefix("link:") {
-                if d.store.engine != l
-                    && launch::links(&d.store.links)
-                        .iter()
-                        .any(|x| x.key == l && x.url.contains("{q}"))
-                {
-                    v.push(row(
-                        ic::MAGNIFYING_GLASS,
-                        "Chercher avec lui par défaut",
-                        "Pour « Chercher … » sous les résultats",
-                        Do::Engine(l.into()),
-                    ))
-                }
-                if let Some(x) = d.store.links.iter().find(|x| x.key == l) {
-                    v.push(row(
-                        ic::PENCIL_SIMPLE,
-                        "Modifier",
-                        &x.url,
-                        Do::Fill(format!("lien {} {}", x.key, x.url)),
-                    ));
-                    v.push(row(
-                        ic::TRASH,
-                        "Supprimer ce lien",
-                        "",
-                        Do::DropLink(l.into()),
-                    ));
-                }
-            }
-            if let Some(x) = k
-                .strip_prefix("text:")
-                .and_then(|t| d.store.texts.iter().find(|x| x.key == t))
-            {
-                // Le champ n'a qu'une ligne : un texte plus long y perdrait ses retours.
-                if !x.body.contains('\n') {
-                    v.push(row(
-                        ic::PENCIL_SIMPLE,
-                        "Modifier",
-                        "",
-                        Do::Fill(format!("texte {} {}", x.key, x.body)),
-                    ))
-                }
-                v.push(row(
-                    ic::TRASH,
-                    "Supprimer ce texte",
-                    "",
-                    Do::DropText(x.key.clone()),
-                ));
-            }
         }
         if let Some(p) = &it.reveal {
             v.push(row(
@@ -2071,69 +1675,11 @@ impl Search {
                 })
                 .collect();
         }
-        let Some(key) = &s.alias else {
-            return s
-                .list
-                .iter()
-                .filter(|i| q.is_empty() || index::fuzzy(&i.title, q).is_some())
-                .cloned()
-                .collect();
-        };
-        if let Some(body) = key.strip_prefix("clip:") {
-            let a = index::fold(q).replace(char::is_whitespace, "-");
-            return (!a.is_empty())
-                .then(|| {
-                    Item::new(
-                        ic::QUOTES,
-                        format!("Garder sous « {a} »"),
-                        body.trim().to_owned(),
-                        "Garder",
-                        Do::NewText(launch::Snip {
-                            key: a.clone(),
-                            body: body.into(),
-                        }),
-                        0,
-                    )
-                })
-                .into_iter()
-                .collect();
-        }
-        let d = cx.s.get();
-        let old = d.store.alias_of(key);
-        if q.is_empty() {
-            return old
-                .map(|a| {
-                    Item::new(
-                        ic::TRASH,
-                        format!("Retirer l'alias « {a} »"),
-                        &s.title,
-                        "",
-                        Do::Alias(String::new(), key.clone()),
-                        0,
-                    )
-                })
-                .into_iter()
-                .collect();
-        }
-        let a = index::fold(q);
-        let taken = d.store.aliases.get(&a).filter(|k| *k != key).map_or_else(
-            || s.title.clone(),
-            |k| {
-                format!(
-                    "Remplace {}",
-                    Self::resolve(cx, k, &d.store)
-                        .map_or_else(|| "un ancien élément".into(), |i| i.title)
-                )
-            },
-        );
-        vec![Item::new(
-            ic::TAG,
-            format!("Taper « {a} » pour trouver {}", s.title),
-            taken,
-            "Garder",
-            Do::Alias(a, key.clone()),
-            0,
-        )]
+        s.list
+            .iter()
+            .filter(|i| q.is_empty() || index::fuzzy(&i.title, q).is_some())
+            .cloned()
+            .collect()
     }
     fn open_actions(&mut self, i: usize, cx: &mut Cx) {
         if self.sub.is_some() {
@@ -2143,20 +1689,16 @@ impl Search {
             return;
         };
         self.pick.sel = i as i32;
-        // L'aide et les symboles n'ont rien de plus à offrir.
-        if matches!(it.run, Do::Fill(_) | Do::StopTimer) && it.key.is_none() {
+        // L'aide n'a rien de plus à offrir.
+        if matches!(it.run, Do::Fill(_) | Do::StopTimer | Do::Try(_)) && it.key.is_none() {
             return;
-        }
-        if !matches!(it.run, Do::Try(_)) && cx.s.get().store.know("actions") {
-            cx.s.act(Action::Save)
         }
         cx.learn(Tip::Search);
         let v = Self::actions(&it, cx);
-        self.enter(it.title, v, None);
+        self.enter(it.title, v);
     }
     /// Exécute un choix. `key` : ce qui a été choisi, à retenir pour cette frappe.
     fn perform(&mut self, run: Do, key: Option<String>, cx: &mut Cx) {
-        let now = cx.clock;
         let s = cx.s.clone();
         if self.sub.is_none()
             && let Some(k) = &key
@@ -2169,17 +1711,6 @@ impl Search {
             s.act(Action::Save)
         }
         // Éteindre ou mettre en veille ne doit jamais remonter tout seul sous la touche Entrée.
-        if let (Do::Act(Action::Copy(_)), Some(k)) = (&run, &key)
-            && k.starts_with("sign:")
-        {
-            s.get().store.used(k);
-            s.act(Action::Save)
-        }
-        if let Some(id) = Self::skill_of(&run, key.as_deref())
-            && s.get().store.know(id)
-        {
-            s.act(Action::Save)
-        }
         // Ce qui range la recherche elle-même la laisse ouverte.
         let msg = match &run {
             Do::Fill(q) => {
@@ -2202,7 +1733,7 @@ impl Search {
                         self.last = None
                     }
                     Some(k) => {
-                        self.enter(k.title.into(), vec![], None);
+                        self.enter(k.title.into(), vec![]);
                         if let Some(x) = &mut self.sub {
                             x.knob = Some(k.id)
                         }
@@ -2222,19 +1753,6 @@ impl Search {
                 self.last = None;
                 return;
             }
-            Do::Known(id) => {
-                s.get().store.know(id);
-                "Je ne la proposerai plus".into()
-            }
-            Do::Tips(on) => {
-                s.get().store.no_tips = !on;
-                if *on {
-                    "Propositions de retour"
-                } else {
-                    "Propositions masquées"
-                }
-                .into()
-            }
             Do::StopTimer => {
                 s.get().store.timer = None;
                 "Minuteur arrêté".into()
@@ -2243,46 +1761,6 @@ impl Search {
                 crate::color::pick(&s);
                 cx.go(Open::None);
                 return;
-            }
-            Do::Font(f) => {
-                s.set(|c| c.font = f.clone());
-                // Elle passe en tête de liste, et on reste dessus.
-                (self.pick.sel, self.pick.scroll, self.last) = (0, 0, None);
-                return;
-            }
-            Do::AskAlias(k, title) => {
-                self.enter(title.clone(), vec![], Some(k.clone()));
-                return;
-            }
-            Do::Alias(a, k) => {
-                s.get().store.set_alias(a, k);
-                if a.is_empty() {
-                    "Alias retiré".to_owned()
-                } else {
-                    format!("« {a} » est prêt")
-                }
-            }
-            Do::Fav(k) => if s.get().store.toggle_fav(k) {
-                "Ajouté aux favoris"
-            } else {
-                "Retiré des favoris"
-            }
-            .into(),
-            Do::Engine(k) => {
-                s.get().store.engine = k.clone();
-                "Moteur par défaut changé".into()
-            }
-            Do::DropLink(k) => {
-                let mut d = s.get();
-                d.store.links.retain(|l| l.key != *k);
-                d.store.drop_key(&format!("link:{k}"));
-                "Lien supprimé".into()
-            }
-            Do::DropText(k) => {
-                let mut d = s.get();
-                d.store.texts.retain(|x| x.key != *k);
-                d.store.drop_key(&format!("text:{k}"));
-                "Texte supprimé".into()
             }
             _ => String::new(),
         };
@@ -2308,35 +1786,6 @@ impl Search {
             Do::Go(o) => cx.go(o),
             Do::Key(c) => cx.key(c),
             Do::Pin(id) => cx.pin(&id),
-            Do::Text(b) => {
-                let clip = s
-                    .get()
-                    .clips
-                    .front()
-                    .and_then(|c| c.as_text())
-                    .unwrap_or_default()
-                    .to_owned();
-                s.act(Action::Copy(launch::expand(&b, now, &clip)));
-                s.toast("Copié, prêt à coller");
-            }
-            Do::NewLink(l) => {
-                s.toast(if l.url.contains("{q}") {
-                    format!("Tape « {} » puis ta recherche", l.key)
-                } else {
-                    format!("Tape « {} » pour l'ouvrir", l.key)
-                });
-                let mut d = s.get();
-                d.store.links.retain(|x| x.key != l.key);
-                d.store.links.push(l);
-                s.act(Action::Save);
-            }
-            Do::NewText(x) => {
-                s.toast(format!("Tape « {} » pour le recopier", x.key));
-                let mut d = s.get();
-                d.store.texts.retain(|y| y.key != x.key);
-                d.store.texts.push(x);
-                s.act(Action::Save);
-            }
             Do::Stash(p) => {
                 let new = {
                     let mut d = s.get();
@@ -2366,98 +1815,6 @@ impl Search {
             }
             _ => {}
         }
-    }
-    /// Trois pilules côte à côte. Toutes les quelques secondes, l'une laisse sa place à la suivante ; la souris dessus les arrête.
-    fn sparks(&mut self, ui: &mut Ui, r: Rect, cx: &Look) -> Option<&'static launch::Spark> {
-        let t = cx.t;
-        let (all, from) = {
-            let d = cx.s.get();
-            (
-                launch::sparks(&d.store.known),
-                d.store.opens.saturating_sub(1) as usize,
-            )
-        };
-        let still = pace().kind == Motion::Off
-            || ui.input(|i| i.pointer.hover_pos().is_some_and(|m| r.contains(m)));
-        let (sum, last) = &mut self.spun;
-        if !still && *last > 0.0 {
-            *sum += cx.now - *last
-        }
-        *last = cx.now;
-        let sum = *sum;
-        let (w, base) = ((r.width() - 12.0) / 3.0, ui.opacity());
-        let (mut hit, mut wait) = (None, TURN);
-        for i in 0..3 {
-            // Chacune à son tour : jamais deux en même temps.
-            let at = sum / TURN + i as f64 / 3.0;
-            let (n, k) = (at as usize, (at.fract() * TURN / 0.4) as f32);
-            let x = all[(from + i + 3 * n) % all.len()];
-            wait = wait.min((1.0 - at.fract()) * TURN);
-            let e = if n == 0 {
-                1.0
-            } else {
-                1.0 - (1.0 - k.min(1.0)).powi(3)
-            };
-            if e < 1.0 {
-                wait = 0.0
-            }
-            let mut c = Rect::from_min_size(
-                pos2(r.left() + i as f32 * (w + 6.0), r.top()),
-                vec2(w, r.height()),
-            );
-            let (resp, h) = tap(ui, &mut c, ("pilule", i));
-            rr(
-                ui.painter(),
-                c,
-                FULL,
-                t.raised.gamma_multiply(0.45 + 0.55 * h),
-            );
-            ui.set_opacity(base * e);
-            let p = ui.painter().with_clip_rect(c.intersect(ui.clip_rect()));
-            let c = c.translate(vec2(0.0, 8.0 * (1.0 - e)));
-            text(
-                &p,
-                pos2(c.left() + 15.0, c.center().y),
-                Align2::CENTER_CENTER,
-                x.glyph,
-                icon(14.0),
-                t.accent,
-            );
-            let mut job = text::LayoutJob::default();
-            for (s, f, col) in [
-                (x.before, regular(12.0), t.dim.lerp_to_gamma(t.text, h)),
-                (x.ask, semi(12.0), t.text),
-                (x.after, regular(12.0), t.dim.lerp_to_gamma(t.text, h)),
-            ] {
-                if !s.is_empty() {
-                    job.append(
-                        s,
-                        if job.text.is_empty() { 0.0 } else { 4.0 },
-                        TextFormat::simple(f, col),
-                    )
-                }
-            }
-            job.wrap = text::TextWrapping {
-                max_width: w - 32.0,
-                max_rows: 1,
-                break_anywhere: true,
-                overflow_character: Some('…'),
-            };
-            let g = p.layout_job(job);
-            p.galley(
-                pos2(c.left() + 26.0, c.center().y - g.size().y / 2.0),
-                g,
-                t.text,
-            );
-            ui.set_opacity(base);
-            if resp.clicked() {
-                hit = Some(x)
-            }
-        }
-        if !still {
-            ui.ctx().request_repaint_after_secs(wait as f32 + 0.01)
-        }
-        hit
     }
     /// Aperçu du fichier choisi : image ou début du texte, taille et date.
     fn details(&mut self, ui: &mut Ui, r: Rect, cx: &mut Cx) {
@@ -2579,12 +1936,6 @@ fn commands() -> Vec<(&'static str, &'static str, &'static str, Do)> {
             Do::PickColor,
         ),
         (
-            "Changer de police",
-            "/police typographie écriture font texte caractères",
-            ic::TEXT_AA,
-            Do::Fill("/police ".into()),
-        ),
-        (
             "Éclairage nocturne",
             "lumière bleue nuit",
             ic::MOON_STARS,
@@ -2634,7 +1985,7 @@ fn commands() -> Vec<(&'static str, &'static str, &'static str, Do)> {
         ),
         (
             "Agents IA",
-            "claude codex antigravity quotas github builds pull request terminal",
+            "claude codex antigravity terminal",
             ic::SPARKLE,
             Do::Go(Open::Agents),
         ),
@@ -2649,12 +2000,6 @@ fn commands() -> Vec<(&'static str, &'static str, &'static str, Do)> {
             "aide touches clavier",
             ic::INFO,
             Do::Go(Open::Guide),
-        ),
-        (
-            "Widget Studio",
-            "widgets îlots modulaires personnaliser édition barre",
-            ic::SQUARES_FOUR,
-            Do::Go(Open::Studio),
         ),
         (
             "Wi-Fi et réseau",
@@ -2686,7 +2031,6 @@ fn commands() -> Vec<(&'static str, &'static str, &'static str, Do)> {
             ic::GEAR,
             act(Action::SystemSettings("")),
         ),
-        ("Changer de fenêtre", "basculer", ic::STACK, Do::Key('W')),
         (
             "Son par application",
             "volume mixeur",
@@ -2726,12 +2070,6 @@ fn commands() -> Vec<(&'static str, &'static str, &'static str, Do)> {
         ),
         ("Place nette", "bureau vide", ic::SPARKLE, Do::Key('Q')),
         (
-            "Montrer les propositions",
-            "suggestions astuces aide découvrir essayer",
-            ic::SPARKLE,
-            Do::Tips(true),
-        ),
-        (
             "Oublier les choix appris",
             "effacer historique recherche",
             ic::TRASH,
@@ -2768,12 +2106,6 @@ fn commands() -> Vec<(&'static str, &'static str, &'static str, Do)> {
             "cacher fenêtres",
             ic::DESKTOP,
             act(Action::Kwin("Show Desktop")),
-        ),
-        (
-            "Vue d'ensemble",
-            "toutes les fenêtres",
-            ic::SQUARES_FOUR,
-            act(Action::Kwin("Overview")),
         ),
         (
             "Garder la fenêtre devant",
@@ -2822,7 +2154,6 @@ fn commands() -> Vec<(&'static str, &'static str, &'static str, Do)> {
                 ic::STACK,
                 act(Action::DeskGather),
             ),
-            ("Pipette", "couleur écran", ic::EYEDROPPER, Do::Key('G')),
         ]);
     }
     v
@@ -2857,7 +2188,8 @@ mod tests {
             {
                 let mut d = s.get();
                 // Ni guide de bienvenue, ni parcours du disque pendant l'essai.
-                (d.cfg.welcomed, d.cfg.hints, d.index_at) = (true, false, Some(Instant::now()));
+                (d.cfg.welcomed, d.index_at) = (true, Some(Instant::now()));
+                d.cfg.tip_done(Tip::Search);
                 d.apps = Arc::new(vec![app("firefox", "Firefox"), app("files", "Filelight")]);
                 d.clips.push_front("https://example.org/a".into());
             }
@@ -2937,7 +2269,7 @@ mod tests {
     }
 
     #[test]
-    fn alias_puis_favori_au_clavier() {
+    fn actions_au_clavier() {
         let mut b = Bench::new();
         b.write("firef");
         assert_eq!(b.first(), "Firefox");
@@ -2946,39 +2278,19 @@ mod tests {
             (b.first(), b.sh.pieces.search.pick.q.as_str()),
             ("Ouvrir".into(), "")
         );
-        b.write("alias");
-        b.enter();
-        b.write("nav");
-        b.enter();
-        // Retour à la frappe d'avant, l'alias gardé.
-        assert_eq!(b.sh.pieces.search.pick.q, "firef");
-        assert_eq!(b.sh.s.get().store.alias_of("app:firefox"), Some("nav"));
-        b.key(Key::K, Modifiers::CTRL);
-        b.write("favoris");
-        b.enter();
-        assert!(b.asked().is_empty(), "rien ne doit s'être lancé");
-        // Échap quitte les actions, puis la recherche.
-        b.key(Key::K, Modifiers::CTRL);
+        // Échap quitte les actions et rend la frappe d'avant, puis quitte la recherche.
         b.key(Key::Escape, Modifiers::NONE);
+        assert_eq!(b.sh.pieces.search.pick.q, "firef");
         assert!(b.sh.open == Open::Search && b.sh.pieces.search.sub.is_none());
         b.key(Key::Escape, Modifiers::NONE);
-        assert!(b.sh.open == Open::None);
+        assert!(b.sh.open == Open::None && b.asked().is_empty());
         b.open();
-        assert_eq!(
-            (
-                b.first(),
-                b.sh.pieces.search.items[0].tag,
-                b.sh.pieces.search.items[1].title.as_str()
-            ),
-            ("Firefox".into(), "Favori", "Ouvrir le lien copié")
-        );
-        b.write("nav");
-        assert_eq!(b.first(), "Firefox");
+        b.write("firef");
         b.enter();
         assert!(b.asked()[0].starts_with("Launch"));
     }
     #[test]
-    fn web_textes_et_aide() {
+    fn web_et_aide() {
         let mut b = Bench::new();
         b.write("yt lo fi 20h");
         b.enter();
@@ -2986,13 +2298,6 @@ mod tests {
             b.asked(),
             [r#"Url("https://www.youtube.com/results?search_query=lo%20fi%2020h")"#]
         );
-        b.open();
-        b.write("texte adr 12 rue des Lilas");
-        b.enter();
-        b.open();
-        b.write("adr");
-        b.enter();
-        assert_eq!(b.asked(), [r#"Copy("12 rue des Lilas")"#]);
         // Sans autre réponse, le web ; l'exemple choisi dans l'aide se place dans le champ.
         b.open();
         b.write("zzqx");
@@ -3037,53 +2342,8 @@ mod tests {
                 .map(|i| i.title.clone())
                 .collect::<Vec<_>>()
         };
-        // Rien d'utilisé : les outils, et trois pilules à essayer au-dessus.
-        assert!(titles(&b).len() < MAX && titles(&b)[0] == "Fichiers" && b.sh.pieces.search.chips);
-        let clic = |b: &mut Bench, i: f32| {
-            let r = b.sh.seen(Slot::Pill);
-            let m = pos2(r.left() + 60.0 + i * 220.0, r.top() + HEAD + 15.0);
-            for pressed in [true, false] {
-                b.frame(vec![
-                    egui::Event::PointerMoved(m),
-                    egui::Event::PointerButton {
-                        pos: m,
-                        button: PointerButton::Primary,
-                        pressed,
-                        modifiers: Default::default(),
-                    },
-                ])
-            }
-            b.frame(vec![]);
-        };
-        clic(&mut b, 0.0);
-        assert_eq!(
-            (
-                b.sh.pieces.search.pick.q.as_str(),
-                b.first().as_str(),
-                b.sh.pieces.search.chips
-            ),
-            ("= 245 * 19%", "46,55", false)
-        );
-        assert!(b.asked().is_empty(), "essayer montre, sans rien lancer");
-        b.enter();
-        assert!(b.sh.s.get().store.known.iter().any(|k| k == "calc"));
-        // Chacune passe à son tour, sauf sous la souris ou une fois masquées.
-        b.sh.set_open(Open::None);
-        b.open();
-        for _ in 0..(TURN * 60.0) as usize {
-            b.frame(vec![egui::Event::PointerMoved(pos2(5.0, 890.0))])
-        }
-        assert!(b.sh.pieces.search.spun.0 > TURN * 0.9);
-        let r = b.sh.seen(Slot::Pill);
-        b.frame(vec![egui::Event::PointerMoved(pos2(
-            r.center().x,
-            r.top() + HEAD + 15.0,
-        ))]);
-        let was = b.sh.pieces.search.spun.0;
-        for _ in 0..60 {
-            b.frame(vec![])
-        }
-        assert!(b.sh.pieces.search.spun.0 - was < 0.05);
+        // Rien d'utilisé : les outils, sans rien à lire de plus.
+        assert!(titles(&b).len() < MAX && titles(&b)[0] == "Moniteur" && b.sh.pieces.search.bare);
         b.sh.s.get().apps = Arc::new(vec![App {
             name: "Google Chrome".into(),
             ..b.sh.v.apps[0].clone()
@@ -3110,55 +2370,20 @@ mod tests {
         // Un mot de tous les jours mène à la possibilité.
         b.write("pomodoro");
         assert_eq!(b.first(), "Se concentrer 25 minutes");
-        // On peut tout masquer, puis tout retrouver.
-        b.key(Key::K, Modifiers::CTRL);
-        b.write("masquer");
-        b.enter();
-        assert!(b.sh.s.get().store.no_tips);
-        b.sh.set_open(Open::None);
-        b.open();
-        assert!(!b.sh.pieces.search.chips);
-        b.write("montrer les prop");
-        b.enter();
-        assert!(!b.sh.s.get().store.no_tips);
     }
+    /// Une copie se retrouve par son contenu, et n'entre jamais dans la mémoire des choix.
     #[test]
-    fn copies_et_emojis() {
+    fn copies() {
         let mut b = Bench::new();
-        b.write(":coeur rouge");
-        b.enter();
-        assert_eq!(b.asked(), [r#"Copy("❤\u{fe0f}")"#]);
-        b.open();
-        b.write(":");
-        assert_eq!(b.sh.pieces.search.items[0].key.as_deref(), Some("sign:❤️"));
-        // Une copie se retrouve par son contenu et se garde sous un nom.
-        b.sh.set_open(Open::None);
-        b.open();
         b.write("example");
-        let i =
-            b.sh.pieces
-                .search
-                .items
-                .iter()
-                .position(|i| i.tag == "Copie")
-                .unwrap();
+        let v = &b.sh.pieces.search.items;
+        let i = v.iter().position(|i| i.tag == "Copie").unwrap();
         for _ in 0..i {
             b.key(Key::ArrowDown, Modifiers::NONE)
         }
-        b.key(Key::K, Modifiers::CTRL);
-        b.write("garder");
         b.enter();
-        b.write("Mon site");
-        b.enter();
-        let d = b.sh.s.get();
-        assert_eq!(
-            (
-                d.store.texts[0].key.as_str(),
-                d.store.texts[0].body.as_str()
-            ),
-            ("mon-site", "https://example.org/a")
-        );
-        assert!(d.store.picks.values().all(|k| !k.contains("example")));
+        assert_eq!(b.asked(), [r#"Copy("https://example.org/a")"#]);
+        assert!(b.sh.s.get().store.picks.is_empty());
     }
     #[test]
     fn apprend_les_choix() {

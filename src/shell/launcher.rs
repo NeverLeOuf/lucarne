@@ -98,16 +98,9 @@ impl Launcher {
     fn recents(&self) -> Arc<Vec<Recent>> {
         self.slot.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
-    /// Épinglées à la barre, puis favorites de la recherche.
+    /// Épinglées à la barre.
     fn pinned(cx: &Look) -> Vec<String> {
         let mut v = cx.v.cfg.pinned.clone();
-        for f in &cx.s.get().store.favs {
-            if let Some(id) = f.strip_prefix("app:")
-                && !v.iter().any(|p| p == id)
-            {
-                v.push(id.into())
-            }
-        }
         v.retain(|id| cx.v.apps.iter().any(|a| a.id == *id));
         v
     }
@@ -933,8 +926,7 @@ mod tests {
                 let mut d = s.get();
                 d.cfg = Config {
                     welcomed: true,
-                    hints: false,
-                    ..Config::plain()
+                    ..Config::default()
                 };
                 d.cfg.pinned = (0..7).map(|i| format!("a{i}")).collect();
                 d.apps = Arc::new(

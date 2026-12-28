@@ -15,9 +15,6 @@ impl Panel for Prefs {
     fn shut(&mut self) {
         self.page = None
     }
-    fn back(&mut self) -> bool {
-        self.page.as_mut().is_some_and(|p| p.back())
-    }
     fn draw(&mut self, ui: &mut Ui, r: Rect, _: &mut Cx) {
         let Some(p) = &mut self.page else { return };
         let clip = ui.clip_rect();

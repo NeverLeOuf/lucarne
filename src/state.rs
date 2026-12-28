@@ -120,15 +120,7 @@ pub struct Store {
     pub timer: Option<Timer>,
     pub usage: HashMap<String, u32>,
     pub recent: Vec<(String, i64)>, // « app:… », « file:… », et quand ; le dernier devant
-    pub favs: Vec<String>,          // éléments en tête de la recherche vide : « app:… », « file:… »
-    pub aliases: HashMap<String, String>, // mot tapé -> élément
     pub picks: HashMap<String, String>, // début de frappe -> dernier élément choisi
-    pub links: Vec<crate::launch::Link>,
-    pub texts: Vec<crate::launch::Snip>,
-    pub known: Vec<String>, // possibilités de la recherche déjà essayées
-    pub no_tips: bool,      // ne plus rien proposer d'essayer
-    pub opens: u32,         // ouvertures de la recherche, pour varier les propositions
-    pub engine: String,     // mot-clé du lien qui cherche sur le web par défaut
 }
 /// De quoi revenir sur ce qui vient d'être fait.
 #[derive(Clone)]
@@ -138,7 +130,6 @@ pub enum Back {
     Clips(Vec<ClipEntry>),
     Notifs(Vec<Notif>),
     Stash(Vec<PathBuf>),
-    Bar(Box<Config>), // la barre entière, avant d'être refaite
     Agenda(crate::agendas::Back),
 }
 /// Le temps de changer d'avis. Rien ne part vers un serveur avant.
@@ -288,29 +279,6 @@ pub struct Night {
     pub day: bool,
     pub next: i64,
 }
-/// Suivre le soleil, ou s'en tenir à une version. `Own` : ce qu'il y avait avant Lucarne.
-#[cfg(target_os = "linux")]
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub enum Pick {
-    Auto,
-    Light,
-    Dark,
-    #[default]
-    Own,
-}
-/// Cycle jour et nuit du bureau. Couleurs chaudes : `Auto` le soir, `Dark` toujours, `Light` jamais.
-#[cfg(target_os = "linux")]
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct Cycle {
-    pub sun: bool,
-    pub theme: Pick,
-    pub warm: Pick,
-    pub heat: u32,
-    pub wall: Option<Pick>,
-    pub light: String,
-    pub dark: String,
-    pub changed: bool,
-}
 /// Une application qui joue du son.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Stream {
@@ -458,7 +426,6 @@ pub struct Stats {
 pub enum Cmd {
     Search,
     Launcher, // la grille d'applications, sur la touche Super
-    Switch,
     Clip,
     Hub,
     Quick,
@@ -475,17 +442,15 @@ pub enum Cmd {
     Link, // l'assistant qui relie un agenda
     Guide,
     Agents,
-    Stir, // un agent IA a changé d'état : ne concerne que son service
-    Studio,
+    Stir,               // un agent IA a changé d'état : ne concerne que son service
     Send(Vec<PathBuf>), // le panneau Téléphone, avec ces fichiers
     Do(char),           // lettre du guide
     App(usize),         // n-ième icône de la barre
 }
 impl Cmd {
-    pub const ALL: [(&'static str, Cmd); 21] = [
+    pub const ALL: [(&'static str, Cmd); 19] = [
         ("search", Cmd::Search),
         ("launcher", Cmd::Launcher),
-        ("switch", Cmd::Switch),
         ("clip", Cmd::Clip),
         ("hub", Cmd::Hub),
         ("quick", Cmd::Quick),
@@ -503,7 +468,6 @@ impl Cmd {
         ("codes", Cmd::Codes),
         ("phone", Cmd::Phone),
         ("agenda", Cmd::Link),
-        ("studio", Cmd::Studio),
     ];
     pub fn parse(s: &str) -> Option<Cmd> {
         if let Some(c) = s.strip_prefix("do-").and_then(|c| c.chars().next()) {
@@ -601,14 +565,7 @@ pub struct Data {
     pub link: crate::agendas::Link, // où en est la connexion d'un compte
     pub agenda: Arc<Vec<Event>>, // ce qu'ils contiennent, réuni et trié
     pub seed: Seed,
-    pub wall: Option<Arc<crate::glass::Wall>>, // fond d'écran, pour le verre liquide
     pub prefers_dark: Option<bool>,
-    #[cfg(target_os = "linux")]
-    pub cycle: Option<Cycle>,
-    #[cfg(target_os = "linux")]
-    pub cycle_busy: bool,
-    #[cfg(target_os = "linux")]
-    pub cycle_err: Option<String>,
     pub still: bool,                    // le système demande de couper les animations
     pub zen: bool,                      // tout est caché jusqu'à nouvel ordre
     pub screens: Vec<String>,           // écrans qui portent une barre
@@ -640,21 +597,16 @@ pub struct Data {
     pub want: u8, // qui regarde les mesures : 0 personne, 1 la barre, 2 un panneau détaillé
     pub blur: bool, // le compositeur sait flouter ce qu'il y a derrière
     pub looks: HashMap<usize, (u8, bool)>, // la même chose, barre par barre
-    pub screen: Arc<crate::screen::Day>, // temps d'écran du jour
-    pub away: bool, // plus personne devant l'écran ; suivi seulement pour le temps d'écran
     pub want_net: bool, // panneau rapide ouvert
     pub weather: Option<Weather>,
     pub weather_err: Option<String>,
     pub rates: Rates,
     pub notifs: Vec<Notif>,
     pub notif_seq: u64,
-    pub vault: Arc<crate::vault::Vault>,   // codes à 6 chiffres
-    pub mail: Arc<crate::mail::MailState>, // codes de connexion reçus par e-mail
+    pub vault: Arc<crate::vault::Vault>, // codes à 6 chiffres
     pub clips: VecDeque<ClipEntry>,
     pub caught: Option<crate::vault::Caught>, // lien de double authentification copié, proposé au coffre
     pub share: Arc<crate::share::Share>,      // échanges avec le téléphone
-    /// Police essayée au survol, jamais enregistrée ; l'heure où l'essai s'arrête quand il vient d'une autre fenêtre.
-    pub font_try: Option<(crate::fonts::Face, Option<Instant>)>,
     pub unveil: bool, // « Montrer quand même », jusqu'à la fin de ce partage
     pub picked_color: Option<(u8, u8, u8)>, // dernière couleur capturée via /couleur
     pub own_copy: Option<String>,
@@ -666,14 +618,11 @@ pub struct Data {
     pub cmds: Vec<Cmd>,
     pub drag: crate::shelf::Drag,
     pub shelf: Arc<crate::shelf::Shelf>, // le dernier dépôt, et ce qu'on en fait
-    pub ai: Arc<crate::ai::Ai>,
     pub awake: bool,
     pub quiet: bool,
     pub agents: Arc<crate::agents::Agents>,
-    pub mcp: Arc<crate::mcp::Mcp>, // ce que les assistants IA ont demandé
     pub toast: Option<(String, Instant)>,
     pub back: Option<(Instant, Back)>, // ce que le dernier message permet d'annuler
-    pub squeezed: Vec<String>,         // demandé dans les réglages, mais sans place à l'écran
     #[cfg_attr(not(windows), allow(dead_code))]
     pub update: crate::update::Update,
 }
@@ -701,7 +650,7 @@ pub type S = Arc<Shared>;
 impl Data {
     /// L'écran est vu par d'autres : codes, notifications et notes se cachent, sauf si on vient de dire non.
     pub fn veiled(&self) -> bool {
-        self.cfg.discreet && !self.unveil && !self.status.seen_by.is_empty()
+        !self.unveil && !self.status.seen_by.is_empty()
     }
     /// Ceux qui voient l'écran. « Montrer quand même » ne vaut que pour eux : un nouveau venu remet le masque.
     #[cfg(any(target_os = "linux", test))]
@@ -711,13 +660,6 @@ impl Data {
         self.status.seen_by = v;
         new
     }
-    /// La police à montrer : celle qu'on essaie, sinon celle des réglages.
-    pub fn font(&self) -> crate::fonts::Face {
-        match &self.font_try {
-            Some((f, end)) if end.is_none_or(|t| t > Instant::now()) => f.clone(),
-            _ => self.cfg.font.clone(),
-        }
-    }
 }
 impl Shared {
     pub fn new() -> S {
@@ -726,7 +668,6 @@ impl Shared {
             cfg: file.first(),
             store: load(&store_path()),
             feeds: crate::agendas::load_feeds(),
-            ai: crate::ai::load_ai(),
             prefers_dark: None,
             ..Default::default()
         };
@@ -869,7 +810,6 @@ impl Shared {
                     .collect();
                 d.store.stash = new.into_iter().chain(v).take(STASH).collect()
             }
-            Back::Bar(old) => self.set(|c| *c = *old),
             Back::Agenda(b) => crate::agendas::undo(self, b),
         }
         self.save_soon();
