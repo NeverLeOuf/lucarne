@@ -226,10 +226,20 @@ impl View {
     }
     pub fn media_line(&self) -> (String, String) {
         match (&self.lyric, &self.media) {
-            (Some((l, _)), _) if !l.is_empty() => (l.clone(), String::new()),
+            (Some(l), _) if !l.is_empty() => (l.clone(), String::new()),
             (_, Some(m)) => (m.title.clone(), m.artist.clone()),
             _ => Default::default(),
         }
+    }
+    /// Dans combien de temps la prochaine ligne se chante. Le son seul ne réveille pas la barre dans un silence.
+    pub fn next_line(&self) -> Option<f32> {
+        let m = self.media.as_ref().filter(|m| m.playing)?;
+        let pos = self.media_at();
+        let l = self
+            .lyrics
+            .get(self.lyrics.partition_point(|l| l.0 <= pos))?;
+        let on = m.valid_len().is_none_or(|n| pos < n);
+        on.then_some((l.0 - pos) as f32 + 0.02)
     }
     /// Où en est le morceau, en secondes (toujours fini et borné).
     pub fn media_at(&self) -> f64 {

@@ -391,7 +391,7 @@ impl Panel for Agents {
                 ui.painter(),
                 pos2(l + 8.0, y + LINE / 2.0 - 4.0),
                 Align2::LEFT_CENTER,
-                "Aucun agent au travail. Ils apparaîtront ici dès qu'ils travaillent.",
+                "Aucun agent au travail. Il s'affichera ici dès qu'il commence.",
                 regular(13.0),
                 t.dim,
             );

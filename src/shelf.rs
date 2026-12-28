@@ -425,7 +425,7 @@ pub fn blur_region(s: &S, norm: [f32; 4]) {
         }
         let f = d.shelf.files[0].clone();
         let x = Arc::make_mut(&mut d.shelf);
-        (x.busy, x.out) = (Some(Job::Blur), None);
+        (x.busy, x.last, x.out) = (Some(Job::Blur), None, None);
         (x.n, f)
     };
     let s = s.clone();

@@ -460,7 +460,7 @@ fn unpack(f: &Path) -> Result<PathBuf, String> {
         return Err(if found {
             "L'archive ne s'ouvre pas : protégée ou abîmée ?"
         } else {
-            "Il manque un outil : installe bsdtar ou 7z"
+            "Ton ordinateur ne sait pas ouvrir ce type d'archive"
         }
         .into());
     }

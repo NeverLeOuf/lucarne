@@ -113,6 +113,12 @@ impl Panel for Music {
             236.0,
         );
         let pos = cx.v.media_at();
+        if m.playing {
+            // Le temps qui passe et la ligne qui vient, même dans un silence ou sans animations.
+            let next = cx.v.next_line().map_or(1.0, |n| n - LEAD as f32);
+            ui.ctx()
+                .request_repaint_after_secs(if next > 0.0 { next.min(1.0) } else { 0.1 })
+        }
         if let Some(len) = m.valid_len() {
             let bar = Rect::from_min_size(pos2(a.left(), a.bottom() + 68.0), vec2(a.width(), 6.0));
             let s = seek(ui, bar, pos, len, hue, &t, "position grande");
@@ -208,7 +214,7 @@ impl Panel for Music {
                     ),
                     3 => (
                         "Paroles indisponibles",
-                        "Pas de réponse de LRCLIB. Nouvel essai au prochain titre.",
+                        "Pas de réponse de LRCLIB. Lucarne réessaie toute seule.",
                     ),
                     _ => ("Paroles", ""),
                 }
@@ -271,6 +277,52 @@ const GAP: f32 = 16.0;
 const LEAD: f64 = 0.25;
 /// Après un coup de molette, les paroles reprennent le fil d'elles-mêmes.
 const BROWSE: f64 = 3.0;
+/// En haut et en bas, les paroles fondent sur cette hauteur au lieu d'être tranchées au bord.
+const MELT: f32 = 40.0;
+/// Le texte par bandes fines, de plus en plus claires vers le bord. Loin des bords, il se dessine d'un seul tenant.
+fn melt(p: &Painter, r: Rect, q: Rect, s: egui::epaint::TextShape) {
+    const BANDS: usize = 10;
+    let inner = r.shrink2(vec2(0.0, MELT));
+    if inner.top() <= q.top() && q.bottom() <= inner.bottom() {
+        p.add(s);
+        return;
+    }
+    let band = |ys: Rangef, k: f32| {
+        if ys.intersects(q.y_range()) {
+            let mut s = s.clone();
+            s.opacity_factor *= k;
+            p.with_clip_rect(Rect::from_x_y_ranges(r.x_range(), ys).intersect(p.clip_rect()))
+                .add(s);
+        }
+    };
+    band(inner.y_range(), 1.0);
+    let h = MELT / BANDS as f32;
+    for i in 0..BANDS {
+        let k = (i as f32 + 0.5) / BANDS as f32;
+        let k = k * k * (3.0 - 2.0 * k);
+        let d = i as f32 * h;
+        band(Rangef::new(r.top() + d, r.top() + d + h), k);
+        band(Rangef::new(r.bottom() - d - h, r.bottom() - d), k);
+    }
+}
+/// Une ligne trop longue se partage en parts égales : jamais un mot tout seul à la fin.
+fn verse(p: &Painter, s: &str, c: Color32, wrap: f32) -> Arc<Galley> {
+    let lay = |w: f32| p.layout(s.to_owned(), display(BIG), c, w);
+    let g = lay(wrap);
+    let n = g.rows.len();
+    if n < 2 {
+        return g;
+    }
+    let whole: f32 = g.rows.iter().map(|r| r.rect().width()).sum();
+    // Le premier partage qui tient sur autant de lignes ; egui garde la mise en page d'une image à l'autre.
+    [1.04, 1.12, 1.22]
+        .iter()
+        .map(|k| whole / n as f32 * k)
+        .filter(|w| *w < wrap)
+        .map(lay)
+        .find(|g| g.rows.len() <= n && g.size().x <= wrap)
+        .unwrap_or(g)
+}
 impl Verse {
     /// Dessine, et rend l'instant de la ligne cliquée.
     fn draw(
@@ -290,7 +342,7 @@ impl Verse {
             .iter()
             .map(|(_, s)| {
                 let quiet = s.trim().is_empty();
-                (!quiet).then(|| p.layout(s.trim().to_owned(), display(BIG), t.text, wrap))
+                (!quiet).then(|| verse(&p, s.trim(), t.text, wrap))
             })
             .collect();
         // Le haut de chaque ligne, sur toute la chanson. En retrait, une ligne prend moins de place qu'en grand.
@@ -388,16 +440,14 @@ impl Verse {
                     hit = Some(ly[n].0)
                 }
             }
-            // Plus on s'éloigne de la ligne chantée, plus on s'efface ; et rien n'est tranché net au bord.
+            // Plus on s'éloigne de la ligne chantée, plus on s'efface.
             let far = (n as f32 - i as f32).abs();
             let back = if browse {
                 0.75
             } else {
                 (0.68 - 0.07 * (far - 1.0).max(0.0)).max(0.38)
             };
-            let edge =
-                (((q.top() - r.top()).min(r.bottom() - q.bottom()) + 24.0) / 32.0).clamp(0.0, 1.0);
-            let show = (back + (1.0 - back) * k.max(over)) * edge;
+            let show = back + (1.0 - back) * k.max(over);
             if let Some(g) = &lines[n] {
                 let mut s = egui::epaint::TextShape::new(q.min, g.clone(), t.text);
                 if size < 0.999 {
@@ -405,7 +455,7 @@ impl Verse {
                     s.transform(egui::emath::TSTransform::new(at * (1.0 - size), size))
                 }
                 s.opacity_factor *= show;
-                p.add(s);
+                melt(&p, r, q, s);
             } else {
                 // Un passage sans voix : trois points qui se remplissent jusqu'à la reprise.
                 let next = ly.get(n + 1).map_or(ly[n].0, |l| l.0);
@@ -416,10 +466,12 @@ impl Verse {
                     } else {
                         0.0
                     };
+                    let near = (q.center().y - r.top()).min(r.bottom() - q.center().y) / MELT;
                     p.circle_filled(
                         pos2(q.left() + 4.0 + d as f32 * 14.0, q.center().y),
                         3.0 + full,
-                        t.text.gamma_multiply(show * (0.4 + 0.6 * full)),
+                        t.text
+                            .gamma_multiply(show * near.clamp(0.0, 1.0) * (0.4 + 0.6 * full)),
                     );
                 }
             }

@@ -113,7 +113,7 @@ Tab filtre par sorte. Ctrl+K : tout ce qu'on peut faire d'un résultat. Alt+1 à
 
 ## La musique
 
-Un clic sur le morceau dans l'encoche ouvre la pochette et les paroles, si tu les as activées. La ligne chantée est grande et nette, les autres s'atténuent ; un clic sur une ligne y saute, la molette
+Un clic sur le morceau dans l'encoche ouvre la pochette et les paroles, si tu les as activées. Si le site des paroles ne répond pas, Lucarne réessaie toute seule. La ligne chantée est grande et nette, les autres s'atténuent ; un clic sur une ligne y saute, la molette
 relit, et le texte reprend sa place trois secondes après.
 
 ## Glisser vers l'encoche
@@ -179,8 +179,8 @@ Pour les versions publiées, ce sont deux secrets du dépôt GitHub, aux mêmes 
 ## Agents IA
 
 L'encoche suit Claude Code, Codex et Antigravity quand ils travaillent sur le PC : elle prévient quand l'un d'eux t'attend ou a fini, et un clic mène à son terminal. Aucune clé,
-aucun compte. Dans [T3 Code](https://github.com/pingdotgg/t3code), l'annonce dit « Livrable prêt dans T3 Code » ou « En attente de validation », avec un son, même barre cachée ; un clic ramène sa fenêtre,
-ou ouvre sa page si son onglet est derrière un autre. Rien n'est lu de tes conversations. Sous Linux, un agent que Lucarne ne connaît pas y est suivi aussi, sans détail : « À toi dans T3 Code ».
+aucun compte. Dans [T3 Code](https://github.com/pingdotgg/t3code), l'annonce dit « Livrable prêt dans T3 Code » ou « En attente de validation », avec un son, même barre cachée ; un clic ramène la fenêtre
+où il est déjà ouvert, sans jamais en ouvrir une autre. Si son onglet est derrière un autre, Lucarne ramène le navigateur et te le dit : elle ne change pas d'onglet à ta place. Rien n'est lu de tes conversations. Sous Linux, un agent que Lucarne ne connaît pas y est suivi aussi, sans détail : « À toi dans T3 Code ».
 Quand Claude Code demande un accord dans T3 Code, clique sur l'annonce : tu lis la commande entière, puis « Autoriser » ou « Refuser ». T3 Code garde sa propre demande, et la première réponse vaut.
 Une demande trop longue pour être lue en entier se règle dans T3 Code. Un fil réglé sur l'accès complet ne demande jamais rien.
 À allumer dans les réglages, « Agents IA » : quelques lignes s'ajoutent aux réglages de l'agent, et repartent quand tu coupes.

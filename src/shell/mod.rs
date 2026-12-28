@@ -175,7 +175,7 @@ pub(crate) struct View {
     heard: Option<Media>, // tel que reçu ; `media` en est la version lisible
     media: Option<Media>,
     media_pos: (f64, Option<Instant>),
-    lyric: Option<(String, f64)>,
+    lyric: Option<String>,
     lyrics: Arc<Vec<(f64, String)>>,
     lyric_state: u8,
     notifs: Vec<Notif>,
@@ -187,6 +187,7 @@ pub(crate) struct View {
     twice: Option<(crate::twice::Twice, Instant)>, // copié deux fois de suite
     got: Option<Arc<crate::grab::Got>>, // un téléchargement fini
     go_key: String,
+    notif_no: bool,
     locked: bool,
     left: Option<(DateTime<Local>, Option<DateTime<Local>>)>, // le dernier verrouillage : début, fin
     caught: Option<(String, Instant)>, // un lien pour le coffre vient d'être copié : son site, et quand
@@ -872,12 +873,7 @@ impl Shell {
         let pos = d.media_pos.0 + d.media_pos.1.map_or(0.0, |t| t.elapsed().as_secs_f64());
         let i = d.lyrics.partition_point(|l| l.0 <= pos);
         (v.lyrics, v.lyric_state) = (d.lyrics.clone(), d.lyric_state);
-        v.lyric = (i > 0).then(|| {
-            (
-                d.lyrics[i - 1].1.clone(),
-                d.lyrics.get(i).map_or(5.0, |n| n.0 - pos),
-            )
-        });
+        v.lyric = (i > 0).then(|| d.lyrics[i - 1].1.clone());
         v.veil = d.veiled();
         if v.notif_seq != d.notif_seq || v.notifs.len() != d.notifs.len() {
             v.notifs = d.notifs.clone()
@@ -905,6 +901,7 @@ impl Shell {
         follow(&mut v.twice, &d.twice);
         v.got = d.got.clone();
         follow(&mut v.go_key, &d.go_key);
+        v.notif_no = d.notif_no;
         (v.locked, v.left) = (d.locked, d.left);
         v.caught = d.caught.as_ref().map(|c| (c.site.clone(), c.at));
         follow(&mut v.weather, &d.weather);

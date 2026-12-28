@@ -164,7 +164,7 @@ impl Panel for Bluetooth {
                 &p,
                 pos2(card.left() + 40.0, card.center().y + 10.0),
                 Align2::LEFT_CENTER,
-                "Connecté · Cliquer pour les sorties audio",
+                "Connecté · Régler le son",
                 regular(12.0),
                 t.dim.lerp_to_gamma(t.accent, h),
                 w - 104.0,

@@ -268,7 +268,10 @@ impl Hub {
     }
     /// Une tâche cochée part une fois barrée, même si elle a quitté la vue entre-temps.
     fn tick(&mut self, now: bool, cx: &Cx) {
-        let Some((what, _)) = self.ticked.take_if(|x| now || cx.now - x.1 > 0.5) else {
+        let Some((what, _)) = self
+            .ticked
+            .take_if(|x| now || pace().kind == Motion::Off || cx.now - x.1 > 0.5)
+        else {
             return;
         };
         {
@@ -557,7 +560,7 @@ impl Hub {
                 t.dim,
             );
             let q = Rect::from_min_size(c.min + vec2(8.0, 68.0), vec2(200.0, 32.0));
-            if cx.s.get().feeds.is_empty() && cx.chip(ui, q, "Ajouter ton agenda", "hub-agendas") {
+            if cx.s.get().feeds.is_empty() && cx.chip(ui, q, "Ajouter mon agenda", "hub-agendas") {
                 cx.ask(Ask::Link(link::Way::Pick))
             }
             return;
@@ -965,14 +968,19 @@ impl Hub {
         );
         // Cochée : le trait la barre, puis elle s'en va.
         if let Some(t0) = self.ticked.as_ref().filter(|x| x.0 == td.text).map(|x| x.1) {
-            let k = ((cx.now - t0) / 0.25).clamp(0.0, 1.0) as f32;
+            let k = ((cx.now - t0) as f32 * pace().speed / 0.25).clamp(0.0, 1.0);
             let w = width(p, &td.text, regular(13.0)).min(q.width() - 34.0);
             p.hline(
                 q.left() + 30.0..=q.left() + 30.0 + w * k,
                 q.center().y,
                 Stroke::new(1.5, t.accent),
             );
-            ui.ctx().request_repaint();
+            if k < 1.0 {
+                ui.ctx().request_repaint()
+            } else {
+                ui.ctx()
+                    .request_repaint_after_secs((0.51 - (cx.now - t0) as f32).max(0.02))
+            }
         } else if resp.clicked() {
             // La précédente n'attend pas la fin de son trait.
             self.tick(true, cx);
@@ -983,6 +991,7 @@ impl Hub {
         let t = cx.t;
         let p = ui.painter().clone();
         if cx.v.notifs.is_empty() {
+            let off = !cx.v.cfg.notifications;
             text(
                 &p,
                 b.center() - vec2(0.0, 16.0),
@@ -995,7 +1004,11 @@ impl Hub {
                 &p,
                 b.center() + vec2(0.0, 18.0),
                 Align2::CENTER_CENTER,
-                if cx.v.quiet {
+                if off {
+                    "Lucarne n'affiche pas les notifications"
+                } else if cx.v.notif_no {
+                    "Windows ne laisse pas encore Lucarne les lire"
+                } else if cx.v.quiet {
                     "Le silence est activé : rien ne s'affiche ici"
                 } else {
                     "Aucune notification"
@@ -1004,7 +1017,15 @@ impl Hub {
                 t.dim,
             );
             let q = Rect::from_center_size(b.center() + vec2(0.0, 52.0), vec2(168.0, 32.0));
-            if cx.v.quiet && cx.chip(ui, q, "Couper le silence", "notifs-silence") {
+            if off {
+                if cx.chip(ui, q, "Les afficher", "notifs-oui") {
+                    cx.s.set(|c| c.notifications = true)
+                }
+            } else if cx.v.notif_no {
+                if cx.chip(ui, q, "Autoriser", "notifs-accord") {
+                    cx.s.act(Action::SystemSettings("notifications"))
+                }
+            } else if cx.v.quiet && cx.chip(ui, q, "Couper le silence", "notifs-silence") {
                 cx.s.get().quiet = false;
                 cx.s.act(Action::Quiet(false))
             }
@@ -1106,6 +1127,7 @@ impl Hub {
                         }
                         cx.s.act(match &n.code {
                             Some(c) => Action::Secret(crate::vault::Hush::new(c.clone())),
+                            None if n.body.trim().is_empty() => Action::Copy(n.title.clone()),
                             None => Action::Copy(n.body.clone()),
                         });
                         cx.s.toast(if n.code.is_some() {

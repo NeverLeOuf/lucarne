@@ -209,6 +209,10 @@ pub fn text_clip(
         overflow_character: Some('…'),
     };
     let g = p.layout_job(job);
+    // Une pilule qui s'ouvre à peine : pas de « … » posé hors de sa place, le texte vient avec elle.
+    if g.elided && g.size().x > w + 1.0 {
+        return a.anchor_size(pos, Vec2::ZERO);
+    }
     let r = a.anchor_size(pos, g.size());
     p.galley(r.min, g, c);
     r

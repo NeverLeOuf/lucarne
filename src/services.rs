@@ -867,10 +867,14 @@ fn agent() -> ureq::Agent {
         .into()
 }
 
+/// L'attente avant de redemander des paroles restées sans réponse ; elle double à chaque échec.
+const LYRICS: Duration = Duration::from_secs(15);
 /// Météo et paroles, désactivées par défaut. Les autres lectures en ligne : agendas (agendas.rs) et, sous Windows, `update`.
 fn web(s: &S) {
     let ag = agent();
     let (mut song, mut wkey, mut wat) = (String::new(), String::new(), None::<Instant>);
+    // Des paroles restées sans réponse : quand les redemander, et combien attendre la fois d'après.
+    let (mut again, mut gap) = (None::<Instant>, LYRICS);
     loop {
         let town = |d: &Data| {
             if d.cfg.weather {
@@ -933,8 +937,13 @@ fn web(s: &S) {
             .filter(|_| lyr)
             .map(|m| format!("{}\n{}", m.artist, m.title))
             .unwrap_or_default();
-        if key != song {
+        let new = key != song;
+        if new || again.is_some_and(|t| t <= Instant::now()) {
             song = key;
+            again = None;
+            if new {
+                gap = LYRICS
+            }
             {
                 let mut d = s.get();
                 d.lyrics = Default::default();
@@ -946,6 +955,10 @@ fn web(s: &S) {
                     true
                 });
                 let r = lyrics(&ag, &m);
+                if r.is_err() {
+                    again = Some(Instant::now() + gap);
+                    gap = (gap * 2).min(Duration::from_secs(600))
+                }
                 s.update(|d| {
                     d.lyric_state = match &r {
                         Ok(l) if l.is_empty() => 2,
@@ -958,7 +971,11 @@ fn web(s: &S) {
             }
         }
         // Rien à demander tant que ni le morceau ni la ville ne changent.
-        s.pause(Duration::from_secs(60), |d| {
+        let wait = again.map_or(Duration::from_secs(60), |t| {
+            t.saturating_duration_since(Instant::now())
+                .min(Duration::from_secs(60))
+        });
+        s.pause(wait, |d| {
             let key = d
                 .media
                 .as_ref()
@@ -987,6 +1004,15 @@ fn get(ag: &ureq::Agent, url: &str, q: &[(&str, &str)]) -> Result<serde_json::Va
 }
 /// Les cours du jour (Banque centrale européenne), demandés quand on convertit une somme. Seule la table entière est lue :
 /// ni la somme ni les monnaies ne partent.
+/// Redemande les cours tout de suite, et le montre.
+pub fn rates_again(s: &S) {
+    s.update(|d| {
+        (d.rates.bad, d.rates.asked) = (false, None);
+        d.rates.rev += 1;
+        true
+    });
+    rates(s)
+}
 pub fn rates(s: &S) {
     {
         let mut d = s.get();

@@ -45,7 +45,18 @@ pub(super) fn notif_loop(s: &S) {
     let ok = l.RequestAccessAsync().and_then(|a| a.join());
     if !matches!(ok, Ok(Access::Allowed)) {
         eprintln!("lucarne : Windows ne laisse pas lire les notifications ({ok:?})");
-        return;
+        let no = |x: bool| {
+            s.update(|d| {
+                d.notif_no = x;
+                true
+            })
+        };
+        no(true);
+        // L'accord se donne aussi plus tard, dans les paramètres de Windows : il est alors pris sans relancer.
+        while !matches!(l.GetAccessStatus(), Ok(Access::Allowed)) {
+            std::thread::sleep(Duration::from_secs(15))
+        }
+        no(false)
     }
     // Une application sans paquet du Store n'est pas toujours prévenue : dans ce cas, un coup d'œil de temps en temps.
     let told = l

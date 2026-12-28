@@ -133,9 +133,9 @@ fn tiles(ui: &mut Ui, at: Pos2, w: f32, cx: &mut Cx) {
             ic::BELL_SLASH,
             "Silence",
             if cx.v.quiet {
-                "Notifs en attente"
+                "Notifications en attente"
             } else {
-                "Notifs affichées"
+                "Notifications affichées"
             }
             .into(),
             cx.v.quiet,

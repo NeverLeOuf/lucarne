@@ -1437,6 +1437,9 @@ impl Pill {
                 }
                 Cell::Media => {
                     let (a, b) = cx.v.media_line();
+                    if let Some(n) = cx.v.next_line() {
+                        p.ctx().request_repaint_after_secs(n)
+                    }
                     let (art, valid_len, live) =
                         cx.v.media
                             .as_ref()

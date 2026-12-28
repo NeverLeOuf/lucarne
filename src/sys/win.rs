@@ -1664,6 +1664,8 @@ pub fn act(s: &S, a: Action) -> Result<(), String> {
                 "wifi" => "ms-settings:network-status",
                 "bluetooth" => "ms-settings:bluetooth",
                 "sound" => "ms-settings:sound",
+                "night" => "ms-settings:nightlight",
+                "notifications" => "ms-settings:privacy-notifications",
                 _ => "ms-settings:",
             },
             None,

@@ -13,7 +13,7 @@ pub(crate) const KEYS: [(char, &str, &str); 8] = [
     ('O', "Régler Lucarne", ic::GEAR_SIX),
 ];
 /// Ce qui se fait sans lettre.
-pub(super) const GESTURES: [(&str, &str, &str); 5] = [
+pub(super) const GESTURES: [(&str, &str, &str); 4] = [
     ("Ouvrir la palette", "Alt+Espace", ic::MAGNIFYING_GLASS),
     (
         "Toutes tes applications",
@@ -25,7 +25,6 @@ pub(super) const GESTURES: [(&str, &str, &str); 5] = [
         "Copier deux fois",
         ic::COPY,
     ),
-    ("Ouvrir l'icône n° 1 à 9", "Meta+1 à 9", ic::APP_WINDOW),
     (
         "Rappeler la barre cachée",
         "Pousser contre le bord",
