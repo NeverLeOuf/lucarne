@@ -211,7 +211,7 @@ Si rien ne peut recevoir le texte, il reste copié et l'encoche le dit. Une appl
 
 ## Limites connues
 
-**0.28.0** : pas encore publiée ; essayée par tests et rendus hors écran. Windows : compilé seulement.
+**0.28.0** : pas encore publiée ; installée sur un PC KDE. Barre rendue après un arrêt brutal : essayée pour de vrai. Collage : essayé dans un KWin à part (`scripts/essai-collage.sh`), en AZERTY et en Bépo. Windows : compilé seulement.
 
 - Collage par Entrée : xterm et quelques vieux terminaux n'ont pas de raccourci sûr, Lucarne y copie seulement. Sous Windows, une fenêtre lancée en administrateur refuse ses touches.
 - La barre rendue après un arrêt brutal ne l'est pas si la sentinelle (« lucarne-garde ») est tuée aussi : `lucarne kde`, ou relancer Lucarne, la remet.

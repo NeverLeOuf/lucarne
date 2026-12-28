@@ -121,6 +121,20 @@ pub fn press(_: &str, shift: bool) -> bool {
 mod tests {
     use super::*;
     use xkbcommon::xkb;
+    /// Dans un KWin à part, jamais dans la vraie session : « scripts/essai-collage.sh ».
+    #[test]
+    #[ignore]
+    fn colle_pour_de_vrai() {
+        let Ok(how) = std::env::var("LUCARNE_ESSAI_COLLAGE") else {
+            return;
+        };
+        assert!(ready(), "KWin n'accorde pas les touches");
+        crate::sys::copy("collé pour de vrai").expect("copie");
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        assert!(press("", how == "maj"));
+        // La copie vit avec ce programme : le temps d'être lue.
+        std::thread::sleep(std::time::Duration::from_secs(2));
+    }
     #[test]
     fn la_touche_v() {
         let c = xkb::Context::new(xkb::CONTEXT_NO_FLAGS);
