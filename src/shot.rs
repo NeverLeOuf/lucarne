@@ -151,6 +151,7 @@ fn agents(kind: &str) -> crate::agents::Agents {
         pid: None,
         pids: vec![],
         tab: None,
+        t3: kind == "t3",
     };
     let works = agent("Codex", "/x/site-web", Phase::Works, "", 12);
     let waits = agent(
@@ -165,16 +166,26 @@ fn agents(kind: &str) -> crate::agents::Agents {
         "travaille" => vec![works],
         "attend" => vec![waits],
         "fini" => vec![done],
+        "t3" => vec![agent("Claude Code", "/x/lucarne", Phase::Done, "", 0)],
         _ => vec![works, done, waits],
     };
     Agents {
-        news: (kind == "fini").then(|| News {
-            title: "Antigravity a terminé".into(),
-            body: "notes".into(),
+        news: match kind {
+            "fini" => Some(("Antigravity a terminé", "notes", "Antigravity")),
+            "t3" => Some((
+                "Livrable prêt dans T3 Code",
+                "Claude · lucarne",
+                "Claude Code",
+            )),
+            _ => None,
+        }
+        .map(|(title, body, from)| News {
+            title: title.into(),
+            body: body.into(),
             phase: Phase::Done,
-            from: "Antigravity".into(),
+            from: from.into(),
         }),
-        seq: (kind == "fini") as u64,
+        seq: matches!(kind, "fini" | "t3") as u64,
         list,
         awake: true,
     }
@@ -182,7 +193,7 @@ fn agents(kind: &str) -> crate::agents::Agents {
 
 /// `scene` : nom de panneau (search, hub…), « welcome:fait » (gestes accomplis), « welcome:1 » à « 3 » (étapes de la suite), « welcome:vrai » (toute l'entrée en scène), « search:texte », « media », « files », « tasks:demo »…
 /// Options : `--cfg={"split":true}` (réglages), `--mouse=x,y` (curseur posé dès la trentième image), `--film`,
-/// `--taille=largeur,hauteur`, `--scroll=pixels`, `--agendas` (deux agendas en ligne), `--foule` (120 notifications), `--zone` (icônes de notification), `--bureaux` (quatre bureaux), `--agents=travaille|attend|fini|tout` (agents IA), `--flou` (imite le flou du compositeur), `--fenetre=x,y,largeur,hauteur` (une fenêtre derrière la barre).
+/// `--taille=largeur,hauteur`, `--scroll=pixels`, `--agendas` (deux agendas en ligne), `--foule` (120 notifications), `--zone` (icônes de notification), `--bureaux` (quatre bureaux), `--agents=travaille|attend|fini|t3|tout` (agents IA), `--flou` (imite le flou du compositeur), `--fenetre=x,y,largeur,hauteur` (une fenêtre derrière la barre).
 pub fn run(args: &[String]) -> Result<(), String> {
     let scene = args.first().map_or("bar", |s| s.as_str());
     let out = args.get(1).cloned().unwrap_or("lucarne.png".into());

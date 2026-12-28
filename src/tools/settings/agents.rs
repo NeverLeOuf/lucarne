@@ -60,7 +60,7 @@ impl Card {
                 t,
                 "Suivre mes agents dans l'encoche",
                 &format!(
-                    "{} : l'encoche dit quand il travaille, a fini ou t'attend. Rien ne quitte ce PC.",
+                    "{} : l'encoche dit quand il travaille, a fini ou t'attend, dans un terminal comme dans T3 Code. Rien ne quitte ce PC.",
                     who.join(", ")
                 ),
                 |ui| {

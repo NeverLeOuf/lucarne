@@ -18,7 +18,7 @@ impl Say {
 #[derive(Default)]
 pub(super) struct Seen(Vec<(String, DateTime<Local>)>);
 impl Seen {
-    fn has(&self, a: &Agent) -> bool {
+    pub fn has(&self, a: &Agent) -> bool {
         self.0.iter().any(|(i, at)| *i == a.id && *at == a.since)
     }
     fn add(&mut self, a: &Agent) {
@@ -34,7 +34,7 @@ impl Seen {
             .iter()
             .filter(|a| matches!(a.phase, Phase::Waits | Phase::Done))
         {
-            if a.window(&v.windows).is_some_and(|w| w.active) {
+            if a.watched(&v.windows) {
                 self.add(a)
             }
         }
@@ -271,10 +271,13 @@ impl Panel for Agents {
                 f if f.is_empty() => x.who.clone(),
                 f => format!("{} · {f}", x.who),
             };
-            let sub = match x.note.as_str() {
+            let mut sub = match x.note.as_str() {
                 "" => ago(now, x.since),
                 n => format!("{n}, {}", ago(now, x.since)),
             };
+            if x.t3 && x.id != "t3" {
+                sub = format!("{} · {sub}", crate::agents::t3::NAME)
+            }
             if row(ui, &p, q, ("agent", i), &name, &sub, (state, c), &t).clicked() {
                 go = Some(x.id.clone())
             }

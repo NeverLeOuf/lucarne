@@ -8,6 +8,8 @@ const REMIND: Duration = Duration::from_secs(12);
 /// Ce que dure une notification à l'écran, et le temps qu'elle peut attendre qu'il se libère.
 const HOLD: f32 = 7.0;
 const LATE: f32 = 180.0;
+/// Une annonce d'agent reste un peu plus : elle demande souvent un geste.
+const NEWS: f32 = 8.0;
 const UNDO: &str = "Annuler";
 #[derive(Clone, Debug, PartialEq)]
 enum Mode {
@@ -63,10 +65,11 @@ pub(super) const WIDE: f32 = 440.0;
 
 /// Ce qui entoure l'encoche au moment où elle choisit quoi dire.
 pub(super) struct Around {
-    pub busy: bool,  // un panneau est ouvert
-    pub seen: bool,  // la barre est à l'écran
-    pub blind: bool, // un panneau ou un plein écran tient sa place
-    pub read: bool,  // la liste des notifications est sous les yeux
+    pub busy: bool,   // un panneau est ouvert
+    pub seen: bool,   // la barre est à l'écran
+    pub blind: bool,  // un panneau ou un plein écran tient sa place
+    pub read: bool,   // la liste des notifications est sous les yeux
+    pub agents: bool, // celle des agents
 }
 pub(super) struct Pill {
     mode: Mode,
@@ -88,6 +91,7 @@ pub(super) struct Pill {
     dev_at: Option<(Instant, String, Option<u8>)>,
     done: Option<(Instant, bool)>,
     news: (u64, Option<Instant>), // dernière annonce d'un agent, et quand
+    news_due: Option<Instant>,    // elle attend son tour, comme une notification
     pub seen: agents::Seen,
     pub stash_n: usize,
     pub cell: Option<Cell>,
@@ -120,6 +124,7 @@ impl Default for Pill {
             dev_at: None,
             done: None,
             news: (0, None),
+            news_due: None,
             seen: Default::default(),
             stash_n: usize::MAX,
             cell: None,
@@ -177,6 +182,7 @@ impl Pill {
     #[cfg(test)]
     pub fn hush(&mut self) {
         (self.notif_at, self.notif_due, self.flash, self.vol_at) = (None, None, None, None);
+        self.news_due = None;
         (self.news.1, self.code_at, self.dev_at, self.done) = (None, None, None, None)
     }
     /// Dit une fois ce qui attend encore.
@@ -193,6 +199,7 @@ impl Pill {
             seen,
             blind,
             read,
+            agents: listed,
         }: Around,
     ) {
         self.osd = cfg!(target_os = "linux") && v.cfg.hide_taskbar;
@@ -259,7 +266,7 @@ impl Pill {
         }
         self.dev = Some(dev);
         if v.agents.seq != self.news.0 {
-            self.news = (v.agents.seq, Some(Instant::now()))
+            (self.news, self.news_due) = ((v.agents.seq, Some(Instant::now())), None)
         }
         self.seen.look(v);
         if self.code_for.0 != v.asked || self.code_for.1 != v.wanted {
@@ -271,13 +278,28 @@ impl Pill {
             let m = (e.at - now).num_seconds();
             (-300..=1800).contains(&m)
         });
-        let m = if fresh(self.notif_at, if code { 30.0 } else { HOLD }).is_some() {
+        let noted = fresh(self.notif_at, if code { 30.0 } else { HOLD }).is_some();
+        // Une annonce d'agent attend elle aussi son tour, et tombe s'il a repris ou si sa fenêtre a été regardée.
+        let holds = v.agents.news.as_ref().is_some_and(|n| {
+            let mut l = v.agents.list.iter();
+            l.any(|a| a.id == n.from && a.phase == n.phase && !self.seen.has(a))
+        });
+        if listed || !holds {
+            (self.news.1, self.news_due) = (None, None)
+        } else if (blind || noted) && fresh(self.news.1, NEWS).is_some() {
+            self.news_due = self.news.1.take()
+        } else if !(blind || noted)
+            && let Some(t) = self.news_due.take()
+        {
+            self.news.1 = (t.elapsed().as_secs_f32() < LATE).then(Instant::now)
+        }
+        let m = if noted {
             Mode::Notif
         } else if let Some(n) = v
             .agents
             .news
             .as_ref()
-            .filter(|_| fresh(self.news.1, 8.0).is_some())
+            .filter(|_| fresh(self.news.1, NEWS).is_some())
         {
             Mode::Agent(Box::new(n.clone()))
         } else if let Some((s, undo)) = v.said() {

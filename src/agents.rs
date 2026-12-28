@@ -2,6 +2,7 @@
 //! L'agent prévient lui-même : son « hook » lance `lucarne agent …`, qui pose un petit fichier d'état, puis sonne la barre.
 //! Rien n'est sondé tant qu'aucun agent ne tourne, et aucun texte échangé avec l'agent n'est gardé.
 pub mod link;
+pub mod t3;
 use crate::state::*;
 use chrono::{DateTime, Duration as Span, Local};
 use link::Kind;
@@ -39,6 +40,8 @@ pub struct Agent {
     pub pid: Option<(u32, u64)>,
     pub pids: Vec<u32>, // lui, puis ses parents : l'un d'eux possède la fenêtre
     pub tab: Option<[String; 3]>, // onglet de Konsole : service, fenêtre, session
+    #[serde(default)]
+    pub t3: bool, // lancé par T3 Code : sa fenêtre est la sienne
 }
 impl Agent {
     /// Le nom du dossier, assez pour reconnaître le projet.
@@ -53,6 +56,9 @@ impl Agent {
     }
     /// Sa fenêtre : celle du parent le plus proche. Un terminal en ouvre souvent plusieurs, le titre départage.
     pub fn window<'a>(&self, wins: &'a [Win]) -> Option<&'a Win> {
+        if self.t3 {
+            return t3::window(&self.folder(), wins);
+        }
         let pid = self
             .pids
             .iter()
@@ -67,6 +73,11 @@ impl Agent {
         named(&self.folder())
             .or_else(|| named(self.short()))
             .or_else(|| mine().next())
+    }
+    /// Sa réponse est déjà sous les yeux. Dans T3 Code, seulement si c'est bien son projet qui est ouvert.
+    pub fn watched(&self, wins: &[Win]) -> bool {
+        self.window(wins)
+            .is_some_and(|w| w.active && (!self.t3 || t3::on(&self.folder(), w)))
     }
     /// Il garde le PC éveillé : au travail, ou en attente depuis peu. Sans nouvelles depuis trois heures, il est oublié.
     fn busy(&self, now: DateTime<Local>) -> bool {
@@ -172,6 +183,13 @@ pub fn run(s: &S) {
     let mut first = true;
     let mut held = None;
     let mut procs = Procs::default();
+    #[cfg(target_os = "linux")]
+    {
+        let s2 = s.clone();
+        crate::guard::service("t3", move || t3::follow(&s2));
+    }
+    // T3 Code au travail, et si la personne a choisi de suivre ses agents.
+    let (mut me, mut follows) = (None, None);
     loop {
         let seen = STIR.load(SeqCst);
         let now = Local::now();
@@ -186,23 +204,38 @@ pub fn run(s: &S) {
                 list.push(a)
             }
         }
+        let t3 = t3::busy();
+        if t3.is_none() {
+            follows = None
+        }
+        let t3 = t3.filter(|_| *follows.get_or_insert_with(|| link::all().iter().any(|l| l.on)));
+        me = t3::stand_in(me, t3, &list, now);
+        list.extend(me.clone());
+        let polite = t3.is_some_and(|t| now - t < t3::POLITE);
         let want = s.get().cfg.agents_awake && list.iter().any(|a| a.busy(now));
         if held != Some(want) && (held.is_some() || want) {
             // Refusé par le système : nouvel essai au prochain passage.
             held = Some(crate::sys::stay(want) && want)
         }
         let (busy, any) = (list.iter().any(|a| a.busy(now)), !list.is_empty());
+        let mut told = false;
         change(s, |a, d| {
+            let seq = a.seq;
             for x in &list {
                 if let Some(n) = news(&a.list, x, &d.windows).filter(|_| !first) {
                     a.tell(n, d.quiet)
                 }
             }
             (a.list, a.awake) = (list, held == Some(true));
+            told = a.seq != seq
         });
+        if told {
+            crate::haptic::play(crate::haptic::Cue::Notice)
+        }
         first = false;
         // Un agent au travail : un coup d'œil de temps en temps, au cas où il disparaîtrait sans prévenir.
         let nap = match (busy, any) {
+            _ if polite => 2,
             (true, _) => 15,
             (_, true) => 60,
             _ => 600,
@@ -217,17 +250,34 @@ pub fn run(s: &S) {
 fn news(old: &[Agent], a: &Agent, wins: &[Win]) -> Option<News> {
     let was = old.iter().find(|o| o.id == a.id);
     let fresh = was.is_none_or(|o| (o.phase, o.since) != (a.phase, a.since));
-    if !fresh || a.window(wins).is_some_and(|w| w.active) {
+    if !fresh || a.watched(wins) {
         return None;
     }
     let title = match a.phase {
+        Phase::Waits if a.t3 => match a.note.as_str() {
+            n if n.starts_with("Une question") => "Une question dans T3 Code".into(),
+            n if n.starts_with("Demande") || n.starts_with("Un plan") => {
+                "En attente de validation".into()
+            }
+            _ => format!("{} t'attend dans T3 Code", a.short()),
+        },
+        // Personne n'a dit si c'est fini ou si une question attend : les deux se lisent au même endroit.
+        Phase::Done if a.id == "t3" => "À toi dans T3 Code".into(),
+        Phase::Done if a.t3 => "Livrable prêt dans T3 Code".into(),
         Phase::Waits => format!("{} t'attend", a.who),
         Phase::Done => format!("{} a terminé", a.who),
         _ => return None,
     };
     Some(News {
         title,
-        body: if a.note.is_empty() {
+        body: if a.t3 {
+            // Plusieurs agents y travaillent côte à côte : dire lequel, et où.
+            [a.short(), &a.folder()]
+                .into_iter()
+                .filter(|x| !x.is_empty() && a.id != "t3")
+                .collect::<Vec<_>>()
+                .join(" · ")
+        } else if a.note.is_empty() {
             a.folder()
         } else {
             a.note.clone()
@@ -243,11 +293,19 @@ pub fn show(s: &S, a: &Agent, wins: &[Win]) -> bool {
         crate::services::spawn("onglet", move || crate::sys::konsole_tab(&t))
     }
     let w = a.window(wins).map(|w| w.id.clone());
-    let ok = w.is_some();
     if let Some(id) = w {
-        s.act(Action::Focus(id))
+        s.act(Action::Focus(id));
+        return true;
     }
-    ok
+    if a.t3 {
+        // Son onglet est derrière un autre, ou fermé : la page s'ouvre.
+        let s = s.clone();
+        crate::services::spawn("t3-ouvre", move || match t3::address() {
+            Some(u) => s.act(Action::Url(u)),
+            _ => s.toast("T3 Code n'est plus ouvert"),
+        })
+    }
+    a.t3
 }
 
 // ---------- les processus ----------
@@ -483,6 +541,7 @@ fn note(
     // Suivi à la main, le programme qui appelle n'est pas forcément celui qui travaille.
     let own = up.iter().position(|x| !shell(&x.1)).unwrap_or(0);
     let env = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
+    let t3 = t3::hosts(&up);
     let a = Agent {
         id: id.into(),
         who: who.into(),
@@ -499,7 +558,9 @@ fn note(
         tab: env("KONSOLE_DBUS_SERVICE")
             .zip(env("KONSOLE_DBUS_WINDOW"))
             .zip(env("KONSOLE_DBUS_SESSION"))
-            .map(|((a, b), c)| [a, b, c]),
+            .map(|((a, b), c)| [a, b, c])
+            .filter(|_| !t3),
+        t3,
     };
     let quiet = same.is_some();
     save_private(&p, &a);
@@ -531,6 +592,7 @@ mod tests {
             pid: None,
             pids: vec![30, 20, 10],
             tab: None,
+            t3: false,
         }
     }
     #[test]
@@ -650,6 +712,29 @@ mod tests {
             news(&[works], &waits, &[win(10, "term", true)]),
             None,
             "déjà sous les yeux"
+        );
+        // Dans T3 Code : ce qui est prêt, qui et où ; rien si ce projet est déjà ouvert devant soi.
+        let mut t3 = Agent {
+            t3: true,
+            ..agent("b", Phase::Done)
+        };
+        let page = |t: &str| {
+            [win(
+                5,
+                &format!("{t} / Essai - T3 Code (Beta) – Helium"),
+                true,
+            )]
+        };
+        let n = news(&[], &t3, &page("autre")).unwrap();
+        assert_eq!(
+            (n.title.as_str(), n.body.as_str()),
+            ("Livrable prêt dans T3 Code", "Claude · lucarne")
+        );
+        assert_eq!(news(&[], &t3, &page("lucarne")), None);
+        (t3.phase, t3.note) = (Phase::Waits, "Demande ton accord : Bash".into());
+        assert_eq!(
+            news(&[], &t3, &[]).unwrap().title,
+            "En attente de validation"
         );
         // Le parent le plus proche d'abord, puis le titre.
         let wins = [

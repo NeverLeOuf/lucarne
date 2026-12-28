@@ -1206,6 +1206,7 @@ impl Shell {
             seen: !self.vis_of(Slot::Pill).hidden,
             blind: full || self.v.zen || self.opened() == Some(Slot::Pill),
             read: self.open == Open::Hub && self.pieces.hub.tab == hub::NOTIFS,
+            agents: self.open == Open::Agents,
         };
         self.pieces.pill.update(&self.v, now, &ctx, around);
         let pw = self.lend(|pieces, cx| pieces.pill.width(&p, cx));
@@ -2744,6 +2745,7 @@ mod essais {
             pid: None,
             pids: vec![7],
             tab: None,
+            t3: false,
         };
         b.s.get().windows[1].pid = 7;
         let put = |b: &Banc, a: &Agent, news: Option<News>, seq| {
@@ -2822,6 +2824,7 @@ mod essais {
                 pid: None,
                 pids: vec![],
                 tab: None,
+                t3: false,
             }],
             ..Default::default()
         });

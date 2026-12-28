@@ -140,7 +140,9 @@ Pour les versions publiées, ce sont deux secrets du dépôt GitHub, aux mêmes 
 ## Agents IA
 
 L'encoche suit Claude Code, Codex et Antigravity quand ils travaillent sur le PC : elle prévient quand l'un d'eux t'attend ou a fini, et un clic mène à son terminal. Aucune clé,
-aucun compte. À allumer dans les réglages, « Agents IA » : quelques lignes s'ajoutent aux réglages de l'agent, et repartent quand tu coupes.
+aucun compte. Dans [T3 Code](https://github.com/pingdotgg/t3code), l'annonce dit « Livrable prêt dans T3 Code » ou « En attente de validation », avec un son, même barre cachée ; un clic ramène sa fenêtre,
+ou ouvre sa page si son onglet est derrière un autre. Rien n'est lu de tes conversations. Sous Linux, un agent que Lucarne ne connaît pas y est suivi aussi, sans détail : « À toi dans T3 Code ».
+À allumer dans les réglages, « Agents IA » : quelques lignes s'ajoutent aux réglages de l'agent, et repartent quand tu coupes.
 Un autre outil peut se signaler avec `lucarne agent start|wait|done|end "Nom" "détail"`.
 
 ## Régler
