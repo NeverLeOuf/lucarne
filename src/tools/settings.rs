@@ -21,8 +21,11 @@ pub struct Settings {
     msg: Option<(String, bool)>,
     root: String,
     feed: String,
+    guide: Option<crate::agendas::Guide>, // le mode d'emploi ouvert
+    naming: Option<(String, String)>,     // l'agenda qu'on renomme : son adresse, son nom
     agents: agents::Card,
     brain: super::brain::Brain,
+    fonts: Option<super::typo::Picker>, // le choix d'une police, ouvert
     page: usize,
     deep: bool,
     #[cfg_attr(windows, allow(dead_code))]
@@ -40,8 +43,11 @@ impl Settings {
             msg: None,
             root: String::new(),
             feed: String::new(),
+            guide: None,
+            naming: None,
             agents: Default::default(),
             brain: Default::default(),
+            fonts: None,
             page: 0,
             deep: false,
             asked: false,
@@ -67,6 +73,14 @@ impl Settings {
         });
     }
     /// Ouvert sur une page : « lucarne settings apparence ».
+    /// Échap dans le choix d'une police revient aux réglages au lieu de tout fermer.
+    pub fn back(&mut self) -> bool {
+        if self.fonts.take().is_none() {
+            return false;
+        }
+        self.s.get().font_try = None;
+        true
+    }
     pub fn at(s: &S, page: &str) -> Settings {
         let mut o = Settings::new(s);
         if let Some(i) = PAGES
@@ -74,6 +88,9 @@ impl Settings {
             .position(|p| p.to_lowercase() == page.to_lowercase())
         {
             (o.page, o.deep) = (i, true)
+        }
+        if page == "polices" {
+            o.fonts = Some(Default::default())
         }
         o
     }
@@ -161,7 +178,6 @@ pub fn preset_art(p: &Painter, s: Rect, t: &Theme, i: usize) {
         match i {
             BARE => &[(Bit::Notch, 0.5, true), (Bit::Apps, 0.5, false)],
             FLUID => &[
-                (Bit::Words, 0.0, true),
                 (Bit::Notch, 0.5, true),
                 (Bit::Buttons, 1.0, true),
                 (Bit::Apps, 0.5, false),
@@ -399,6 +415,10 @@ fn tile(
     );
     resp
 }
+/// Largeur d'un champ où l'on colle une adresse, son bouton « Ajouter » à côté.
+fn field_w(ui: &Ui) -> f32 {
+    (ui.available_width() - 124.0).clamp(180.0, 440.0)
+}
 /// Les barres toutes prêtes, en images ; ce que chacune fait s'écrit dessous. `big` : seules sur leur page, par deux.
 fn preset_tiles(ui: &mut Ui, t: &Theme, art: &Theme, c: &mut Config, big: bool) {
     let now = c.preset_now();
@@ -436,7 +456,7 @@ fn preset_tiles(ui: &mut Ui, t: &Theme, art: &Theme, c: &mut Config, big: bool) 
                 if r.hovered() {
                     seen = Some(*i)
                 }
-                if r.clicked() && now != Some(*i) {
+                if r.clicked() {
                     c.choose(*i)
                 }
             }
@@ -766,6 +786,16 @@ impl Settings {
         // Repart toujours de l'état courant : la barre épingle aussi des applications.
         self.c = self.s.get().cfg.clone();
         let before = self.c.clone();
+        if let Some(f) = &mut self.fonts {
+            if f.ui(ui, &t, &self.s, &mut self.c, panel) {
+                self.fonts = None
+            }
+            if self.c != before {
+                self.s.set(|c| c.adopt(&before, &self.c));
+                ui.ctx().request_repaint();
+            }
+            return;
+        }
         // Deux niveaux : l'essentiel en images, ou tout. Une page demandée par son nom s'ouvre quoi qu'il en soit.
         let mut all = self.c.expert || self.deep;
         ui.horizontal(|ui| {
@@ -975,7 +1005,7 @@ impl Settings {
             ui,
             t,
             "Revoir l'accueil",
-            "Les styles et la recherche, à essayer de nouveau. Les astuces reviennent aussi.",
+            "Les deux gestes et la configuration, à revoir. Les astuces reviennent aussi.",
             |ui| {
                 if button(ui, "", "Revoir", false, t).clicked() {
                     self.c.welcomed = false;
@@ -1524,6 +1554,17 @@ impl Settings {
             line(
                 ui,
                 t,
+                "Police",
+                "Cinq polices choisies pour l'écran, et toutes celles du PC.",
+                |ui| {
+                    if button(ui, ic::TEXT_AA, self.c.font.name(), false, t).clicked() {
+                        self.fonts = Some(Default::default())
+                    }
+                },
+            );
+            line(
+                ui,
+                t,
                 "Matière",
                 if self.c.frost && self.c.liquid {
                     "Le fond d'écran se courbe sur les bords, comme sous une goutte. Devant une fenêtre, un simple flou."
@@ -1614,6 +1655,50 @@ impl Settings {
                             &[("Lente", on(0)), ("Normale", on(1)), ("Rapide", on(2))],
                         ) {
                             self.c.pace = v[i]
+                        }
+                    },
+                );
+            }
+        });
+        card(ui, t, "Sons", |ui| {
+            use crate::haptic::{Cue, try_on};
+            let o = [Feel::Silk, Feel::Tactile, Feel::Silent];
+            let say = match self.c.feel {
+                Feel::Silk => "Ronds et lointains, comme étouffés par un tissu.",
+                Feel::Tactile => "Courts et boisés, comme une touche sous le doigt.",
+                Feel::Silent => "Lucarne ne fait aucun bruit.",
+            };
+            line(ui, t, "Toucher", say, |ui| {
+                let now = self.c.feel;
+                if let Some(i) = choice(
+                    ui,
+                    t,
+                    &[
+                        ("Soie", now == o[0]),
+                        ("Tactile", now == o[1]),
+                        ("Silencieux", now == o[2]),
+                    ],
+                ) {
+                    self.c.feel = o[i];
+                    try_on(Cue::Notice, o[i], self.c.feel_volume)
+                }
+            });
+            if self.c.feel != Feel::Silent {
+                line(
+                    ui,
+                    t,
+                    "Volume des effets",
+                    "Curseurs, notifications, codes et minuteur. Sous de la musique, les curseurs se taisent.",
+                    |ui| {
+                        if button(ui, "", "Écouter", false, t).clicked() {
+                            try_on(Cue::Done, self.c.feel, self.c.feel_volume)
+                        }
+                        ui.add_space(8.0);
+                        let (r, _) = ui.allocate_exact_size(vec2(170.0, 30.0), Sense::hover());
+                        if let Some(v) =
+                            slider(ui, r, self.c.feel_volume, ic::SPEAKER_HIGH, t, "effets")
+                        {
+                            self.c.feel_volume = v
                         }
                     },
                 );
@@ -1782,7 +1867,7 @@ impl Settings {
         let s = self.s.clone();
         let feeds = s.get().feeds.clone();
         card(ui, t, "Agendas en ligne", |ui| {
-            ui.label(RichText::new("Tes rendez-vous s'affichent dans Lucarne, en lecture seule. Relus tous les quarts d'heure, sans rien envoyer.").font(regular(12.0)).color(t.dim));
+            ui.label(RichText::new("Tous tes agendas dans une seule journée, en lecture seule. Relus tous les quarts d'heure, sans rien envoyer.").font(regular(12.0)).color(t.dim));
             for f in &feeds {
                 let r = s
                     .get()
@@ -1810,41 +1895,78 @@ impl Settings {
                     }
                 };
                 ui.horizontal(|ui| {
-                    let (q, _) = ui.allocate_exact_size(vec2(12.0, 32.0), Sense::hover());
+                    let (q, dot) = ui.allocate_exact_size(vec2(24.0, 32.0), Sense::click());
                     ui.painter()
-                        .circle_filled(q.center(), 5.0, feed_color(f.hue, t));
-                    line(
-                        ui,
-                        t,
-                        if f.name.is_empty() { "Agenda" } else { &f.name },
-                        &say,
-                        |ui| {
-                            let (mut on, mut gone) = (f.on, false);
-                            gone |= button(ui, ic::TRASH, "", false, t)
-                                .on_hover_text("Retirer de Lucarne")
-                                .clicked();
-                            if toggle(ui, &mut on, t).changed() || gone {
+                        .circle_filled(q.center(), 6.0, feed_color(f.hue, t));
+                    if dot
+                        .on_hover_cursor(CursorIcon::PointingHand)
+                        .on_hover_text("Changer de couleur")
+                        .clicked()
+                    {
+                        if let Some(x) = s.get().feeds.iter_mut().find(|x| x.url == f.url) {
+                            x.hue = crate::agendas::next_hue(x.hue)
+                        }
+                        crate::agendas::changed(&s)
+                    }
+                    let from = crate::agendas::source(&f.url);
+                    let say = if from == f.label() || from == "Agenda" {
+                        say
+                    } else {
+                        format!("{from}. {say}")
+                    };
+                    line(ui, t, f.label(), &say, |ui| {
+                        let (mut on, mut gone) = (f.on, false);
+                        gone |= button(ui, ic::TRASH, "", false, t)
+                            .on_hover_text("Retirer de Lucarne")
+                            .clicked();
+                        if button(ui, ic::PENCIL_SIMPLE, "", false, t)
+                            .on_hover_text("Renommer")
+                            .clicked()
+                        {
+                            self.naming = Some((f.url.clone(), f.label().to_owned()))
+                        }
+                        if toggle(ui, &mut on, t).changed() || gone {
+                            {
+                                let mut d = s.get();
+                                if gone {
+                                    d.feeds.retain(|x| x.url != f.url)
+                                } else if let Some(x) = d.feeds.iter_mut().find(|x| x.url == f.url)
                                 {
-                                    let mut d = s.get();
-                                    if gone {
-                                        d.feeds.retain(|x| x.url != f.url)
-                                    } else if let Some(x) =
-                                        d.feeds.iter_mut().find(|x| x.url == f.url)
-                                    {
-                                        x.on = on
-                                    }
+                                    x.on = on
                                 }
-                                crate::agendas::changed(&s);
                             }
-                        },
-                    );
+                            crate::agendas::changed(&s);
+                        }
+                    });
                 });
+            }
+            if let Some((url, name)) = &mut self.naming {
+                let mut end = false;
+                ui.horizontal(|ui| {
+                    let e = ui.add(
+                        TextEdit::singleline(name)
+                            .char_limit(40)
+                            .desired_width(field_w(ui))
+                            .margin(Margin::symmetric(8, 8))
+                            .background_color(t.raised)
+                            .hint_text("Perso, Travail, Famille…"),
+                    );
+                    end = button(ui, ic::CHECK, "Renommer", false, t).clicked()
+                        || (e.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)));
+                });
+                if end {
+                    if let Some(x) = s.get().feeds.iter_mut().find(|x| x.url == *url) {
+                        x.name = name.trim().into()
+                    }
+                    crate::agendas::changed(&s);
+                    self.naming = None
+                }
             }
             ui.horizontal(|ui| {
                 let e = ui.add(
                     TextEdit::singleline(&mut self.feed)
                         .password(true)
-                        .desired_width(300.0)
+                        .desired_width(field_w(ui))
                         .margin(Margin::symmetric(8, 8))
                         .background_color(t.raised)
                         .hint_text("Colle ici l'adresse iCal"),
@@ -1861,27 +1983,39 @@ impl Settings {
                     };
                 }
             });
-            line(
-                ui,
-                t,
-                "Google Agenda",
-                "Sur la page qui s'ouvre : ton agenda dans la colonne de gauche, « Intégrer l'agenda », puis copie l'« Adresse secrète au format iCal ». Elle vaut un mot de passe : ne la donne à personne.",
-                |ui| {
-                    if button(ui, "", "Ouvrir la page", false, t).clicked()
-                        && let Err(e) = crate::sys::open(std::path::Path::new(
-                            "https://calendar.google.com/calendar/u/0/r/settings",
-                        ))
-                    {
-                        self.msg = Some((e, true))
+            ui.horizontal(|ui| {
+                let say = RichText::new("Où trouver l'adresse ?")
+                    .font(regular(12.0))
+                    .color(t.dim);
+                ui.add_sized(vec2(140.0, 36.0), Label::new(say));
+                for g in crate::agendas::Guide::ALL {
+                    if button(ui, ic::ARROW_SQUARE_OUT, g.name(), false, t).clicked() {
+                        self.guide = Some(g);
+                        if let Err(e) = crate::sys::open(std::path::Path::new(g.url())) {
+                            self.msg = Some((e, true))
+                        }
                     }
-                },
-            );
-            line(
-                ui,
-                t,
-                "Les autres",
-                "iCloud, Outlook, Nextcloud… : partage ou publie l'agenda, et colle son lien iCal (webcal:// ou .ics).",
-                |_| {},
+                }
+            });
+            // Le mode d'emploi reste là pendant qu'on est sur le site.
+            if let Some(g) = self.guide {
+                Frame::new()
+                    .fill(t.raised)
+                    .corner_radius(R_CTRL)
+                    .inner_margin(Margin::symmetric(12, 8))
+                    .show(ui, |ui| {
+                        ui.spacing_mut().item_spacing.y = 4.0;
+                        let [path, then] = g.steps();
+                        ui.label(RichText::new(path).font(semi(13.0)).color(t.text));
+                        ui.label(RichText::new(then).font(regular(12.0)).color(t.dim));
+                    });
+            }
+            ui.label(
+                RichText::new(
+                    "Outlook, Nextcloud et les autres : colle leur lien iCal (webcal:// ou .ics).",
+                )
+                .font(regular(12.0))
+                .color(t.dim),
             );
         });
     }
@@ -2096,11 +2230,10 @@ impl Settings {
                     }
                 });
             }
-            let field_w = (ui.available_width() - 110.0).clamp(180.0, 320.0);
             ui.horizontal(|ui| {
                 ui.add(
                     TextEdit::singleline(&mut self.root)
-                        .desired_width(field_w)
+                        .desired_width(field_w(ui))
                         .margin(Margin::symmetric(8, 8))
                         .background_color(t.raised)
                         .hint_text("Autre dossier à indexer"),
@@ -2163,7 +2296,7 @@ impl Settings {
             if self.c.weather {
                 ui.add(
                     TextEdit::singleline(&mut self.c.city)
-                        .desired_width((ui.available_width() - 24.0).clamp(180.0, 320.0))
+                        .desired_width(field_w(ui))
                         .margin(Margin::symmetric(8, 8))
                         .background_color(t.raised)
                         .hint_text("Ta ville"),

@@ -46,7 +46,12 @@ impl Shell {
                 let c = &self.s.get().cfg;
                 c.tip_due(tip)
             }
-            && !(o == Open::Clip && self.s.get().clips.is_empty());
+            && !(o == Open::Clip && self.s.get().clips.is_empty())
+            // Les pilules montrent déjà quoi essayer : ce conseil attend qu'elles aient servi.
+            && !(o == Open::Search && {
+                let d = self.s.get();
+                d.store.known.is_empty() && !d.store.no_tips
+            });
         if due {
             self.tips.foot = Some(tip);
             self.s.set(|c| c.tip_seen(tip))

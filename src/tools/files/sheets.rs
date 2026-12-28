@@ -9,6 +9,7 @@ pub enum Sheet {
         d: PathBuf,
         taken: Vec<PathBuf>,
     },
+    #[cfg_attr(windows, allow(dead_code))]
     With(With),
     Props(Props),
     Purge(Vec<TrashItem>),

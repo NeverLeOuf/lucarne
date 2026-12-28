@@ -41,7 +41,7 @@ impl Island for Meters {
                 ))
             }))
         }
-        for wid in c.studio_on(Side::Left) {
+        for wid in studio::speaking(cx, Side::Left) {
             let (_, full, compact, _, _) = studio::live_modes(wid, cx);
             let sample_f = full.replace(|ch: char| ch.is_ascii_digit(), "0");
             let sample_c = compact.replace(|ch: char| ch.is_ascii_digit(), "0");

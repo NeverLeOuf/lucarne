@@ -39,16 +39,26 @@ Sur un autre bureau, associe un raccourci à `lucarne search` et un à `lucarne 
 
 ## Premier lancement
 
-Rien à régler : la barre arrive avec le style **Signature Smooth**, clair ou sombre comme ton système, et tes applications courantes déjà épinglées
+Rien à régler : la barre arrive avec le style **Lucarne**, clair ou sombre comme ton système, et tes applications courantes déjà épinglées
 (navigateur, fichiers, courrier, musique…, si elles sont installées). La barre du système se range, et revient quand Lucarne se ferme.
 
-Un accueil en trois étapes s'ouvre au centre, « Passer » le ferme à tout moment :
+L'encoche entre en scène, puis s'ouvre sur une petite carte qui te salue (par ton prénom sous Linux, s'il est dans ton compte). Deux gestes, cochés dès
+qu'ils sont faits :
 
-1. **Un style**, parmi trois : un clic l'applique pour de vrai, sous tes yeux.
-2. **Le premier super-pouvoir** : presse le raccourci de la recherche (celui qui marche sur ton PC), ou « Essayer d'un clic ». Les touches s'allument
-   et trois idées arrivent : lancer un minuteur de 5 minutes, convertir 50 € en USD, explorer ses fichiers. Chacune fait vraiment ce qu'elle dit.
-   Pressé une deuxième fois, le raccourci ouvre la recherche.
-3. **« C'est parti »**, avec une case déjà cochée : « Démarrer Lucarne avec mon PC ». Rien n'est changé au démarrage avant ce clic, ni avec « Passer ».
+- **Ta journée**, qui s'ouvre depuis l'encoche.
+- **La recherche**, avec le raccourci qui marche sur ton PC, ou d'un clic.
+
+La case « Ouvrir avec mon PC » est déjà cochée ; rien n'est changé au démarrage avant « Commencer », ni avec Échap.
+« Choisir un autre style » mène aux réglages.
+
+« Commencer » propose ensuite ce qui demande une information, en trois étapes facultatives (ce qui est déjà en place est sauté) :
+
+1. **Météo et agenda** : ta ville, et l'adresse iCal de ton agenda.
+2. **Téléphone et codes** : relier ton téléphone, ajouter un premier code de connexion.
+3. **Espace IA** : les agents trouvés sur ton PC, reliés à la barre d'un clic, ou une clé Claude ou Gemini.
+
+À chaque étape : « Configurer », « Plus tard » (un seul rappel dans l'encoche, 24 h après, si ce n'est toujours pas fait) ou « Ne m'intéresse pas » (on n'en
+reparle plus). « Configurer plus tard » passe tout le reste d'un coup.
 
 Il ne prend ni le clavier ni les clics d'à côté : on peut continuer à travailler, il attend. « Revoir l'accueil » est dans les réglages.
 
@@ -72,7 +82,7 @@ Sous KDE, Meta appartient au menu de Plasma tant que « Remplacer la barre de KD
 ## La recherche
 
 À l'ouverture, avant toute frappe : ce qui te sert le plus, ce qui se passe en ce moment (minuteur, rendez-vous proche, lien
-copié, musique) et les outils. Au-dessus, trois pilules disent quoi essayer (« Tape = 245 * 19% pour calculer ») et changent tour à tour ; un clic
+copié, musique) et les outils. Au-dessus, trois pilules disent quoi essayer (« Calcule = 245 * 19% ») et changent tour à tour ; un clic
 place l'exemple dans le champ, sans rien lancer. Ce que tu n'as jamais essayé passe d'abord, la souris dessus les arrête. Pour les masquer : `?`, une ligne
 « Essayer », Ctrl+K. `?` ou « Tout ce que je sais faire » ouvre le
 catalogue complet, et `?son` le filtre. Un mot courant suffit souvent : « pomodoro » ou « traduire » mènent au bon outil.
@@ -131,7 +141,10 @@ Une seule échelle de tailles pour toute l'interface, vérifiée par un test (`e
 
 Dès que la souris arrive, l'encoche s'étire et s'éclaire, puis s'ouvre.
 
-**Journée** : en bas du panneau, un minuteur se lance d'un clic (5, 10, 30 minutes ou 25 de concentration) ; quand de la musique est chargée, elle s'y
+**Journée** : en haut, une phrase dit la suite (« Libre jusqu'à 16:00 »), avec la météo à droite. S'il y a un rendez-vous ce jour-là, une fine ligne d'heures
+le montre : la souris y lit chaque heure, un clic sur une heure à venir la retient, il reste à écrire quoi, puis Entrée (↑ et ↓ décalent d'un quart
+d'heure). Un jour vide n'a pas de ligne, juste « Planifier ». Dessous, sept jours avec leur météo, les rendez-vous et les choses à faire.
+En bas du panneau, un minuteur se lance d'un clic (5, 10, 30 minutes ou 25 de concentration) ; quand de la musique est chargée, elle s'y
 pilote aussi. Souris sur l'encoche, un clic : c'est parti.
 
 **Micro et caméra** (Linux) : l'encoche dit quelle application écoute ou filme, tant que ça dure. Réglable.
@@ -217,10 +230,13 @@ se fond dans la barre.
 
 Réglages, « Style de barre », pour ne rien régler soi-même. Chaque style est complet : disposition, densité, matière, animations, boutons.
 
-- **Signature Smooth** (d'origine) : grandes icônes en bas, tout le reste dans l'encoche. Verre liquide, animations vives.
+- **Lucarne** (d'origine) : grandes icônes en bas, l'heure et ta journée dans l'encoche, qui s'écarte devant une fenêtre. Verre liquide, animations vives. Si tu avais l'ancien style d'origine (« Signature Smooth »), ta barre ne bouge pas.
 - **Productivité Pro** : un bouton titré par fenêtre à gauche ; en haut, mesures du PC, puis fichiers, outils, raccourcis (« ? »), réseau, Bluetooth, son et batterie. Compacte, animations brèves.
 - **Façon Mac** : nom et menus de l'application en haut à gauche, encoche au centre, boutons à droite, dock en bas.
-- **Minimaliste** : rien à l'écran, chaque bord fait venir sa barre.
+- **Minimaliste** : presque rien, et tout s'écarte devant une fenêtre.
+
+Chaque style apporte aussi sa règle de visibilité : des modules posés en haut y restent toujours visibles, un style épuré s'efface. Choisir de nouveau
+le style en place remet la sienne.
 
 Ce que tu changes ensuite est affaire de goût et te suit de l'un à l'autre : densité, boutons, titres, place des applications, fond, forme de l'encoche,
 matière, animations. Les réglages disent lesquels (« Avec tes choix : densité, boutons ») et « Remettre d'origine » les oublie. Si le bord de l'écran
@@ -236,16 +252,16 @@ Fond en îlots séparés, ou en barre pleine d'un bord à l'autre. Choisir une d
 barre du système ; revenir en haut la remet. **Meta+Ctrl+B** cache tout, jusqu'au prochain Meta+Ctrl+B ; le bord
 rappelle alors les barres un instant.
 
-## Google Agenda et autres agendas
+## Google Agenda, iCloud et autres agendas
 
-Réglages, Avancé, Données, « Agendas en ligne », ou le bouton du calendrier quand rien n'est branché :
+Le calendrier vide, ou Réglages, Avancé, Données, « Agendas en ligne », guident en deux lignes, avec un bouton qui ouvre la bonne page :
 
-1. « Ouvrir la page » mène aux paramètres de Google Agenda. Choisis ton agenda dans la colonne de gauche, puis « Intégrer l'agenda ».
-2. Copie l'« Adresse secrète au format iCal ».
-3. Colle-la dans Lucarne, « Ajouter ».
+- **Google Calendar** : Paramètres, ton agenda, « Adresse secrète au format iCal ».
+- **Apple iCloud** : bouton à droite du calendrier, « Calendrier public », « Copier le lien ». Qui a ce lien peut lire ce calendrier.
 
-iCloud, Outlook, Nextcloud et les autres : pareil avec leur lien iCal (`webcal://` ou `.ics`). Chaque agenda a sa couleur, se masque
-ou se retire. Les rendez-vous apparaissent dans le calendrier, l'encoche et la pilule une demi-heure avant, même sans connexion.
+Colle l'adresse dans Lucarne, « Ajouter ». Plusieurs agendas se fusionnent, chacun avec sa couleur et le nom que tu lui donnes.
+
+Outlook, Nextcloud et les autres : pareil avec leur lien iCal (`webcal://` ou `.ics`). Chaque agenda se masque ou se retire. Les rendez-vous apparaissent dans le calendrier, l'encoche et la pilule une demi-heure avant, même sans connexion.
 Sans agenda, rien ne tourne ; avec, une lecture tous les quarts d'heure, sans travail si rien n'a changé.
 
 ## Codes de connexion
@@ -254,9 +270,12 @@ Le coffre calcule les codes à 6 chiffres de la connexion en deux étapes, à la
 
 - **Ajouter un compte** : sur le site, devant le QR code, choisis « Saisir la clé à la main » et colle-la avec le nom du site. Un lien `otpauth://` marche
   aussi et remplit tout seul. Le site demande ensuite un code : il est déjà affiché.
+- **Importer tous ses comptes d'un coup** : « Importer depuis Google Authenticator / Authy ». Sur le téléphone : menu ≡, « Transférer des comptes »,
+  « Exporter », puis montre le QR code à la webcam (Linux, avec ffmpeg), ou donne une capture. Les fichiers `.json` et `.txt` de 2FAS, Aegis, Bitwarden,
+  Proton Pass et les listes de liens `otpauth://` marchent aussi, s'ils ne sont pas chiffrés. Les comptes déjà présents ne sont pas doublés.
 - **Scanner un QR** : encadre le QR code affiché à l'écran, le compte s'ajoute tout seul. Sous Linux, il faut Spectacle ou grim. L'image est effacée aussitôt.
-- **Codes par e-mail** : relie une boîte Gmail, Outlook, iCloud ou IMAP avec un mot de passe d'application, gardé dans le trousseau. Lucarne lit les cinq
-  derniers messages à l'ouverture du coffre, sans rien marquer comme lu.
+- **Codes par e-mail** : relie une boîte Gmail, iCloud ou IMAP avec un mot de passe d'application, gardé dans le trousseau. Lucarne lit les cinq
+  derniers messages à l'ouverture du coffre, sans rien marquer comme lu. Outlook ne l'accepte plus depuis septembre 2024 : fais suivre ses messages vers une autre boîte.
 - **Lien `otpauth://` copié** : l'encoche propose « Ajouter au coffre », un clic suffit ; le presse-papiers de Lucarne aussi (Ctrl+D). Ce lien n'entre jamais
   dans l'historique et Lucarne l'oublie après deux minutes. Il faut que l'historique du presse-papiers soit allumé : sinon Lucarne ne lit pas les copies.
 - **À la connexion** : quand le titre de la fenêtre parle de connexion et nomme un de tes sites, l'encoche montre le code deux minutes au plus. Un clic
@@ -303,7 +322,7 @@ Trois comportements devant une application :
 - Devant un navigateur, dont les onglets touchent le bord, seul le milieu du bord appelle la barre, en poussant
   environ une demi-seconde. Aucun clic n'est pris aux onglets. Les alertes s'affichent plus bas. Réglage : « Bord de l'écran ».
 - **Cachée** : seulement au bord de l'écran.
-- **Toujours** : toujours visible, les fenêtres s'arrêtent dessous.
+- **Toujours** : toujours visible, en bas comme en haut ; les fenêtres s'arrêtent à son bord. Passer de l'un à l'autre redimensionne aussitôt les fenêtres agrandies.
 
 Les réglages vivent dans `~/.config/lucarne/config.json` (`%APPDATA%\lucarne` sous Windows), modifiable à la main pendant que la barre
 tourne. Une valeur que Lucarne ne comprend pas ne fait perdre que ce réglage-là. La barre et les outils peuvent y écrire en même temps :
@@ -355,6 +374,18 @@ Réglages, Avancé, Apparence, « Jour et nuit, sur tout le bureau » : chacun s
 « Tout suivre le soleil » règle les trois d'un coup. C'est Plasma qui fait le travail, avec ses propres horaires : rien ne tourne
 dans Lucarne, et tout se retrouve dans les réglages de KDE. « Remettre comme avant » rend le thème, les couleurs et le fond
 d'origine, notés dans `~/.local/share/lucarne/jour-nuit.json` avant le premier changement.
+
+### Police
+
+Réglages, Avancé, Apparence, « Police », ou Alt+Espace puis `/police` : Inter, celle du système, Geist, Plus Jakarta Sans, IBM Plex Sans, et toutes celles
+installées sur le PC. Chacune s'écrit avec ses propres lettres. La survoler, ou s'y arrêter aux flèches, habille toute la barre ; un clic ou Entrée la garde, partir
+sans choisir rend la tienne. Quelle que soit la police, les chiffres gardent tous la même largeur et les lignes la même hauteur : rien ne saute.
+
+### Sons
+
+Les sons sont calculés en mémoire, sans fichier ni lecteur : un cran feutré de 12 ms sous les curseurs, muet quand de la musique joue, et des notes graves
+pour les notifications, les codes et la fin du minuteur. Réglages, Avancé, Apparence, « Sons » : **Soie** (rond), **Tactile** (boisé) ou **Silencieux**, et leur volume.
+La sortie audio s'ouvre au premier son et se referme une seconde et demie après le dernier.
 
 ### Animations
 
@@ -530,6 +561,14 @@ ou un jeton gardé en clair dans `~/.config/lucarne/github.json`, lisible par to
 
 ## Limites connues
 
+- Polices (0.20.0) : essayées par tests et captures sous Linux, y compris avec des polices du PC ; Windows compilé seulement. Une police sans certains signes les
+  emprunte à Inter.
+- Sons (0.20.0) : mesurés sur une vraie sortie PipeWire (sans clic au départ ni à la fin), pas encore jugés à l'oreille. Windows (WASAPI) : compilé, jamais entendu.
+- Import des codes (0.20.0) : essayé avec des exports fabriqués, jamais avec un vrai téléphone. Authy n'a pas d'export : ses comptes se refont un par un. La webcam
+  demande Linux et ffmpeg, et n'a été essayée qu'avec une image fixe. Un export chiffré est refusé avec le mode d'emploi, et le zip de Proton est à décompresser. Un QR code très
+  dense photographié flou peut ne pas se lire : exporte moins de comptes à la fois.
+- Agendas et téléphone guidés (0.20.0) : vérifiés par tests et captures, sans vrai compte ni vrai téléphone. Les SMS d'un iPhone n'arrivent pas : iOS ne les transmet à personne.
+- Visibilité et place réservée (0.20.0) : les passages entre Toujours, Auto et Cachée sont mesurés dans un vrai KWin sans écran ; Windows compilé seulement.
 - Lanceur (0.18.0) : vérifié par tests et rendus hors écran, pas encore installé ni essayé sur un vrai KDE ou un vrai Windows. L'échange de la touche Meta avec
   Plasma est essayé avec le vrai service de raccourcis de KDE (version 5) et un faux Plasma, sans presser la touche ; sous Windows, compilé seulement. Les applications récentes sont celles ouvertes depuis Lucarne. Les fichiers viennent de la liste partagée du bureau : une application qui n'y écrit pas n'y
   paraît pas. Redémarrer et Éteindre demandent Plasma sous Linux.
@@ -564,6 +603,9 @@ ou un jeton gardé en clair dans `~/.config/lucarne/github.json`, lisible par to
   posée en haut ou en bas, découpée au contour des îlots si le bureau n'a pas de transparence ; elle demande `libxkbcommon-x11`.
   Essayé avec KWin X11 et Openbox dans le cloud, jamais sur un vrai PC, et pas encore installé. Pas de bande réservée en mode
   fixe, et une seule barre. `lucarne` lancé dans un terminal dit « mode fenêtre » dans ce cas. Le `.exe` n'est pas fait pour Wine.
+- L'accueil en une carte, sa configuration en trois étapes, la ligne d'heures de la Journée et le style Lucarne (0.19.0) : installés sur KDE, panneau Journée vu en
+  vrai ; le parcours de configuration et son rappel du lendemain sont vérifiés par tests et captures, pas encore suivis de bout en bout à la main. Une clé
+  OpenAI ou d'un autre service se règle dans Réglages, Données. Windows : compilé seulement ; l'accueil y salue sans prénom.
 - Encoche vivante, bandeau supérieur continu, Smart Stack à la molette, Widget Studio et Temps d'écran par catégorie (0.17.0) : vérifiés par tests et contrôle des places sur toutes les largeurs, pas encore installés ni essayés sur un vrai écran KDE ou Windows. Le bandeau supérieur continu en verre dépoli intègre l'encoche et les widgets gauche/droite (masqué uniquement en plein écran ; en mode Auto, toucher n'importe quel point du bord haut révèle toute la rangée). Un coup de molette sur un widget fait défiler les cartes (Média, Perf, Météo, IA, Temps d'écran) façon Smart Stack sans élargir la barre ni voler de widget de l'autre côté. Les mini-panneaux Réseau, Bluetooth, Énergie, Espace IA (agents locaux cliquables en 1 clic, quotas en direct et sessions IA dans les navigateurs : Claude, Gemini, ChatGPT, Perplexity) et Temps d'écran (suivi local toujours actif à 0 % CPU au repos, oublié chaque nuit) s'ouvrent au clic sur leur icône ou module respectif.
 - Lecteur média (scrubbing exact & badge LIVE), presse-papiers texte brut, calendrier et panneau Son (0.17.0) : vérifiés par tests unitaires et compilation Linux/Windows, pas encore installés ni éprouvés sur un vrai lecteur MPRIS/SMTC. Le scrubbing au clic et au glisser envoie la position absolue (`SetPosition` MPRIS avec repli `Seek` sous Linux, `TryChangePlaybackPositionAsync` SMTC sous Windows) avec aperçu du timecode sous le curseur ; tout flux sans durée ou > 24 h (YouTube Live, Twitch, radio) affiche un badge `● LIVE`.
 - Capture express (floutage de zone sensible et OCR) & pipette couleur `/couleur` (0.17.0) : le floutage mosaïque irréversible et le formatage/parsing HEX/RGB/HSL sont vérifiés par tests unitaires ; la pipette native (`org.freedesktop.portal.Screenshot.PickColor` sous Wayland KDE, `GetPixel` GDI sous Windows) et la libération des caches à la fermeture n'ont pas encore tourné sur un vrai PC.
@@ -711,4 +753,4 @@ Plusieurs idées (barre qui sort depuis la souris, îlots qui se penchent vers e
 
 L'idée du menu des applications dans la barre vient de [Lickintosh](https://github.com/kelian-4/lickintosh), sans code repris.
 
-Polices : Inter (OFL, modifiée : ses chiffres de largeur fixe servent d'office) et Phosphor (MIT). Noms des émojis : Emojibase (MIT), licences dans `assets/`.
+Polices : Inter (OFL, modifiée : ses chiffres de largeur fixe servent d'office), Geist, Plus Jakarta Sans et IBM Plex Sans (OFL) et Phosphor (MIT). Noms des émojis : Emojibase (MIT), licences dans `assets/`.

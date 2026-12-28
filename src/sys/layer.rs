@@ -30,6 +30,7 @@ use smithay_client_toolkit::{
                 wl_output::{Transform, WlOutput},
                 wl_pointer::WlPointer,
                 wl_seat::WlSeat,
+                wl_shm::Format,
                 wl_surface::WlSurface,
             },
         },
@@ -50,7 +51,10 @@ use smithay_client_toolkit::{
             LayerSurfaceConfigure,
         },
     },
-    shm::{Shm, ShmHandler},
+    shm::{
+        Shm, ShmHandler,
+        slot::{Buffer, SlotPool},
+    },
 };
 use std::{
     ffi::c_void,
@@ -246,6 +250,13 @@ pub(super) fn bands(r: egui::Rect, rad: f32) -> Vec<[i32; 4]> {
 /// Après un changement de taille, le tampon déjà réservé peut partir à l'ancienne : sa suite aussi va en entier.
 const FRESH: u8 = 3;
 
+/// Réserve le haut de l'écran à la barre toujours visible qui s'y trouve. Une surface ne peut réserver qu'un seul bord, et la barre
+/// tient déjà celui du bas : celle-ci, d'un point transparent, ne fait que ça.
+struct Strut {
+    layer: LayerSurface,
+    band: i32,
+    out: Option<WlOutput>,
+}
 /// Une barre, sur un écran.
 struct Bar {
     id: usize,
@@ -281,6 +292,7 @@ struct Bar {
     fixed: bool,
     zoom: f32,
     band: i32,
+    strut: Option<Strut>,
 }
 struct Host {
     bars: Vec<Bar>,
@@ -295,6 +307,7 @@ struct Host {
     seats: SeatState,
     outputs: OutputState,
     shm: Shm,
+    blank: Option<(Buffer, SlotPool)>, // le point transparent des réserves
     compositor: CompositorState,
     layers: LayerShell,
     dnd: Option<DataDeviceManagerState>,
@@ -366,6 +379,7 @@ pub fn run(s: S) -> Result<(), String> {
         outputs: OutputState::new(&globals, &qh),
         dnd: DataDeviceManagerState::bind(&globals, &qh).ok(),
         shm,
+        blank: None,
         compositor,
         layers,
         data_dev: None,
@@ -590,6 +604,7 @@ impl Host {
             fixed,
             zoom,
             band,
+            strut: None,
         });
     }
     fn remove(&mut self, i: usize) {
@@ -668,14 +683,13 @@ impl Host {
             b.resize(&self.gfx)?
         }
         let bottom = self.s.get().cfg.low_main();
-        let fixed = b.shell.fixed_active();
         let z = self.s.get().cfg.zoom();
         let band = (self.s.get().cfg.band(bottom) * z) as i32;
-        if (bottom, fixed, z, band) != (b.bottom, b.fixed, b.zoom, b.band) {
-            (b.bottom, b.fixed, b.zoom, b.band) = (bottom, fixed, z, band);
+        if (bottom, z, band) != (b.bottom, b.zoom, b.band) {
+            (b.bottom, b.zoom, b.band) = (bottom, z, band);
             b.region.clear();
             b.full = FRESH;
-            place(&b.layer, bottom, fixed, band);
+            place(&b.layer, bottom, b.fixed, band);
             b.kb = false;
         }
         b.dirty = false;
@@ -710,6 +724,42 @@ impl Host {
         }
         // Clavier exclusif seulement quand un champ en a besoin.
         let mut told = false;
+        // La place réservée suit l'image qui vient d'être décidée, pas la précédente : les fenêtres bougent avec le réglage.
+        let (fixed, top) = b.shell.reserves();
+        if fixed != b.fixed {
+            b.fixed = fixed;
+            b.layer.set_exclusive_zone(if fixed { band } else { 0 });
+            told = true;
+        }
+        let top = top.then(|| ((self.s.get().cfg.band(false) * z) as i32, b.out.clone()));
+        if b.strut.as_ref().map(|s| (s.band, s.out.clone())) != top {
+            match (&mut b.strut, top) {
+                (Some(s), Some((band, out))) if s.out == out => {
+                    s.band = band;
+                    s.layer.set_exclusive_zone(band);
+                    s.layer.commit()
+                }
+                (s, Some((band, out))) => {
+                    let layer = self.layers.create_layer_surface(
+                        qh,
+                        self.compositor.create_surface(qh),
+                        Layer::Top,
+                        Some("dock"),
+                        out.as_ref(),
+                    );
+                    layer.set_anchor(Anchor::TOP);
+                    layer.set_size(1, 1);
+                    layer.set_exclusive_zone(band);
+                    layer.set_keyboard_interactivity(KeyboardInteractivity::None);
+                    if let Ok(r) = Region::new(&self.compositor) {
+                        layer.wl_surface().set_input_region(Some(r.wl_region()))
+                    }
+                    layer.commit();
+                    *s = Some(Strut { layer, band, out })
+                }
+                (s, None) => *s = None,
+            }
+        }
         let kb = b.shell.keyboard();
         if kb != b.kb {
             b.kb = kb;
@@ -845,6 +895,21 @@ impl Host {
         }
         b.last = prims;
         Ok(())
+    }
+    /// Une réserve ne compte qu'une fois affichée : il lui faut une image, même vide.
+    fn fill(&mut self, l: &LayerSurface) {
+        if self.blank.is_none() {
+            self.blank = SlotPool::new(64, &self.shm).ok().and_then(|mut p| {
+                let (b, px) = p.create_buffer(1, 1, 4, Format::Argb8888).ok()?;
+                px.fill(0);
+                Some((b, p))
+            })
+        }
+        if let Some((b, _)) = &self.blank {
+            l.wl_surface().attach(Some(b.wl_buffer()), 0, 0);
+            l.wl_surface().damage_buffer(0, 0, 1, 1);
+            l.commit()
+        }
     }
     /// Toute la hauteur de l'écran, pour qu'un clic n'importe où referme un panneau.
     fn fit(&mut self) {
@@ -1054,6 +1119,11 @@ impl LayerShellHandler for Host {
         if let Some(i) = self.bars.iter().position(|b| &b.layer == l) {
             self.remove(i)
         }
+        for b in &mut self.bars {
+            if b.strut.as_ref().is_some_and(|s| &s.layer == l) {
+                (b.strut, b.dirty) = (None, true)
+            }
+        }
         if self.outputs.outputs().next().is_some() {
             self.sync = Some(Instant::now() + Duration::from_millis(500))
         }
@@ -1067,6 +1137,7 @@ impl LayerShellHandler for Host {
         _: u32,
     ) {
         let Some(b) = self.bars.iter_mut().find(|b| &b.layer == l) else {
+            self.fill(l);
             return;
         };
         let n = (

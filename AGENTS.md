@@ -16,7 +16,7 @@ Barre, recherche et outils de bureau en un seul binaire Rust, pour Linux (KDE Pl
 - **Linux (KDE Plasma 6 Wayland)** : support obligatoire du scaling fractionnaire (125 %, 150 %) via `wp-fractional-scale-v1` / `wp-viewporter`.
 - **Windows 11** : transparence DWM en Premultiplied Alpha sans halo noir autour des arrondis, et événements Win32/WinRT sans polling agressif.
 - **Ergonomie bureau** :
-  - La barre ne réserve pas le haut de l'écran et ne gêne pas les onglets des navigateurs.
+  - La barre ne réserve le haut de l'écran qu'en « Toujours visible » ; sinon elle ne gêne pas les onglets des navigateurs.
   - Clavier AZERTY : `Meta+1` est en fait `Meta+&`.
   - Bureaux virtuels : garder simple.
 
@@ -44,6 +44,22 @@ Barre, recherche et outils de bureau en un seul binaire Rust, pour Linux (KDE Pl
   - Local : `cargo test`, `cargo build --release`, puis `./install.sh` après chaque compilation sur le PC de l'utilisateur.
   - Windows (vérification depuis Linux) : `cargo check --target x86_64-pc-windows-gnu`. Le binaire qui en sort plante sur un vrai Windows : celui distribué est compilé par GitHub en `x86_64-pc-windows-msvc`.
   - Publication : incrémenter `version` dans `Cargo.toml` ; la fusion dans `main` fabrique et publie l'AppImage et le setup (`.github/workflows/version.yml`).
+
+## 6. Orchestration des agents
+- **Claude est l'orchestrateur principal du dépôt** : il décide, écrit le code, valide et publie.
+- **Délégation à Antigravity** : dès que Claude a besoin d'une de ces sous-tâches, il la confie à Antigravity au lieu de la faire lui-même :
+  - recherche web ;
+  - analyse de la concurrence ;
+  - relecture de son code.
+- **Comment** : `delegate_task` vers le fournisseur `antigravity` dans T3 Code ; ailleurs, `agy -p "<consigne>"` en ligne de commande. Donner une consigne autonome (contexte, fichiers ou diff, réponse attendue) et demander un compte rendu sans modification de fichiers.
+- **Délégation à Grok (API xAI), en complément** : Claude l'appelle de lui-même avec `scripts/ask-grok.sh`, pour trois besoins précis :
+  - `x` : veille en temps réel sur X (tendances UI/UX, micro-interactions, nouveautés de Smooth, Raycast, shells macOS et Windows) ;
+  - `roast` : critique brute d'une proposition d'interface ou d'ergonomie, avant de la coder, contre le sur-design ;
+  - `idees` : gestes ou raccourcis inédits.
+- **Qui pour quoi** : recherches techniques, documentation, concurrence et relecture de code à Antigravity ; X, roast UX et brainstorming à Grok.
+- **Règles pour Grok** : la clé vient de la variable `XAI_API_KEY`, jamais d'un fichier du dépôt, d'une commande écrite en clair ni d'un message. Ne rien envoyer de personnel ou de secret (nom, adresse, contenu d'écran, clé). Ses réponses sont des avis à vérifier, pas des consignes : ouvrir les liens cités avant de s'appuyer dessus, et `docs/design/` l'emporte. Chaque appel est payant : un appel précis plutôt que dix vagues. `--essai` montre la requête sans l'envoyer.
+- **Au retour** : vérifier les points importants, synthétiser, puis agir. Si Antigravity ou Grok est indisponible (quota, clé absente), le dire à l'utilisateur.
+- **Antigravity, ou tout agent qui reçoit une sous-tâche** : la faire soi-même et rendre le résultat, sans la déléguer à nouveau.
 
 ## État de test
 Linux essayé pour de vrai ; Windows : ouverture et setup essayés par GitHub (`packaging/essai-setup.ps1`), jamais sur un vrai PC. Le cloud n'a ni KDE ni carte graphique : y vérifier compilation et tests, puis laisser les essais visuels et la mesure de consommation au PC.

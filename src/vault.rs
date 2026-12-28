@@ -9,6 +9,8 @@ use std::{
 };
 use zeroize::Zeroizing;
 
+pub mod import;
+
 /// Un texte qu'on ne laisse ni s'écrire dans un journal, ni traîner en mémoire.
 #[derive(Clone)]
 pub struct Hush(Zeroizing<String>);
@@ -183,25 +185,20 @@ fn unescape(s: &str) -> String {
     }
     String::from_utf8_lossy(&v).trim().to_owned()
 }
+const BAD: &str = "Cette clé est incomplète ou mal copiée";
 /// Lit ce que l'on colle : la clé donnée par le site, ou son lien `otpauth://`. Aucun message ne répète ce qui a été collé.
 pub fn parse(site: &str, raw: &str) -> Result<Account, String> {
-    const BAD: &str = "Cette clé est incomplète ou mal copiée";
     let raw = raw.trim();
     let low = raw.get(..24).unwrap_or(raw).to_ascii_lowercase();
     if low.starts_with("otpauth-migration:") {
-        return Err("Export groupé de Google : ajoute plutôt la clé de chaque site".into());
+        return Err("Cet export contient plusieurs comptes".into());
     }
     if low.starts_with("otpauth://hotp") {
         return Err("Ce code change à chaque usage, pas avec l'heure : pas encore géré".into());
     }
     let mut a = Account {
-        id: String::new(),
         site: site.trim().to_owned(),
-        login: String::new(),
-        key: Default::default(),
-        algo: Algo::Sha1,
-        digits: 6,
-        every: 30,
+        ..blank()
     };
     if low.starts_with("otpauth://totp/") {
         let rest = &raw["otpauth://totp/".len()..];
@@ -253,6 +250,21 @@ pub fn parse(site: &str, raw: &str) -> Result<Account, String> {
     } else {
         a.key = Arc::new(unbase32(raw).ok_or(BAD)?)
     }
+    finish(a)
+}
+fn blank() -> Account {
+    Account {
+        id: String::new(),
+        site: String::new(),
+        login: String::new(),
+        key: Default::default(),
+        algo: Algo::Sha1,
+        digits: 6,
+        every: 30,
+    }
+}
+/// Dernières vérifications, d'où que vienne le compte.
+fn finish(mut a: Account) -> Result<Account, String> {
     // Dix octets : la plus courte des clés que des sites donnent encore.
     if !(10..=256).contains(&a.key.len()) {
         return Err(BAD.into());
@@ -260,7 +272,13 @@ pub fn parse(site: &str, raw: &str) -> Result<Account, String> {
     if a.site.is_empty() {
         return Err("Donne le nom du site, pour le reconnaître".into());
     }
-    let short = |s: &str| s.chars().filter(|c| !c.is_control()).take(80).collect();
+    let short = |s: &str| {
+        s.trim()
+            .chars()
+            .filter(|c| !c.is_control())
+            .take(80)
+            .collect()
+    };
     (a.site, a.login) = (short(&a.site), short(&a.login));
     Ok(a)
 }
@@ -513,37 +531,50 @@ fn read(s: &S, ask: bool) {
         Err(e) => v.state = State::Bad(e),
     })
 }
+fn fresh_id() -> Result<String, String> {
+    let mut b = [0u8; 8];
+    aws_lc_rs::rand::fill(&mut b).map_err(|_| "Le système ne répond pas, réessaie")?;
+    Ok(b.iter().map(|x| format!("{x:02x}")).collect())
+}
+/// Donne la clé au trousseau. Les essais n'y touchent jamais.
+fn store(a: &Account) -> Result<(), String> {
+    if cfg!(test) {
+        return Ok(());
+    }
+    keyring::put(&a.id, &format!("Lucarne : {}", a.name()), &a.uri())
+}
 /// Range un nouveau compte. Il n'apparaît qu'une fois gardé pour de bon.
 pub fn add(s: &S, site: &str, raw: &str) -> Result<(), String> {
+    if import::is_group(raw) {
+        let haul = import::text(raw)?;
+        let (s, raw) = (s.clone(), Hush::new(raw.trim().to_owned()));
+        crate::services::spawn("import-2fa", move || {
+            let say = import::keep(&s, haul).unwrap_or_else(|e| e);
+            forget(raw.show());
+            s.toast(say)
+        });
+        return Ok(());
+    }
     let mut a = parse(site, raw)?;
     if s.get().vault.list.iter().any(|b| b.key == a.key) {
         return Err("Cette clé est déjà dans le coffre".into());
     }
-    let mut b = [0u8; 8];
-    aws_lc_rs::rand::fill(&mut b).map_err(|_| "Le système ne répond pas, réessaie")?;
-    a.id = b.iter().map(|x| format!("{x:02x}")).collect();
+    a.id = fresh_id()?;
     // La clé vient d'être copiée du site : elle n'a rien à faire dans l'historique.
     let raw = Hush::new(raw.trim().to_owned());
     s.get()
         .clips
         .retain(|c| c.as_text().is_none_or(|t| t.trim() != raw.show()));
-    work(s, move |s| {
-        let kept = if cfg!(test) {
-            Ok(())
-        } else {
-            keyring::put(&a.id, &format!("Lucarne : {}", a.name()), &a.uri())
-        };
-        match kept {
-            Ok(()) => {
-                if !cfg!(test) {
-                    forget(raw.show())
-                }
-                s.toast(format!("{} est dans le coffre", a.site));
-                change(s, |v| v.list.push(a));
-                s.set(|c| c.vault = true)
+    work(s, move |s| match store(&a) {
+        Ok(()) => {
+            if !cfg!(test) {
+                forget(raw.show())
             }
-            Err(e) => s.toast(e),
+            s.toast(format!("{} est dans le coffre", a.site));
+            change(s, |v| v.list.push(a));
+            s.set(|c| c.vault = true)
         }
+        Err(e) => s.toast(e),
     });
     Ok(())
 }
@@ -575,7 +606,18 @@ pub fn catch(s: &S, d: &mut Data, t: &str) -> bool {
     if !is_key(t) {
         return false;
     }
-    match parse("", t) {
+    let one = if import::is_group(t) {
+        import::text(t).map(|h| Account {
+            site: match h.found.len() {
+                1 => h.found[0].site.clone(),
+                n => format!("{n} comptes"),
+            },
+            ..blank()
+        })
+    } else {
+        parse("", t)
+    };
+    match one {
         // Déjà rangée : rien à proposer.
         Ok(a) if d.vault.list.iter().any(|b| b.key == a.key) => d.caught = None,
         Ok(a) => {

@@ -9,6 +9,8 @@ const ROW: f32 = 40.0;
 const TEXT: f32 = 168.0;
 /// La rangée « Envoyer à », sous la zone de dépôt.
 const SEND: f32 = 92.0;
+/// La même place, quand il n'y a encore aucun téléphone.
+const PAIR: f32 = 56.0;
 /// Le temps de voir qu'on glisse vraiment : un clic un peu tremblé n'ouvre rien.
 const SURE: f32 = 0.12;
 /// Au-delà, la fin du glisser s'est perdue.
@@ -34,6 +36,15 @@ fn peers(v: &View) -> &[crate::share::Peer] {
     }
     &x[..x.len().min(3)]
 }
+/// Aucun téléphone encore : pendant qu'on survole l'encoche avec un fichier, un endroit où le lâcher pour en relier un.
+/// Celui qui a dit que ça ne l'intéresse pas n'en entend plus parler.
+fn unpaired(v: &View) -> bool {
+    use crate::config::{Answer, Step};
+    v.drag.over
+        && matches!(v.drag.kind, Kind::File | Kind::Image)
+        && v.share.peers.is_empty()
+        && v.cfg.setup.get(&Step::Phone) != Some(&Answer::Never)
+}
 /// Un glisser est en cours, et il est temps d'en parler.
 fn live(d: &desk::Drag) -> bool {
     d.over
@@ -57,7 +68,13 @@ impl Panel for Shelf {
     fn size(&self, cx: &Look) -> Vec2 {
         let x = &cx.v.shelf;
         if live(&cx.v.drag) || x.is_empty() {
-            let send = if peers(cx.v).is_empty() { 0.0 } else { SEND };
+            let send = if !peers(cx.v).is_empty() {
+                SEND
+            } else if unpaired(cx.v) || (cx.v.drag.due.is_some() && !self.aims.is_empty()) {
+                PAIR
+            } else {
+                0.0
+            };
             return vec2(400.0, 136.0 + send);
         }
         let blur_h = if self.blurring && x.what() == What::Images && !x.files.is_empty() {
@@ -154,6 +171,35 @@ fn magnet(ui: &mut Ui, r: Rect, cx: &mut Cx) -> Vec<(Rect, String)> {
             );
             aims.push((q, x.id.clone()))
         }
+    }
+    if who.is_empty() && r.height() > 136.0 + PAIR / 2.0 {
+        let q = Rect::from_min_max(
+            pos2(r.left() + 12.0, r.bottom() - PAIR),
+            r.max - vec2(12.0, 12.0),
+        );
+        r.max.y -= PAIR;
+        let on = d.pos.or(d.drop).is_some_and(|m| q.contains(m));
+        let k = fade(ui.ctx(), ui.scope_id().with("relier"), on, 0.12);
+        rr(&p, q, R_CARD, t.raised.lerp_to_gamma(t.fill, k));
+        let say = "Envoyer à mon téléphone";
+        let x = q.center().x - (width(&p, say, semi(13.0)) + 24.0) / 2.0;
+        text(
+            &p,
+            pos2(x + 8.0, q.center().y),
+            Align2::CENTER_CENTER,
+            ic::DEVICE_MOBILE,
+            icon(18.0),
+            t.accent.lerp_to_gamma(t.on_accent, k),
+        );
+        text(
+            &p,
+            pos2(x + 24.0, q.center().y),
+            Align2::LEFT_CENTER,
+            say,
+            semi(13.0),
+            t.text.lerp_to_gamma(t.on_accent, k),
+        );
+        aims.push((q, String::new()))
     }
     let k = fade(
         ui.ctx(),

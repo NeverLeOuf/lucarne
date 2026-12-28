@@ -33,7 +33,7 @@ pub(super) fn session() -> Option<&'static Connection> {
     })
     .as_ref()
 }
-fn system() -> Option<&'static Connection> {
+pub(super) fn system() -> Option<&'static Connection> {
     static C: OnceLock<Option<Connection>> = OnceLock::new();
     C.get_or_init(|| {
         connection::Builder::system()
@@ -726,7 +726,7 @@ pub fn search_key() -> String {
 fn read(p: impl AsRef<Path>) -> Option<String> {
     std::fs::read_to_string(p).ok().map(|s| s.trim().to_owned())
 }
-fn sysfs(class: &str) -> Vec<PathBuf> {
+pub(super) fn sysfs(class: &str) -> Vec<PathBuf> {
     std::fs::read_dir(format!("/sys/class/{class}"))
         .map(|d| d.flatten().map(|e| e.path()).collect())
         .unwrap_or_default()
@@ -1107,10 +1107,10 @@ fn notif_loop(s: &S) -> zbus::Result<()> {
             HashMap<String, OwnedValue>,
             i32,
         );
-        let Ok((app, _, _, title, body, ..)) = m.body().deserialize::<N>() else {
+        let Ok((_, _, _, title, body, ..)) = m.body().deserialize::<N>() else {
             continue;
         };
-        super::notified(s, app, title, strip_tags(&body));
+        super::notified(s, title, strip_tags(&body));
     }
     Ok(())
 }
@@ -1146,6 +1146,7 @@ pub(super) fn sh(cmd: &str, args: &[&str]) -> Result<(), String> {
         ))
     }
 }
+pub use super::sound::play;
 pub fn act(s: &S, a: Action) -> Result<(), String> {
     let z = |e: zbus::Error| e.to_string();
     match a {
@@ -1328,20 +1329,18 @@ pub fn act(s: &S, a: Action) -> Result<(), String> {
             .set_property("WirelessEnabled", on)
             .map_err(|e| e.to_string()),
         Action::Bluetooth(on) => {
-            let o = bluez();
-            let (path, _) = o
-                .iter()
-                .find(|(_, i)| i.contains_key("org.bluez.Adapter1"))
-                .ok_or("Aucun adaptateur Bluetooth")?;
-            proxy(
-                system().ok_or("Le système ne répond pas")?,
-                "org.bluez",
-                path.as_str(),
-                "org.bluez.Adapter1",
-            )
-            .ok_or("Le Bluetooth ne répond pas")?
-            .set_property("Powered", on)
-            .map_err(|e| e.to_string())
+            let s = s.clone();
+            // À part : la fenêtre du mot de passe peut rester ouverte longtemps.
+            spawn("bluetooth", move || {
+                if let Err(e) = super::headset::power(on) {
+                    s.toast(e);
+                    s.update(|d| {
+                        d.status.bt = d.status.bt.map(|_| !on);
+                        true
+                    })
+                }
+            });
+            Ok(())
         }
         Action::Brightness(v) => {
             let (p, m) = backlight().ok_or("Pas d'écran réglable")?;
@@ -2339,20 +2338,45 @@ pub fn prefers_dark() -> Option<bool> {
         _ => None,
     }
 }
-pub fn chime() {
-    for f in [
-        "/usr/share/sounds/ocean/stereo/completion-success.oga",
-        "/usr/share/sounds/freedesktop/stereo/complete.oga",
-    ] {
-        if Path::new(f).exists() {
-            let _ = Command::new("pw-play").arg(f).status();
-            return;
-        }
-    }
-}
 /// Couleurs du fond d'écran, pour ouvrir un outil directement avec la bonne palette.
 pub fn cached_seed() -> Option<crate::theme::Seed> {
     crate::theme::Seed::from_image(&wallpaper()?)
+}
+/// Prénom de la session, pour la saluer. Vide si le compte n'en porte pas.
+pub fn first_name() -> String {
+    let mut buf = [0 as libc::c_char; 4096];
+    // SAFETY : `buf` porte les chaînes de `pw`, et lui survit.
+    let full = unsafe {
+        let mut pw: libc::passwd = std::mem::zeroed();
+        let mut out = std::ptr::null_mut();
+        let r = libc::getpwuid_r(
+            libc::getuid(),
+            &mut pw,
+            buf.as_mut_ptr(),
+            buf.len(),
+            &mut out,
+        );
+        if r != 0 || out.is_null() || pw.pw_gecos.is_null() {
+            return String::new();
+        }
+        std::ffi::CStr::from_ptr(pw.pw_gecos)
+            .to_string_lossy()
+            .into_owned()
+    };
+    given(&full)
+}
+/// « Camille Martin,,, » → « Camille ».
+fn given(gecos: &str) -> String {
+    let w = gecos
+        .split(',')
+        .next()
+        .and_then(|n| n.split_whitespace().next())
+        .unwrap_or("");
+    let mut c = w.chars();
+    match c.next() {
+        Some(a) if w.chars().count() <= 16 => a.to_uppercase().chain(c).collect(),
+        _ => String::new(),
+    }
 }
 /// None : lit l'état ; Some : active ou désactive le lancement à l'ouverture de session.
 pub fn autostart(set: Option<bool>) -> Result<bool, String> {

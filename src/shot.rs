@@ -217,9 +217,9 @@ fn agents(kind: &str) -> crate::agents::Agents {
     }
 }
 
-/// `scene` : nom de panneau (search, hub…), « welcome:1 » (étape de l'accueil), « search:texte », « media », « files », « tasks:demo »…
+/// `scene` : nom de panneau (search, hub…), « welcome:fait » (gestes accomplis), « welcome:1 » à « 3 » (étapes de la suite), « welcome:vrai » (toute l'entrée en scène), « search:texte », « media », « files », « tasks:demo »…
 /// Options : `--cfg={"split":true}` (réglages), `--mouse=x,y` (curseur posé dès la trentième image), `--film`,
-/// `--taille=largeur,hauteur`, `--scroll=pixels`, `--agendas` (deux agendas en ligne), `--zone` (icônes de notification), `--bureaux` (quatre bureaux), `--agents=travaille|attend|fini|tout` (agents IA), `--flou` (imite le flou du compositeur), `--fenetre=x,y,largeur,hauteur` (une fenêtre derrière la barre).
+/// `--taille=largeur,hauteur`, `--scroll=pixels`, `--agendas` (deux agendas en ligne), `--foule` (120 notifications), `--zone` (icônes de notification), `--bureaux` (quatre bureaux), `--agents=travaille|attend|fini|tout` (agents IA), `--flou` (imite le flou du compositeur), `--fenetre=x,y,largeur,hauteur` (une fenêtre derrière la barre).
 pub fn run(args: &[String]) -> Result<(), String> {
     let scene = args.first().map_or("bar", |s| s.as_str());
     let out = args.get(1).cloned().unwrap_or("lucarne.png".into());
@@ -257,7 +257,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
     if let Some(j) = opt("--cfg=") {
         s.get().cfg = serde_json::from_str(j).map_err(|e| e.to_string())?
     }
-    // L'accueil ne s'invite que si on le demande : « welcome », « welcome:1 », « welcome:1+ » (raccourci pressé), « welcome:2 ».
+    // L'accueil ne s'invite que si on le demande : « welcome », « welcome:fait ».
     s.get().cfg.welcomed = true;
     if args.iter().any(|a| a == "--zone") {
         s.get().tray = ["Discord", "Nextcloud", "Bitwarden", "Steam"]
@@ -272,7 +272,12 @@ pub fn run(args: &[String]) -> Result<(), String> {
         .and_then(|m| m.split_once(','))
         .and_then(|(x, y)| Some(pos2(x.parse().ok()?, y.parse().ok()?)));
     let z = s.get().cfg.zoom();
-    let wall = crate::sys::wallpaper();
+    // Un fond neutre, pour juger l'interface et rien d'autre ; « --fond » : celui du bureau.
+    let wall = if args.iter().any(|a| a == "--fond") {
+        crate::sys::wallpaper()
+    } else {
+        backdrop(dark)
+    };
     if let Some(seed) = wall
         .as_ref()
         .and_then(|w| crate::theme::Seed::from_image(w))
@@ -292,6 +297,16 @@ pub fn run(args: &[String]) -> Result<(), String> {
         });
         s.meter.put([0.95, 0.62, 0.78, 0.45, 0.3]);
         d.media_pos = (120.0, Some(Instant::now()));
+    }
+    if args.iter().any(|a| a == "--foule") {
+        s.get().notifs = (0..120)
+            .map(|i| state::Notif {
+                title: format!("Message {i}"),
+                body: String::new(),
+                at: chrono::Local::now(),
+                code: None,
+            })
+            .collect()
     }
     if args.iter().any(|a| a == "--agendas") {
         let (mut d, now) = (s.get(), chrono::Local::now());
@@ -402,7 +417,6 @@ pub fn run(args: &[String]) -> Result<(), String> {
     if name == "code" {
         let mut d = s.get();
         d.notifs.push(Notif {
-            app: "x".into(),
             title: "Banque".into(),
             body: "Votre code est 482913".into(),
             at: chrono::Local::now(),
@@ -418,17 +432,19 @@ pub fn run(args: &[String]) -> Result<(), String> {
     let mut shell = Shell::new(&ctx, s.clone());
     if name == "welcome" {
         s.get().cfg.welcomed = false;
-        shell.welcome_at(
-            arg.trim_end_matches('+').parse().unwrap_or(0),
-            arg.ends_with('+'),
-        )
+        // « vrai » : il vient de lui-même, comme au premier lancement.
+        if arg != "vrai" {
+            shell.welcome_at(arg)
+        }
     }
     let bg = wall
-        .and_then(|w| crate::services::load_file(&w, 1600))
+        .as_ref()
+        .and_then(|w| crate::services::load_file(w, 1600))
         .map(|i| ctx.load_texture("fond", i, Default::default()));
     // Le flou du compositeur, imité pour juger le verre.
-    let soft = crate::sys::wallpaper()
-        .and_then(|w| crate::services::load_file(&w, 48))
+    let soft = wall
+        .as_ref()
+        .and_then(|w| crate::services::load_file(w, 48))
         .filter(|_| args.iter().any(|a| a == "--flou"))
         .map(|i| ctx.load_texture("flou", i, TextureOptions::LINEAR));
     let behind = opt("--fenetre=").map(|o| {
@@ -439,13 +455,13 @@ pub fn run(args: &[String]) -> Result<(), String> {
         let mut d = s.get();
         d.blur = soft.is_some();
         if d.cfg.frost && d.cfg.liquid {
-            d.wall = crate::sys::wallpaper().and_then(|w| crate::glass::Wall::load(&w))
+            d.wall = wall.as_ref().and_then(|w| crate::glass::Wall::load(w))
         }
         if let Some(w) = d.windows.first_mut() {
             w.area = behind
         }
     }
-    let frames = 90;
+    let frames = if arg == "vrai" { 210 } else { 90 };
     let mut times = vec![];
     for f in 0..frames {
         let mut raw = RawInput {
@@ -665,7 +681,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
                 &painter,
                 w,
                 h,
-                &out.replace(".png", &format!("-{f:02}.png")),
+                &out.replace(".png", &format!("-{f:03}.png")),
             )?
         }
     }
@@ -677,7 +693,28 @@ pub fn run(args: &[String]) -> Result<(), String> {
         times[times.len() - 1]
     );
     painter.destroy();
+    let _ = std::fs::remove_file(backdrop_path());
     Ok(())
+}
+fn backdrop_path() -> std::path::PathBuf {
+    std::env::temp_dir().join(format!("lucarne-fond-{}.png", std::process::id()))
+}
+/// Dégradé gris, à peine bleuté, écrit dans le dossier temporaire.
+fn backdrop(dark: bool) -> Option<std::path::PathBuf> {
+    let (a, b) = if dark {
+        ([38.0, 41.0, 47.0], [16.0, 17.0, 20.0])
+    } else {
+        ([236.0, 238.0, 241.0], [190.0, 196.0, 205.0])
+    };
+    let img = image::RgbImage::from_fn(1600, 900, |x, y| {
+        let k = (x as f32 / 1600.0 + 2.0 * y as f32 / 900.0) / 3.0;
+        // Un grain d'un demi-ton : sans lui, le dégradé fait des marches.
+        let grain = ((x * 7 + y * 13) % 8) as f32 / 8.0;
+        image::Rgb([0, 1, 2].map(|i| (lerp(a[i]..=b[i], k) + grain) as u8))
+    });
+    let p = backdrop_path();
+    img.save(&p).ok()?;
+    Some(p)
 }
 fn save(p: &egui_glow::Painter, w: u32, h: u32, out: &str) -> Result<(), String> {
     let i = p.read_screen_rgba([w, h]);

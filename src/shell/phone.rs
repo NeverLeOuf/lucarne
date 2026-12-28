@@ -34,6 +34,13 @@ impl Default for Phone {
         }
     }
 }
+/// Relier un téléphone est un oui : le partage s'allume, et le panneau montre comment.
+pub(super) fn pair(cx: &mut Cx) {
+    if !cx.v.cfg.share {
+        cx.s.set(|c| c.share = true)
+    }
+    cx.go(Open::Phone)
+}
 /// « 3 fichiers, 12 Mo ».
 fn count(n: usize, size: u64) -> String {
     let n = if n > 1 {
@@ -405,15 +412,19 @@ impl Phone {
             &p,
             pos2(rx, tab_r.bottom() + 14.0),
             Align2::LEFT_CENTER,
-            "1. Scanne avec ton téléphone",
+            if self.app_tab == 0 {
+                "1. Installe LocalSend"
+            } else {
+                "1. Installe KDE Connect"
+            },
             semi(13.0),
             t.text,
             rw,
         );
         let desc = if self.app_tab == 0 {
-            "Installe LocalSend (gratuit, iPhone & Android, sans compte) puis ouvre l'app."
+            "Scanne ce code avec l'appareil photo. iPhone et Android, gratuit, sans compte."
         } else {
-            "Installe KDE Connect (Android & iOS) puis associe ce PC dans l'application."
+            "Scanne ce code avec l'appareil photo, puis associe ce PC dans l'application."
         };
         let g = p.layout(desc.into(), regular(12.0), t.dim, rw);
         p.galley(pos2(rx, tab_r.bottom() + 26.0), g, t.dim);
@@ -441,10 +452,15 @@ impl Phone {
         // Étape 2 : Détection automatique sur le même Wi-Fi
         let card2 = Rect::from_min_size(pos2(pad_x, card1.bottom() + 10.0), vec2(inner_w, 108.0));
         rr(&p, card2, R_CARD, t.surface);
+        let me = share::pc_name();
+        let (sent, paired) = (
+            format!("2. Envoie une photo à « {me} »"),
+            format!("2. Associe « {me} »"),
+        );
         let (step2_title, step2_sub, ico_col) = match &x.net {
             Net::Off => (
-                "2. Allume la détection sur ce Wi-Fi",
-                "Une fois activée, ton téléphone trouve ce PC automatiquement (rien n'arrive sans ton accord).",
+                "2. Rends ce PC visible",
+                "Ton téléphone le trouvera sur le même Wi-Fi. Rien n'arrive sans ton accord.",
                 t.dim,
             ),
             Net::Broken(e) => ("2. Partage interrompu sur le réseau", e.as_str(), t.warn),
@@ -453,9 +469,14 @@ impl Phone {
                 "Le pare-feu bloque la détection Wi-Fi. Autorise-la en un clic.",
                 t.warn,
             ),
+            Net::On(_) if self.app_tab == 1 => (
+                paired.as_str(),
+                "Il apparaît dans KDE Connect, sur le même Wi-Fi. Associe-le, puis accepte ici.",
+                t.accent,
+            ),
             Net::On(_) => (
-                "2. Détection Wi-Fi en cours…",
-                "Même Wi-Fi requis : ouvre l'app sur ton téléphone, il apparaîtra ici automatiquement.",
+                sent.as_str(),
+                "Dans LocalSend, sur le même Wi-Fi : Envoyer, choisis une photo, puis touche ce nom.",
                 t.accent,
             ),
         };

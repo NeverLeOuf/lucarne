@@ -128,69 +128,17 @@ pub fn pick_screen_color() -> Result<PickedColor, String> {
 
 #[cfg(target_os = "linux")]
 fn pick_via_portal() -> Result<PickedColor, String> {
-    use std::collections::HashMap;
-    use zbus::blocking::{Connection, MessageIterator, Proxy};
-    use zbus::zvariant::{ObjectPath, OwnedObjectPath, OwnedValue, Value};
-
-    let conn = Connection::session().map_err(|_| "Session D-Bus indisponible.".to_owned())?;
-    let token = format!(
-        "lucarne_color_{}",
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |d| d.as_millis())
-    );
-    let unique = conn
-        .unique_name()
-        .map(|n| n.as_str().trim_start_matches(':').replace('.', "_"))
-        .unwrap_or_default();
-    let expected = format!("/org/freedesktop/portal/desktop/request/{unique}/{token}");
-    let rule = zbus::MatchRule::builder()
-        .msg_type(zbus::message::Type::Signal)
-        .interface("org.freedesktop.portal.Request")
-        .and_then(|b| b.member("Response"))
-        .and_then(|b| b.path(expected.as_str()))
-        .map_err(|_| "Filtre D-Bus invalide.".to_owned())?
-        .build();
-    let iter = MessageIterator::for_match_rule(rule, &conn, None)
-        .map_err(|_| "Impossible d'écouter la réponse du portail.".to_owned())?;
-
-    let proxy = Proxy::new(
-        &conn,
-        "org.freedesktop.portal.Desktop",
-        "/org/freedesktop/portal/desktop",
-        "org.freedesktop.portal.Screenshot",
-    )
-    .map_err(|_| "Portail Screenshot indisponible.".to_owned())?;
-    let mut opts: HashMap<&str, Value<'_>> = HashMap::new();
-    opts.insert("handle_token", Value::from(token.as_str()));
-    let _req: OwnedObjectPath = proxy
-        .call("PickColor", &("", opts))
-        .map_err(|_| "Le bureau n'a pas ouvert la pipette couleur.".to_owned())?;
-    let _ = ObjectPath::try_from(expected.as_str());
-
-    for msg in iter {
-        let Ok(msg) = msg else { continue };
-        let Ok((code, results)) = msg
-            .body()
-            .deserialize::<(u32, HashMap<String, OwnedValue>)>()
-        else {
-            continue;
-        };
-        if code != 0 {
-            return Err("Pipette annulée.".into());
-        }
-        if let Some(val) = results.get("color")
-            && let Ok((r, g, b)) = <(f64, f64, f64)>::try_from(val.clone())
-        {
-            return Ok(PickedColor {
-                r: (r.clamp(0.0, 1.0) * 255.0).round() as u8,
-                g: (g.clamp(0.0, 1.0) * 255.0).round() as u8,
-                b: (b.clamp(0.0, 1.0) * 255.0).round() as u8,
-            });
-        }
-        return Err("Couleur illisible depuis le portail.".into());
-    }
-    Err("Aucune couleur reçue.".into())
+    let r = crate::sys::portal::ask("org.freedesktop.portal.Screenshot", "PickColor", None)?;
+    let (r, g, b) = r
+        .and_then(|mut r| r.remove("color"))
+        .and_then(|v| <(f64, f64, f64)>::try_from(v).ok())
+        .ok_or("Pipette annulée.")?;
+    let byte = |x: f64| (x.clamp(0.0, 1.0) * 255.0).round() as u8;
+    Ok(PickedColor {
+        r: byte(r),
+        g: byte(g),
+        b: byte(b),
+    })
 }
 
 #[cfg(windows)]

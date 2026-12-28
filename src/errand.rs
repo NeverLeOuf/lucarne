@@ -13,6 +13,8 @@ pub enum Errand {
     Keep(Vec<PathBuf>),
     /// Le panneau Téléphone s'ouvre avec ces fichiers, et la personne choisit à qui. Rien ne part tout seul.
     Phone(Vec<PathBuf>),
+    /// La police survolée dans la fenêtre des réglages, à essayer sur la barre. Rien : l'essai est fini.
+    Font(Option<crate::fonts::Face>),
 }
 use Errand::*;
 
@@ -91,6 +93,15 @@ fn run(s: &S, e: Errand) -> Result<String, String> {
         Phone(v) => {
             s.order(Cmd::Send(real(v)?));
             Ok("Choisis l'appareil dans l'encoche".into())
+        }
+        Font(f) => {
+            // La fenêtre peut disparaître en plein essai : sans nouvelles d'elle, la barre reprend sa police.
+            let end = std::time::Instant::now() + std::time::Duration::from_secs(5);
+            s.update(|d| {
+                d.font_try = f.map(|f| (f, Some(end)));
+                true
+            });
+            Ok(String::new())
         }
     }
 }

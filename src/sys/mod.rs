@@ -53,6 +53,10 @@ mod sound;
 mod tray;
 #[cfg(target_os = "linux")]
 pub use tray::{replace_panel, tray_icon};
+#[cfg(target_os = "linux")]
+pub mod portal;
+#[cfg(target_os = "linux")]
+pub use portal::pick_file;
 #[cfg(windows)]
 mod ask_win;
 #[cfg(windows)]
@@ -98,7 +102,7 @@ pub use win::*;
 
 // ---------- notifications ----------
 /// Une notification vient d'arriver sur cet ordinateur.
-fn notified(s: &crate::state::S, app: String, title: String, body: String) {
+fn notified(s: &crate::state::S, title: String, body: String) {
     s.update(|d| {
         if !d.cfg.notifications || title.is_empty() {
             return false;
@@ -106,12 +110,16 @@ fn notified(s: &crate::state::S, app: String, title: String, body: String) {
         let code = crate::state::find_code(&format!("{title} {body}"));
         // En silence, elle attend dans la liste ; un code demandé reste utile tout de suite.
         if !d.quiet || code.is_some() {
-            d.notif_seq += 1
+            d.notif_seq += 1;
+            crate::haptic::play(if code.is_some() {
+                crate::haptic::Cue::Code
+            } else {
+                crate::haptic::Cue::Notice
+            })
         }
         d.notifs.insert(
             0,
             crate::state::Notif {
-                app,
                 title,
                 body,
                 at: chrono::Local::now(),

@@ -34,9 +34,8 @@ use windows::{
         },
         Storage::FileSystem::*,
         System::{
-            Com::*, DataExchange::*, Diagnostics::Debug::MessageBeep,
-            LibraryLoader::GetModuleHandleW, Power::*, Registry::*, Shutdown::LockWorkStation,
-            Threading::*,
+            Com::*, DataExchange::*, LibraryLoader::GetModuleHandleW, Power::*, Registry::*,
+            Shutdown::LockWorkStation, Threading::*,
         },
         UI::{
             Accessibility::{HWINEVENTHOOK, SetWinEventHook},
@@ -335,18 +334,46 @@ pub fn search_key() -> String {
 }
 
 // ---------- fenêtre de la barre ----------
-pub fn host_window(f: &eframe::Frame, bottom: bool, fixed: bool, px: f32) {
+pub fn host_window(f: &eframe::Frame, bottom: bool, keep: (bool, bool), px: [f32; 2]) {
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-    static DONE: AtomicIsize = AtomicIsize::new(-1);
     let Ok(RawWindowHandle::Win32(h)) = f.window_handle().map(|h| h.as_raw()) else {
         return;
     };
     let h = h.hwnd.get();
     HWND_BAR.store(h, Relaxed);
     super::drag::accept(hw(h));
-    // Réserve la bande d'écran, comme la barre des tâches.
-    let key = px as isize * 4 + fixed as isize * 2 + bottom as isize;
-    if DONE.swap(key, Relaxed) == key {
+    static DONE: [AtomicIsize; 2] = [AtomicIsize::new(-1), AtomicIsize::new(-1)];
+    reserve(h, &DONE[0], bottom, keep.0, px[0] as i32);
+    // Windows ne donne qu'un bord par fenêtre : celui du haut passe par une fenêtre invisible, créée la première fois qu'il sert.
+    if keep.1 && HWND_TOP_EDGE.load(Relaxed) == 0 {
+        let t = unsafe {
+            CreateWindowExW(
+                WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+                windows::core::w!("STATIC"),
+                windows::core::w!(""),
+                WS_POPUP,
+                0,
+                0,
+                1,
+                1,
+                None,
+                None,
+                None,
+                None,
+            )
+        };
+        HWND_TOP_EDGE.store(t.map_or(0, |t| t.0 as isize), Relaxed)
+    }
+    let t = HWND_TOP_EDGE.load(Relaxed);
+    if t != 0 {
+        reserve(t, &DONE[1], false, keep.1, px[1] as i32)
+    }
+}
+static HWND_TOP_EDGE: AtomicIsize = AtomicIsize::new(0);
+/// Réserve une bande d'écran, comme la barre des tâches, ou la rend. Les fenêtres agrandies suivent aussitôt.
+fn reserve(h: isize, done: &AtomicIsize, bottom: bool, keep: bool, px: i32) {
+    let key = px as isize * 4 + keep as isize * 2 + bottom as isize;
+    if done.swap(key, Relaxed) == key {
         return;
     }
     unsafe {
@@ -357,26 +384,17 @@ pub fn host_window(f: &eframe::Frame, bottom: bool, fixed: bool, px: f32) {
             uEdge: if bottom { ABE_BOTTOM } else { ABE_TOP },
             ..Default::default()
         };
-        if !fixed {
+        if !keep {
             SHAppBarMessage(ABM_REMOVE, &mut a);
             return;
         }
         SHAppBarMessage(ABM_NEW, &mut a);
         let (w, hh) = (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN));
-        a.rc = if bottom {
-            RECT {
-                left: 0,
-                top: hh - px as i32,
-                right: w,
-                bottom: hh,
-            }
-        } else {
-            RECT {
-                left: 0,
-                top: 0,
-                right: w,
-                bottom: px as i32,
-            }
+        a.rc = RECT {
+            left: 0,
+            top: if bottom { hh - px } else { 0 },
+            right: w,
+            bottom: if bottom { hh } else { px },
         };
         SHAppBarMessage(ABM_SETPOS, &mut a);
     }
@@ -517,12 +535,14 @@ pub fn stop() {
     force_restore_taskbar();
     stay(false);
     unsafe {
-        let mut a = APPBARDATA {
-            cbSize: size_of::<APPBARDATA>() as u32,
-            hWnd: hw(HWND_BAR.load(Relaxed)),
-            ..Default::default()
-        };
-        SHAppBarMessage(ABM_REMOVE, &mut a);
+        for h in [&HWND_BAR, &HWND_TOP_EDGE] {
+            let mut a = APPBARDATA {
+                cbSize: size_of::<APPBARDATA>() as u32,
+                hWnd: hw(h.load(Relaxed)),
+                ..Default::default()
+            };
+            SHAppBarMessage(ABM_REMOVE, &mut a);
+        }
     }
 }
 
@@ -1253,6 +1273,26 @@ fn shell_open(what: &str, args: Option<&str>) -> Result<(), String> {
         Err(format!("Impossible d'ouvrir {what}"))
     }
 }
+/// Fait choisir un fichier. Rien : renoncé. Attend la personne : jamais depuis l'interface.
+pub fn pick_file(title: &str) -> Result<Option<PathBuf>, String> {
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        let d: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_ALL)
+            .map_err(|e| e.message().to_string())?;
+        let _ = d.SetTitle(&HSTRING::from(title));
+        // Fermée sans choix, elle rend une erreur : ce n'en est pas une.
+        if d.Show(None).is_err() {
+            return Ok(None);
+        }
+        let p = d
+            .GetResult()
+            .and_then(|i| i.GetDisplayName(SIGDN_FILESYSPATH))
+            .map_err(|e| e.message().to_string())?;
+        let s = p.to_string();
+        CoTaskMemFree(Some(p.0 as *const _));
+        Ok(s.ok().map(PathBuf::from))
+    }
+}
 /// La fenêtre « Arrêter Windows », celle d'Alt+F4 sur le bureau : elle demande avant d'éteindre.
 fn power() -> Result<(), String> {
     unsafe {
@@ -1523,11 +1563,7 @@ pub fn recents(_: &App) -> Vec<PathBuf> {
 pub fn launch(a: &App) -> Result<(), String> {
     shell_open(&a.exec, None)
 }
-pub fn chime() {
-    unsafe {
-        let _ = MessageBeep(MB_ICONASTERISK);
-    }
-}
+pub use super::sound_win::play;
 
 // ---------- applications et icônes ----------
 pub(super) unsafe fn take(p: PWSTR) -> String {
@@ -1788,6 +1824,10 @@ pub fn prefers_dark() -> Option<bool> {
         )
     };
     r.is_ok().then_some(v == 0)
+}
+/// Windows ne donne qu'un nom de compte : on salue sans nom plutôt que de travers.
+pub fn first_name() -> String {
+    String::new()
 }
 pub fn autostart(set: Option<bool>) -> Result<bool, String> {
     let k = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run");

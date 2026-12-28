@@ -489,6 +489,22 @@ pub fn all(c: &Config) -> Vec<Knob> {
         .into(),
     );
     add(
+        true,
+        One,
+        A,
+        "feel",
+        "Sons de Lucarne",
+        "haptique effets bruit notification toucher silencieux muet",
+        ic::SPEAKER_HIGH,
+        [
+            ("Soie", Feel::Silk),
+            ("Tactile", Feel::Tactile),
+            ("Silencieux", Feel::Silent),
+        ]
+        .map(|(n, m)| way(n, c.feel == m, &|c| c.feel = m))
+        .into(),
+    );
+    add(
         c.motion != Moves::Off,
         One,
         A,

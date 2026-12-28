@@ -2347,7 +2347,7 @@ mod tests {
                 "demo-reseau",
             ] {
                 let ctx = Context::default();
-                install_fonts(&ctx);
+                crate::fonts::wear_now(&ctx, &Default::default());
                 let mut t = Tasks::new(&ctx, &Shared::demo(), arg);
                 assert!(arg.len() < 16 || t.focus.is_some() || t.view == View::Procs);
                 for i in 0..4 {

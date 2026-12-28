@@ -43,6 +43,49 @@ fn matters(m: &Message) -> bool {
         _ => false,
     }
 }
+/// Une puce Bluetooth dans ce PC, que le service tourne ou non.
+fn radio() -> bool {
+    sysfs("bluetooth").iter().any(|p| {
+        p.file_name()
+            .is_some_and(|n| n.to_string_lossy().starts_with("hci"))
+    })
+}
+/// Allume ou éteint. Si le service du système est arrêté, le démarre d'abord : c'est lui qui demande le mot de passe.
+pub fn power(on: bool) -> Result<(), String> {
+    let find = || {
+        bluez()
+            .into_iter()
+            .find(|(_, i)| i.contains_key(RADIO))
+            .map(|x| x.0)
+    };
+    let mut path = find();
+    if path.is_none() && on && radio() {
+        let ok = std::process::Command::new("systemctl")
+            .args(["enable", "--now", "bluetooth.service"])
+            .status()
+            .is_ok_and(|s| s.success());
+        if !ok {
+            return Err("Le service Bluetooth n'a pas démarré".into());
+        }
+        for _ in 0..20 {
+            path = find();
+            if path.is_some() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(250))
+        }
+    }
+    let path = path.ok_or("Aucun adaptateur Bluetooth")?;
+    proxy(
+        system().ok_or("Le système ne répond pas")?,
+        "org.bluez",
+        path.as_str(),
+        RADIO,
+    )
+    .ok_or("Le Bluetooth ne répond pas")?
+    .set_property("Powered", on)
+    .map_err(|e| e.to_string())
+}
 fn yes(p: &Props, k: &str) -> bool {
     p.get(k).is_some_and(|v| b_of(v))
 }
@@ -100,7 +143,9 @@ fn read(s: &S) {
     let bt = o
         .values()
         .find_map(|i| i.get(RADIO))
-        .map(|p| yes(p, "Powered"));
+        .map(|p| yes(p, "Powered"))
+        // La puce est là mais personne ne s'en occupe : éteint, et un clic suffit à l'allumer.
+        .or_else(|| radio().then_some(false));
     let heads = headsets(&o);
     let dev = heads
         .first()

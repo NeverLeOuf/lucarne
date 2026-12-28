@@ -375,6 +375,57 @@ impl Drop for Listen {
     }
 }
 
+// ---------- sons de Lucarne ----------
+/// Joue les sons de Lucarne tant que `mix` en a. Windows convertit lui-même vers le format de la carte.
+pub fn play(mix: &mut crate::haptic::Mix) -> Result<(), String> {
+    fn go(mix: &mut crate::haptic::Mix) -> R<()> {
+        const RATE: u32 = crate::haptic::RATE;
+        unsafe {
+            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+            let client: IAudioClient = endpoint(false)?.Activate(CLSCTX_ALL, None)?;
+            let f = WAVEFORMATEX {
+                wFormatTag: 3, // 32 bits flottants
+                nChannels: 1,
+                nSamplesPerSec: RATE,
+                nAvgBytesPerSec: RATE * 4,
+                nBlockAlign: 4,
+                wBitsPerSample: 32,
+                cbSize: 0,
+            };
+            client.Initialize(
+                AUDCLNT_SHAREMODE_SHARED,
+                AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY,
+                400_000, // 40 ms, en centaines de nanosecondes
+                0,
+                &f,
+                None,
+            )?;
+            let (room, out): (u32, IAudioRenderClient) =
+                (client.GetBufferSize()?, client.GetService()?);
+            // On ne garde que 20 ms d'avance : un cran s'entend au moment du geste.
+            let ahead = room.min(RATE / 50);
+            let mut on = false;
+            loop {
+                let n = ahead.saturating_sub(client.GetCurrentPadding()?);
+                let mut more = true;
+                if n > 0 {
+                    let p = out.GetBuffer(n)?;
+                    more = mix.fill(std::slice::from_raw_parts_mut(p as *mut f32, n as usize));
+                    out.ReleaseBuffer(n, 0)?;
+                }
+                if !std::mem::replace(&mut on, true) {
+                    client.Start()?
+                }
+                if !more {
+                    return client.Stop();
+                }
+                std::thread::sleep(Duration::from_millis(5))
+            }
+        }
+    }
+    go(mix).map_err(text)
+}
+
 // ---------- réglages ----------
 fn text(e: windows::core::Error) -> String {
     e.message().to_string()

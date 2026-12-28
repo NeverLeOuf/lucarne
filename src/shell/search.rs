@@ -12,6 +12,7 @@ use crate::{
 use std::path::PathBuf;
 
 const CHIPS: f32 = 42.0; // pilules de la recherche vide
+const FILTERS: f32 = 36.0; // la ligne de filtres, qui prend leur place dès qu'on tape
 const TURN: f64 = 12.0; // secondes que reste chacune
 const FOOT: f32 = 46.0; // pied : filet, touches, actions
 const MAX: usize = 9;
@@ -57,6 +58,7 @@ enum Do {
     Tips(bool),
     StopTimer,
     PickColor,
+    Font(crate::fonts::Face),
 }
 /// `key` désigne l'élément pour les favoris, les alias et la mémoire des choix.
 #[derive(Clone)]
@@ -200,12 +202,13 @@ pub(super) struct Search {
     turn: f64,
     from: f32, // filtre en place, depuis quand, et de quel côté il vient
     took: f32,
+    faces: crate::fonts::Swatches,
+    trying: Option<crate::fonts::Face>, // la police essayée sur la barre
     facts: Option<(PathBuf, Arc<std::sync::Mutex<Option<Facts>>>)>,
 }
 impl Search {
     fn height(&self) -> f32 {
-        HEAD + 36.0
-            + if self.chips { CHIPS } else { 0.0 }
+        HEAD + if self.chips { CHIPS } else { FILTERS }
             + self
                 .items
                 .len()
@@ -416,7 +419,7 @@ impl Panel for Search {
                 t.dim,
             );
         }
-        if sub.is_none() && !self.tune {
+        if sub.is_none() && !self.tune && !self.chips {
             // La sélection passe d'un filtre à l'autre sous les mots, sans disparaître.
             let cells = KINDS.map(|(k, name)| {
                 let c = Rect::from_min_size(
@@ -472,11 +475,14 @@ impl Panel for Search {
         };
         self.pick.clamp(self.items.len(), self.rows());
         let mut list = Rect::from_min_max(
-            pos2(r.left() + 8.0, r.top() + HEAD + 36.0),
+            pos2(
+                r.left() + 8.0,
+                r.top() + HEAD + if self.chips { 0.0 } else { FILTERS },
+            ),
             pos2(r.right() - 8.0, r.bottom() - FOOT),
         );
         // Le pied suit le bord du verre : rien ne saute pendant que le panneau change de hauteur.
-        let foot_at = cx.brim.max(r.top() + HEAD + 36.0 + FOOT);
+        let foot_at = cx.brim.max(r.top() + HEAD + FILTERS + FOOT);
         let (base, clip) = (ui.opacity(), ui.clip_rect());
         ui.set_clip_rect(clip.with_max_y(clip.max.y.min(foot_at - FOOT + 6.0)));
         if self.side() {
@@ -588,10 +594,22 @@ impl Panel for Search {
                     );
                 }
             }
+            // Une police se présente avec ses propres lettres.
+            let own = match &it.run {
+                Do::Font(f) => {
+                    let px = (24.0 * ui.ctx().pixels_per_point()).round() as u32;
+                    self.faces.get(ui.ctx(), f, px)
+                }
+                _ => None,
+            };
             let hero = matches!(it.run, Do::Intent(_));
             let tw = width(&p, it.tag, regular(12.0));
             let w = q.width() - 62.0 - tw - 32.0;
-            if it.sub.is_empty() {
+            if let Some(own) = &own {
+                for (tex, y, c) in [(&own[0], -9.0, t.text), (&own[1], 11.0, t.dim)] {
+                    stamp(&p, pos2(q.left() + 52.0, q.center().y + y), tex, 24.0, w, c)
+                }
+            } else if it.sub.is_empty() {
                 text_clip(
                     &p,
                     pos2(q.left() + 52.0, q.center().y),
@@ -690,6 +708,15 @@ impl Panel for Search {
             foot_at - FOOT + 6.0,
             Stroke::new(1.0, t.line),
         );
+        let want = match self.items.get(self.pick.sel as usize).map(|i| &i.run) {
+            Some(Do::Font(f)) => Some(f.clone()),
+            _ => None,
+        };
+        if want != self.trying {
+            cx.s.get().font_try = want.clone().map(|f| (f, None));
+            self.trying = want;
+            ui.ctx().request_repaint()
+        }
         let foot: &[(&str, &str)] = match self.items.get(self.pick.sel as usize) {
             Some(i) if matches!(i.run, Do::Way(..)) => {
                 if sub.is_some() {
@@ -766,13 +793,6 @@ impl Panel for Search {
                 && link(ui, "Tout ce que je sais faire", "?", "catalogue")
             {
                 self.fill("?".into());
-                return;
-            }
-            if self.pick.q.is_empty()
-                && self.kind == Kind::All
-                && link(ui, "Régler la barre", "/", "régler")
-            {
-                self.fill("/".into());
                 return;
             }
         }
@@ -1225,15 +1245,28 @@ impl Search {
                         || "pipette".starts_with(&f)
                         || "color".starts_with(&f))
             });
+        // « /police » : chacune écrite avec elle-même, et la ligne choisie s'essaie sur toute la barre.
+        let font_cmd = all.then(|| q.strip_prefix('/')).flatten().and_then(|f| {
+            let (w, rest) = f.trim().split_once(' ').unwrap_or((f.trim(), ""));
+            let w = index::fold(w);
+            (w.len() > 1 && ("police".starts_with(&w) || "font".starts_with(&w)))
+                .then(|| index::fold(rest.trim()))
+        });
         let parsed_color = all.then(|| crate::color::PickedColor::parse(&q)).flatten();
-        let tune = if all && !color_cmd {
+        let tune = if all && !color_cmd && font_cmd.is_none() {
             q.strip_prefix('/')
                 .map(|f| Self::tuning(cx, f.trim()))
                 .unwrap_or_default()
         } else {
             vec![]
         };
-        if color_cmd || parsed_color.is_some() {
+        let mut reading = false;
+        if let Some(f) = font_cmd {
+            self.tune = true;
+            let pc = crate::fonts::installed(ctx);
+            reading = pc.is_none();
+            v = Self::fonts(cx, pc, &f)
+        } else if color_cmd || parsed_color.is_some() {
             v = vec![];
             if color_cmd {
                 v.push(Item::new(
@@ -1380,6 +1413,38 @@ impl Search {
             }
         }
         self.items = v;
+        // La liste du PC arrive un instant plus tard : elle se redemande à la prochaine image.
+        if reading {
+            self.last = None
+        }
+    }
+    /// Les polices : celle en place d'abord, celles de Lucarne, puis celles du PC dès qu'elles sont lues.
+    fn fonts(cx: &Look, pc: Option<Arc<Vec<String>>>, f: &str) -> Vec<Item> {
+        use crate::fonts::Face;
+        let now = cx.s.get().cfg.font.clone();
+        let mut all = vec![now.clone()];
+        all.extend(Face::CHOICE.into_iter().filter(|x| *x != now));
+        all.extend(
+            pc.iter()
+                .flat_map(|v| v.iter().cloned().map(Face::Installed))
+                .filter(|x| *x != now),
+        );
+        all.into_iter()
+            .filter(|x| index::fold(x.name()).contains(f))
+            .map(|x| {
+                let tag = if x == now { "En place" } else { "Choisir" };
+                let mut i = Item::new(
+                    ic::TEXT_AA,
+                    x.name(),
+                    crate::fonts::SAMPLE,
+                    tag,
+                    Do::Font(x.clone()),
+                    0,
+                );
+                i.on = Some((Mode::Many, x == now));
+                i
+            })
+            .collect()
     }
     /// Sans frappe : ce qui sert le plus, ce qui se passe maintenant, et les outils. Les pilules, au-dessus, font découvrir le reste.
     fn home(store: &Store, clip: Option<&str>, cx: &Look) -> Vec<Item> {
@@ -2185,6 +2250,12 @@ impl Search {
                 cx.go(Open::None);
                 return;
             }
+            Do::Font(f) => {
+                s.set(|c| c.font = f.clone());
+                // Elle passe en tête de liste, et on reste dessus.
+                (self.pick.sel, self.pick.scroll, self.last) = (0, 0, None);
+                return;
+            }
             Do::AskAlias(k, title) => {
                 self.enter(title.clone(), vec![], Some(k.clone()));
                 return;
@@ -2502,6 +2573,12 @@ fn commands() -> Vec<(&'static str, &'static str, &'static str, Do)> {
             "/couleur couleur pipette color hex rgb eyedropper",
             ic::EYEDROPPER,
             Do::PickColor,
+        ),
+        (
+            "Changer de police",
+            "/police typographie écriture font texte caractères",
+            ic::TEXT_AA,
+            Do::Fill("/police ".into()),
         ),
         (
             "Éclairage nocturne",
@@ -2960,7 +3037,7 @@ mod tests {
         assert!(titles(&b).len() < MAX && titles(&b)[0] == "Fichiers" && b.sh.pieces.search.chips);
         let clic = |b: &mut Bench, i: f32| {
             let r = b.sh.seen(Slot::Pill);
-            let m = pos2(r.left() + 60.0 + i * 220.0, r.top() + HEAD + 51.0);
+            let m = pos2(r.left() + 60.0 + i * 220.0, r.top() + HEAD + 15.0);
             for pressed in [true, false] {
                 b.frame(vec![
                     egui::Event::PointerMoved(m),
@@ -2996,7 +3073,7 @@ mod tests {
         let r = b.sh.seen(Slot::Pill);
         b.frame(vec![egui::Event::PointerMoved(pos2(
             r.center().x,
-            r.top() + HEAD + 51.0,
+            r.top() + HEAD + 15.0,
         ))]);
         let was = b.sh.pieces.search.spun.0;
         for _ in 0..60 {

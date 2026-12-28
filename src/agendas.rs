@@ -23,8 +23,68 @@ pub struct Feed {
     pub hue: u16,
 }
 impl Feed {
+    /// Son nom, ou à défaut d'où il vient.
+    pub fn label(&self) -> &str {
+        if self.name.is_empty() {
+            source(&self.url)
+        } else {
+            &self.name
+        }
+    }
     pub fn key(&self) -> u64 {
         hash(&self.url)
+    }
+}
+/// Le service derrière une adresse, tel qu'on l'appelle.
+pub fn source(url: &str) -> &'static str {
+    let host = url
+        .split("://")
+        .nth(1)
+        .and_then(|u| u.split(['/', ':']).next())
+        .unwrap_or_default();
+    [
+        ("google.com", "Google"),
+        ("icloud.com", "iCloud"),
+        ("office365.com", "Outlook"),
+        ("live.com", "Outlook"),
+    ]
+    .into_iter()
+    .find(|(h, _)| host == *h || host.strip_suffix(h).is_some_and(|x| x.ends_with('.')))
+    .map_or("Agenda", |x| x.1)
+}
+/// Les deux agendas que presque tout le monde a : où trouver leur adresse.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Guide {
+    Google,
+    Apple,
+}
+impl Guide {
+    pub const ALL: [Guide; 2] = [Guide::Google, Guide::Apple];
+    pub fn name(self) -> &'static str {
+        match self {
+            Guide::Google => "Google Calendar",
+            Guide::Apple => "Apple iCloud",
+        }
+    }
+    /// La page où l'adresse se trouve, sans détour par l'accueil du site.
+    pub fn url(self) -> &'static str {
+        match self {
+            Guide::Google => "https://calendar.google.com/calendar/u/0/r/settings",
+            Guide::Apple => "https://www.icloud.com/calendar",
+        }
+    }
+    /// Le chemin, puis quoi faire de ce qu'on a copié.
+    pub fn steps(self) -> [&'static str; 2] {
+        match self {
+            Guide::Google => [
+                "Paramètres → Ton agenda → Adresse secrète au format iCal",
+                "Copie-la, puis colle-la ici. Elle vaut un mot de passe.",
+            ],
+            Guide::Apple => [
+                "Bouton à droite du calendrier → Calendrier public → Copier le lien",
+                "Colle-le ici. Qui a ce lien peut lire ce calendrier.",
+            ],
+        }
     }
 }
 /// Où en est la lecture d'un agenda.
@@ -59,8 +119,13 @@ fn hash(s: &str) -> u64 {
     h.finish()
 }
 
+/// La couleur suivante de la palette.
+pub fn next_hue(h: u16) -> u16 {
+    let i = HUES.iter().position(|x| *x == h).map_or(0, |i| i + 1);
+    HUES[i % HUES.len()]
+}
 /// Vérifie une adresse collée, et dit quoi faire quand ce n'est pas la bonne.
-fn check(raw: &str) -> Result<String, String> {
+pub fn check(raw: &str) -> Result<String, String> {
     let u = raw.trim();
     let low = u.to_ascii_lowercase();
     let u = if low.starts_with("webcal://") {
@@ -78,6 +143,9 @@ fn check(raw: &str) -> Result<String, String> {
     }
     if u.contains("calendar.google.com") && !u.contains("/ical/") {
         return Err("C'est l'adresse de la page. Il faut l'« Adresse secrète au format iCal », qui finit par .ics".into());
+    }
+    if source(&u) == "iCloud" && !u.contains("/published/") {
+        return Err("C'est l'adresse de la page. Il faut le lien du « Calendrier public », qui commence par webcal://".into());
     }
     Ok(u)
 }
@@ -312,8 +380,10 @@ fn publish(s: &S, live: &[Live]) {
             })
         })
         .collect();
-    v.sort_by(|a, b| (a.at, &a.title, a.end).cmp(&(b.at, &b.title, b.end)));
-    v.dedup_by(|a, b| (a.at, &a.title, a.end) == (b.at, &b.title, b.end));
+    // Le même rendez-vous, recopié d'un agenda à l'autre : une majuscule ou une espace n'en fait pas un second.
+    let same = |e: &Event| (e.at, e.title.trim().to_lowercase(), e.end);
+    v.sort_by_cached_key(same);
+    v.dedup_by_key(|e| same(e));
     s.update(|d| {
         let c = *d.agenda != v;
         if c {
@@ -415,9 +485,17 @@ mod tests {
     #[test]
     fn adresses() {
         assert_eq!(
-            check(" webcal://p01.icloud.com/x \n").unwrap(),
-            "https://p01.icloud.com/x"
+            check(" webcal://p01-caldav.icloud.com/published/2/x \n").unwrap(),
+            "https://p01-caldav.icloud.com/published/2/x"
         );
+        assert!(
+            check("https://www.icloud.com/calendar/")
+                .unwrap_err()
+                .contains("public")
+        );
+        assert_eq!(source("https://p01-caldav.icloud.com/x"), "iCloud");
+        assert_eq!(source("https://calendar.google.com/x"), "Google");
+        assert_eq!(source("https://pasgoogle.com/x"), "Agenda");
         assert!(
             check("https://calendar.google.com/calendar/ical/a%40b/private-0/basic.ics").is_ok()
         );
@@ -521,7 +599,10 @@ mod tests {
             etag: String::new(),
             since: String::new(),
             at: None,
-            events: vec![e.clone()],
+            events: vec![Event {
+                title: if key == 1 { "Réunion" } else { "réunion " }.into(),
+                ..e.clone()
+            }],
         };
         publish(&s, &[l(1, true), l(2, true)]);
         assert_eq!(s.get().agenda.len(), 1);

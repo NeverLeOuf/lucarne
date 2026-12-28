@@ -404,6 +404,16 @@ pub fn run(s: &S) {
         }
     }
 }
+/// Le nom sous lequel les téléphones voient ce PC.
+pub fn pc_name() -> &'static str {
+    static NAME: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    NAME.get_or_init(|| {
+        clean(
+            &sysinfo::System::host_name().unwrap_or_else(|_| "PC".into()),
+            40,
+        )
+    })
+}
 fn identity() -> PathBuf {
     dirs::config_dir()
         .unwrap_or_default()

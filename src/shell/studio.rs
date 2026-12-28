@@ -23,6 +23,14 @@ pub(super) fn clean_cut(s: &str, max: usize) -> String {
     format!("{}…", slice.trim_end())
 }
 
+/// Les widgets d'un côté qui ont quelque chose à dire : sans musique, « Média » laisse la place. On les voit tous quand on les range.
+pub(super) fn speaking(cx: &Look, side: Side) -> Vec<Module> {
+    let mut v = cx.v.cfg.studio_on(side);
+    if !cx.edit_widgets && cx.v.media.as_ref().is_none_or(|m| m.title.is_empty()) {
+        v.retain(|m| *m != Module::Media)
+    }
+    v
+}
 /// Valeur en direct d'un widget : (icône, libellé normal, libellé compact icône+chiffre, détail, alerte).
 pub(super) fn live_modes(w: Module, cx: &Look) -> (&'static str, String, String, String, bool) {
     match w {
@@ -281,7 +289,7 @@ impl Panel for Studio {
             });
         }
         if mode_btn(ui, mod_r, "Îlots modulaires", is_mod, "studio mod", cx) {
-            cx.s.set(apply_modular);
+            cx.s.set(|c| c.arrange(apply_modular));
         }
 
         // Zone 1 : Aperçu en direct de la barre supérieure (cible de glisser-déposer + réorganisation).
@@ -357,7 +365,7 @@ impl Panel for Studio {
                 left_zone.width() - 12.0,
             );
             if lz_resp.clicked() && !drag_over_bar {
-                cx.s.set(apply_modular);
+                cx.s.set(|c| c.arrange(apply_modular));
             }
         } else {
             let n = left_active.len();
@@ -415,8 +423,10 @@ impl Panel for Studio {
                 );
                 if rx.clicked() {
                     cx.s.set(|c| {
-                        c.studio.retain(|x| *x != wid);
-                        c.studio_sides.remove(&wid);
+                        c.arrange(|c| {
+                            c.studio.retain(|x| *x != wid);
+                            c.studio_sides.remove(&wid);
+                        })
                     });
                 } else if resp.drag_started() {
                     self.dragging = Some((wid, true));
@@ -528,8 +538,10 @@ impl Panel for Studio {
                 );
                 if rx_btn.clicked() {
                     cx.s.set(|c| {
-                        c.studio.retain(|x| *x != wid);
-                        c.studio_sides.remove(&wid);
+                        c.arrange(|c| {
+                            c.studio.retain(|x| *x != wid);
+                            c.studio_sides.remove(&wid);
+                        })
                     });
                 } else if resp.drag_started() {
                     self.dragging = Some((wid, true));
@@ -758,11 +770,13 @@ impl Panel for Studio {
             }
             if resp.clicked() {
                 cx.s.set(|c| {
-                    if c.studio.contains(&wid) {
-                        c.studio.retain(|x| *x != wid);
-                    } else {
-                        c.studio.push(wid);
-                    }
+                    c.arrange(|c| {
+                        if c.studio.contains(&wid) {
+                            c.studio.retain(|x| *x != wid);
+                        } else {
+                            c.studio.push(wid);
+                        }
+                    })
                 });
             }
         }
@@ -799,15 +813,17 @@ impl Panel for Studio {
                         .find(|(_, _, cx)| *cx > drop_x)
                         .map(|(m, _, _)| *m);
                     cx.s.set(|c| {
-                        c.studio_sides.insert(wid, side);
-                        c.studio.retain(|x| *x != wid);
-                        if let Some(target) = before
-                            && let Some(pos) = c.studio.iter().position(|x| *x == target)
-                        {
-                            c.studio.insert(pos, wid);
-                        } else {
-                            c.studio.push(wid);
-                        }
+                        c.arrange(|c| {
+                            c.studio_sides.insert(wid, side);
+                            c.studio.retain(|x| *x != wid);
+                            if let Some(target) = before
+                                && let Some(pos) = c.studio.iter().position(|x| *x == target)
+                            {
+                                c.studio.insert(pos, wid);
+                            } else {
+                                c.studio.push(wid);
+                            }
+                        })
                     });
                 } else if !from_bar {
                     // Déposé hors de la barre depuis le tiroir : rien à faire.
@@ -840,7 +856,7 @@ impl Panel for Studio {
                 "Ajouter les essentiels",
                 "studio essentiels",
             ) {
-                cx.s.set(apply_modular);
+                cx.s.set(|c| c.arrange(apply_modular));
             }
         } else if cx.chip(
             ui,
@@ -848,7 +864,7 @@ impl Panel for Studio {
             "Tout retirer",
             "studio vider",
         ) {
-            cx.s.set(|c| c.studio.clear());
+            cx.s.set(|c| c.arrange(|c| c.studio.clear()));
         }
         let mut ok_r = Rect::from_center_size(pos2(l + w - 56.0, fy), vec2(112.0, 32.0));
         let (ok, h) = tap(ui, &mut ok_r, "studio ok");
