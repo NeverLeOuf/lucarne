@@ -91,6 +91,10 @@ impl Panel for Bluetooth {
         let card = Rect::from_min_size(pos2(l, y), vec2(w, 48.0));
         rr(&p, card, R_CARD, t.surface);
         if let Some((name, bat)) = &st.bt_dev {
+            let (resp, h) = hot(ui, card, "bt appareil");
+            if h > 0.01 {
+                rr(&p, card, R_CARD, t.raised.gamma_multiply(0.7 * h));
+            }
             text(
                 &p,
                 pos2(card.left() + 20.0, card.center().y),
@@ -101,11 +105,20 @@ impl Panel for Bluetooth {
             );
             text_clip(
                 &p,
-                pos2(card.left() + 40.0, card.center().y),
+                pos2(card.left() + 40.0, card.center().y - 8.0),
                 Align2::LEFT_CENTER,
                 name,
                 semi(13.0),
                 t.text,
+                w - 104.0,
+            );
+            text_clip(
+                &p,
+                pos2(card.left() + 40.0, card.center().y + 10.0),
+                Align2::LEFT_CENTER,
+                "Connecté · Cliquer pour les sorties audio",
+                regular(12.0),
+                t.dim.lerp_to_gamma(t.accent, h),
                 w - 104.0,
             );
             if let Some(b) = bat {
@@ -117,6 +130,9 @@ impl Panel for Bluetooth {
                     semi(12.0),
                     if *b < 20 { t.warn } else { t.accent },
                 );
+            }
+            if resp.clicked() {
+                cx.go(Open::Sound);
             }
         } else {
             let (resp, h) = hot(ui, card, "bt associer");

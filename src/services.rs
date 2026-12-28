@@ -191,6 +191,7 @@ pub fn start(s: &S) {
     if s.get().cfg.vault {
         crate::vault::open(s, false)
     }
+    crate::mail::init(s);
     let s2 = s.clone();
     crate::guard::service("partage", move || crate::share::run(&s2));
     let s2 = s.clone();
@@ -1395,6 +1396,14 @@ impl Images {
         let map = &self.map;
         self.bar.retain(|k| map.contains_key(k));
         self.tint.retain(|k, _| map.contains_key(k));
+    }
+    /// Libère tout le cache de textures à la fermeture d'un outil autonome (Fichiers, Photos).
+    pub fn clear_all(&mut self) {
+        self.map.clear();
+        self.mono.clear();
+        self.tint.clear();
+        self.lost.clear();
+        self.q.0.lock().unwrap_or_else(|e| e.into_inner()).v.clear();
     }
     /// Couleur dominante d'une pochette.
     pub fn tint(&self, key: &str) -> Option<egui::Color32> {

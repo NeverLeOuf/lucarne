@@ -76,6 +76,7 @@ catalogue complet, et `?son` le filtre. Un mot courant suffit souvent : « pomod
 | `volume 40`, `luminosité 60` | réglages directs |
 | `> htop` | commande dans un terminal (Linux) |
 | `/`, `/densité`, `thème nord`, `animations calmes` | règle Lucarne |
+| `/couleur` | prend une couleur à l'écran et la copie |
 
 **`/` règle la barre sans la souris.** D'abord ce qui concerne l'application devant toi (l'épingler, couper son son, la ranger à gauche ou à
 droite, la fermer), puis une trentaine de réglages avec leur valeur du moment. Entrée bascule un interrupteur ou ouvre les choix ; la barre
@@ -85,7 +86,7 @@ Le reste (agendas, ville, dossiers fouillés, cycle jour et nuit) se règle touj
 **Ctrl+K**, ou clic droit sur un résultat : ses actions. Copier le chemin, terminal ici, réserve, corbeille, fermer les
 fenêtres d'une application, favori, alias. Un **favori** s'affiche dès l'ouverture ; un **alias** (« ff » pour Firefox)
 passe toujours en premier. **Tab** sur Fichiers, Images ou Documents montre un aperçu à côté de la liste. Ce que tu as copié se
-retrouve aussi ici ; Ctrl+K, ou Ctrl+Entrée dans le presse-papiers, le garde sous un nom. La recherche retient aussi ce que tu choisis pour chaque début de frappe, et le remonte.
+retrouve aussi ici, et Maj+Entrée la recopie en texte brut, sans mise en forme ; Ctrl+K, ou Ctrl+Entrée dans le presse-papiers, le garde sous un nom. La recherche retient aussi ce que tu choisis pour chaque début de frappe, et le remonte.
 
 ## Le guide
 
@@ -163,7 +164,7 @@ Une fois déposé, elle propose ce qui va avec :
 
 ![L'encoche après le dépôt d'une image](docs/aimant.png)
 
-- **Image** : alléger (moins de 10 Mo, pour un message ou un site qui refuse les gros fichiers), passer en PNG ou en WebP, lire le texte qu'elle contient. La copie
+- **Image** : flouter une zone (un mail, une clé : la copie est illisible pour de bon, l'original reste), alléger (moins de 10 Mo, pour un message ou un site qui refuse les gros fichiers), passer en PNG ou en WebP, lire le texte qu'elle contient. La copie
   se range à côté de l'original, qui n'est jamais modifié.
 - **Texte ou code** : résumer, traduire (en français, ou en anglais s'il l'est déjà), en faire une note.
 - **Tout** : copier, ouvrir, montrer dans son dossier. Les fichiers restent dans la réserve ; « Actions », au survol d'une ligne, rouvre ce panneau.
@@ -239,6 +240,9 @@ Le coffre calcule les codes à 6 chiffres de la connexion en deux étapes, à la
 
 - **Ajouter un compte** : sur le site, devant le QR code, choisis « Saisir la clé à la main » et colle-la avec le nom du site. Un lien `otpauth://` marche
   aussi et remplit tout seul. Le site demande ensuite un code : il est déjà affiché.
+- **Scanner un QR** : encadre le QR code affiché à l'écran, le compte s'ajoute tout seul. Sous Linux, il faut Spectacle ou grim. L'image est effacée aussitôt.
+- **Codes par e-mail** : relie une boîte Gmail, Outlook, iCloud ou IMAP avec un mot de passe d'application, gardé dans le trousseau. Lucarne lit les cinq
+  derniers messages à l'ouverture du coffre, sans rien marquer comme lu.
 - **Lien `otpauth://` copié** : l'encoche propose « Ajouter au coffre », un clic suffit ; le presse-papiers de Lucarne aussi (Ctrl+D). Ce lien n'entre jamais
   dans l'historique et Lucarne l'oublie après deux minutes. Il faut que l'historique du presse-papiers soit allumé : sinon Lucarne ne lit pas les copies.
 - **À la connexion** : quand le titre de la fenêtre parle de connexion et nomme un de tes sites, l'encoche montre le code deux minutes au plus. Un clic
@@ -481,6 +485,7 @@ Mesuré dans le cloud, sans carte graphique, avec 200 000 fichiers, après avoir
 |---|---|---|
 | Panneaux refermés, essai 1 | 96 Mo | 65 Mo |
 | Panneaux refermés, essai 2 | 114 Mo | 64 Mo |
+| Panneaux refermés, version finale | non refait | 63 Mo |
 
 Une bonne part de ce qui reste (environ 35 Mo) est le dessin par le processeur, faute de carte graphique : sur un vrai PC, les chiffres seront différents.
 
@@ -541,21 +546,23 @@ ou un jeton gardé en clair dans `~/.config/lucarne/github.json`, lisible par to
   posée en haut ou en bas, découpée au contour des îlots si le bureau n'a pas de transparence ; elle demande `libxkbcommon-x11`.
   Essayé avec KWin X11 et Openbox dans le cloud, jamais sur un vrai PC, et pas encore installé. Pas de bande réservée en mode
   fixe, et une seule barre. `lucarne` lancé dans un terminal dit « mode fenêtre » dans ce cas. Le `.exe` n'est pas fait pour Wine.
-- Encoche vivante, statuts indépendants à droite, Widget Studio et Temps d'écran par catégorie (0.16.0) : vérifiés par tests et contrôle des places sur toutes les largeurs, pas encore installés ni essayés sur un vrai écran KDE ou Windows. Les mini-panneaux Réseau, Bluetooth, Énergie, Espace IA (avec anneaux de quotas en direct) et Temps d'écran (répartition par catégorie, 100 % local, oublié chaque nuit) s'ouvrent sous leur icône ou module respectif. Le comptage du temps d'écran et la détection d'absence (`ext-idle-notify-v1` sous Wayland, `GetLastInputInfo` sous Windows) n'ont pas encore tourné dans une vraie session.
+- Encoche vivante, bandeau supérieur continu, Smart Stack à la molette, Widget Studio et Temps d'écran par catégorie (0.17.0) : vérifiés par tests et contrôle des places sur toutes les largeurs, pas encore installés ni essayés sur un vrai écran KDE ou Windows. Le bandeau supérieur continu en verre dépoli intègre l'encoche et les widgets gauche/droite (masqué uniquement en plein écran ; en mode Auto, toucher n'importe quel point du bord haut révèle toute la rangée). Un coup de molette sur un widget fait défiler les cartes (Média, Perf, Météo, IA, Temps d'écran) façon Smart Stack sans élargir la barre ni voler de widget de l'autre côté. Les mini-panneaux Réseau, Bluetooth, Énergie, Espace IA (agents locaux cliquables en 1 clic, quotas en direct et sessions IA dans les navigateurs : Claude, Gemini, ChatGPT, Perplexity) et Temps d'écran (suivi local toujours actif à 0 % CPU au repos, oublié chaque nuit) s'ouvrent au clic sur leur icône ou module respectif.
+- Lecteur média (scrubbing exact & badge LIVE), presse-papiers texte brut, calendrier et panneau Son (0.17.0) : vérifiés par tests unitaires et compilation Linux/Windows, pas encore installés ni éprouvés sur un vrai lecteur MPRIS/SMTC. Le scrubbing au clic et au glisser envoie la position absolue (`SetPosition` MPRIS avec repli `Seek` sous Linux, `TryChangePlaybackPositionAsync` SMTC sous Windows) avec aperçu du timecode sous le curseur ; tout flux sans durée ou > 24 h (YouTube Live, Twitch, radio) affiche un badge `● LIVE`.
+- Capture express (floutage de zone sensible et OCR) & pipette couleur `/couleur` (0.17.0) : le floutage mosaïque irréversible et le formatage/parsing HEX/RGB/HSL sont vérifiés par tests unitaires ; la pipette native (`org.freedesktop.portal.Screenshot.PickColor` sous Wayland KDE, `GetPixel` GDI sous Windows) et la libération des caches à la fermeture n'ont pas encore tourné sur un vrai PC.
 - Mémoire rendue et outils reliés (0.17.0) : essayés dans un bureau Wayland sans écran (Sway), pas encore installés ni mesurés sur un vrai KDE. Windows :
   compilé seulement. Pas essayés en vrai : l'envoi depuis Fichiers jusqu'à un téléphone, l'ajout d'un lien copié dans un vrai trousseau, et le retour au premier
   plan d'un Moniteur déjà ouvert. Fichiers a besoin que la barre tourne pour la réserve et le téléphone. Le presse-papiers du système garde le lien `otpauth://`
   tant qu'il n'est pas ajouté au coffre ; un autre historique, comme celui de KDE, peut l'avoir gardé.
 - Résilience SIGHUP / SIGTERM / SIGQUIT et restauration KDE/Windows (0.16.0) : vérifiées par tests unitaires et compilation Linux/Windows, pas encore installées ni éprouvées lors d'une vraie déconnexion de session Plasma ou Windows.
-- Coffre des codes (0.14.0) : pas encore installé. Essayé avec GNOME Keyring et un bureau Wayland sans écran, jamais avec KWallet ; sous Windows, compilé seulement.
+- Coffre des codes (0.14.0 à 0.17.0) : pas encore installé. Essayé avec GNOME Keyring et un bureau Wayland sans écran, jamais avec KWallet ; sous Windows, compilé seulement.
   La page est reconnue à son titre : un site qui n'y écrit ni son nom ni « connexion » n'est pas vu, et un site trompeur peut imiter ce titre, donc regarde
-  l'adresse avant de coller. Pas de lecture de QR code ni d'export ; garde les codes de secours donnés par chaque site. Un programme lancé sous ton
+  l'adresse avant de coller. Lecture des QR codes 2FA à l'écran (Spectacle/grim sous Linux, capture GDI sous Windows) et lecture des codes par e-mail (assistant Gmail/Outlook/iCloud/IMAP en lecture seule TLS, mot de passe d'application gardé dans le trousseau système) : vérifiées par tests unitaires, jamais essayées sur un vrai bureau ni une vraie boîte mail. Pas d'export ; garde les codes de secours donnés par chaque site. Un programme lancé sous ton
   compte peut lire un trousseau ouvert. Sous X11, un code copié peut entrer dans l'historique d'un autre gestionnaire de presse-papiers.
 - Aimant et actions au dépôt (0.12.0) : pas encore installés ni essayés sur un vrai PC. Essayés avec de vrais glisser-déposer sous KWin 6.8.4 et 6.3 sans écran, depuis
   une application Wayland et une application X11. Sous Windows, essayés seulement sur le Windows de GitHub. L'ouverture dès le début du glisser demande KDE
   avec Xwayland, ou Windows ; ailleurs, l'encoche réagit quand on arrive dessus. Avec un KWin d'avant sa réécriture (6.3 par exemple), elle peut rester ouverte six
   secondes après un glisser abandonné. Glisser hors de l'encoche vers une autre application n'existe pas encore.
-- Partage avec le téléphone (0.14.0) : pas encore installé. Essayé dans le cloud avec le vrai programme LocalSend dans les deux sens, et avec un faux KDE Connect ;
+- Partage avec le téléphone (0.14.0 à 0.17.0) : guide en 2 étapes avec QR code LocalSend / KDE Connect intégré, pas encore installé. Essayé dans le cloud avec le vrai programme LocalSend dans les deux sens, et avec un faux KDE Connect ;
   jamais avec un vrai téléphone, un vrai KDE ni un vrai Windows. Un appareil dont LocalSend a le chiffrement coupé n'est pas proposé. Si LocalSend tourne aussi sur ce PC,
   lance-le avant Lucarne : les deux veulent la même porte, et Lucarne sait en prendre une autre. Un pare-feu Linux (ufw ou firewalld) peut cacher le PC ; le panneau propose
   de l'ouvrir au réseau local. Sous Windows, c'est le pare-feu de Windows qui pose la question. KDE Connect range lui-même ce qu'il reçoit et ouvre lui-même les liens, sans

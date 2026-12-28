@@ -122,12 +122,13 @@ pub(super) enum Ask {
     EditWidgets(bool), // mode réorganisation directe sur la barre
     DragWidget(Option<(Module, Pos2)>), // glisser-déposer d'un widget sur la barre
     MoveWidget(Module, Side, Option<Module>), // déplace un widget sur un côté ou avant un voisin
-    Front,      // celui de l'application au premier plan
-    Menu(String), // celui d'une icône de notification
-    Fill(String), // la recherche, déjà remplie
-    Name(String), // une copie à garder sous un nom
-    Key(char),  // une fonction du guide
-    Try(char),  // la même, à l'essai : on revient au guide ensuite
+    CycleWidget(Side, Module, i8), // molette Smart Stack : fait tourner la carte active d'un emplacement
+    Front,                         // celui de l'application au premier plan
+    Menu(String),                  // celui d'une icône de notification
+    Fill(String),                  // la recherche, déjà remplie
+    Name(String),                  // une copie à garder sous un nom
+    Key(char),                     // une fonction du guide
+    Try(char),                     // la même, à l'essai : on revient au guide ensuite
     Learn(Tip),
     Welcomed,
 }

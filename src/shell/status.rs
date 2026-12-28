@@ -115,6 +115,8 @@ impl Island for Status {
                         .max_by(|a, b| a.used.total_cmp(&b.used))
                 })
                 .flatten();
+            let media_live =
+                wid == Module::Media && cx.v.media.as_ref().is_some_and(|m| m.is_live());
             if let Some(qt) = ai_quota {
                 ring(
                     &p,
@@ -124,6 +126,12 @@ impl Island for Status {
                     2.2,
                     agents::heat(qt, &t),
                     t.raised,
+                );
+            } else if media_live {
+                p.circle_filled(
+                    pos2(q.left() + 14.0, r.center().y),
+                    4.0,
+                    Color32::from_rgb(220, 38, 38),
                 );
             } else {
                 text(
@@ -144,7 +152,30 @@ impl Island for Status {
                 if warn { t.warn } else { t.text },
                 (q.width() - 32.0).max(16.0),
             );
+            // Micro-indicateur Smart Stack iOS discret sur le bord droit au survol.
+            if h > 0.05 {
+                for k in 0..3 {
+                    let cy = r.center().y + (k as f32 - 1.0) * 4.5;
+                    p.circle_filled(
+                        pos2(pill_r.right() - 4.5, cy),
+                        1.2,
+                        if k == 1 {
+                            t.accent.gamma_multiply(h)
+                        } else {
+                            t.dim.gamma_multiply(0.55 * h)
+                        },
+                    );
+                }
+            }
             if b.hovered() && !b.dragged() {
+                let dy = ui.input(|i| i.smooth_scroll_delta().y);
+                if dy.abs() > 1.0 {
+                    cx.ask(Ask::CycleWidget(
+                        Side::Right,
+                        wid,
+                        if dy < 0.0 { 1 } else { -1 },
+                    ));
+                }
                 cx.peek.hover = Some((
                     format!("widget {wid:?}"),
                     format!(
@@ -153,7 +184,7 @@ impl Island for Status {
                         if cx.edit_widgets {
                             "Glisse pour réorganiser ou déplacer à gauche"
                         } else {
-                            "Clic : ouvrir · Alt+glisser : déplacer · Clic droit : menu"
+                            "Clic : ouvrir · Molette : changer de carte · Alt+glisser : déplacer"
                         }
                     ),
                     q.center().x,

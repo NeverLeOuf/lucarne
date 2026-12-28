@@ -180,6 +180,7 @@ pub(crate) struct View {
     notifs: Vec<Notif>,
     notif_seq: u64,
     vault: Arc<crate::vault::Vault>,
+    mail: Arc<crate::mail::MailState>,
     wanted: crate::vault::Wanted, // le code que la fenêtre active demande
     asked: String,                // son titre, tel qu'il a été jugé
     caught: Option<(String, Instant)>, // un lien pour le coffre vient d'être copié : son site, et quand
@@ -272,6 +273,7 @@ pub struct Shell {
     edit_widgets: bool,     // mode réorganisation directe des widgets sur la barre
     drag_widget: Option<(Module, Pos2)>, // widget en cours de glissement direct sur la barre
     busy_at: Option<f64>, // dernière image avec un panneau ou un aperçu ; rien une fois la mémoire rendue
+    wheel_at: f64,        // anti-rebond molette Smart Stack sur les widgets
 }
 
 impl Drop for Shell {
@@ -339,6 +341,7 @@ impl Shell {
             edit_widgets: false,
             drag_widget: None,
             busy_at: None,
+            wheel_at: -1.0,
         }
     }
     pub(crate) fn target(s: &S) -> Theme {
@@ -463,7 +466,7 @@ impl Shell {
                 || self.vis[g].summoned
             {
                 v.push(self.on(
-                    Rect::from_min_size(Pos2::ZERO, vec2(16000.0, 2.0)),
+                    Rect::from_min_size(Pos2::ZERO, vec2(16000.0, 3.0)),
                     self.low(i),
                 ))
             }
@@ -524,31 +527,52 @@ impl Shell {
     fn band(&self, low: bool) -> f32 {
         self.row_h(low) + 12.0
     }
-    /// Fonds continus, un par bord garni, si les îlots sont réunis en barre pleine. Ils suivent leur glissement.
+    /// Fonds continus : bandeau supérieur continu (verre dépoli subtil, dock bas flottant), ou barre pleine sur les deux bords.
     fn strips(&self) -> Vec<(Rect, bool)> {
         let c = &self.v.cfg;
-        if !c.solid {
+        if !c.solid && !c.top_bar_continuous() {
             return vec![];
         }
-        let top = if c.status_top() {
-            Some(Slot::Status)
-        } else if c.side_top() {
-            Some(Slot::Meters)
-        } else {
-            None
-        };
-        std::iter::once(Slot::Dock)
-            .chain(top)
-            .filter_map(|i| {
+        let mut out = vec![];
+        if c.solid {
+            let top = if c.status_top() {
+                Some(Slot::Status)
+            } else if c.side_top() {
+                Some(Slot::Meters)
+            } else {
+                None
+            };
+            for i in std::iter::once(Slot::Dock).chain(top) {
                 let (low, y) = (self.low(i), self.body[i].rect.rect().top() - Y);
-                (y > -self.band(low)).then(|| {
-                    (
+                if y > -self.band(low) {
+                    out.push((
                         Rect::from_min_size(pos2(0.0, y), vec2(self.width, self.band(low))),
                         low,
-                    )
-                })
-            })
-            .collect()
+                    ));
+                }
+            }
+            return out;
+        }
+        // Bandeau supérieur continu « glanceable » : intègre l'encoche vivante et les widgets gauche/droite sans coupure.
+        let anchor = if c.status_top() {
+            Slot::Status
+        } else if c.side_top() {
+            Slot::Meters
+        } else {
+            Slot::Pill
+        };
+        let y = if anchor == Slot::Pill {
+            self.body[Slot::Pill].rect.rect().top()
+        } else {
+            self.body[anchor].rect.rect().top() - Y
+        };
+        if y > -self.band(false) {
+            out.push((
+                Rect::from_min_size(pos2(0.0, y), vec2(self.width, self.band(false))),
+                false,
+            ));
+        }
+        out
     }
     /// D'où sort la bulle d'un panneau.
     fn pop_x(&self, o: Open) -> f32 {
@@ -849,6 +873,54 @@ impl Shell {
                     }
                 });
             }
+            Ask::CycleWidget(side, wid, dir) => {
+                if self.now - self.wheel_at < 0.14 {
+                    return;
+                }
+                self.wheel_at = self.now;
+                const STACK: [Module; 5] = [
+                    Module::Media,
+                    Module::Perf,
+                    Module::Weather,
+                    Module::Ai,
+                    Module::ScreenTime,
+                ];
+                self.s.set(|c| {
+                    let cur = STACK.iter().position(|m| *m == wid).unwrap_or(0);
+                    let step = if dir >= 0 { 1usize } else { STACK.len() - 1 };
+                    // Cherche la prochaine carte Smart Stack libre (ni à gauche ni à droite) pour ne jamais voler un widget de l'autre côté.
+                    let pick = (1..STACK.len())
+                        .map(|k| STACK[(cur + k * step) % STACK.len()])
+                        .find(|cand| !c.studio.contains(cand));
+                    if let Some(next) = pick {
+                        c.studio_sides.insert(next, side);
+                        if let Some(slot) = c.studio.iter_mut().find(|x| **x == wid) {
+                            *slot = next;
+                        }
+                    } else {
+                        // Toutes les cartes sont déjà affichées dans la barre : on fait tourner l'ordre de ce côté sans jamais supprimer de widget.
+                        let positions: Vec<usize> = c
+                            .studio
+                            .iter()
+                            .enumerate()
+                            .filter(|(_, m)| c.module_side(**m) == side)
+                            .map(|(i, _)| i)
+                            .collect();
+                        if positions.len() > 1 {
+                            let mut mods: Vec<Module> =
+                                positions.iter().map(|&i| c.studio[i]).collect();
+                            if dir >= 0 {
+                                mods.rotate_left(1);
+                            } else {
+                                mods.rotate_right(1);
+                            }
+                            for (pos, m) in positions.into_iter().zip(mods) {
+                                c.studio[pos] = m;
+                            }
+                        }
+                    }
+                });
+            }
             Ask::Day(d) => {
                 self.set_open(Open::Calendar);
                 self.pieces.calendar.day = Some(d)
@@ -976,6 +1048,9 @@ impl Shell {
             v.wanted = v.vault.wanted(title)
         }
         v.caught = d.caught.as_ref().map(|c| (c.site.clone(), c.at));
+        if !Arc::ptr_eq(&v.mail, &d.mail) {
+            v.mail = d.mail.clone();
+        }
         v.weather = d.weather.clone();
         v.weather_err = d.weather_err.clone();
         v.apps = d.apps.clone();
@@ -1692,9 +1767,9 @@ impl Shell {
             || (self.v.edge[low as usize] && self.v.cfg.edge != Edge::Never)
             || m.is_some_and(|m| {
                 if low {
-                    m.y >= ctx.viewport_rect().bottom() - 2.0
+                    m.y >= ctx.viewport_rect().bottom() - 3.0
                 } else {
-                    m.y < 2.0
+                    m.y < 3.0
                 }
             });
         if !covered {
@@ -1725,17 +1800,19 @@ impl Shell {
                 || self.opened().is_some_and(mine)
                 || ctx.input(|i| i.pointer.any_down())
                 || m.is_some_and(|m| {
-                    Slot::ALL.into_iter().any(|i| {
-                        mine(i)
-                            && (i != Slot::Bubble || self.body[Slot::Bubble].prog > 0.0)
-                            && self
-                                .on(self.body[i].rect.rect(), low)
-                                .expand(6.0)
-                                .contains(m)
-                    }) || self
-                        .strips()
-                        .iter()
-                        .any(|s| s.1 == low && self.on(s.0, low).contains(m))
+                    (!low && m.y < self.band(false) + 8.0)
+                        || Slot::ALL.into_iter().any(|i| {
+                            mine(i)
+                                && (i != Slot::Bubble || self.body[Slot::Bubble].prog > 0.0)
+                                && self
+                                    .on(self.body[i].rect.rect(), low)
+                                    .expand(6.0)
+                                    .contains(m)
+                        })
+                        || self
+                            .strips()
+                            .iter()
+                            .any(|s| s.1 == low && self.on(s.0, low).contains(m))
                 });
             if on {
                 v.away_since = None
@@ -1836,8 +1913,10 @@ impl Shell {
 
     /// Un îlot fermé se penche à peine vers la souris, et se repose quand on appuie. Ce qui est soudé au bord ne bouge pas.
     fn lean(&mut self, ctx: &Context, i: Slot, r: Rect) -> Vec2 {
+        let in_strip = self.strips().iter().any(|s| s.1 == self.low(i));
         let free = i != Slot::Bubble
             && !self.v.cfg.solid
+            && !in_strip
             && !(i == Slot::Pill && (self.notched() || self.v.cfg.fused()))
             && self.open == Open::None
             && self.body[i].rect.done()
@@ -1954,7 +2033,7 @@ impl Shell {
                 },
                 self.low(Slot::Pill),
             );
-        } else if !(self.v.cfg.solid && neighbour) {
+        } else if !(self.strips().iter().any(|s| s.1 == self.low(i)) && neighbour) {
             let mut p = root.painter().with_clip_rect(shown);
             if i == Slot::Bubble || fused {
                 p.set_opacity((k * 5.0).min(1.0))
@@ -4320,6 +4399,81 @@ mod essais {
         assert!(b.shell.vis[Band::Main].hidden, "souris partie");
     }
     #[test]
+    fn bord_superieur_revele_toute_la_rangee() {
+        let mut b = Banc::new();
+        {
+            let mut d = b.s.get();
+            d.cfg.choose(crate::config::PRO);
+            d.cfg.set_top_pinned(false);
+            d.windows[0].top = true;
+            d.edge_kwin = false;
+        }
+        b.images(30, vec![]);
+        assert!(
+            b.shell.vis[Band::Top].hidden,
+            "la barre du haut s'efface en mode Auto devant une fenêtre"
+        );
+        // Toucher le bord supérieur tout à gauche (loin de l'encoche centrale) révèle toute la rangée supérieure.
+        b.images(30, vec![egui::Event::PointerMoved(pos2(24.0, 0.5))]);
+        assert!(
+            !b.shell.vis[Band::Top].hidden,
+            "toucher en haut à gauche révèle toute la rangée supérieure"
+        );
+        // Glisser vers le coin droit dans la bande supérieure maintient la rangée ouverte sans repli.
+        b.images(30, vec![egui::Event::PointerMoved(pos2(1200.0, 24.0))]);
+        assert!(
+            !b.shell.vis[Band::Top].hidden,
+            "la rangée supérieure reste ouverte pendant le passage vers les widgets de droite"
+        );
+    }
+    #[test]
+    fn smart_stack_molette_fait_tourner_les_cartes() {
+        let mut b = Banc::new();
+        b.s.get().cfg.choose(crate::config::FLUID);
+        b.images(15, vec![]);
+        assert_eq!(b.shell.v.cfg.studio_on(Side::Left), vec![Module::Media]);
+        b.shell.now = 1.0;
+        b.shell.obey(Ask::CycleWidget(Side::Left, Module::Media, 1));
+        b.images(5, vec![]);
+        assert_eq!(
+            b.shell.v.cfg.studio_on(Side::Left),
+            vec![Module::Perf],
+            "un coup de molette sur Média bascule l'emplacement sur Performances"
+        );
+        // Un deuxième coup de molette saute Météo (déjà à droite) pour passer à IA sans jamais vider le côté droit.
+        b.shell.now = 2.0;
+        b.shell.obey(Ask::CycleWidget(Side::Left, Module::Perf, 1));
+        b.images(5, vec![]);
+        assert_eq!(b.shell.v.cfg.studio_on(Side::Left), vec![Module::Ai]);
+        assert_eq!(
+            b.shell.v.cfg.studio_on(Side::Right),
+            vec![Module::Weather],
+            "faire tourner la pile de gauche ne vole jamais le widget de droite"
+        );
+        // Sur Productivité Pro (5 widgets déjà posés), la molette fait tourner sans jamais réduire le nombre de widgets.
+        b.s.get().cfg.choose(crate::config::PRO);
+        b.images(10, vec![]);
+        let before_n = b.shell.v.cfg.studio.len();
+        b.shell.now = 3.0;
+        b.shell.obey(Ask::CycleWidget(Side::Left, Module::Media, 1));
+        b.images(5, vec![]);
+        assert_eq!(b.shell.v.cfg.studio.len(), before_n);
+        assert_eq!(
+            b.shell.v.cfg.studio_on(Side::Right).len(),
+            3,
+            "les 3 widgets de droite restent intacts"
+        );
+        // Bandeau supérieur continu actif sur FLUID mais dock bas toujours flottant.
+        b.s.get().cfg.choose(crate::config::FLUID);
+        b.images(5, vec![]);
+        assert!(b.shell.v.cfg.top_bar_continuous());
+        assert_eq!(b.shell.strips().len(), 1);
+        assert!(
+            !b.shell.strips()[0].1,
+            "seul le bandeau supérieur est continu"
+        );
+    }
+    #[test]
     fn chaque_ecran_sa_barre() {
         let mut b = Banc::new();
         b.shell.screen = "DP-1".into();
@@ -4624,6 +4778,7 @@ mod essais {
         assert!(b.shell.body[Slot::Pill].rect.rect().width() > rest_w + 10.0);
         b.s.get().media = Some(Media {
             player: "spotify".into(),
+            track_id: String::new(),
             title: "Clair de Lune".into(),
             artist: "Debussy".into(),
             playing: true,

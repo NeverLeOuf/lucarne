@@ -2,6 +2,7 @@
 mod agendas;
 mod agents;
 mod ai;
+mod color;
 mod config;
 mod errand;
 mod glass;
@@ -13,7 +14,9 @@ mod ics;
 mod index;
 mod knobs;
 mod launch;
+mod mail;
 mod mcp;
+mod qr;
 mod query;
 mod screen;
 mod services;

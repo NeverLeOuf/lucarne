@@ -90,11 +90,12 @@ function pushSide(e) {
   for (const w of workspace.stackingOrder) if (known(w) && w.output === o && covers(w, e.top)) over = w;
   if (over ? over.fullScreen : !e.always) return;
   // En bas, pas d'onglets à protéger : un simple temps d'arrêt suffit.
+  // En haut, devant un navigateur (onglets contre le bord), un court maintien protège les clics sur toute la largeur (gauche, centre et droite).
   const careful = e.top && rule === "malin" && over && bare(over), now = Date.now();
   // Viser un onglet fait glisser la souris le long du bord : on repart alors de zéro.
   if (!e.since || (careful && Math.abs(c.x - e.from) > 24)) { e.since = now; e.from = c.x; }
-  if (e.done || (careful && Math.abs(c.x - s.x - s.width / 2) > center)) return;
-  if (now - e.since >= delay + (careful ? 330 : 0)) { e.done = true; e.held = !careful; call("Edge", !e.top, String(o.name), !careful); }
+  if (e.done) return;
+  if (now - e.since >= delay + (careful ? 260 : 0)) { e.done = true; e.held = true; call("Edge", !e.top, String(o.name), true); }
 }
 beat.timeout.connect(push);
 

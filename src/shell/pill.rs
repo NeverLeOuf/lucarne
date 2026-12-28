@@ -1047,10 +1047,10 @@ impl Pill {
                 }
                 Cell::Media => {
                     let (a, b) = cx.v.media_line();
-                    let (art, len) =
+                    let (art, valid_len, live) =
                         cx.v.media
                             .as_ref()
-                            .map(|m| (m.art.clone(), m.len))
+                            .map(|m| (m.art.clone(), m.valid_len(), m.is_live()))
                             .unwrap_or_default();
                     let pos = cx.v.media_at();
                     // Couleur tirée de la pochette.
@@ -1085,11 +1085,29 @@ impl Pill {
                             hue,
                         );
                     }
-                    if len > 0.0 {
-                        ring(&p, lead, 11.0, (pos / len) as f32, 2.0, hue, t.raised)
+                    if let Some(len) = valid_len {
+                        ring(
+                            &p,
+                            lead,
+                            11.0,
+                            (pos / len).clamp(0.0, 1.0) as f32,
+                            2.0,
+                            hue,
+                            t.raised,
+                        )
+                    } else if live {
+                        let dot = lead + vec2(8.0, -7.0);
+                        p.circle_filled(dot, 4.5, t.surface);
+                        p.circle_filled(dot, 3.0, Color32::from_rgb(220, 38, 38));
                     }
                     cx.music_bars(&p, pos2(right - 9.0, y), 14.0, hue);
-                    let (tx, room) = (q.left() + 42.0, right - 18.0 - 12.0 - q.left() - 42.0);
+                    let mut tx = q.left() + 42.0;
+                    let mut room = right - 18.0 - 12.0 - tx;
+                    if live && room > 88.0 {
+                        let br = live_badge(&p, pos2(tx, y), Align2::LEFT_CENTER, &t);
+                        tx = br.right() + 8.0;
+                        room = right - 18.0 - 12.0 - tx;
+                    }
                     if room > 20.0 {
                         let w = text_clip(
                             &p,

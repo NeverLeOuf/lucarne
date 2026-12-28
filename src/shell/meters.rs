@@ -30,7 +30,7 @@ impl Island for Meters {
                 })
                 .into_iter()
                 .collect();
-        if !c.info_in_pill() {
+        if !c.info_in_pill() && !c.studio.contains(&Module::Perf) {
             self.words.extend(c.widgets.iter().filter_map(|n| {
                 let ww = wide(p, *n, cx)?;
                 Some((
@@ -175,6 +175,8 @@ impl Island for Meters {
                                 .max_by(|a, b| a.used.total_cmp(&b.used))
                         })
                         .flatten();
+                    let media_live =
+                        wid == Module::Media && cx.v.media.as_ref().is_some_and(|m| m.is_live());
                     if let Some(qt) = ai_quota {
                         ring(
                             ui.painter(),
@@ -184,6 +186,12 @@ impl Island for Meters {
                             2.2,
                             agents::heat(qt, &t),
                             t.raised,
+                        );
+                    } else if media_live {
+                        ui.painter().circle_filled(
+                            pos2(x + 4.0, r.center().y),
+                            4.0,
+                            Color32::from_rgb(220, 38, 38),
                         );
                     } else {
                         text(
@@ -204,7 +212,30 @@ impl Island for Meters {
                         if warn { t.warn } else { t.text },
                         (q.right() - (x + 16.0) - 6.0).max(16.0),
                     );
+                    // Micro-indicateur Smart Stack iOS discret sur le bord gauche au survol.
+                    if h > 0.05 {
+                        for k in 0..3 {
+                            let cy = r.center().y + (k as f32 - 1.0) * 4.5;
+                            ui.painter().circle_filled(
+                                pos2(pill_r.left() + 4.5, cy),
+                                1.2,
+                                if k == 1 {
+                                    t.accent.gamma_multiply(h)
+                                } else {
+                                    t.dim.gamma_multiply(0.55 * h)
+                                },
+                            );
+                        }
+                    }
                     if b.hovered() && !b.dragged() {
+                        let dy = ui.input(|i| i.smooth_scroll_delta().y);
+                        if dy.abs() > 1.0 {
+                            cx.ask(Ask::CycleWidget(
+                                Side::Left,
+                                wid,
+                                if dy < 0.0 { 1 } else { -1 },
+                            ));
+                        }
                         cx.peek.hover = Some((
                             format!("widget {wid:?}"),
                             format!(
@@ -213,7 +244,7 @@ impl Island for Meters {
                                 if cx.edit_widgets {
                                     "Glisse pour réorganiser ou déplacer à droite"
                                 } else {
-                                    "Clic : ouvrir · Alt+glisser : déplacer · Clic droit : menu"
+                                    "Clic : ouvrir · Molette : changer de carte · Alt+glisser : déplacer"
                                 }
                             ),
                             q.center().x,

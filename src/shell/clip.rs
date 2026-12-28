@@ -41,6 +41,57 @@ impl Clip {
         v
     }
 }
+/// Nettoie un texte copié pour un collage sans mise en forme (espaces insécables, caractères invisibles, retours cassés, balises simples).
+pub(super) fn clean_plain_text(s: &str) -> String {
+    let mut no_tags = String::with_capacity(s.len());
+    let mut in_tag = false;
+    let looks_html = s.contains("</")
+        || s.contains("<br")
+        || s.contains("<p>")
+        || s.contains("<div")
+        || s.contains("<span");
+    for ch in s.chars() {
+        if looks_html {
+            match ch {
+                '<' => {
+                    in_tag = true;
+                    continue;
+                }
+                '>' if in_tag => {
+                    in_tag = false;
+                    no_tags.push(' ');
+                    continue;
+                }
+                _ if in_tag => continue,
+                _ => {}
+            }
+        }
+        match ch {
+            '\u{00a0}' | '\u{202f}' | '\u{2007}' | '\t' => no_tags.push(' '),
+            '\u{200b}' | '\u{200c}' | '\u{200d}' | '\u{feff}' | '\r' => {}
+            _ => no_tags.push(ch),
+        }
+    }
+    let mut out = Vec::new();
+    let mut blank = false;
+    for raw in no_tags.lines() {
+        let collapsed: String = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+        if collapsed.is_empty() {
+            if !blank && !out.is_empty() {
+                out.push(String::new());
+                blank = true;
+            }
+        } else {
+            out.push(collapsed);
+            blank = false;
+        }
+    }
+    while out.last().is_some_and(String::is_empty) {
+        out.pop();
+    }
+    out.join("\n")
+}
+
 /// Couleur hexadécimale éventuelle (#rgb ou #rrggbb) pour afficher une pastille.
 fn hex_swatch(s: &str) -> Option<Color32> {
     let h = s.trim().strip_prefix('#')?;
@@ -100,6 +151,16 @@ impl Panel for Clip {
         let q = index::fold(&self.pick.q);
         let (all, on) = (self.copies(&q, cx.s), cx.v.cfg.clipboard);
         self.pick.clamp(all.len(), 7);
+        // Suppr au clavier retire la copie sélectionnée sans lâcher le clavier.
+        if ui.is_enabled()
+            && self.pick.q.is_empty()
+            && pressed(ui, Key::Delete)
+            && let Some(dead) = all.get(self.pick.sel as usize).cloned()
+        {
+            cx.s.get().clips.retain(|c| *c != dead);
+            self.found = None;
+            return;
+        }
         let list = Rect::from_min_size(
             pos2(r.left() + 8.0, r.top() + HEAD + offer(cx.v)),
             vec2(r.width() - 16.0, rows(cx.s) as f32 * ROW),
@@ -200,6 +261,14 @@ impl Panel for Clip {
             .flatten()
             .and_then(ClipEntry::as_text)
             .map(str::to_owned);
+        let mut plain_copy: Option<String> = None;
+        if go.is_some()
+            && ui.input(|i| i.modifiers.shift)
+            && let Some(ClipEntry::Text(c)) = go.and_then(|i| all.get(i))
+        {
+            plain_copy = Some(clean_plain_text(c));
+            go = None;
+        }
         let mut remove: Option<ClipEntry> = None;
         for (row, entry) in all.iter().skip(self.pick.scroll).take(7).enumerate() {
             let q_rect = Rect::from_min_size(
@@ -241,7 +310,8 @@ impl Panel for Clip {
                     } else {
                         String::new()
                     };
-                    (c.trim().to_owned(), detail)
+                    let single = c.lines().find(|l| !l.trim().is_empty()).unwrap_or(c).trim();
+                    (single.to_owned(), detail)
                 }
             };
             if let Some(tex) = tex {
@@ -294,6 +364,9 @@ impl Panel for Clip {
             let hovered_row = ui
                 .input(|i| i.pointer.hover_pos())
                 .is_some_and(|m| q_rect.contains(m));
+            let is_text = matches!(entry, ClipEntry::Text(_));
+            // Bouton « Brut » au survol pour recopier un texte sans mise en forme ni espaces parasites.
+            let show_plain = hovered_row && is_text;
             let text_left = thumb_r.right() + 12.0;
             // Au survol d'un texte, le détail laisse place à ce qu'on peut en faire.
             let words = entry.as_text().filter(|_| hovered_row);
@@ -302,14 +375,17 @@ impl Panel for Clip {
             } else {
                 sub_s
             };
-            let right_reserve = if hovered_row { 40.0 } else { 16.0 }
-                + if words.is_some() {
-                    NOTE + 8.0
-                } else if sub_s.is_empty() {
-                    0.0
-                } else {
-                    78.0
-                };
+            let right_reserve = if show_plain {
+                92.0 + NOTE
+            } else if hovered_row {
+                40.0
+            } else {
+                16.0
+            } + if sub_s.is_empty() || show_plain {
+                0.0
+            } else {
+                78.0
+            };
             text_clip(
                 &p,
                 pos2(text_left, q_rect.center().y),
@@ -319,7 +395,7 @@ impl Panel for Clip {
                 t.text,
                 (q_rect.right() - right_reserve - text_left).max(40.0),
             );
-            if !sub_s.is_empty() {
+            if !sub_s.is_empty() && !show_plain {
                 text(
                     &p,
                     pos2(
@@ -331,6 +407,43 @@ impl Panel for Clip {
                     regular(12.0),
                     t.dim,
                 );
+            }
+            if let ClipEntry::Text(raw) = entry {
+                let b_r = Rect::from_center_size(
+                    pos2(q_rect.right() - 56.0, q_rect.center().y),
+                    vec2(46.0, 24.0),
+                );
+                let (rb, hb) = hot(ui, b_r, ("clip-plain", row));
+                let bvis = if show_plain { 1.0 } else { hb };
+                if bvis > 0.01 {
+                    rr(
+                        &p,
+                        b_r,
+                        FULL,
+                        t.surface.lerp_to_gamma(t.raised, hb).gamma_multiply(bvis),
+                    );
+                    text(
+                        &p,
+                        b_r.center(),
+                        Align2::CENTER_CENTER,
+                        "Brut",
+                        semi(12.0),
+                        t.dim.lerp_to_gamma(t.accent, hb).gamma_multiply(bvis),
+                    );
+                }
+                if rb.clicked() {
+                    plain_copy = Some(clean_plain_text(raw));
+                    go = None;
+                } else if hovered_row && (raw.lines().count() > 1 || raw.chars().count() > 54) {
+                    let preview: String = raw
+                        .lines()
+                        .take(4)
+                        .map(|l| studio::clean_cut(l, 64))
+                        .collect::<Vec<_>>()
+                        .join("\n");
+                    cx.peek.hover =
+                        Some((format!("clip-preview-{row}"), preview, q_rect.center().x));
+                }
             }
             let x_r = Rect::from_center_size(
                 pos2(q_rect.right() - 18.0, q_rect.center().y),
@@ -354,7 +467,7 @@ impl Panel for Clip {
             }
             if let Some(s) = words {
                 let q = Rect::from_center_size(
-                    pos2(x_r.left() - 4.0 - NOTE / 2.0, q_rect.center().y),
+                    pos2(q_rect.right() - 83.0 - NOTE / 2.0, q_rect.center().y),
                     vec2(NOTE, 28.0),
                 );
                 if cx.chip(ui, q, "En faire une note", "clip-note") {
@@ -362,6 +475,13 @@ impl Panel for Clip {
                     go = None;
                 }
             }
+        }
+        if let Some(clean) = plain_copy {
+            cx.learn(Tip::Clip);
+            cx.s.act(Action::Copy(clean));
+            cx.s.toast("Texte brut nettoyé et copié");
+            cx.go(Open::None);
+            return;
         }
         if let Some(dead) = remove {
             cx.s.get().clips.retain(|c| *c != dead);
@@ -385,7 +505,7 @@ impl Panel for Clip {
             fy,
             &[
                 ("Entrée", "Copier"),
-                ("Ctrl Entrée", "Garder"),
+                ("Maj Entrée", "Brut"),
                 ("Ctrl N", "Note"),
             ],
             &t,
@@ -434,5 +554,20 @@ impl Panel for Clip {
             }
             cx.go(Open::None);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn nettoyage_texte_brut() {
+        let dirty = "  <p>Bonjour\u{00a0}tout\u{202f}le\u{200b}  monde</p>\r\n\r\n\r\n  <div>Ligne   2</div>  ";
+        assert_eq!(clean_plain_text(dirty), "Bonjour tout le monde\n\nLigne 2");
+        assert_eq!(
+            clean_plain_text("  Un\t\ttexte   propre  "),
+            "Un texte propre"
+        );
     }
 }

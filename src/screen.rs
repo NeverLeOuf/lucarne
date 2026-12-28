@@ -1,8 +1,7 @@
 //! Temps d'écran : quelle application est devant, et combien de temps, aujourd'hui. Rien ne quitte l'ordinateur, et hier est oublié.
 //!
-//! Compté seulement quand le widget est posé. Le fil dort entre deux changements de fenêtre, une minute au plus.
+//! Toujours actif en arrière-plan (0 % CPU au repos) : le fil dort entre deux changements de fenêtre, une minute au plus.
 use crate::{
-    config::Module,
     shell::find_app,
     state::{Data, S, data_dir, load, save_private},
 };
@@ -288,9 +287,6 @@ const SLEPT: Duration = Duration::from_secs(90);
 fn path() -> PathBuf {
     data_dir().join("ecran.json")
 }
-fn on(d: &Data) -> bool {
-    d.cfg.studio.contains(&Module::ScreenTime)
-}
 fn front(d: &Data) -> Option<&str> {
     d.windows
         .iter()
@@ -317,25 +313,19 @@ fn who(s: &S, app: &str) -> (String, Kind) {
 }
 
 pub fn run(s: &S) {
-    loop {
-        if !on(&s.get()) {
-            s.pause(Duration::from_secs(3600), on);
-            continue;
-        }
-        crate::sys::watch_away(s);
-        let mut day: Day = load(&path());
-        if day.date != Local::now().date_naive() {
-            day = Day::default()
-        }
-        s.update(|d| {
-            d.screen = Arc::new(day.clone());
-            true
-        });
-        count(s, &mut day);
-        save_private(&path(), &day);
+    crate::sys::watch_away(s);
+    let mut day: Day = load(&path());
+    if day.date != Local::now().date_naive() {
+        day = Day::default()
     }
+    s.update(|d| {
+        d.screen = Arc::new(day.clone());
+        true
+    });
+    count(s, &mut day);
+    save_private(&path(), &day);
 }
-/// Jusqu'à ce que le widget s'en aille.
+/// Dort entre deux changements de fenêtre (0 % CPU au repos) et tient la journée à jour.
 fn count(s: &S, day: &mut Day) {
     let mut names: HashMap<String, (String, Kind)> = HashMap::new();
     let (mut saved, mut said) = (Instant::now(), u32::MAX);
@@ -344,14 +334,11 @@ fn count(s: &S, day: &mut Day) {
     loop {
         let (app, away) = {
             let d = s.get();
-            if !on(&d) {
-                return;
-            }
             (front(&d).map(String::from), d.away)
         };
         let t = Instant::now();
         s.pause(Duration::from_secs(60), |d| {
-            front(d) != app.as_deref() || d.away != away || !on(d)
+            front(d) != app.as_deref() || d.away != away
         });
         let spent = t.elapsed();
         if let Some(app) = app.filter(|_| !away && spent < SLEPT) {
