@@ -283,6 +283,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
         let mut d = s.get();
         d.media = Some(Media {
             player: "x".into(),
+            track_id: String::new(),
             title: "Clair de lune".into(),
             artist: "Claude Debussy".into(),
             playing: true,
@@ -482,6 +483,21 @@ pub fn run(args: &[String]) -> Result<(), String> {
             && let Some(c) = Cmd::parse(name)
         {
             s.get().cmds.push(c)
+        }
+        // « cle » : un lien otpauth:// copié. « envoi » : des fichiers choisis dans Fichiers.
+        if f == 2 && name == "cle" {
+            s.copied(ClipEntry::Text(
+                "otpauth://totp/GitHub:moi?secret=JBSWY3DPEHPK3PXP".into(),
+            ))
+        }
+        if f == 2 && name == "envoi" {
+            s.get().share =
+                std::sync::Arc::new(crate::share::demo(if arg == "seul" { arg } else { "" }));
+            s.order(Cmd::Send(
+                (1..=6)
+                    .map(|i| format!("/tmp/vacances-{i}.jpg").into())
+                    .collect(),
+            ))
         }
         // L'aimant : « aimant » pendant le glisser, « depot:image », « depot:texte », « depot:resume » une fois lâché.
         if f == 2 && name == "aimant" {

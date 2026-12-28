@@ -22,6 +22,8 @@ pub(super) trait Panel {
     fn back(&mut self) -> bool {
         false
     }
+    /// Il est refermé depuis un moment : il rend ce qui pèse. `open` doit savoir repartir d'ici.
+    fn shut(&mut self) {}
     /// L'îlot d'où il sort cette fois, si ce n'est pas celui de la liste.
     fn from(&self) -> Option<Slot> {
         None
@@ -55,6 +57,8 @@ macro_rules! panels {
         pub(super) struct Pieces { pub dock: dock::Dock, pub meters: meters::Meters, pub status: status::Status, pub pill: pill::Pill, $(pub $field: $piece),* }
         impl Pieces {
             pub fn panel(&self, o: Open) -> Option<&dyn Panel> { match o { Open::None => None, $(Open::$open => Some(&self.$field)),* } }
+            /// Plus rien d'ouvert : chaque panneau rend ce qu'il gardait.
+            pub fn shut(&mut self) { $(self.$field.shut();)* }
             pub fn panel_mut(&mut self, o: Open) -> Option<&mut dyn Panel> { match o { Open::None => None, $(Open::$open => Some(&mut self.$field)),* } }
         }
     };
@@ -118,12 +122,13 @@ pub(super) enum Ask {
     EditWidgets(bool), // mode réorganisation directe sur la barre
     DragWidget(Option<(Module, Pos2)>), // glisser-déposer d'un widget sur la barre
     MoveWidget(Module, Side, Option<Module>), // déplace un widget sur un côté ou avant un voisin
-    Front,      // celui de l'application au premier plan
-    Menu(String), // celui d'une icône de notification
-    Fill(String), // la recherche, déjà remplie
-    Name(String), // une copie à garder sous un nom
-    Key(char),  // une fonction du guide
-    Try(char),  // la même, à l'essai : on revient au guide ensuite
+    CycleWidget(Side, Module, i8), // molette Smart Stack : fait tourner la carte active d'un emplacement
+    Front,                         // celui de l'application au premier plan
+    Menu(String),                  // celui d'une icône de notification
+    Fill(String),                  // la recherche, déjà remplie
+    Name(String),                  // une copie à garder sous un nom
+    Key(char),                     // une fonction du guide
+    Try(char),                     // la même, à l'essai : on revient au guide ensuite
     Learn(Tip),
     Welcomed,
 }

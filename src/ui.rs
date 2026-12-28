@@ -453,33 +453,155 @@ fn glow_mesh(r: Rect, radius: f32, at: Pos2, reach: f32, c: Color32) -> Mesh {
     }
     m
 }
-/// Barre de lecture : grossit au survol ; un clic ou un glissement renvoie la nouvelle position.
-pub fn seek(ui: &Ui, r: Rect, pos: f64, len: f64, c: Color32, t: &Theme, id: &str) -> Option<f64> {
+/// Résultat de la barre de lecture : position à envoyer (clic, glissement continu ou relâchement) et position affichée.
+#[derive(Clone, Copy, Debug)]
+pub struct SeekOut {
+    pub commit: Option<f64>,
+    pub shown: f64,
+}
+
+/// Barre de lecture : grossit au survol, affiche le timecode sous le curseur et envoie la position exacte au clic comme au glisser.
+pub fn seek(ui: &Ui, r: Rect, pos: f64, len: f64, c: Color32, t: &Theme, id: &str) -> SeekOut {
+    if !len.is_finite() || len <= 0.0 {
+        return SeekOut {
+            commit: None,
+            shown: 0.0,
+        };
+    }
     let id = ui.scope_id().with(id);
-    let resp = ui.interact(r.expand2(vec2(0.0, 8.0)), id, Sense::click_and_drag());
-    let h = fade(
-        ui.ctx(),
-        id.with("h"),
-        resp.hovered() || resp.dragged(),
-        0.12,
-    );
-    let at = resp
+    let resp = ui.interact(r.expand2(vec2(0.0, 10.0)), id, Sense::click_and_drag());
+    let active = resp.hovered() || resp.dragged();
+    let h = fade(ui.ctx(), id.with("h"), active, 0.12);
+    let pointer_x = resp
         .interact_pointer_pos()
-        .map(|m| ((m.x - r.left()) / r.width()).clamp(0.0, 1.0));
-    let k = at
-        .filter(|_| resp.dragged())
-        .unwrap_or((pos / len).clamp(0.0, 1.0) as f32);
+        .or_else(|| resp.hover_pos())
+        .map(|m| m.x);
+    let at = pointer_x.map(|mx| ((mx - r.left()) / r.width().max(1.0)).clamp(0.0, 1.0));
+    let mem_id = id.with("drag_state");
+    // (dernière fraction glissée, horodatage du dernier envoi continu, dernière fraction envoyée)
+    let (mut last_k, mut last_sent_t, mut last_sent_k) = ui
+        .ctx()
+        .data(|d| d.get_temp::<(f32, f64, f32)>(mem_id))
+        .unwrap_or((-1.0, -10.0, -1.0));
+    let now = ui.input(|i| i.time);
+    let mut commit = None;
+    if resp.dragged() {
+        if let Some(k) = at {
+            last_k = k;
+            let moved_secs = ((k - last_sent_k).abs() as f64) * len;
+            if last_sent_k < 0.0 || (now - last_sent_t >= 0.12 && moved_secs >= 0.4) {
+                commit = Some(k as f64 * len);
+                last_sent_t = now;
+                last_sent_k = k;
+            }
+        }
+    } else if resp.drag_stopped() {
+        let final_k = at.or((last_k >= 0.0).then_some(last_k));
+        if let Some(k) = final_k {
+            commit = Some(k as f64 * len);
+        }
+        last_k = -1.0;
+        last_sent_k = -1.0;
+    } else if resp.clicked() {
+        if let Some(k) = at {
+            commit = Some(k as f64 * len);
+        }
+        last_k = -1.0;
+        last_sent_k = -1.0;
+    } else {
+        last_k = -1.0;
+        last_sent_k = -1.0;
+    }
+    ui.ctx()
+        .data_mut(|d| d.insert_temp(mem_id, (last_k, last_sent_t, last_sent_k)));
+
+    let k = if resp.dragged() && last_k >= 0.0 {
+        last_k
+    } else {
+        (pos / len).clamp(0.0, 1.0) as f32
+    };
+    let shown = (k as f64 * len).clamp(0.0, len);
     let p = ui.painter();
     let b = r.expand2(vec2(0.0, 1.5 * h));
     rr(p, b, FULL, t.raised);
     let x = egui::lerp(b.left()..=b.right(), k);
     rr(p, b.with_max_x(x), FULL, c);
-    p.circle_filled(pos2(x, b.center().y), 7.0 * h, t.text);
-    if resp.hovered() {
-        ui.ctx().set_cursor_icon(CursorIcon::PointingHand)
+    // Repère fin sous le curseur au survol (avant le clic).
+    if resp.hovered()
+        && !resp.dragged()
+        && let Some(hk) = at
+    {
+        let hx = egui::lerp(b.left()..=b.right(), hk);
+        p.line_segment(
+            [pos2(hx, b.top() - 1.5), pos2(hx, b.bottom() + 1.5)],
+            Stroke::new(1.5, t.text.gamma_multiply(0.75 * h)),
+        );
     }
-    at.filter(|_| resp.clicked() || resp.drag_stopped())
-        .map(|k| k as f64 * len)
+    p.circle_filled(pos2(x, b.center().y), 6.5 * h, t.text);
+    // Pastille d'aperçu du timecode sous le curseur (survol ou glisser).
+    if active
+        && let Some(pk) = if resp.dragged() && last_k >= 0.0 {
+            Some(last_k)
+        } else {
+            at
+        }
+    {
+        let label = crate::shell::hms((pk as f64 * len).round() as i64);
+        let tw = width(p, &label, semi(12.0)) + 12.0;
+        let px = egui::lerp(b.left()..=b.right(), pk).clamp(
+            b.left() + tw * 0.5,
+            (b.right() - tw * 0.5).max(b.left() + tw * 0.5),
+        );
+        let tip = Rect::from_center_size(pos2(px, b.top() - 15.0), vec2(tw, 20.0));
+        let bg = if t.dark {
+            t.surface.lerp_to_gamma(Color32::WHITE, 0.08)
+        } else {
+            t.surface
+        };
+        rr(p, tip, R_CTRL, bg);
+        p.rect_stroke(
+            tip,
+            CornerRadius::same(R_CTRL as u8),
+            Stroke::new(1.0, t.line),
+            StrokeKind::Inside,
+        );
+        text(
+            p,
+            tip.center(),
+            Align2::CENTER_CENTER,
+            &label,
+            semi(12.0),
+            t.text,
+        );
+    }
+    if active {
+        ui.ctx().set_cursor_icon(if resp.dragged() {
+            CursorIcon::Grabbing
+        } else {
+            CursorIcon::PointingHand
+        });
+    }
+    SeekOut { commit, shown }
+}
+
+/// Badge « ● LIVE » rouge vif à contraste WCAG AA pour les flux en direct (YouTube Live, Twitch, radio).
+pub fn live_badge(p: &Painter, at: Pos2, align: Align2, _t: &Theme) -> Rect {
+    let red = Color32::from_rgb(220, 38, 38);
+    let label = "LIVE";
+    let w = width(p, label, semi(10.0)) + 24.0;
+    let size = vec2(w, 20.0);
+    let r = align.anchor_size(at, size);
+    rr(p, r, FULL, red);
+    p.circle_filled(pos2(r.left() + 9.0, r.center().y), 3.0, Color32::WHITE);
+    text(
+        p,
+        pos2(r.left() + 16.0, r.center().y),
+        Align2::LEFT_CENTER,
+        label,
+        semi(10.0),
+        Color32::WHITE,
+    );
+    r
 }
 
 pub fn icon_btn(
@@ -733,6 +855,19 @@ pub fn segments(ui: &mut Ui, t: &Theme, opts: &[(&str, bool)], full: bool) -> Op
 
 /// Curseur épais, façon îlot. Renvoie la nouvelle valeur si elle change.
 pub fn slider(ui: &Ui, r: Rect, v: f32, glyph: &str, t: &Theme, id: &str) -> Option<f32> {
+    slider_muted(ui, r, v, false, glyph, t, id)
+}
+
+/// Curseur épais avec état muet explicite (piste neutre + mention « Muet », ou pourcentage « 65 % »).
+pub fn slider_muted(
+    ui: &Ui,
+    r: Rect,
+    v: f32,
+    muted: bool,
+    glyph: &str,
+    t: &Theme,
+    id: &str,
+) -> Option<f32> {
     let id = ui.scope_id().with(id);
     let resp = ui.interact(r, id, Sense::click_and_drag());
     let shown = glide(
@@ -745,21 +880,31 @@ pub fn slider(ui: &Ui, r: Rect, v: f32, glyph: &str, t: &Theme, id: &str) -> Opt
     rr(p, r, R_CARD, t.raised.gamma_multiply(0.7));
     let mut fill = r;
     fill.set_width((r.width() * shown.clamp(0.0, 1.0)).max(r.height()));
-    rr(p, fill, R_CARD, t.fill);
+    let bar_col = if muted {
+        t.dim.gamma_multiply(0.45)
+    } else {
+        t.fill
+    };
+    rr(p, fill, R_CARD, bar_col);
     text(
         p,
         pos2(r.left() + r.height() / 2.0, r.center().y),
         Align2::CENTER_CENTER,
         glyph,
         icon_fill(18.0),
-        t.on_accent,
+        if muted { t.text } else { t.on_accent },
     );
-    let over = shown > 0.88;
+    let over = !muted && shown > 0.84;
+    let label = if muted {
+        "Muet".to_owned()
+    } else {
+        format!("{:.0} %", v * 100.0)
+    };
     text(
         p,
-        r.right_center() - vec2(14.0, 0.0),
+        r.right_center() - vec2(12.0, 0.0),
         Align2::RIGHT_CENTER,
-        format!("{:.0}", v * 100.0),
+        label,
         semi(12.0),
         if over { t.on_accent } else { t.dim },
     );

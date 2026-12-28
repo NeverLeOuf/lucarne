@@ -1,5 +1,6 @@
 //! L'îlot des mesures : le nom de l'application au premier plan, puis l'état du PC.
 use super::*;
+use crate::tools::mesures::{Kind, Page};
 
 #[derive(Default)]
 pub(super) struct Meters {
@@ -29,7 +30,7 @@ impl Island for Meters {
                 })
                 .into_iter()
                 .collect();
-        if !c.info_in_pill() {
+        if !c.info_in_pill() && !c.studio.contains(&Module::Perf) {
             self.words.extend(c.widgets.iter().filter_map(|n| {
                 let ww = wide(p, *n, cx)?;
                 Some((
@@ -79,6 +80,7 @@ impl Island for Meters {
         let alt = ui.input(|i| i.modifiers.alt);
         let can_drag = cx.edit_widgets || alt;
         self.studio_pos.clear();
+        let mut over = None;
         for (word, w, compact) in self.shown.clone() {
             let name = match word {
                 Word::Front => {
@@ -173,6 +175,8 @@ impl Island for Meters {
                                 .max_by(|a, b| a.used.total_cmp(&b.used))
                         })
                         .flatten();
+                    let media_live =
+                        wid == Module::Media && cx.v.media.as_ref().is_some_and(|m| m.is_live());
                     if let Some(qt) = ai_quota {
                         ring(
                             ui.painter(),
@@ -182,6 +186,12 @@ impl Island for Meters {
                             2.2,
                             agents::heat(qt, &t),
                             t.raised,
+                        );
+                    } else if media_live {
+                        ui.painter().circle_filled(
+                            pos2(x + 4.0, r.center().y),
+                            4.0,
+                            Color32::from_rgb(220, 38, 38),
                         );
                     } else {
                         text(
@@ -202,7 +212,30 @@ impl Island for Meters {
                         if warn { t.warn } else { t.text },
                         (q.right() - (x + 16.0) - 6.0).max(16.0),
                     );
+                    // Micro-indicateur Smart Stack iOS discret sur le bord gauche au survol.
+                    if h > 0.05 {
+                        for k in 0..3 {
+                            let cy = r.center().y + (k as f32 - 1.0) * 4.5;
+                            ui.painter().circle_filled(
+                                pos2(pill_r.left() + 4.5, cy),
+                                1.2,
+                                if k == 1 {
+                                    t.accent.gamma_multiply(h)
+                                } else {
+                                    t.dim.gamma_multiply(0.55 * h)
+                                },
+                            );
+                        }
+                    }
                     if b.hovered() && !b.dragged() {
+                        let dy = ui.input(|i| i.smooth_scroll_delta().y);
+                        if dy.abs() > 1.0 {
+                            cx.ask(Ask::CycleWidget(
+                                Side::Left,
+                                wid,
+                                if dy < 0.0 { 1 } else { -1 },
+                            ));
+                        }
                         cx.peek.hover = Some((
                             format!("widget {wid:?}"),
                             format!(
@@ -211,7 +244,7 @@ impl Island for Meters {
                                 if cx.edit_widgets {
                                     "Glisse pour réorganiser ou déplacer à droite"
                                 } else {
-                                    "Clic : ouvrir · Alt+glisser : déplacer · Clic droit : menu"
+                                    "Clic : ouvrir · Molette : changer de carte · Alt+glisser : déplacer"
                                 }
                             ),
                             q.center().x,
@@ -227,7 +260,7 @@ impl Island for Meters {
                         cx.peek.dismiss();
                         match wid {
                             Module::Media => cx.toggle(Open::Music),
-                            Module::Perf => cx.toggle(Open::Monitor),
+                            Module::Perf => watch(Page::All, cx),
                             Module::Weather => cx.toggle(Open::Calendar),
                             Module::Ai => cx.ask(Ask::Ai(Slot::Meters)),
                             Module::ScreenTime => cx.ask(Ask::Screen(Slot::Meters)),
@@ -299,9 +332,10 @@ impl Island for Meters {
                 },
             );
             if resp.hovered() && m.is_some_and(|m| m.x >= x - 8.0 && m.x < x + w - 8.0) {
+                over = Some(name);
                 cx.peek.hover = Some((
                     format!("widget {name:?}"),
-                    format!("{tip}\nClic : tout voir"),
+                    format!("{tip}\nClic : {}", hint(name)),
                     x + w / 2.0 - 8.0,
                 ))
             }
@@ -309,12 +343,54 @@ impl Island for Meters {
         }
         if resp.clicked() && self.shown.iter().any(|w| matches!(w.0, Word::Meter(_))) {
             cx.peek.dismiss();
-            cx.toggle(Open::Monitor)
+            // Au bord de l'îlot, entre deux mesures : la première.
+            let first = self.shown.iter().find_map(|w| match w.0 {
+                Word::Meter(n) => Some(n),
+                _ => None,
+            });
+            if let Some(n) = over.or(first) {
+                go(n, cx)
+            }
         }
         if resp.secondary_clicked() {
             cx.peek.dismiss();
             cx.ask(Ask::BarMenu(Slot::Meters))
         }
+    }
+}
+/// Le Moniteur, à la page voulue ; un panneau ouvert lui laisse la place.
+pub(super) fn watch(p: Page, cx: &mut Cx) {
+    cx.s.act(Action::Monitor(p));
+    cx.go(Open::None)
+}
+/// Où mène le clic sur une mesure : là où l'on en sait plus.
+fn page(n: Meter) -> Option<Page> {
+    Some(match n {
+        Meter::Cpu | Meter::Temp => Page::One(Kind::Cpu),
+        Meter::Ram => Page::One(Kind::Ram),
+        Meter::Net | Meter::Up => Page::One(Kind::Net),
+        Meter::Disk => Page::One(Kind::Disk),
+        Meter::Uptime => Page::All,
+        Meter::Weather | Meter::Todo | Meter::Event => return None,
+    })
+}
+fn go(n: Meter, cx: &mut Cx) {
+    match (page(n), n) {
+        (Some(p), _) => watch(p, cx),
+        (None, Meter::Todo) => cx.ask(Ask::Hub(0)),
+        (None, _) => cx.toggle(Open::Calendar),
+    }
+}
+/// Ce que fait le clic, dit au survol.
+fn hint(n: Meter) -> &'static str {
+    match n {
+        Meter::Cpu | Meter::Temp => "ce qui occupe le processeur",
+        Meter::Ram => "ce qui prend la mémoire",
+        Meter::Net | Meter::Up => "ce qui utilise le réseau",
+        Meter::Disk => "l'activité du disque",
+        Meter::Uptime => "le Moniteur",
+        Meter::Todo => "tes tâches",
+        Meter::Weather | Meter::Event => "le calendrier",
     }
 }
 /// Icône, valeur et largeur d'une mesure ; rien si le PC ne la donne pas.

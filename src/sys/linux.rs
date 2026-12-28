@@ -145,7 +145,7 @@ impl Bus {
         let (slot, s) = (Slot::default(), self.0.clone());
         let out = slot.clone();
         spawn("demande", move || {
-            let r = crate::mcp::answer(&s, &line);
+            let r = crate::errand::answer(&s, &line);
             let w = {
                 let mut g = out.lock().unwrap_or_else(|e| e.into_inner());
                 g.0 = Some(r);
@@ -1017,6 +1017,7 @@ fn media_loop(s: &S) {
             let g = |k: &str| meta.get(k).and_then(|v| s_of(v)).unwrap_or_default();
             let m = Media {
                 player: name.clone(),
+                track_id: g("mpris:trackid"),
                 title: g("xesam:title"),
                 artist: g("xesam:artist"),
                 art: g("mpris:artUrl"),
@@ -1167,37 +1168,56 @@ pub fn act(s: &S, a: Action) -> Result<(), String> {
                 .map_err(z)
         }
         Action::Seek(x) => {
-            let who = s
-                .get()
-                .media
-                .as_ref()
-                .map(|m| m.player.clone())
-                .ok_or("Aucun lecteur")?;
+            let (who, track_id, max_len) = {
+                let d = s.get();
+                let m = d.media.as_ref().ok_or("Aucun lecteur")?;
+                (m.player.clone(), m.track_id.clone(), m.valid_len())
+            };
+            let target = match max_len {
+                Some(l) => x.clamp(0.0, l),
+                None => x.max(0.0),
+            };
+            let target_us = (target * 1e6).round() as i64;
+            let conn = session().ok_or("Le bureau ne répond pas")?;
             let p = proxy(
-                session().ok_or("Le bureau ne répond pas")?,
+                conn,
                 &who,
                 "/org/mpris/MediaPlayer2",
                 "org.mpris.MediaPlayer2.Player",
             )
             .ok_or("Le lecteur ne répond pas")?;
-            // Déplacement relatif : compris même des lecteurs qui n'identifient pas leurs pistes.
-            let now = proxy(
-                session().ok_or("Le bureau ne répond pas")?,
-                &who,
-                "/org/mpris/MediaPlayer2",
-                "org.freedesktop.DBus.Properties",
-            )
-            .and_then(|p| {
-                p.call::<_, _, OwnedValue>("Get", &("org.mpris.MediaPlayer2.Player", "Position"))
+            // Position absolue via MPRIS SetPosition dès qu'on connaît le track_id, avec repli relatif Seek.
+            let mut sent = false;
+            if let Ok(path) = zbus::zvariant::ObjectPath::try_from(track_id.as_str())
+                && p.call_method("SetPosition", &(path, target_us)).is_ok()
+            {
+                sent = true;
+            }
+            if !sent {
+                let now = proxy(
+                    conn,
+                    &who,
+                    "/org/mpris/MediaPlayer2",
+                    "org.freedesktop.DBus.Properties",
+                )
+                .and_then(|pr| {
+                    pr.call::<_, _, OwnedValue>(
+                        "Get",
+                        &("org.mpris.MediaPlayer2.Player", "Position"),
+                    )
                     .ok()
-            })
-            .and_then(|v| n_of(&v))
-            .ok_or("Position inconnue")?;
-            p.call_method("Seek", &((x * 1e6 - now) as i64,))
-                .map_err(z)?;
+                })
+                .and_then(|v| n_of(&v))
+                .unwrap_or_else(|| {
+                    let d = s.get();
+                    (d.media_pos.0 + d.media_pos.1.map_or(0.0, |t| t.elapsed().as_secs_f64())) * 1e6
+                });
+                p.call_method("Seek", &((target_us as f64 - now).round() as i64,))
+                    .map_err(z)?;
+            }
             s.update(|d| {
                 d.media_pos = (
-                    x,
+                    target,
                     d.media
                         .as_ref()
                         .filter(|m| m.playing)
@@ -1205,6 +1225,7 @@ pub fn act(s: &S, a: Action) -> Result<(), String> {
                 );
                 true
             });
+            s.poke();
             Ok(())
         }
         Action::Awake(on) => {

@@ -208,7 +208,10 @@ impl Tasks {
         );
         let (page, focus) = match arg.strip_prefix("demo").map(|a| a.trim_start_matches('-')) {
             Some(a) => (a, KINDS.iter().find(|k| fold(k.1) == a).map(|k| k.0)),
-            None => ("", None),
+            None => match Page::parse(arg) {
+                Some(Page::One(k)) => ("", Some(k)),
+                _ => ("", None),
+            },
         };
         if arg.starts_with("demo") {
             mesures::demo(&mut live.lock().unwrap_or_else(|e| e.into_inner()))
@@ -217,7 +220,11 @@ impl Tasks {
             tap.seen();
             spawn("mesures", move || mesures::run(&l, &tp, &c));
         }
-        let q = if arg.starts_with("demo") { "" } else { arg };
+        let q = if arg.starts_with("demo") || Page::parse(arg).is_some() {
+            ""
+        } else {
+            arg
+        };
         // Un port ou un fichier désigne des processus précis.
         let view = if page == "processus" || q.starts_with([':', '/']) || Path::new(q).is_absolute()
         {
@@ -665,6 +672,17 @@ impl Tasks {
             self.rows = new
         }
         (self.stale, self.seen) = (false, l.seq);
+    }
+    /// Un clic sur la barre : le détail d'une ressource, ou ce qui ralentit le PC.
+    fn show(&mut self, p: Page) {
+        self.focus = match p {
+            Page::One(k) => Some(k),
+            Page::All => None,
+        };
+        if p == Page::All {
+            (self.view, self.stale) = (View::Apps, true);
+            self.q.clear()
+        }
     }
     fn go(&mut self, key: Arc<str>) {
         (self.view, self.focus, self.sel, self.jump, self.stale) =
@@ -2126,6 +2144,15 @@ impl Tool for Tasks {
     fn ui(&mut self, ui: &mut Ui) {
         let t = theme(&self.s);
         self.tap.seen();
+        let page = self
+            .tap
+            .page
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take();
+        if let Some(p) = page {
+            self.show(p)
+        }
         self.tap.freq.store(self.focus == Some(Kind::Cpu), Relaxed);
         self.img.poll(ui.ctx());
         let live = self.live.clone();

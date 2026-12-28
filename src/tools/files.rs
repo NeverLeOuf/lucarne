@@ -6,6 +6,7 @@ use super::{
     theme,
 };
 use crate::{
+    errand::Errand,
     icons as ic,
     index::{Index, Kind},
     services::*,
@@ -343,6 +344,63 @@ impl Pane {
         self.tabs[self.cur].dir.clone()
     }
     /// Fait un travail à côté, puis en rend compte au volet.
+    /// Confie des fichiers à la barre, et dit ce qu'elle en a fait.
+    fn errand(&self, e: Errand) {
+        if matches!(&e, Errand::Keep(v) | Errand::Phone(v) if v.is_empty()) {
+            return;
+        }
+        self.later("encoche", move || {
+            Some(match crate::errand::ask(e) {
+                Ok(t) => News::Say(t, false),
+                Err(t) => News::Say(t, true),
+            })
+        })
+    }
+    /// Au survol d'un fichier : l'envoyer au téléphone, ou le garder dans l'encoche. Pris dans une sélection, il l'emmène.
+    fn quick(&self, ui: &Ui, resp: &Response, i: usize, e: &Entry, right: Pos2, t: &Theme) {
+        if !resp.contains_pointer()
+            || self.rename.is_some()
+            || DragAndDrop::has_any_payload(ui.ctx())
+            || ui.input(|i| i.pointer.primary_down() && i.pointer.is_decidedly_dragging())
+        {
+            return;
+        }
+        let v = || {
+            if self.tabs[self.cur].sel.contains(&i) {
+                self.chosen()
+            } else {
+                vec![e.path.clone()]
+            }
+        };
+        type Make = fn(Vec<PathBuf>) -> Errand;
+        let two: [(&str, &str, Make); 2] = [
+            (
+                ic::TRAY,
+                "Mettre dans la réserve de l'encoche",
+                Errand::Keep,
+            ),
+            (
+                ic::DEVICE_MOBILE,
+                "Envoyer sur mon téléphone",
+                Errand::Phone,
+            ),
+        ];
+        for (k, (g, tip, make)) in two.into_iter().enumerate() {
+            let c = right - vec2(12.0 + k as f32 * 32.0, 0.0);
+            rr(
+                ui.painter(),
+                Rect::from_center_size(c, Vec2::splat(28.0)),
+                FULL,
+                t.surface,
+            );
+            if icon_btn(ui, c, 14.0, g, t, ("encoche", k, &e.path))
+                .on_hover_text(tip)
+                .clicked()
+            {
+                self.errand(make(v()))
+            }
+        }
+    }
     fn later(&self, name: &str, f: impl FnOnce() -> Option<News> + Send + 'static) {
         let (n, c) = (self.news.clone(), self.ctx.clone());
         spawn(name, move || {
@@ -852,6 +910,8 @@ impl Pane {
                         Key::L => Some("path"),
                         Key::H => Some("hidden"),
                         Key::N if shift => Some("mkdir"),
+                        Key::E if shift => Some("phone"),
+                        Key::R if shift => Some("keep"),
                         _ => act,
                     };
                     if act.is_some() {
@@ -1033,6 +1093,8 @@ impl Pane {
             }
             "extract" => self.archive(true),
             "zip" => self.archive(false),
+            "phone" => self.errand(Errand::Phone(self.chosen())),
+            "keep" => self.errand(Errand::Keep(self.chosen())),
             "users" => {
                 if let Some(p) = self.chosen().first()
                     && let Err(e) = tool(&["tasks".into(), p.to_string_lossy().into_owned()])
@@ -1177,6 +1239,23 @@ impl Pane {
                 if one {
                     it(ui, ic::APP_WINDOW, "Ouvrir avec…", "", "with", true)
                 }
+                ui.separator();
+                it(
+                    ui,
+                    ic::DEVICE_MOBILE,
+                    "Envoyer sur mon téléphone",
+                    "Ctrl+Maj+E",
+                    "phone",
+                    true,
+                );
+                it(
+                    ui,
+                    ic::TRAY,
+                    "Mettre dans la réserve de l'encoche",
+                    "Ctrl+Maj+R",
+                    "keep",
+                    true,
+                );
                 ui.separator();
                 it(ui, ic::SCISSORS, "Couper", "Ctrl+X", "cut", true);
                 it(ui, ic::COPY, "Copier", "Ctrl+C", "copy", true);
@@ -2100,6 +2179,7 @@ impl Pane {
                         true,
                         false,
                     );
+                    self.quick(ui, &resp, i, &e, r.right_top() + vec2(-8.0, 20.0), t);
                     self.click(ui, &resp, i);
                     self.menu(&resp, true);
                 } else {
@@ -2178,6 +2258,8 @@ impl Pane {
                             t.dim,
                         );
                     }
+                    let side = pos2(area.right() - cd - 16.0, r.center().y);
+                    self.quick(ui, &resp, i, &e, side, t);
                     self.click(ui, &resp, i);
                     self.menu(&resp, true);
                 }
@@ -3185,8 +3267,11 @@ impl Tool for Files {
                 },
             );
         }
-        for p in &self.panes {
+        for p in &mut self.panes {
             p.nav.fetch_add(1, Relaxed);
+            p.img.clear_all();
+            p.list.clear();
+            p.raw.clear();
         }
     }
     fn input(&mut self, c: &Context, raw: &mut RawInput) {
@@ -3459,6 +3544,10 @@ mod tests {
                 .map(|p| p.file_name().unwrap().to_string_lossy().into_owned())
                 .collect()
         }
+        /// Le bouton « réserve » : juste avant la colonne des dates.
+        fn quick_x(&self) -> f32 {
+            1000.0 - 10.0 - 8.0 - 260.0 - 16.0 - 12.0
+        }
         /// Milieu vertical de la ligne `i`.
         fn row(&self, i: usize) -> f32 {
             10.0 + 38.0 + 6.0 + 28.0 + 34.0 * i as f32 + 17.0 + 6.0
@@ -3482,6 +3571,30 @@ mod tests {
         let to = e.d.join("a/e.txt");
         e.until(|_| to.exists());
         assert!(!e.d.join("e.txt").exists());
+    }
+    /// Au survol, un clic confie le fichier à la barre sans l'ouvrir ni le choisir. Sans barre, c'est dit.
+    #[test]
+    fn vers_l_encoche_au_survol() {
+        let mut e = Essai::new("encoche");
+        let y = e.row(2);
+        // La réserve, au bout de la colonne du nom.
+        let at = pos2(e.quick_x(), y);
+        e.pas(vec![egui::Event::PointerMoved(at)]);
+        e.pas(vec![]);
+        e.drag(at, at);
+        e.until(|f| f.panes[0].msg.as_ref().is_some_and(|m| m.2));
+        assert!(e.names().is_empty(), "{:?}", e.names());
+        // Au clavier, sur ce qui est choisi.
+        e.f.panes[0].msg = None;
+        e.f.panes[0].tabs[0].sel = [1].into();
+        e.pas(vec![egui::Event::Key {
+            key: Key::E,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::COMMAND | Modifiers::SHIFT,
+        }]);
+        e.until(|f| f.panes[0].msg.is_some());
     }
     #[test]
     fn cherche_aussi_dans_les_sous_dossiers() {

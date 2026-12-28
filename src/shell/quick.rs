@@ -196,16 +196,21 @@ pub(super) fn tiles(ui: &mut Ui, at: Pos2, w: f32, cols: usize, th: f32, cx: &mu
 /// Volume général et son bouton muet.
 pub(super) fn volume_row(ui: &mut Ui, r: Rect, cx: &Look) {
     let (t, vol, muted) = (cx.t, cx.v.st.vol, cx.v.st.muted);
-    if let Some(v) = slider(
+    if let Some(v) = slider_muted(
         ui,
         r.with_max_x(r.right() - r.height() - 8.0),
         vol.min(1.0),
+        muted,
         vol_icon(vol, muted),
         &t,
         "volume",
     ) {
         cx.s.get().status.vol = v;
-        cx.s.act(Action::Volume(v))
+        cx.s.act(Action::Volume(v));
+        if muted && v > 0.0 {
+            cx.s.get().status.muted = false;
+            cx.s.act(Action::Mute);
+        }
     }
     let m = Rect::from_min_max(pos2(r.right() - r.height(), r.top()), r.max);
     let (resp, h) = hot(ui, m, "muet");

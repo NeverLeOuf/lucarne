@@ -2,7 +2,9 @@
 mod agendas;
 mod agents;
 mod ai;
+mod color;
 mod config;
+mod errand;
 mod glass;
 mod guard;
 mod headset;
@@ -12,7 +14,9 @@ mod ics;
 mod index;
 mod knobs;
 mod launch;
+mod mail;
 mod mcp;
+mod qr;
 mod query;
 mod screen;
 mod services;
@@ -34,7 +38,7 @@ const HELP: &str = "lucarne                     lance la barre
 lucarne search|switch|clip|hub|quick|calendar|monitor|desks|agents|codes|phone|prefs|close|quit
                             pilote la barre en cours
 lucarne files [dossier]     explorateur (« files --rendre » rend sa place à celui d'avant)
-lucarne tasks               moniteur
+lucarne tasks               moniteur (« tasks carte:memoire » : à cette page)
 lucarne notes [fichier]     bloc-notes
 lucarne calc                calculatrice
 lucarne photos [image]      visionneuse
@@ -51,6 +55,10 @@ fn main() {
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
     unsafe {
         libc::mallopt(libc::M_ARENA_MAX, 2);
+        // Une grosse image va dans sa propre réserve, rendue dès qu'elle ne sert plus. Sans ce seuil fixe, la
+        // bibliothèque C le monte jusqu'à 32 Mo et garde ces trous pour elle.
+        libc::mallopt(libc::M_MMAP_THRESHOLD, 512 << 10);
+        libc::mallopt(libc::M_TRIM_THRESHOLD, 2 << 20);
     }
     let a: Vec<String> = std::env::args().skip(1).collect();
     #[cfg(target_os = "linux")]

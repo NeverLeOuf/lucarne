@@ -113,16 +113,17 @@ impl Panel for Music {
             236.0,
         );
         let pos = cx.v.media_at();
-        if m.len > 0.0 {
+        if let Some(len) = m.valid_len() {
             let bar = Rect::from_min_size(pos2(a.left(), a.bottom() + 68.0), vec2(a.width(), 6.0));
-            if let Some(x) = seek(ui, bar, pos, m.len, hue, &t, "position grande") {
-                cx.s.act(Action::Seek(x))
+            let s = seek(ui, bar, pos, len, hue, &t, "position grande");
+            if let Some(target) = s.commit {
+                cx.s.act(Action::Seek(target))
             }
             text(
                 &p,
                 bar.left_bottom() + vec2(0.0, 12.0),
                 Align2::LEFT_CENTER,
-                hms(pos.min(m.len) as i64),
+                hms(s.shown.round() as i64),
                 regular(12.0),
                 t.dim,
             );
@@ -130,10 +131,12 @@ impl Panel for Music {
                 &p,
                 bar.right_bottom() + vec2(0.0, 12.0),
                 Align2::RIGHT_CENTER,
-                hms(m.len as i64),
+                hms(len.round() as i64),
                 regular(12.0),
                 t.dim,
             );
+        } else {
+            live_badge(&p, pos2(mid, a.bottom() + 74.0), Align2::CENTER_CENTER, &t);
         }
         let y = a.bottom() + 116.0;
         prev |= icon_btn(

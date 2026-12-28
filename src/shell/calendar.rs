@@ -14,6 +14,7 @@ pub(super) struct Calendar {
     shift: i32,
     pub day: Option<NaiveDate>,
     input: String,
+    wheel: f32,
 }
 impl Panel for Calendar {
     fn size(&self, _: &Look) -> Vec2 {
@@ -30,14 +31,38 @@ impl Panel for Calendar {
         let today = now.date_naive();
         let m0 = today.year() * 12 + today.month0() as i32 + self.shift;
         let (y, m) = (m0.div_euclid(12), m0.rem_euclid(12) as u32 + 1);
-        text(
+        let away = self.shift != 0 || self.day.is_some_and(|d| d != today);
+        text_clip(
             &p,
             r.min + vec2(20.0, 30.0),
             Align2::LEFT_CENTER,
-            cap(&format!("{} {y}", MONTHS[m as usize - 1])),
+            &cap(&format!("{} {y}", MONTHS[m as usize - 1])),
             display(20.0),
             t.text,
+            if away {
+                r.width() - 188.0
+            } else {
+                r.width() - 104.0
+            },
         );
+        if away {
+            let jr =
+                Rect::from_center_size(pos2(r.right() - 122.0, r.top() + 30.0), vec2(84.0, 24.0));
+            let (rj, hj) = hot(ui, jr, "aujourd-hui");
+            rr(&p, jr, FULL, t.surface.lerp_to_gamma(t.raised, hj));
+            text(
+                &p,
+                jr.center(),
+                Align2::CENTER_CENTER,
+                "Aujourd'hui",
+                semi(12.0),
+                t.accent,
+            );
+            if rj.clicked() {
+                self.shift = 0;
+                self.day = Some(today);
+            }
+        }
         if icon_btn(
             ui,
             pos2(r.right() - 60.0, r.top() + 30.0),
@@ -75,6 +100,21 @@ impl Panel for Calendar {
             );
         }
         let sel = self.day.unwrap_or(today);
+        let weeks = (lead + n).div_ceil(7);
+        let grid_r = Rect::from_min_size(
+            pos2(r.left() + 12.0, r.top() + 52.0),
+            vec2(r.width() - 24.0, 32.0 + weeks as f32 * 38.0),
+        );
+        if ui.rect_contains_pointer(grid_r) {
+            let dy = ui.input(|i| i.smooth_scroll_delta().y);
+            if dy.abs() > 0.5 {
+                self.wheel += dy;
+                if self.wheel.abs() >= 38.0 {
+                    self.shift += if self.wheel < 0.0 { 1 } else { -1 };
+                    self.wheel = 0.0;
+                }
+            }
+        }
         for d in 1..=n {
             let k = lead + d - 1;
             let c = pos2(
@@ -115,7 +155,6 @@ impl Panel for Calendar {
             }
         }
         // La liste monte quand le mois tient en cinq semaines, au lieu de laisser un trou.
-        let weeks = (lead + n).div_ceil(7);
         let y0 = r.top()
             + 84.0
             + 38.0 * glide(ui.ctx(), ui.scope_id().with("semaines"), weeks as f32, 0.18);
@@ -173,12 +212,31 @@ impl Panel for Calendar {
                     }
                     let p = ui.painter();
                     let (r0, h) = hot(ui, q, ("ev", i));
-                    rr(p, q, R_CTRL, t.raised.gamma_multiply(0.7 * h));
+                    let end_at = e
+                        .end
+                        .unwrap_or_else(|| e.at + chrono::Duration::minutes(30));
+                    let past = !e.all_day && (sel < today || (sel == today && end_at < now));
+                    let ongoing = !e.all_day && sel == today && e.at <= now && now <= end_at;
+                    rr(
+                        p,
+                        q,
+                        R_CTRL,
+                        if ongoing {
+                            t.accent.gamma_multiply(0.12 + 0.10 * h)
+                        } else {
+                            t.raised.gamma_multiply(0.7 * h)
+                        },
+                    );
+                    let bar_col = e.hue.map_or(t.accent, |h| feed_color(h, &t));
                     rr(
                         p,
                         Rect::from_min_size(q.min + vec2(8.0, 8.0), vec2(3.0, 16.0)),
                         FULL,
-                        e.hue.map_or(t.accent, |h| feed_color(h, &t)),
+                        if past {
+                            bar_col.gamma_multiply(0.4)
+                        } else {
+                            bar_col
+                        },
                     );
                     let a = text(
                         p,
@@ -186,18 +244,51 @@ impl Panel for Calendar {
                         Align2::LEFT_CENTER,
                         e.hour(sel),
                         semi(12.0),
-                        t.dim,
+                        if ongoing {
+                            t.accent
+                        } else if past {
+                            t.dim.gamma_multiply(0.65)
+                        } else {
+                            t.dim
+                        },
                     );
                     let x0 = (a.right() + 8.0).max(q.left() + 64.0);
+                    let badge_w = if ongoing {
+                        58.0
+                    } else if past {
+                        44.0
+                    } else {
+                        0.0
+                    };
+                    let right_pad = if e.hue.is_some() { 12.0 } else { 36.0 } + badge_w;
                     text_clip(
                         p,
                         pos2(x0, q.center().y),
                         Align2::LEFT_CENTER,
                         &e.title,
-                        regular(13.0),
-                        t.text,
-                        q.right() - x0 - if e.hue.is_some() { 12.0 } else { 36.0 },
+                        if ongoing { semi(13.0) } else { regular(13.0) },
+                        if past {
+                            t.dim.gamma_multiply(0.75)
+                        } else {
+                            t.text
+                        },
+                        (q.right() - x0 - right_pad).max(32.0),
                     );
+                    if ongoing || past {
+                        let tag_right = q.right() - if e.hue.is_some() { 10.0 } else { 34.0 };
+                        text(
+                            p,
+                            pos2(tag_right, q.center().y),
+                            Align2::RIGHT_CENTER,
+                            if ongoing { "En cours" } else { "Passé" },
+                            semi(10.0),
+                            if ongoing {
+                                t.accent
+                            } else {
+                                t.dim.gamma_multiply(0.7)
+                            },
+                        );
+                    }
                     // Ceux d'un agenda en ligne se modifient là-bas.
                     if e.hue.is_some() {
                         r0.on_hover_text(format!(

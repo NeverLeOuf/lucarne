@@ -177,8 +177,7 @@ impl Panel for Monitor {
         }
         let q = Rect::from_min_size(pos2(l, r.bottom() - 52.0), vec2(w, 38.0));
         if cx.chip(ui, q, "Ouvrir le moniteur complet", "complet") {
-            cx.s.act(Action::Tool(vec!["tasks".into()]));
-            cx.go(Open::None)
+            meters::watch(crate::tools::mesures::Page::All, cx)
         }
     }
 }

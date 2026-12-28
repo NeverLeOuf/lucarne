@@ -161,6 +161,7 @@ pub fn preset_art(p: &Painter, s: Rect, t: &Theme, i: usize) {
         match i {
             BARE => &[(Bit::Notch, 0.5, true), (Bit::Apps, 0.5, false)],
             FLUID => &[
+                (Bit::Words, 0.0, true),
                 (Bit::Notch, 0.5, true),
                 (Bit::Buttons, 1.0, true),
                 (Bit::Apps, 0.5, false),
@@ -1689,7 +1690,7 @@ impl Settings {
                             "Le bord ne répond pas. Il reste le bureau vide et les raccourcis."
                         }
                         Edge::Smart => {
-                            "Tout le bord répond. Devant un navigateur, seulement le milieu : tes onglets restent libres."
+                            "Tout le bord répond (gauche, centre et droite). Devant un navigateur, un court maintien protège tes onglets."
                         }
                     },
                     |ui| {

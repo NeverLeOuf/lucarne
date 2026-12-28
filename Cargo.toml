@@ -1,6 +1,6 @@
 [package]
 name = "lucarne"
-version = "0.16.0"
+version = "0.17.0"
 edition = "2024"
 description = "Un bureau vivant : barre, pilule, recherche instantanée et outils natifs, pour Windows et Linux."
 license = "MIT"
@@ -26,6 +26,7 @@ chrono-tz = "0.10.4"
 aws-lc-rs = { version = "1", default-features = false, features = ["aws-lc-sys"] }
 zeroize = "1"
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
+webpki-roots = "1"
 rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs"] }
 socket2 = { version = "0.6", features = ["all"] }
 

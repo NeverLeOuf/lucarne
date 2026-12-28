@@ -8,14 +8,31 @@ const TITLE: f32 = 32.0;
 /// Ouvert tout seul, il s'en va de même, un moment après la fin.
 const STAY: f64 = 8.0;
 
-#[derive(Default)]
 pub(super) struct Phone {
     /// Descendu de lui-même pour une demande : il ne prend pas le clavier.
     pub auto: bool,
     /// Dernière demande montrée.
     pub seen: u64,
-    calm: Option<f64>,             // plus rien en cours depuis
-    skip: Vec<std::path::PathBuf>, // fichiers de la réserve à ne pas envoyer
+    calm: Option<f64>,              // plus rien en cours depuis
+    skip: Vec<std::path::PathBuf>,  // fichiers de la réserve à ne pas envoyer
+    given: Vec<std::path::PathBuf>, // choisis dans Fichiers : ils passent avant la réserve
+    app_tab: usize,                 // 0 = LocalSend, 1 = KDE Connect
+    qr_local: Option<crate::qr::Qr>,
+    qr_kde: Option<crate::qr::Qr>,
+}
+impl Default for Phone {
+    fn default() -> Self {
+        Self {
+            auto: false,
+            seen: 0,
+            calm: None,
+            skip: vec![],
+            given: vec![],
+            app_tab: 0,
+            qr_local: crate::qr::encode("https://localsend.org/download"),
+            qr_kde: crate::qr::encode("https://kdeconnect.kde.org/download.html"),
+        }
+    }
 }
 /// « 3 fichiers, 12 Mo ».
 fn count(n: usize, size: u64) -> String {
@@ -65,11 +82,25 @@ impl Phone {
             o.names.len().min(3) as f32 * 20.0 + 8.0
         } + 48.0
     }
+    /// Des fichiers choisis ailleurs, tous cochés. Le panneau est déjà ouvert.
+    pub fn give(&mut self, v: Vec<std::path::PathBuf>) {
+        (self.given, self.auto) = (v, false);
+        self.skip.clear()
+    }
+    /// Ce qu'on propose d'envoyer, et combien de lignes le montrent. La dernière résume le reste s'il y en a trop.
+    fn listed<'a>(&'a self, v: &'a View) -> (&'a [std::path::PathBuf], usize) {
+        if self.given.is_empty() {
+            let n = v.stash.len().min(4);
+            (&v.stash[..n], n)
+        } else {
+            (&self.given, self.given.len().min(4))
+        }
+    }
     /// Ce qui partirait vers l'appareil choisi. Le dernier posé d'abord ; les autres se cochent.
-    fn picked(&self, v: &View) -> Vec<std::path::PathBuf> {
-        v.stash
+    pub(super) fn picked(&self, v: &View) -> Vec<std::path::PathBuf> {
+        self.listed(v)
+            .0
             .iter()
-            .take(4)
             .filter(|p| !self.skip.contains(p))
             .cloned()
             .collect()
@@ -314,29 +345,204 @@ impl Phone {
             );
         }
     }
-    /// Ce que dit le panneau quand il n'y a personne à qui envoyer.
-    fn alone(x: &Share) -> (&'static str, String) {
-        match &x.net {
-            Net::Off => (
-                "Envoie et reçois des fichiers, sans câble ni compte",
-                "Installe LocalSend, gratuit, sur ton iPhone ou ton Android. Rien n'arrive sur ce PC sans ton accord.".into(),
-            ),
-            Net::Broken(e) => ("Le partage n'a pas pu s'allumer", format!("{e}. Nouvel essai dans une minute.")),
-            Net::On(_) if x.shut.is_some() => (
-                "Le pare-feu de ce PC cache Lucarne au téléphone",
-                "Autorise le partage sur le réseau local. Le système te demandera ton mot de passe.".into(),
-            ),
-            Net::On(_) => (
-                "Personne à portée pour l'instant",
-                "Ouvre LocalSend sur le téléphone, sur le même Wi-Fi que ce PC.".into(),
-            ),
+    fn send_h(&self, v: &View) -> f32 {
+        match self.listed(v).1 {
+            0 => 0.0,
+            n => TITLE + n as f32 * 32.0 + 8.0,
         }
     }
-    fn send_h(&self, v: &View) -> f32 {
-        if v.stash.is_empty() {
-            0.0
+    /// Guide visuel en 2 étapes avec QR Code (LocalSend / KDE Connect) et détection Wi-Fi automatique.
+    fn draw_guide(&mut self, ui: &mut Ui, l: f32, y: f32, w: f32, x: &Share, cx: &mut Cx) {
+        let t = cx.t;
+        let p = ui.painter().clone();
+        let pad_x = l + 8.0;
+        let inner_w = w - 16.0;
+
+        // Étape 1 : QR Code scannable (LocalSend ou KDE Connect)
+        let card1 = Rect::from_min_size(pos2(pad_x, y + 4.0), vec2(inner_w, 142.0));
+        rr(&p, card1, R_CARD, t.surface);
+        let qr_r = Rect::from_min_size(card1.min + vec2(12.0, 12.0), vec2(118.0, 118.0));
+        let active_qr = if self.app_tab == 0 {
+            self.qr_local.as_ref()
         } else {
-            TITLE + v.stash.len().min(4) as f32 * 32.0 + 8.0
+            self.qr_kde.as_ref()
+        };
+        if let Some(qr) = active_qr {
+            crate::qr::draw(&p, qr_r, qr);
+        }
+
+        let rx = qr_r.right() + 14.0;
+        let rw = (card1.right() - 12.0 - rx).max(100.0);
+        // Sélecteur 2 apps : LocalSend | KDE Connect
+        let tab_r = Rect::from_min_size(pos2(rx, card1.top() + 12.0), vec2(rw, 26.0));
+        rr(&p, tab_r, R_CTRL, t.raised.gamma_multiply(0.55));
+        let tw = (rw - 4.0) / 2.0;
+        for (i, label) in ["LocalSend", "KDE Connect"].into_iter().enumerate() {
+            let q = Rect::from_min_size(
+                pos2(tab_r.left() + 2.0 + i as f32 * tw, tab_r.top() + 2.0),
+                vec2(tw, 22.0),
+            );
+            let on = self.app_tab == i;
+            let (resp, h) = hot(ui, q, ("tel-app-tab", i));
+            if on {
+                rr(&p, q, R_CTRL, t.fill);
+            } else if h > 0.01 {
+                rr(&p, q, R_CTRL, t.raised.gamma_multiply(h));
+            }
+            text(
+                &p,
+                q.center(),
+                Align2::CENTER_CENTER,
+                label,
+                semi(12.0),
+                if on { t.on_accent } else { t.text },
+            );
+            if resp.clicked() {
+                self.app_tab = i;
+            }
+        }
+        text_clip(
+            &p,
+            pos2(rx, tab_r.bottom() + 14.0),
+            Align2::LEFT_CENTER,
+            "1. Scanne avec ton téléphone",
+            semi(13.0),
+            t.text,
+            rw,
+        );
+        let desc = if self.app_tab == 0 {
+            "Installe LocalSend (gratuit, iPhone & Android, sans compte) puis ouvre l'app."
+        } else {
+            "Installe KDE Connect (Android & iOS) puis associe ce PC dans l'application."
+        };
+        let g = p.layout(desc.into(), regular(12.0), t.dim, rw);
+        p.galley(pos2(rx, tab_r.bottom() + 26.0), g, t.dim);
+
+        let url = if self.app_tab == 0 {
+            "https://localsend.org/download"
+        } else {
+            "https://kdeconnect.kde.org/download.html"
+        };
+        let link_r =
+            Rect::from_min_size(pos2(rx, card1.bottom() - 30.0), vec2(rw.min(148.0), 22.0));
+        let (lresp, lh) = hot(ui, link_r, "tel-lien-pc");
+        text(
+            &p,
+            pos2(link_r.left(), link_r.center().y),
+            Align2::LEFT_CENTER,
+            "Ouvrir sur ce PC ↗",
+            semi(12.0),
+            t.accent.lerp_to_gamma(t.text, 0.25 * lh),
+        );
+        if lresp.clicked() {
+            cx.s.act(Action::Url(url.into()));
+        }
+
+        // Étape 2 : Détection automatique sur le même Wi-Fi
+        let card2 = Rect::from_min_size(pos2(pad_x, card1.bottom() + 10.0), vec2(inner_w, 108.0));
+        rr(&p, card2, R_CARD, t.surface);
+        let (step2_title, step2_sub, ico_col) = match &x.net {
+            Net::Off => (
+                "2. Allume la détection sur ce Wi-Fi",
+                "Une fois activée, ton téléphone trouve ce PC automatiquement (rien n'arrive sans ton accord).",
+                t.dim,
+            ),
+            Net::Broken(e) => ("2. Partage interrompu sur le réseau", e.as_str(), t.warn),
+            Net::On(_) if x.shut.is_some() => (
+                "2. Autorise Lucarne dans le pare-feu",
+                "Le pare-feu bloque la détection Wi-Fi. Autorise-la en un clic.",
+                t.warn,
+            ),
+            Net::On(_) => (
+                "2. Détection Wi-Fi en cours…",
+                "Même Wi-Fi requis : ouvre l'app sur ton téléphone, il apparaîtra ici automatiquement.",
+                t.accent,
+            ),
+        };
+        let pulse =
+            if matches!(x.net, Net::On(_)) && x.shut.is_none() && pace().kind == Motion::Lively {
+                ui.ctx().request_repaint_after_secs(0.08);
+                0.55 + 0.45 * (cx.now as f32 * 3.0).sin().abs()
+            } else {
+                1.0
+            };
+        text(
+            &p,
+            pos2(card2.left() + 20.0, card2.top() + 22.0),
+            Align2::CENTER_CENTER,
+            ic::WIFI_HIGH,
+            icon(18.0),
+            ico_col.gamma_multiply(pulse),
+        );
+        text_clip(
+            &p,
+            pos2(card2.left() + 36.0, card2.top() + 22.0),
+            Align2::LEFT_CENTER,
+            step2_title,
+            semi(13.0),
+            t.text,
+            card2.width() - 48.0,
+        );
+        let g2 = p.layout(
+            step2_sub.to_owned(),
+            regular(12.0),
+            t.dim,
+            card2.width() - 24.0,
+        );
+        p.galley(pos2(card2.left() + 12.0, card2.top() + 36.0), g2, t.dim);
+
+        let foot = Rect::from_min_size(
+            pos2(card2.left() + 12.0, card2.bottom() - 38.0),
+            vec2(card2.width() - 24.0, 30.0),
+        );
+        let mut u = ui.new_child(
+            UiBuilder::new()
+                .max_rect(foot)
+                .layout(Layout::left_to_right(Align::Center)),
+        );
+        u.spacing_mut().item_spacing.x = 8.0;
+        match &x.net {
+            Net::Off => {
+                if button(
+                    &mut u,
+                    ic::WIFI_HIGH,
+                    "Activer la détection Wi-Fi",
+                    true,
+                    &t,
+                )
+                .clicked()
+                {
+                    cx.s.set(|c| c.share = true);
+                }
+            }
+            Net::Broken(_) => {
+                if button(&mut u, ic::ARROW_CLOCKWISE, "Réessayer", true, &t).clicked() {
+                    share::look(cx.s);
+                    cx.s.toast("Nouvelle tentative de partage…");
+                }
+            }
+            Net::On(_) if x.shut.is_some() => {
+                if button(&mut u, "", "Autoriser le Wi-Fi", true, &t).clicked() {
+                    share::unlock(cx.s)
+                }
+                if button(&mut u, ic::ARROW_CLOCKWISE, "Chercher", false, &t).clicked() {
+                    share::look(cx.s);
+                }
+            }
+            Net::On(_) => {
+                if button(
+                    &mut u,
+                    ic::ARROW_CLOCKWISE,
+                    "Relancer la recherche",
+                    true,
+                    &t,
+                )
+                .clicked()
+                {
+                    share::look(cx.s);
+                    cx.s.toast("Recherche d'appareils sur le Wi-Fi…");
+                }
+            }
         }
     }
 }
@@ -350,18 +556,19 @@ impl Panel for Phone {
         h += Self::jobs(x).len() as f32 * ROW;
         if x.offer.is_none() {
             h += if x.peers.is_empty() {
-                160.0
+                268.0
             } else {
-                let empty_stash = if cx.v.stash.is_empty() { 44.0 } else { 0.0 };
+                let empty_stash = if self.listed(cx.v).1 == 0 { 44.0 } else { 0.0 };
                 TITLE + x.peers.len().min(5) as f32 * ROW + self.send_h(cx.v) + empty_stash
             }
         }
-        vec2(420.0, h)
+        vec2(448.0, h.min(cx.high - 2.0 * cx.band - BACK))
     }
     fn open(&mut self, cx: &mut Cx) {
         (self.auto, self.calm) = (false, None);
         // Un seul fichier part d'office, le dernier posé : jamais toute la réserve par surprise.
         self.skip = cx.v.stash.iter().skip(1).cloned().collect();
+        self.given.clear();
         share::look(cx.s)
     }
     fn draw(&mut self, ui: &mut Ui, r: Rect, cx: &mut Cx) {
@@ -377,6 +584,35 @@ impl Panel for Phone {
             semi(15.0),
             t.text,
         );
+        // Pastille d'état en direct dans l'en-tête
+        let (badge, bcol) = match &x.net {
+            Net::On(_) if x.shut.is_some() => ("Pare-feu", t.warn),
+            Net::On(_) => ("Wi-Fi actif", t.accent),
+            Net::Broken(_) => ("Erreur", t.warn),
+            Net::Off => ("En pause", t.dim),
+        };
+        // Personne à qui les donner encore : on dit que les fichiers choisis attendent.
+        let waits = format!("{} à envoyer", count(self.given.len(), 0));
+        let (badge, bcol) = if self.given.is_empty() || !x.peers.is_empty() {
+            (badge, bcol)
+        } else {
+            (waits.as_str(), t.accent)
+        };
+        let bw = width(&p, badge, semi(12.0)) + 16.0;
+        let br = Rect::from_center_size(
+            pos2(r.right() - 56.0 - bw / 2.0, r.top() + 26.0),
+            vec2(bw, 22.0),
+        );
+        rr(&p, br, FULL, bcol.gamma_multiply(0.16));
+        text(
+            &p,
+            br.center(),
+            Align2::CENTER_CENTER,
+            badge,
+            semi(12.0),
+            bcol,
+        );
+
         if icon_btn(
             ui,
             pos2(r.right() - 28.0, r.top() + 26.0),
@@ -420,66 +656,31 @@ impl Panel for Phone {
             return;
         }
         if x.peers.is_empty() {
-            let (a, b) = Self::alone(&x);
-            text_clip(
-                &p,
-                pos2(l + 16.0, y + 20.0),
-                Align2::LEFT_CENTER,
-                a,
-                semi(13.0),
-                t.text,
-                w - 32.0,
-            );
-            let g = p.layout(b, regular(13.0), t.dim, w - 32.0);
-            p.galley(pos2(l + 16.0, y + 40.0), g, t.dim);
-            let foot = Rect::from_min_size(pos2(l + 16.0, y + 108.0), vec2(w - 32.0, 32.0));
-            let mut u = ui.new_child(
-                UiBuilder::new()
-                    .max_rect(foot)
-                    .layout(Layout::left_to_right(Align::Center)),
-            );
-            u.spacing_mut().item_spacing.x = 8.0;
-            match &x.net {
-                Net::Off => {
-                    if button(&mut u, "", "Allumer le partage", true, &t).clicked() {
-                        cx.s.set(|c| c.share = true)
-                    }
-                    if button(&mut u, ic::GLOBE, "Obtenir LocalSend", false, &t).clicked() {
-                        cx.s.act(Action::Url("https://localsend.org".into()));
-                    }
-                }
-                Net::Broken(_) => {
-                    if button(&mut u, "", "Réessayer", true, &t).clicked() {
-                        share::look(cx.s);
-                        cx.s.toast("Nouvelle tentative de partage…");
-                    }
-                }
-                Net::On(_) if x.shut.is_some() => {
-                    if button(&mut u, "", "Autoriser", true, &t).clicked() {
-                        share::unlock(cx.s)
-                    }
-                    if button(&mut u, "", "Chercher à nouveau", false, &t).clicked() {
-                        share::look(cx.s);
-                    }
-                }
-                Net::On(_) => {
-                    if button(&mut u, "", "Chercher à nouveau", true, &t).clicked() {
-                        share::look(cx.s);
-                        cx.s.toast("Recherche d'appareils sur le Wi-Fi…");
-                    }
-                    if button(&mut u, ic::GLOBE, "Obtenir LocalSend", false, &t).clicked() {
-                        cx.s.act(Action::Url("https://localsend.org".into()));
-                    }
-                }
-            }
+            self.draw_guide(ui, l, y, w, &x, cx);
             return;
         }
         let files = self.picked(cx.v);
-        if !cx.v.stash.is_empty() {
+        let (list, rows) = {
+            let (v, n) = self.listed(cx.v);
+            (v.to_vec(), n)
+        };
+        if rows > 0 {
             title(&p, pos2(l + 16.0, y + 18.0), "À envoyer", &t);
             y += TITLE;
-            for (i, f) in cx.v.stash.iter().take(4).enumerate() {
+            for (i, f) in list.iter().take(rows).enumerate() {
                 let q = Rect::from_min_size(pos2(l, y), vec2(w, 32.0));
+                if i + 1 == rows && list.len() > rows {
+                    text(
+                        &p,
+                        pos2(q.left() + 48.0, q.center().y),
+                        Align2::LEFT_CENTER,
+                        format!("et {} autres", list.len() + 1 - rows),
+                        regular(13.0),
+                        t.dim,
+                    );
+                    y += 32.0;
+                    continue;
+                }
                 let on = !self.skip.contains(f);
                 let (resp, h) = hot(ui, q, ("à envoyer", i));
                 rr(&p, q, R_CTRL, t.raised.gamma_multiply(h * 0.7));

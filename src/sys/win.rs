@@ -945,14 +945,22 @@ fn media_loop(s: &S) {
                     },
                 );
             }
-            let pos = t.Position()?.duration as f64 / 1e7;
+            let pos = (t.Position()?.duration as f64 / 1e7).max(0.0);
+            let start = t.StartTime().map(|d| d.duration).unwrap_or(0);
+            let end = t.EndTime().map(|d| d.duration).unwrap_or(0);
+            let len = if end > start {
+                (end - start) as f64 / 1e7
+            } else {
+                0.0
+            };
             Ok((
                 Media {
                     player: x.SourceAppUserModelId()?.to_string_lossy(),
+                    track_id: String::new(),
                     title,
                     artist,
                     playing,
-                    len: t.EndTime()?.duration as f64 / 1e7,
+                    len,
                     art: art.1.clone(),
                 },
                 pos,
@@ -1020,12 +1028,7 @@ fn clip_loop(s: &S) {
                 None
             };
             if let Some(entry) = entry {
-                s.update(|d| {
-                    d.clips.retain(|x| *x != entry);
-                    d.clips.push_front(entry);
-                    d.clips.truncate(60);
-                    true
-                });
+                s.copied(entry)
             }
         }
     }
@@ -1332,11 +1335,31 @@ pub fn act(s: &S, a: Action) -> Result<(), String> {
             })
             .map(|_| ())
             .map_err(e),
-        Action::Seek(x) => manager()
-            .and_then(|m| m.GetCurrentSession())
-            .and_then(|m| m.TryChangePlaybackPositionAsync((x * 1e7) as i64)?.join())
-            .map(|_| ())
-            .map_err(e),
+        Action::Seek(x) => {
+            let target = match s.get().media.as_ref().and_then(|m| m.valid_len()) {
+                Some(l) => x.clamp(0.0, l),
+                None => x.max(0.0),
+            };
+            manager()
+                .and_then(|m| m.GetCurrentSession())
+                .and_then(|m| {
+                    m.TryChangePlaybackPositionAsync((target * 1e7).round() as i64)?
+                        .join()
+                })
+                .map_err(e)?;
+            s.update(|d| {
+                d.media_pos = (
+                    target,
+                    d.media
+                        .as_ref()
+                        .filter(|m| m.playing)
+                        .map(|_| Instant::now()),
+                );
+                true
+            });
+            s.poke();
+            Ok(())
+        }
         Action::Awake(on) => {
             s.update(|d| {
                 let c = d.awake != on;
@@ -1450,6 +1473,8 @@ pub fn act(s: &S, a: Action) -> Result<(), String> {
         | Action::Terminal(_)
         | Action::Save
         | Action::Tool(_)
+        | Action::Monitor(_)
+        | Action::Note(_)
         | Action::Copy(_)
         | Action::CopyImage(_)
         | Action::Secret(_)

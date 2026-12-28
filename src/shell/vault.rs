@@ -1,13 +1,24 @@
-//! Le coffre : les codes à 6 chiffres, à copier d'un clic, et de quoi en ajouter.
+//! Le coffre : codes 2FA à 6 chiffres, scan QR code à l'écran en 1 clic et codes reçus par e-mail (Gmail, Outlook, iCloud, IMAP).
 use super::*;
-use crate::vault::{self, Hush, State, Wanted};
+use crate::{
+    mail::{self, MailConfig, MailProvider},
+    vault::{self, Hush, State, Wanted},
+};
+use std::sync::{Arc, Mutex};
+use zeroize::Zeroizing;
 
 const LINE: f32 = 56.0;
 const ROWS: usize = 6;
 
 #[derive(Default)]
+struct ScanSlot {
+    busy: bool,
+    done: Option<Result<String, String>>,
+}
+
 pub(super) struct Codes {
     adding: bool,
+    mail_wizard: bool,
     site: String,
     key: String,
     focus: bool, // le premier champ prend le clavier à l'ouverture du formulaire
@@ -15,29 +26,132 @@ pub(super) struct Codes {
     gone: Option<String>, // compte à retirer, à confirmer
     top: f32,             // défilement de la liste
     sel: usize,           // ligne choisie ; après la dernière, « Ajouter »
+    scan: Arc<Mutex<ScanSlot>>,
+    // Champs de l'assistant e-mail (Gmail, Outlook, iCloud, IMAP)
+    mail_provider: MailProvider,
+    mail_email: String,
+    mail_pass: String,
+    mail_host: String,
+}
+impl Default for Codes {
+    fn default() -> Self {
+        Self {
+            adding: false,
+            mail_wizard: false,
+            site: String::new(),
+            key: String::new(),
+            focus: false,
+            err: None,
+            gone: None,
+            top: 0.0,
+            sel: 0,
+            scan: Arc::new(Mutex::new(ScanSlot::default())),
+            mail_provider: MailProvider::Gmail,
+            mail_email: String::new(),
+            mail_pass: String::new(),
+            mail_host: String::new(),
+        }
+    }
 }
 impl Codes {
     fn form(&self, v: &vault::Vault) -> bool {
-        self.adding || (v.state == State::Ready && v.list.is_empty())
+        !self.mail_wizard && (self.adding || (v.state == State::Ready && v.list.is_empty()))
     }
     fn clear(&mut self) {
         zeroize::Zeroize::zeroize(&mut self.key);
+        zeroize::Zeroize::zeroize(&mut self.mail_pass);
         self.site.clear();
         self.err = None;
         self.adding = false;
+        self.mail_wizard = false;
+    }
+    fn open_mail_wizard(&mut self, cx: &Look) {
+        self.clear();
+        self.mail_wizard = true;
+        self.focus = true;
+        if let Some(cfg) = &cx.v.mail.config {
+            self.mail_provider = cfg.provider;
+            self.mail_email = cfg.email.clone();
+            self.mail_host = cfg.host.clone();
+        }
+    }
+    fn start_scan(&mut self, cx: &mut Cx) {
+        {
+            let mut st = self.scan.lock().unwrap_or_else(|e| e.into_inner());
+            if st.busy {
+                return;
+            }
+            st.busy = true;
+            st.done = None;
+        }
+        self.err = None;
+        let slot = self.scan.clone();
+        let s = cx.s.clone();
+        cx.s.toast("Sélectionne ou affiche le QR code 2FA à l'écran…");
+        spawn("qr-2fa", move || {
+            let res = crate::qr::scan_screen_otp();
+            if let Ok(uri) = &res {
+                match vault::add(&s, "", uri) {
+                    Ok(()) => {
+                        let site = vault::parse("", uri)
+                            .map(|a| a.site)
+                            .unwrap_or_else(|_| "compte".into());
+                        s.toast(format!("Compte 2FA ajouté : {site}"));
+                        let mut st = slot.lock().unwrap_or_else(|e| e.into_inner());
+                        st.busy = false;
+                        st.done = Some(Ok(site));
+                    }
+                    Err(e) => {
+                        let mut st = slot.lock().unwrap_or_else(|e| e.into_inner());
+                        st.busy = false;
+                        st.done = Some(Err(e));
+                    }
+                }
+            } else {
+                let mut st = slot.lock().unwrap_or_else(|e| e.into_inner());
+                st.busy = false;
+                st.done = Some(res);
+            }
+            s.wake();
+        });
+    }
+    fn poll_scan(&mut self) -> bool {
+        let (busy, done) = {
+            let mut st = self.scan.lock().unwrap_or_else(|e| e.into_inner());
+            (st.busy, st.done.take())
+        };
+        if let Some(res) = done {
+            match res {
+                Ok(_) => self.clear(),
+                Err(e) => self.err = Some(e),
+            }
+        }
+        busy
     }
 }
 impl Panel for Codes {
     fn size(&self, cx: &Look) -> Vec2 {
         let v = &cx.v.vault;
-        let h = if self.form(v) {
-            304.0
-        } else if v.state != State::Ready {
-            168.0
+        let mail_card = if cx.v.mail.code.is_some() || cx.v.mail.config.is_some() {
+            58.0
         } else {
-            64.0 + v.list.len().min(ROWS) as f32 * LINE + 64.0
+            0.0
         };
-        vec2(440.0, h)
+        let h = if self.mail_wizard {
+            let extra = if self.mail_provider == MailProvider::Imap {
+                56.0
+            } else {
+                0.0
+            };
+            378.0 + extra
+        } else if self.form(v) {
+            356.0
+        } else if v.state != State::Ready {
+            176.0
+        } else {
+            64.0 + mail_card + v.list.len().min(ROWS) as f32 * LINE + 68.0
+        };
+        vec2(464.0, h.min(cx.high - 2.0 * cx.band - BACK))
     }
     fn open(&mut self, cx: &mut Cx) {
         self.clear();
@@ -49,28 +163,43 @@ impl Panel for Codes {
         }
         .unwrap_or(0);
         self.top = (self.sel + 1).saturating_sub(ROWS) as f32 * LINE;
-        vault::open(cx.s, true)
+        vault::open(cx.s, true);
+        if cx.v.mail.config.is_some() && !cx.v.mail.busy {
+            mail::check(cx.s);
+        }
+    }
+    /// Une clé tapée puis abandonnée ne reste pas en mémoire.
+    fn shut(&mut self) {
+        self.clear()
     }
     fn back(&mut self) -> bool {
-        let had = self.adding || self.gone.is_some();
+        let had = self.adding || self.mail_wizard || self.gone.is_some();
         self.clear();
         self.gone = None;
         had
     }
     fn draw(&mut self, ui: &mut Ui, r: Rect, cx: &mut Cx) {
+        let scanning = self.poll_scan();
         let t = cx.t;
         let v = cx.v.vault.clone();
         let (l, w) = (r.left() + 16.0, r.width() - 32.0);
         text(
             ui.painter(),
-            pos2(l + 4.0, r.top() + 32.0),
+            pos2(l + 4.0, r.top() + 30.0),
             Align2::LEFT_CENTER,
-            "Codes de connexion",
+            if self.mail_wizard {
+                "Codes reçus par e-mail"
+            } else {
+                "Codes de connexion"
+            },
             semi(15.0),
             t.text,
         );
+        if self.mail_wizard {
+            return self.draw_mail_wizard(ui, r, cx);
+        }
         if self.form(&v) {
-            return self.draw_form(ui, r, !v.list.is_empty(), cx);
+            return self.draw_form(ui, r, !v.list.is_empty(), scanning, cx);
         }
         if v.state != State::Ready {
             let say = match &v.state {
@@ -83,13 +212,21 @@ impl Panel for Codes {
                 .layout(say.to_owned(), regular(13.0), t.dim, w - 8.0);
             ui.painter().galley(pos2(l + 4.0, r.top() + 56.0), g, t.dim);
             if !matches!(v.state, State::Opening | State::Unread) {
-                let q = Rect::from_min_size(pos2(l, cx.brim - 48.0), vec2(120.0, 32.0));
+                let q = Rect::from_min_size(pos2(l, cx.brim - 48.0), vec2(112.0, 32.0));
                 if cx.chip(ui, q, "Réessayer", "ouvrir le trousseau") {
                     vault::open(cx.s, true)
                 }
                 if cx.chip(
                     ui,
-                    q.translate(vec2(128.0, 0.0)),
+                    q.translate(vec2(120.0, 0.0)),
+                    "Codes par e-mail",
+                    "trousseau-mail",
+                ) {
+                    self.open_mail_wizard(cx);
+                }
+                if cx.chip(
+                    ui,
+                    Rect::from_min_size(pos2(l + 240.0, cx.brim - 48.0), vec2(96.0, 32.0)),
                     "Réglages",
                     "reglages trousseau",
                 ) {
@@ -98,10 +235,18 @@ impl Panel for Codes {
             }
             return;
         }
+        let mut list_top = r.top() + 54.0;
+        // Carte e-mail (code récent détecté ou statut boîte connectée)
+        if cx.v.mail.code.is_some() || cx.v.mail.config.is_some() {
+            let card = Rect::from_min_size(pos2(l, list_top), vec2(w, 50.0));
+            self.draw_mail_banner(ui, card, cx);
+            list_top += 58.0;
+        }
         let at = vault::now();
+        let list_h = (cx.brim - 62.0 - list_top).max(LINE);
         let list = Rect::from_min_size(
-            pos2(l, r.top() + 56.0),
-            vec2(w, v.list.len().min(ROWS) as f32 * LINE),
+            pos2(l, list_top),
+            vec2(w, (v.list.len().min(ROWS) as f32 * LINE).min(list_h)),
         );
         let more = (v.list.len() as f32 * LINE - list.height()).max(0.0);
         if ui.rect_contains_pointer(list) {
@@ -200,7 +345,21 @@ impl Panel for Codes {
         ui.set_clip_rect(clip);
         ui.set_opacity(base);
         let y = cx.brim - 48.0;
-        let plus = Rect::from_min_size(pos2(l, y), vec2(152.0, 32.0));
+        // 3 actions directes : Scanner un QR à l'écran, Ajouter une clé, Codes par e-mail
+        let scan_r = Rect::from_min_size(pos2(l, y), vec2(150.0, 32.0));
+        if action_pill(
+            ui,
+            scan_r,
+            ic::CAMERA,
+            if scanning { "Scan…" } else { "Scanner un QR" },
+            true,
+            "coffre-scan-qr",
+            &t,
+        ) && !scanning
+        {
+            self.start_scan(cx);
+        }
+        let plus = Rect::from_min_size(pos2(scan_r.right() + 8.0, y), vec2(114.0, 32.0));
         if self.sel == n {
             ui.painter().rect_stroke(
                 plus,
@@ -209,17 +368,22 @@ impl Panel for Codes {
                 StrokeKind::Outside,
             );
         }
-        if cx.chip(ui, plus, "Ajouter un compte", "ajouter") || self.sel == n && enter {
+        if cx.chip(ui, plus, "Saisir une clé", "ajouter") || self.sel == n && enter {
             self.clear();
             (self.adding, self.focus) = (true, true)
         }
-        keys(
-            ui.painter(),
-            plus.right() + 24.0,
-            y + 16.0,
-            &[("Entrée", "Copier"), ("Suppr", "Retirer")],
-            &t,
+        let mail_r = Rect::from_min_size(
+            pos2(plus.right() + 8.0, y),
+            vec2((r.right() - 16.0 - (plus.right() + 8.0)).max(110.0), 32.0),
         );
+        let mail_lbl = if cx.v.mail.config.is_some() {
+            "Boîte e-mail"
+        } else {
+            "Codes par e-mail"
+        };
+        if action_pill(ui, mail_r, ic::ENVELOPE, mail_lbl, false, "coffre-mail", &t) {
+            self.open_mail_wizard(cx);
+        }
         // Une image par seconde : l'anneau n'a pas besoin de plus.
         ui.ctx().request_repaint_after(Duration::from_millis(
             1000 - (at.fract() * 1000.0) as u64 % 1000 + 5,
@@ -227,6 +391,110 @@ impl Panel for Codes {
     }
 }
 impl Codes {
+    fn draw_mail_banner(&mut self, ui: &mut Ui, card: Rect, cx: &mut Cx) {
+        let t = cx.t;
+        let p = ui.painter().clone();
+        let m = cx.v.mail.clone();
+        rr(&p, card, R_CARD, t.surface);
+        text(
+            &p,
+            pos2(card.left() + 20.0, card.center().y),
+            Align2::CENTER_CENTER,
+            ic::ENVELOPE,
+            icon_fill(18.0),
+            t.accent,
+        );
+        let ref_r =
+            Rect::from_center_size(pos2(card.right() - 22.0, card.center().y), vec2(28.0, 28.0));
+        if icon_btn(
+            ui,
+            ref_r.center(),
+            14.0,
+            ic::ARROW_CLOCKWISE,
+            &t,
+            "rafraichir-mail",
+        )
+        .on_hover_text("Vérifier les nouveaux codes e-mail")
+        .clicked()
+        {
+            mail::check(cx.s);
+        }
+        if let Some(code) = &m.code {
+            let copy_r = Rect::from_center_size(
+                pos2(ref_r.left() - 62.0, card.center().y),
+                vec2(108.0, 28.0),
+            );
+            let (resp, h) = hot(ui, copy_r, "copier-code-mail");
+            rr(&p, copy_r, R_CTRL, t.fill.lerp_to_gamma(t.text, 0.14 * h));
+            text(
+                &p,
+                copy_r.center(),
+                Align2::CENTER_CENTER,
+                vault::spaced(&code.code),
+                semi(13.0),
+                t.on_accent,
+            );
+            if resp
+                .on_hover_text("Copier ce code reçu par e-mail")
+                .clicked()
+            {
+                cx.s.act(Action::Secret(Hush::new(code.code.clone())));
+                cx.s.toast("Code e-mail copié");
+                cx.go(Open::None);
+            }
+            let room = (copy_r.left() - (card.left() + 38.0) - 8.0).max(60.0);
+            text_clip(
+                &p,
+                pos2(card.left() + 38.0, card.center().y - 8.0),
+                Align2::LEFT_CENTER,
+                &format!("Code e-mail · {}", code.from),
+                semi(12.0),
+                t.text,
+                room,
+            );
+            text_clip(
+                &p,
+                pos2(card.left() + 38.0, card.center().y + 9.0),
+                Align2::LEFT_CENTER,
+                &code.subject,
+                regular(12.0),
+                t.dim,
+                room,
+            );
+        } else {
+            let who = m
+                .config
+                .as_ref()
+                .map(|c| format!("{} · {}", c.provider.name(), c.email))
+                .unwrap_or_default();
+            let sub = if m.busy {
+                "Vérification de la boîte de réception…".to_owned()
+            } else if let Some(e) = &m.err {
+                e.clone()
+            } else {
+                "Aucun code reçu récemment · clic ↻ pour actualiser".to_owned()
+            };
+            let room = (ref_r.left() - (card.left() + 38.0) - 8.0).max(80.0);
+            text_clip(
+                &p,
+                pos2(card.left() + 38.0, card.center().y - 8.0),
+                Align2::LEFT_CENTER,
+                &who,
+                semi(12.0),
+                t.text,
+                room,
+            );
+            text_clip(
+                &p,
+                pos2(card.left() + 38.0, card.center().y + 9.0),
+                Align2::LEFT_CENTER,
+                &sub,
+                regular(12.0),
+                if m.err.is_some() { t.warn } else { t.dim },
+                room,
+            );
+        }
+    }
     fn confirm(
         &mut self,
         ui: &mut Ui,
@@ -267,21 +535,55 @@ impl Codes {
             self.gone = None
         }
     }
-    fn draw_form(&mut self, ui: &mut Ui, r: Rect, back: bool, cx: &mut Cx) {
+    fn draw_form(&mut self, ui: &mut Ui, r: Rect, back: bool, scanning: bool, cx: &mut Cx) {
         let t = cx.t;
         let (l, w) = (r.left() + 16.0, r.width() - 32.0);
         let say = |ui: &Ui, y: f32, s: &str, c: Color32| {
             let g = ui.painter().layout(s.to_owned(), regular(12.0), c, w - 8.0);
             ui.painter().galley(pos2(l + 4.0, y), g, c);
         };
+        // Actions 1-clic en haut : Scanner un QR code 2FA à l'écran + Connecter mes codes par e-mail
+        let top_y = r.top() + 50.0;
+        let qr_w = (w - 8.0) * 0.54;
+        let qr_r = Rect::from_min_size(pos2(l, top_y), vec2(qr_w, 36.0));
+        if action_pill(
+            ui,
+            qr_r,
+            ic::CAMERA,
+            if scanning {
+                "Lecture du QR code…"
+            } else {
+                "Scanner un QR 2FA à l'écran"
+            },
+            true,
+            "form-scan-qr",
+            &t,
+        ) && !scanning
+        {
+            self.start_scan(cx);
+        }
+        let mail_r =
+            Rect::from_min_size(pos2(qr_r.right() + 8.0, top_y), vec2(w - qr_w - 8.0, 36.0));
+        if action_pill(
+            ui,
+            mail_r,
+            ic::ENVELOPE,
+            "Codes par e-mail",
+            false,
+            "form-mail-wizard",
+            &t,
+        ) {
+            self.open_mail_wizard(cx);
+            return;
+        }
         say(
             ui,
-            r.top() + 48.0,
-            "Sur le site, active la connexion en deux étapes. Devant le QR code, choisis « Saisir la clé à la main », puis colle-la ici.",
+            top_y + 44.0,
+            "Ou ajoute un compte à la main : devant le QR code du site, choisis « Saisir la clé » puis colle-la ici.",
             t.dim,
         );
         let field = |ui: &mut Ui, n: usize, s: &mut String, name: &str, hint: &str, hide: bool| {
-            let y = r.top() + 92.0 + n as f32 * 60.0;
+            let y = top_y + 82.0 + n as f32 * 58.0;
             title(ui.painter(), pos2(l + 4.0, y + 8.0), name, &t);
             let q = Rect::from_min_size(pos2(l, y + 20.0), vec2(w, 32.0));
             rr(ui.painter(), q, R_CTRL, t.raised);
@@ -322,10 +624,10 @@ impl Codes {
             a.request_focus()
         }
         match &self.err {
-            Some(e) => say(ui, r.top() + 220.0, e, t.warn),
+            Some(e) => say(ui, top_y + 204.0, e, t.warn),
             None => say(
                 ui,
-                r.top() + 220.0,
+                top_y + 204.0,
                 "Gardée par le trousseau de ton système, sur ce PC seulement.",
                 t.dim,
             ),
@@ -355,7 +657,14 @@ impl Codes {
                 .map(str::trim)
                 .filter(|s| !s.is_empty() && s.len() <= 512)
                 .map(str::to_owned);
-        if self.key.is_empty()
+        if self.key.is_empty() && cx.v.caught.is_some() {
+            let wide = (r.right() - 16.0 - next_x).min(168.0);
+            let q = Rect::from_min_size(pos2(next_x, cx.brim - 48.0), vec2(wide, 32.0));
+            if cx.chip(ui, q, "Ajouter le lien copié", "lien-copie") {
+                vault::accept(cx.s);
+                self.clear()
+            }
+        } else if self.key.is_empty()
             && let Some(clip) = clip_hint
         {
             let paste_w = (r.right() - 16.0 - next_x).min(156.0);
@@ -384,4 +693,227 @@ impl Codes {
             }
         }
     }
+    fn draw_mail_wizard(&mut self, ui: &mut Ui, r: Rect, cx: &mut Cx) {
+        let t = cx.t;
+        let p = ui.painter().clone();
+        let (l, w) = (r.left() + 16.0, r.width() - 32.0);
+        let m = cx.v.mail.clone();
+
+        // Étape 1 : choix rapide du fournisseur (Gmail, Outlook, iCloud, IMAP)
+        let mut y = r.top() + 50.0;
+        title(&p, pos2(l + 4.0, y + 6.0), "1. Choisis ta messagerie", &t);
+        y += 18.0;
+        let pw = (w - 24.0) / 4.0;
+        for (i, prov) in MailProvider::ALL.into_iter().enumerate() {
+            let q = Rect::from_min_size(pos2(l + i as f32 * (pw + 8.0), y), vec2(pw, 30.0));
+            let on = self.mail_provider == prov;
+            let (resp, h) = hot(ui, q, ("mail-prov", i));
+            rr(
+                &p,
+                q,
+                R_CTRL,
+                if on {
+                    t.fill
+                } else {
+                    t.raised.gamma_multiply(0.45 + 0.45 * h)
+                },
+            );
+            text(
+                &p,
+                q.center(),
+                Align2::CENTER_CENTER,
+                prov.name(),
+                semi(12.0),
+                if on { t.on_accent } else { t.text },
+            );
+            if resp.clicked() {
+                self.mail_provider = prov;
+                if prov != MailProvider::Imap {
+                    self.mail_host.clear();
+                }
+            }
+        }
+        y += 40.0;
+
+        // Explication guidée + lien direct pour créer le mot de passe d'application
+        let g = p.layout(
+            self.mail_provider.guide().into(),
+            regular(12.0),
+            t.dim,
+            w - 8.0,
+        );
+        let gh = g.size().y;
+        p.galley(pos2(l + 4.0, y), g, t.dim);
+        y += gh + 8.0;
+        if let Some(url) = self.mail_provider.help_url() {
+            let help_r = Rect::from_min_size(pos2(l, y), vec2(w, 30.0));
+            if action_pill(
+                ui,
+                help_r,
+                ic::ARROW_SQUARE_OUT,
+                &format!(
+                    "Créer un mot de passe d'application {}",
+                    self.mail_provider.name()
+                ),
+                false,
+                "mail-help-url",
+                &t,
+            ) {
+                cx.s.act(Action::Url(url.into()));
+            }
+            y += 38.0;
+        }
+
+        // Étape 2 : champs (Adresse, Mot de passe d'application, Serveur si IMAP)
+        let mut field = |id_n: usize, s: &mut String, label: &str, hint: &str, hide: bool| {
+            title(ui.painter(), pos2(l + 4.0, y + 6.0), label, &t);
+            let q = Rect::from_min_size(pos2(l, y + 18.0), vec2(w, 32.0));
+            rr(ui.painter(), q, R_CTRL, t.raised);
+            let e = ui.put(
+                q.shrink2(vec2(12.0, 4.0)),
+                TextEdit::singleline(s)
+                    .id(Id::unique(("mail-field", id_n)))
+                    .char_limit(320)
+                    .password(hide)
+                    .frame(Frame::NONE)
+                    .font(regular(13.0))
+                    .align(Align2::LEFT_CENTER)
+                    .hint_text(RichText::new(hint).color(t.dim)),
+            );
+            if e.has_focus() {
+                ui.painter()
+                    .rect_stroke(q, R_CTRL, Stroke::new(1.0, t.accent), StrokeKind::Inside);
+            }
+            y += 56.0;
+            e
+        };
+        let first = field(
+            0,
+            &mut self.mail_email,
+            "Adresse e-mail",
+            "prenom.nom@gmail.com",
+            false,
+        );
+        field(
+            1,
+            &mut self.mail_pass,
+            "Mot de passe d'application",
+            "Colle le mot de passe d'app (jamais stocké en clair)",
+            true,
+        );
+        if self.mail_provider == MailProvider::Imap {
+            field(
+                2,
+                &mut self.mail_host,
+                "Serveur IMAP (TLS 993)",
+                "imap.exemple.fr",
+                false,
+            );
+        }
+        if std::mem::take(&mut self.focus) {
+            first.request_focus();
+        }
+
+        let status = if m.busy {
+            ("Connexion sécurisée en cours…", t.accent)
+        } else if let Some(e) = &m.err {
+            (e.as_str(), t.warn)
+        } else if m.config.is_some() {
+            (
+                "Boîte connectée en lecture seule (ne marque aucun mail comme lu).",
+                t.accent,
+            )
+        } else {
+            (
+                "Lecture seule sécurisée (TLS). Le secret reste dans le trousseau du PC.",
+                t.dim,
+            )
+        };
+        let sg = p.layout(status.0.to_owned(), regular(12.0), status.1, w - 8.0);
+        p.galley(pos2(l + 4.0, y), sg, status.1);
+
+        let fy = cx.brim - 48.0;
+        let conn_r = Rect::from_min_size(pos2(l, fy), vec2(174.0, 32.0));
+        if action_pill(
+            ui,
+            conn_r,
+            ic::CHECK,
+            if m.busy {
+                "Vérification…"
+            } else {
+                "Tester et connecter"
+            },
+            true,
+            "mail-connect-btn",
+            &t,
+        ) && !m.busy
+        {
+            let cfg = MailConfig {
+                provider: self.mail_provider,
+                email: self.mail_email.clone(),
+                host: self.mail_host.clone(),
+                port: 993,
+            };
+            let pass = Zeroizing::new(self.mail_pass.clone());
+            mail::connect(cx.s, cfg, pass);
+        }
+        let back_r = Rect::from_min_size(pos2(conn_r.right() + 8.0, fy), vec2(88.0, 32.0));
+        if cx.chip(ui, back_r, "Retour", "mail-retour") {
+            self.mail_wizard = false;
+        }
+        if m.config.is_some() {
+            let disc_r = Rect::from_min_size(
+                pos2(back_r.right() + 8.0, fy),
+                vec2((r.right() - 16.0 - (back_r.right() + 8.0)).max(96.0), 32.0),
+            );
+            if cx.chip(ui, disc_r, "Déconnecter", "mail-deconnecter") {
+                mail::disconnect(cx.s);
+                self.mail_pass.clear();
+            }
+        }
+    }
+}
+
+fn action_pill(
+    ui: &Ui,
+    mut r: Rect,
+    ico: &str,
+    label: &str,
+    primary: bool,
+    id: &str,
+    t: &Theme,
+) -> bool {
+    let (resp, h) = tap(ui, &mut r, id);
+    let p = ui.painter();
+    rr(
+        p,
+        r,
+        R_CTRL,
+        if primary {
+            t.fill.lerp_to_gamma(t.text, 0.14 * h)
+        } else {
+            t.raised.gamma_multiply(0.5 + 0.45 * h)
+        },
+    );
+    let fg = if primary { t.on_accent } else { t.text };
+    let tw = width(p, label, semi(12.0)).min((r.width() - 34.0).max(20.0));
+    let x0 = r.center().x - (tw + 20.0) / 2.0;
+    text(
+        p,
+        pos2(x0 + 8.0, r.center().y),
+        Align2::CENTER_CENTER,
+        ico,
+        icon(14.0),
+        if primary { fg } else { t.accent },
+    );
+    text_clip(
+        p,
+        pos2(x0 + 20.0, r.center().y),
+        Align2::LEFT_CENTER,
+        label,
+        semi(12.0),
+        fg,
+        (r.width() - 30.0).max(20.0),
+    );
+    resp.clicked()
 }

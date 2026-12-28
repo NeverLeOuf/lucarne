@@ -56,6 +56,7 @@ enum Do {
     Known(&'static str),
     Tips(bool),
     StopTimer,
+    PickColor,
 }
 /// `key` désigne l'élément pour les favoris, les alias et la mémoire des choix.
 #[derive(Clone)]
@@ -184,7 +185,7 @@ impl Facts {
 
 #[derive(Default)]
 pub(super) struct Search {
-    pick: Picker,
+    pub(super) pick: Picker,
     hunt: Option<Latest<Vec<index::Hit>>>, // recherche de fichiers, à part
     last: Option<(String, Kind, [usize; 4])>, // frappe, filtre, et ce qui a servi à répondre
     hits: Vec<index::Hit>,                 // fichiers trouvés, ajoutés au reste dès qu'ils arrivent
@@ -328,6 +329,10 @@ impl Panel for Search {
         spawn("index", move || reindex(&s));
         let s = cx.s.clone();
         spawn("fichiers", move || peek(&s));
+    }
+    /// Résultats, index emprunté et thread de recherche s'en vont.
+    fn shut(&mut self) {
+        *self = Default::default()
     }
     fn back(&mut self) -> bool {
         self.back_up()
@@ -1212,14 +1217,61 @@ impl Search {
             )
         };
         // « / » pilote la barre. Un chemin de fichier commence pareil : sans réglage à montrer, on cherche comme d'habitude.
-        let tune = if all {
+        let color_cmd = all
+            && q.strip_prefix('/').is_some_and(|f| {
+                let f = index::fold(f.trim());
+                !f.is_empty()
+                    && ("couleur".starts_with(&f)
+                        || "pipette".starts_with(&f)
+                        || "color".starts_with(&f))
+            });
+        let parsed_color = all.then(|| crate::color::PickedColor::parse(&q)).flatten();
+        let tune = if all && !color_cmd {
             q.strip_prefix('/')
                 .map(|f| Self::tuning(cx, f.trim()))
                 .unwrap_or_default()
         } else {
             vec![]
         };
-        if !tune.is_empty() {
+        if color_cmd || parsed_color.is_some() {
+            v = vec![];
+            if color_cmd {
+                v.push(Item::new(
+                    ic::EYEDROPPER,
+                    "Pipette couleur",
+                    "Lit la couleur sous le curseur et la copie en HEX / RGB",
+                    "/couleur",
+                    Do::PickColor,
+                    9500,
+                ));
+            }
+            let shown = parsed_color.or_else(|| {
+                cx.s.get()
+                    .picked_color
+                    .map(|(r, g, b)| crate::color::PickedColor { r, g, b })
+            });
+            if let Some(c) = shown {
+                let hex = c.hex();
+                let rgb = c.rgb();
+                let hsl = c.hsl();
+                v.push(Item::new(
+                    ic::PALETTE,
+                    hex.clone(),
+                    format!("Copier en HEX · {rgb} · {hsl}"),
+                    "HEX",
+                    Do::Act(Action::Copy(hex)),
+                    9400,
+                ));
+                v.push(Item::new(
+                    ic::PALETTE,
+                    rgb.clone(),
+                    format!("Copier en RGB · {}", c.hex()),
+                    "RGB",
+                    Do::Act(Action::Copy(rgb)),
+                    9300,
+                ));
+            }
+        } else if !tune.is_empty() {
             self.tune = true;
             v = tune;
         } else if all && let Some(f) = q.strip_prefix('?') {
@@ -1277,6 +1329,13 @@ impl Search {
             if !same {
                 let (q, kind, usage) = (q.clone(), self.kind, store.usage.clone());
                 self.since = Some(Instant::now());
+                // Une recherche restée ouverte longtemps retrouve son index.
+                let s = cx.s.clone();
+                if ix.len() == 0 {
+                    spawn("index", move || crate::services::rouse(&s))
+                } else {
+                    s.get().index_used = Some(Instant::now())
+                }
                 let hunt = self.hunt.get_or_insert_with(|| Latest::new(ctx));
                 hunt.ask(move || ix.search(&q, kind, None, 60, &|p| boost(&usage, p)));
                 // Presque toujours là avant l'image suivante. Sinon la liste s'affiche sans attendre, avec ce qui
@@ -2121,6 +2180,11 @@ impl Search {
                 s.get().store.timer = None;
                 "Minuteur arrêté".into()
             }
+            Do::PickColor => {
+                crate::color::pick(&s);
+                cx.go(Open::None);
+                return;
+            }
             Do::AskAlias(k, title) => {
                 self.enter(title.clone(), vec![], Some(k.clone()));
                 return;
@@ -2431,6 +2495,12 @@ fn commands() -> Vec<(&'static str, &'static str, &'static str, Do)> {
             "screenshot image zone",
             ic::CAMERA,
             act(Action::Screenshot),
+        ),
+        (
+            "Pipette couleur",
+            "/couleur couleur pipette color hex rgb eyedropper",
+            ic::EYEDROPPER,
+            Do::PickColor,
         ),
         (
             "Éclairage nocturne",

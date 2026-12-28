@@ -33,12 +33,7 @@ fn push_entry(s: &S, entry: ClipEntry) {
     {
         return;
     }
-    s.update(|d| {
-        d.clips.retain(|c| *c != entry);
-        d.clips.push_front(entry);
-        d.clips.truncate(60);
-        true
-    });
+    s.copied(entry)
 }
 fn save_clip_image(bytes: &[u8], ext_hint: &str) -> Option<(PathBuf, u32, u32)> {
     let img = image::load_from_memory(bytes).ok()?;
