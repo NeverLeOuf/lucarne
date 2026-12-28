@@ -98,6 +98,7 @@ pub(super) fn live_modes(w: Module, cx: &Look) -> (&'static str, String, String,
                         .as_ref()
                         .map_or("Météo du jour".into(), |m| m.place.clone())
                 }
+                None if !cx.v.cfg.weather => "Météo à activer · Agenda prêt".into(),
                 None => "Aucun rendez-vous prévu".into(),
             };
             (ico, full, compact, sub, false)
@@ -112,7 +113,17 @@ pub(super) fn live_modes(w: Module, cx: &Look) -> (&'static str, String, String,
                     a.what.private(),
                 )
             } else if let Some((g, full, detail, warn)) = agents::brief(cx.v, cx.clock) {
-                (g, clean_cut(&full, 16), "IA".into(), detail, warn)
+                let compact =
+                    cx.v.agents
+                        .quotas
+                        .iter()
+                        .filter(|q| q.alive(cx.clock))
+                        .max_by(|a, b| a.used.total_cmp(&b.used))
+                        .map_or_else(
+                            || "IA".into(),
+                            |q| format!("{:.0}%", (100.0 - q.used).max(0.0)),
+                        );
+                (g, clean_cut(&full, 16), compact, detail, warn)
             } else if cx.v.cfg.mcp {
                 let n = cx.v.mcp.log.len();
                 let allowed = cx.v.cfg.mcp_allow.len();
@@ -125,7 +136,8 @@ pub(super) fn live_modes(w: Module, cx: &Look) -> (&'static str, String, String,
                     },
                     "IA".into(),
                     format!(
-                        "{allowed} accès MCP actif{}",
+                        "{allowed} autorisation{} active{}",
+                        if allowed > 1 { "s" } else { "" },
                         if allowed > 1 { "s" } else { "" }
                     ),
                     false,
@@ -135,28 +147,28 @@ pub(super) fn live_modes(w: Module, cx: &Look) -> (&'static str, String, String,
                     ic::SPARKLE,
                     "IA".into(),
                     "IA".into(),
-                    "Agents locaux et assistant texte".into(),
+                    "Clique pour brancher Claude Code, Antigravity ou Ollama".into(),
                     false,
                 )
             }
         }
         Module::ScreenTime => {
-            let u = cx.v.uptime;
-            let short = format!("{} h {:02}", u / 3600, u / 60 % 60);
-            (
-                ic::HOURGLASS,
-                short.clone(),
-                short,
-                "Temps d'écran de la session".into(),
-                false,
-            )
+            let short = crate::screen::spent(cx.v.day.total());
+            let detail = match cx.v.day.kinds().first() {
+                Some((k, s, _)) => format!("Surtout {} : {}", k.title(), crate::screen::spent(*s)),
+                None if cx.v.cfg.studio.contains(&Module::ScreenTime) => {
+                    "Suivi par catégorie en cours".into()
+                }
+                None => "Active ce module pour suivre tes catégories du jour".into(),
+            };
+            (ic::HOURGLASS, short.clone(), short, detail, false)
         }
         Module::Controls => {
             let (_, net) = cx.v.net();
             let full = if cx.v.st.muted {
                 "Son coupé".into()
             } else {
-                format!("Son {:.0}%", cx.v.st.vol * 100.0)
+                format!("Son {:.0} %", cx.v.st.vol * 100.0)
             };
             let compact = if cx.v.st.muted {
                 "Muet".into()
@@ -219,21 +231,21 @@ impl Panel for Studio {
             display(20.0),
             t.text,
         );
-        text(
-            &p,
-            pos2(l, r.top() + 56.0),
-            Align2::LEFT_CENTER,
-            "Glisse un module dans ta barre ou clique pour l'ajouter. Tout change en direct.",
-            regular(13.0),
-            t.dim,
-        );
-
         let is_mac = cx.v.cfg.is_preset(MAC) && cx.v.cfg.studio.is_empty();
         let is_mod = !cx.v.cfg.studio.is_empty() && cx.v.cfg.status == Place::Top;
         let mode_y = r.top() + 20.0;
         let mw = 132.0;
         let mac_r = Rect::from_min_size(pos2(l + w - mw * 2.0 - 8.0, mode_y), vec2(mw, 32.0));
         let mod_r = Rect::from_min_size(pos2(l + w - mw, mode_y), vec2(mw, 32.0));
+        text_clip(
+            &p,
+            pos2(l, r.top() + 56.0),
+            Align2::LEFT_CENTER,
+            "Glisse un module dans ta barre ou clique pour l'ajouter. Tout change en direct.",
+            regular(13.0),
+            t.dim,
+            w,
+        );
         if mode_btn(ui, mac_r, "Façon Mac", is_mac, "studio mac", cx) {
             cx.s.set(|c| {
                 c.choose(MAC);
@@ -293,20 +305,32 @@ impl Panel for Studio {
         let right_active = cx.v.cfg.studio_on(Side::Right);
         let mut chip_centers: Vec<(Module, Side, f32)> = vec![];
         if left_active.is_empty() {
-            text(
+            let (lz_resp, lz_h) = hot(ui, left_zone, "studio-zone-gauche-vide");
+            if !drag_over_bar && lz_h > 0.01 {
+                rr(&p, left_zone, R_CTRL, t.raised.gamma_multiply(0.45 * lz_h));
+            }
+            text_clip(
                 &p,
                 left_zone.center(),
                 Align2::CENTER_CENTER,
                 if drag_over_bar {
                     "Dépose à gauche"
                 } else if cx.v.cfg.app_menu {
-                    "Nom de l'app · Zone gauche"
+                    "Nom de l'app · Cliquer pour ajouter"
                 } else {
-                    "Zone gauche (ex. Média)"
+                    "+ Ajouter des modules ici"
                 },
                 regular(12.0),
-                if drag_over_bar { t.accent } else { t.dim },
+                if drag_over_bar || lz_h > 0.2 {
+                    t.accent
+                } else {
+                    t.dim
+                },
+                left_zone.width() - 12.0,
             );
+            if lz_resp.clicked() && !drag_over_bar {
+                cx.s.set(apply_modular);
+            }
         } else {
             let n = left_active.len();
             let cw = ((left_zone.width() - (n.saturating_sub(1) as f32) * 8.0) / n as f32)
@@ -420,9 +444,9 @@ impl Panel for Studio {
             }
         }
         let rw_room = (rx - right_pill.left() - 8.0).max(0.0);
-        if !right_active.is_empty() && rw_room > 44.0 {
+        if !right_active.is_empty() && rw_room > 40.0 {
             let n = right_active.len();
-            let cw = ((rw_room - (n.saturating_sub(1) as f32) * 4.0) / n as f32).clamp(44.0, 92.0);
+            let cw = ((rw_room - (n.saturating_sub(1) as f32) * 4.0) / n as f32).clamp(40.0, 96.0);
             let mut x = right_pill.left() + 4.0;
             for (idx, &wid) in right_active.iter().enumerate() {
                 if x + cw > rx {
@@ -435,23 +459,34 @@ impl Panel for Studio {
                 let h = fade(ui.ctx(), id.with("h"), resp.hovered(), 0.12);
                 rr(&p, q, R_CTRL, t.bg.lerp_to_gamma(t.raised, 0.4 + 0.4 * h));
                 let (g, _, compact, _, warn) = live_modes(wid, cx);
-                text(
-                    &p,
-                    pos2(q.left() + 12.0, q.center().y),
-                    Align2::CENTER_CENTER,
-                    g,
-                    icon(12.0),
-                    if warn { t.warn } else { t.accent },
-                );
-                text_clip(
-                    &p,
-                    pos2(q.left() + 22.0, q.center().y),
-                    Align2::LEFT_CENTER,
-                    &compact,
-                    semi(12.0),
-                    t.text,
-                    (cw - 36.0).max(12.0),
-                );
+                if cw >= 68.0 {
+                    text(
+                        &p,
+                        pos2(q.left() + 12.0, q.center().y),
+                        Align2::CENTER_CENTER,
+                        g,
+                        icon(12.0),
+                        if warn { t.warn } else { t.accent },
+                    );
+                    text_clip(
+                        &p,
+                        pos2(q.left() + 22.0, q.center().y),
+                        Align2::LEFT_CENTER,
+                        &compact,
+                        semi(12.0),
+                        t.text,
+                        (cw - 40.0).max(16.0),
+                    );
+                } else {
+                    text(
+                        &p,
+                        pos2(q.left() + 13.0, q.center().y),
+                        Align2::CENTER_CENTER,
+                        g,
+                        icon(14.0),
+                        if warn { t.warn } else { t.accent },
+                    );
+                }
                 let xbtn =
                     Rect::from_center_size(pos2(q.right() - 10.0, q.center().y), vec2(18.0, 18.0));
                 let (rx_btn, hx) = hot(ui, xbtn, ("retirer studio d", idx));
@@ -482,16 +517,20 @@ impl Panel for Studio {
         y += 68.0;
 
         // Barre de bascule rapide des statuts permanents à droite.
-        let perm: [(Btn, &str); 6] = [
-            (Btn::Net, "Wi-Fi"),
-            (Btn::Bluetooth, "Bluetooth"),
-            (Btn::Sound, "Volume"),
-            (Btn::Battery, "Batterie"),
-            (Btn::Notifs, "Notifs"),
-            (Btn::Clock, "Heure à droite"),
+        let perm: [(Btn, &str, &str); 6] = [
+            (Btn::Net, "Wi-Fi", "Afficher l'état du réseau à droite"),
+            (Btn::Bluetooth, "Bluetooth", "Afficher Bluetooth à droite"),
+            (Btn::Sound, "Volume", "Afficher le volume à droite"),
+            (Btn::Battery, "Batterie", "Afficher la batterie à droite"),
+            (Btn::Notifs, "Notifs", "Afficher les notifications à droite"),
+            (
+                Btn::Clock,
+                "Horloge",
+                "Afficher l'heure et la date à droite",
+            ),
         ];
         let pw = (w - 5.0 * 8.0) / 6.0;
-        for (i, (b, name)) in perm.into_iter().enumerate() {
+        for (i, (b, name, tip)) in perm.into_iter().enumerate() {
             let on = !cx.v.cfg.status_in_pill() && cx.v.cfg.buttons.contains(&b);
             let mut q = Rect::from_min_size(pos2(l + i as f32 * (pw + 8.0), y), vec2(pw, 28.0));
             let (resp, h) = tap(ui, &mut q, ("statut studio", i));
@@ -505,15 +544,16 @@ impl Panel for Studio {
                     t.raised.gamma_multiply(0.45 + 0.45 * h)
                 },
             );
-            text(
+            text_clip(
                 &p,
                 q.center(),
                 Align2::CENTER_CENTER,
                 name,
                 semi(12.0),
                 if on { t.on_accent } else { t.text },
+                (pw - 12.0).max(24.0),
             );
-            if resp.clicked() {
+            if resp.on_hover_text(tip).clicked() {
                 cx.s.set(|c| {
                     if c.status == Place::Pill {
                         c.status = if c.split { Place::Top } else { Place::Bar };
@@ -574,13 +614,14 @@ impl Panel for Studio {
                 icon_fill(18.0),
                 if warn { t.warn } else { t.accent },
             );
-            text(
+            text_clip(
                 &p,
                 pos2(q.left() + 36.0, q.top() + 22.0),
                 Align2::LEFT_CENTER,
                 wid.title(),
                 semi(13.0),
                 t.text,
+                (cw - if on { 72.0 } else { 48.0 }).max(40.0),
             );
             if on {
                 let badge = Rect::from_center_size(
@@ -701,22 +742,36 @@ impl Panel for Studio {
 
         // Pied de panneau.
         hrule(&p, Rangef::new(l, l + w), fy - 24.0, &t);
-        text(
+        let secondary_w = if cx.v.cfg.studio.is_empty() {
+            164.0
+        } else {
+            112.0
+        };
+        let secondary_x = l + w - 120.0 - secondary_w;
+        text_clip(
             &p,
             pos2(l, fy),
             Align2::LEFT_CENTER,
             "Clique sur un module ou glisse-le dans ta barre.",
             regular(12.0),
             t.dim,
+            (secondary_x - l - 12.0).max(80.0),
         );
-        if !cx.v.cfg.studio.is_empty()
-            && cx.chip(
+        if cx.v.cfg.studio.is_empty() {
+            if cx.chip(
                 ui,
-                Rect::from_center_size(pos2(l + w - 176.0, fy), vec2(112.0, 32.0)),
-                "Tout retirer",
-                "studio vider",
-            )
-        {
+                Rect::from_min_size(pos2(secondary_x, fy - 16.0), vec2(secondary_w, 32.0)),
+                "Ajouter les essentiels",
+                "studio essentiels",
+            ) {
+                cx.s.set(apply_modular);
+            }
+        } else if cx.chip(
+            ui,
+            Rect::from_min_size(pos2(secondary_x, fy - 16.0), vec2(secondary_w, 32.0)),
+            "Tout retirer",
+            "studio vider",
+        ) {
             cx.s.set(|c| c.studio.clear());
         }
         let mut ok_r = Rect::from_center_size(pos2(l + w - 56.0, fy), vec2(112.0, 32.0));

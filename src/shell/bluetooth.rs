@@ -119,14 +119,23 @@ impl Panel for Bluetooth {
                 );
             }
         } else {
-            text(
+            let (resp, h) = hot(ui, card, "bt associer");
+            if h > 0.01 {
+                rr(&p, card, R_CARD, t.raised.gamma_multiply(0.7 * h));
+            }
+            text_clip(
                 &p,
                 card.center(),
                 Align2::CENTER_CENTER,
-                "Connecte un casque ou un appareil",
+                "Aucun appareil · Cliquer pour associer",
                 regular(12.0),
-                t.dim,
+                t.dim.lerp_to_gamma(t.accent, h),
+                w - 24.0,
             );
+            if resp.clicked() {
+                cx.go(Open::None);
+                cx.s.act(Action::SystemSettings("bluetooth"));
+            }
         }
         y += 56.0;
 

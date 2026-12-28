@@ -158,6 +158,7 @@ unsafe extern "system" fn wndproc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRES
     match m {
         WM_CLIPBOARDUPDATE => CLIP.ring(),
         WM_QUERYENDSESSION => return LRESULT(1),
+        WM_ENDSESSION if w.0 == 0 => {}
         WM_ENDSESSION | WM_CLOSE | WM_DESTROY => {
             stop();
             push(Cmd::Quit);
@@ -475,7 +476,7 @@ pub fn start(s: &S) {
         s.toast("Lucarne est repartie après une erreur")
     }
     crate::guard::install(move || {
-        taskbar(false);
+        stop();
         if let Some(k) = next_try(again(), born.elapsed())
             && let Ok(exe) = std::env::current_exe()
         {
@@ -507,11 +508,13 @@ pub fn start(s: &S) {
     }
 }
 pub fn stop() {
-    STOPPING.store(true, Relaxed);
-    if STOPPED.swap(true, Relaxed) {
+    STOPPING.store(true, std::sync::atomic::Ordering::SeqCst);
+    if STOPPED.swap(true, std::sync::atomic::Ordering::SeqCst) {
         return;
     }
+    super::tray_win::tend(false);
     force_restore_taskbar();
+    stay(false);
     unsafe {
         let mut a = APPBARDATA {
             cbSize: size_of::<APPBARDATA>() as u32,
@@ -767,13 +770,14 @@ fn win_loop(s: &S) {
         });
         edge(); // la barre a pu changer de place sous une souris immobile
         // La barre des tâches se remontre à sa guise : on la range à chaque changement (sauf pendant l'arrêt).
-        if !STOPPING.load(Relaxed) {
-            let hide = s.get().cfg.hide_taskbar;
-            if hide || HIDDEN.load(Relaxed) {
-                taskbar(hide)
-            }
-            super::tray_win::tend(hide);
+        if STOPPING.load(std::sync::atomic::Ordering::SeqCst) {
+            break;
         }
+        let hide = s.get().cfg.hide_taskbar;
+        if hide || HIDDEN.load(Relaxed) {
+            taskbar(hide)
+        }
+        super::tray_win::tend(hide);
         // Tout ne s'annonce pas : un coup d'œil de loin en loin.
         STIR.wait(Duration::from_secs(10));
         // Une fenêtre qu'on déplace prévient cent fois par seconde.

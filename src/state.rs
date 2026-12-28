@@ -535,6 +535,8 @@ pub struct Data {
     pub want: u8, // qui regarde les mesures : 0 personne, 1 la barre, 2 un panneau détaillé
     pub blur: bool, // le compositeur sait flouter ce qu'il y a derrière
     pub looks: HashMap<usize, (u8, bool)>, // la même chose, barre par barre
+    pub screen: Arc<crate::screen::Day>, // temps d'écran du jour
+    pub away: bool, // plus personne devant l'écran ; suivi seulement pour le temps d'écran
     pub want_net: bool, // panneau rapide ouvert
     pub weather: Option<Weather>,
     pub weather_err: Option<String>,

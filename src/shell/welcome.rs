@@ -250,22 +250,26 @@ impl Welcome {
                 PRO => ic::LIGHTNING,
                 _ => ic::FEATHER,
             };
-            let w = width(&p, name, semi(13.0));
+            let max_w = (c.width() - 40.0).max(40.0);
+            let w = width(&p, name, semi(13.0)).min(max_w);
+            let total = 22.0 + w;
+            let x0 = c.center().x - total / 2.0;
             text(
                 &p,
-                pos2(c.center().x - w / 2.0 - 4.0, c.bottom() - 48.0),
+                pos2(x0 + 9.0, c.bottom() - 48.0),
                 Align2::CENTER_CENTER,
                 g,
                 icon_fill(18.0),
                 t.accent,
             );
-            text(
+            text_clip(
                 &p,
-                pos2(c.center().x + 10.0, c.bottom() - 48.0),
-                Align2::CENTER_CENTER,
+                pos2(x0 + 22.0, c.bottom() - 48.0),
+                Align2::LEFT_CENTER,
                 name,
                 semi(13.0),
                 t.text,
+                max_w,
             );
             text_clip(
                 &p,

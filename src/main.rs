@@ -14,6 +14,7 @@ mod knobs;
 mod launch;
 mod mcp;
 mod query;
+mod screen;
 mod services;
 mod share;
 mod shelf;

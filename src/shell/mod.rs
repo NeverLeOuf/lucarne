@@ -31,6 +31,7 @@ mod picker;
 mod power;
 mod prefs;
 mod quick;
+mod screen;
 pub(crate) mod search;
 mod shelf;
 mod sound;
@@ -210,6 +211,7 @@ pub(crate) struct View {
     up: Vec<f32>,
     gpu: Option<f32>,
     uptime: u64,
+    day: Arc<crate::screen::Day>,
     alert: Option<(&'static str, f32)>,
     front: String, // dernière fenêtre active
 }
@@ -231,6 +233,8 @@ pub struct Shell {
     typing: bool, // un champ de l'encoche a le clavier
     high: f32,    // hauteur de l'écran
     clock: DateTime<Local>,
+    #[cfg(test)]
+    clock_override: Option<DateTime<Local>>,
     pub super_held: bool,
     /// Plusieurs barres : laquelle, sur quel écran, et si les ordres sont pour elle.
     pub id: usize,
@@ -297,6 +301,8 @@ impl Shell {
             typing: false,
             high: HEIGHT,
             clock: Local::now(),
+            #[cfg(test)]
+            clock_override: None,
             id: 0,
             screen: String::new(),
             lead: true,
@@ -589,6 +595,12 @@ impl Shell {
                 .x_of_module(Module::Ai)
                 .or_else(|| self.pieces.meters.x_of_module(Module::Ai))
                 .unwrap_or_else(|| self.body[self.anchor(o)].rect.rect().center().x),
+            Open::Screen => self
+                .pieces
+                .status
+                .x_of_module(Module::ScreenTime)
+                .or_else(|| self.pieces.meters.x_of_module(Module::ScreenTime))
+                .unwrap_or_else(|| self.body[self.anchor(o)].rect.rect().center().x),
             _ => self.body[self.anchor(o)].rect.rect().center().x,
         }
     }
@@ -805,6 +817,15 @@ impl Shell {
                     self.set_open(Open::Ai);
                 }
             }
+            Ask::Screen(slot) => {
+                if self.open == Open::Screen && self.pieces.screen.anchor == slot {
+                    self.set_open(Open::None);
+                } else {
+                    self.set_open(Open::None);
+                    self.pieces.screen.anchor = slot;
+                    self.set_open(Open::Screen);
+                }
+            }
             Ask::EditWidgets(on) => {
                 self.edit_widgets = on;
                 if !on {
@@ -1004,6 +1025,9 @@ impl Shell {
             d.stats.gpu,
             d.stats.uptime,
         );
+        if !Arc::ptr_eq(&v.day, &d.screen) {
+            v.day = d.screen.clone();
+        }
         let mut send = None;
         // Un raccourci ou un fichier déposé ne concerne qu'une barre.
         let (files, words, cmds, ask) = if self.lead {
@@ -1177,6 +1201,9 @@ impl Shell {
             self.t.apply(&ctx);
             ctx.request_repaint();
         }
+        #[cfg(test)]
+        let now = self.clock_override.unwrap_or_else(Local::now);
+        #[cfg(not(test))]
         let now = Local::now();
         self.clock = now;
         let screen = ctx.viewport_rect();
@@ -2409,6 +2436,10 @@ mod tests {
                 d.desktop = true;
             }
             let mut sh = Shell::new(&ctx, s);
+            // Date fixe (lundi 28 décembre 2026) : places.txt ne casse plus selon le jour de la semaine ou le fuseau horaire.
+            sh.clock_override = chrono::NaiveDate::from_ymd_opt(2026, 12, 28)
+                .and_then(|d| d.and_hms_opt(12, 0, 0))
+                .and_then(|dt| dt.and_local_timezone(Local).single());
             for f in 0..60 {
                 if f == 1 {
                     sh.set_open(open)
@@ -4572,5 +4603,9 @@ mod essais {
         b.shell.obey(Ask::Ai(Slot::Status));
         b.images(30, vec![]);
         assert_eq!(b.shell.open, Open::Ai);
+        // Ouverture du mini-panneau Temps d'écran par catégorie.
+        b.shell.obey(Ask::Screen(Slot::Status));
+        b.images(30, vec![]);
+        assert_eq!(b.shell.open, Open::Screen);
     }
 }

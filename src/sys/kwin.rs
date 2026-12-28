@@ -243,8 +243,9 @@ fn load() -> bool {
 pub(super) fn stop() {
     {
         let mut g = line();
-        let l = g.as_mut().unwrap();
-        (l.on, l.conf) = (false, Value::Null);
+        if let Some(l) = g.as_mut() {
+            (l.on, l.conf) = (false, Value::Null);
+        }
     }
     unload();
 }

@@ -380,8 +380,10 @@ pub fn run(s: S) -> Result<(), String> {
         start: Instant::now(),
         exit: false,
     };
-    // Une panne en route n'est pas un bureau sans layer-shell : pas de repli en fenêtre, on se raccroche.
+    // Une panne en route n'est pas un bureau sans layer-shell : pas de repli en fenêtre, on se raccroche
+    // (sauf si un arrêt a déjà été demandé par l'utilisateur ou par SIGTERM/SIGINT).
     match turn(&mut h, &mut el, &qh) {
+        Err(_) if super::stop_requested() => Ok(()),
         Err(e) if h.bars.iter().any(|b| b.window.is_some()) => super::rejoin(&e),
         r => r,
     }

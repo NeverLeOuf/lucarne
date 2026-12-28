@@ -84,18 +84,18 @@ impl Panel for Clip {
             vec2(r.width() - 16.0, rows(cx.s) as f32 * ROW),
         );
         if all.is_empty() {
-            let p = ui.painter();
+            let p = ui.painter().clone();
             text(
-                p,
-                list.center() - vec2(0.0, 14.0),
+                &p,
+                list.center() - vec2(0.0, 26.0),
                 Align2::CENTER_CENTER,
                 ic::CLIPBOARD_TEXT,
                 icon(28.0),
                 t.dim,
             );
             text(
-                p,
-                list.center() + vec2(0.0, 18.0),
+                &p,
+                list.center() + vec2(0.0, 4.0),
                 Align2::CENTER_CENTER,
                 if !on {
                     "Historique désactivé dans les réglages"
@@ -107,6 +107,14 @@ impl Panel for Clip {
                 regular(13.0),
                 t.dim,
             );
+            let act_r = Rect::from_center_size(list.center() + vec2(0.0, 38.0), vec2(172.0, 30.0));
+            if !on {
+                if cx.chip(ui, act_r, "Activer l'historique", "clip activer") {
+                    cx.s.set(|c| c.clipboard = true);
+                }
+            } else if !q.is_empty() && cx.chip(ui, act_r, "Effacer la recherche", "clip vider") {
+                self.pick.q.clear();
+            }
         }
         let mut go = self
             .pick

@@ -78,6 +78,7 @@ panels! {
     Power power: power::Power, Under(Slot::Status);
     Sound sound: sound::Sound, Under(Slot::Status);
     Ai ai: ai_panel::AiPanel, Under(Slot::Status);
+    Screen screen: screen::Screen, Under(Slot::Status);
     BarMenu bar_menu: bar_menu::BarMenu, Under(Slot::Pill);
     Tray tray: tray::TrayMenu, Under(Slot::Status);
     Monitor monitor: monitor::Monitor, Under(Slot::Meters);
@@ -112,6 +113,7 @@ pub(super) enum Ask {
     Settings(&'static str), // les réglages à une page
     App(String), // le menu d'une application de la barre
     Ai(Slot),   // mini-panneau IA ancré sous le widget cliqué
+    Screen(Slot), // mini-panneau Temps d'écran ancré sous le widget cliqué
     BarMenu(Slot), // menu clic droit sur un îlot ou la pilule
     EditWidgets(bool), // mode réorganisation directe sur la barre
     DragWidget(Option<(Module, Pos2)>), // glisser-déposer d'un widget sur la barre
