@@ -276,6 +276,7 @@ impl Page {
                     .map_err(e)?
                 }
             };
+            super::win::polite(win);
             let i = BITMAPINFO {
                 bmiHeader: BITMAPINFOHEADER {
                     biSize: size_of::<BITMAPINFOHEADER>() as u32,

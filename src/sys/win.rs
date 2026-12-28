@@ -181,6 +181,18 @@ unsafe extern "system" fn wndproc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRES
                 s.update(|d| d.lock(on))
             }
         }
+        // Une fenêtre demande qu'on la regarde : son icône clignoterait dans la barre des tâches.
+        m if m == CALLS.load(Relaxed) && w.0 as u32 == HSHELL_REDRAW | HSHELL_HIGHBIT => {
+            let top = unsafe { GetAncestor(hw(l.0), GA_ROOTOWNER) };
+            let new = top != unsafe { GetForegroundWindow() }
+                && ASKING
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .insert(top.0 as isize);
+            if new {
+                STIR.ring()
+            }
+        }
         // Écran branché, ou barre des tâches relancée : à revoir tout de suite.
         WM_DISPLAYCHANGE => {
             SCREENS.lock().unwrap_or_else(|e| e.into_inner()).clear();
@@ -190,6 +202,12 @@ unsafe extern "system" fn wndproc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRES
     }
     unsafe { DefWindowProcW(h, m, w, l) }
 }
+
+/// Le message par lequel Windows raconte les fenêtres, et celles qui attendent un regard.
+static CALLS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(u32::MAX);
+const HSHELL_HIGHBIT: u32 = 0x8000;
+static ASKING: std::sync::LazyLock<Mutex<std::collections::HashSet<isize>>> =
+    std::sync::LazyLock::new(Default::default);
 
 // ---------- raccourcis ----------
 /// Touche muette : évite que Windows ouvre le menu Démarrer ou active la barre de menus.
@@ -261,6 +279,14 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                 }
             } else if down {
                 ALONE.store(false, Relaxed);
+                // Verrouiller avec Win+L, ou une demande d'administrateur, avale le relâchement : on regarde la vraie touche.
+                if WIN.load(Relaxed)
+                    && ![VK_LWIN, VK_RWIN]
+                        .iter()
+                        .any(|k| unsafe { GetAsyncKeyState(k.0 as i32) } < 0)
+                {
+                    WIN.store(false, Relaxed)
+                }
                 let c = if alt && vk == VK_SPACE {
                     Some(Cmd::Search)
                 } else if WIN.load(Relaxed)
@@ -314,6 +340,8 @@ fn keys() {
             None,
         ) {
             let _ = AddClipboardFormatListener(h);
+            CALLS.store(RegisterWindowMessageW(w!("SHELLHOOK")), Relaxed);
+            let _ = RegisterShellHookWindow(h);
             let _ = windows::Win32::System::RemoteDesktop::WTSRegisterSessionNotification(
                 h,
                 windows::Win32::System::RemoteDesktop::NOTIFY_FOR_THIS_SESSION,
@@ -377,6 +405,7 @@ pub fn host_window(f: &eframe::Frame, keep: (bool, bool), px: [f32; 2]) {
     let h = h.hwnd.get();
     HWND_BAR.store(h, Relaxed);
     super::drag::accept(hw(h));
+    polite(hw(h));
     static DONE: [AtomicIsize; 2] = [AtomicIsize::new(-1), AtomicIsize::new(-1)];
     reserve(h, &DONE[0], true, keep.0, px[0] as i32);
     // Windows ne donne qu'un bord par fenêtre : celui du haut passe par une fenêtre invisible, créée la première fois qu'il sert.
@@ -405,6 +434,17 @@ pub fn host_window(f: &eframe::Frame, keep: (bool, bool), px: [f32; 2]) {
     }
 }
 static HWND_TOP_EDGE: AtomicIsize = AtomicIsize::new(0);
+/// Une fenêtre transparente grande comme l'écran passe pour un jeu : Windows couperait les notifications de tout le monde.
+pub(super) fn polite(h: HWND) {
+    static DONE: Mutex<Vec<isize>> = Mutex::new(vec![]);
+    let mut d = DONE.lock().unwrap_or_else(|e| e.into_inner());
+    if !d.contains(&(h.0 as isize)) {
+        d.push(h.0 as isize);
+        unsafe {
+            let _ = SetPropW(h, w!("NonRudeHWND"), Some(HANDLE(1 as _)));
+        }
+    }
+}
 /// Réserve une bande d'écran, comme la barre des tâches, ou la rend. Les fenêtres agrandies suivent aussitôt.
 fn reserve(h: isize, done: &AtomicIsize, bottom: bool, keep: bool, px: i32) {
     let key = px as isize * 4 + keep as isize * 2 + bottom as isize;
@@ -662,6 +702,9 @@ unsafe extern "system" fn stir(
     if what == OBJID_CURSOR.0 {
         return edge();
     }
+    if e == EVENT_OBJECT_SHOW && what == OBJID_WINDOW.0 {
+        BUBBLE.shown(h)
+    }
     if e == EVENT_SYSTEM_CAPTURESTART
         || what == OBJID_WINDOW.0 && [EVENT_OBJECT_CREATE, EVENT_OBJECT_SHOW].contains(&e)
     {
@@ -672,6 +715,51 @@ unsafe extern "system" fn stir(
         return;
     }
     STIR.ring();
+}
+/// La bulle de volume de Windows. L'encoche montre déjà le son : la bulle s'efface, si elle arrive avec un changement de volume.
+pub(super) struct Bubble(Mutex<(Option<Instant>, Option<(Instant, isize)>)>);
+pub(super) static BUBBLE: Bubble = Bubble(Mutex::new((None, None)));
+impl Bubble {
+    const NEAR: Duration = Duration::from_millis(400);
+    fn hide(h: isize) {
+        if STATE.get().is_some_and(|s| s.get().cfg.hide_taskbar) {
+            unsafe {
+                let _ = ShowWindowAsync(hw(h), SW_HIDE);
+            }
+        }
+    }
+    /// Le volume vient de changer. La bulle arrive avant ou après : les deux se retiennent.
+    pub(super) fn volume(&self) {
+        let mut b = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        b.0 = Some(Instant::now());
+        let seen = b.1.filter(|w| w.0.elapsed() < Self::NEAR);
+        drop(b);
+        if let Some((_, h)) = seen {
+            Self::hide(h)
+        }
+    }
+    fn shown(&self, h: HWND) {
+        let mut c = [0u16; 64];
+        let mut r = RECT::default();
+        unsafe {
+            let n = GetClassNameW(h, &mut c).max(0) as usize;
+            // La même fenêtre sert à Alt+Tab : elle est alors bien plus grande.
+            if String::from_utf16_lossy(&c[..n]) != "XamlExplorerHostIslandWindow"
+                || GetWindowRect(h, &mut r).is_err()
+                || (r.right - r.left) * 3 > GetSystemMetrics(SM_CXSCREEN)
+                || (r.bottom - r.top) * 6 > GetSystemMetrics(SM_CYSCREEN)
+            {
+                return;
+            }
+        }
+        let mut b = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        b.1 = Some((Instant::now(), h.0 as isize));
+        let ours = b.0.is_some_and(|t| t.elapsed() < Self::NEAR);
+        drop(b);
+        if ours {
+            Self::hide(h.0 as isize)
+        }
+    }
 }
 fn stirs() {
     unsafe {
@@ -778,6 +866,12 @@ fn win_loop(s: &S) {
             let _ = EnumWindows(Some(each), LPARAM(&mut v as *mut _ as isize));
             GetForegroundWindow()
         };
+        // Regardée ou fermée, elle ne demande plus rien.
+        let asking = {
+            let mut a = ASKING.lock().unwrap_or_else(|e| e.into_inner());
+            a.retain(|i| *i != fg.0 as isize && unsafe { IsWindow(Some(hw(*i))) }.as_bool());
+            a.clone()
+        };
         let all = screens();
         let Some(main) = all.first().cloned() else {
             STIR.wait(Duration::from_secs(2));
@@ -827,7 +921,7 @@ fn win_loop(s: &S) {
                     pid,
                     top: here && r.top < bt && r.bottom > 0,
                     low: here && r.bottom > sh - bb && r.top < sh,
-                    urgent: false,
+                    urgent: h != fg && asking.contains(&id),
                     desks: vec![],
                     bare: false,
                     fullscreen: fs,
@@ -1120,7 +1214,36 @@ fn media_loop(s: &S) {
 }
 
 // ---------- presse-papiers ----------
+/// Cette copie demande-t-elle à ne pas être retenue ? Dans le doute, on ne la retient pas.
+fn refused(f: u32) -> bool {
+    use windows::Win32::System::Memory::*;
+    unsafe {
+        if IsClipboardFormatAvailable(f).is_err() {
+            return false;
+        }
+        // Le programme qui vient de copier tient parfois encore le presse-papiers.
+        if !(0..10).any(|_| {
+            OpenClipboard(None).is_ok() || {
+                std::thread::sleep(Duration::from_millis(5));
+                false
+            }
+        }) {
+            return true;
+        }
+        let no = GetClipboardData(f).map_or(true, |h| {
+            let g = HGLOBAL(h.0);
+            let p = GlobalLock(g).cast::<u8>();
+            let no = p.is_null() || GlobalSize(g) == 0 || *p == 0;
+            let _ = GlobalUnlock(g);
+            no
+        });
+        let _ = CloseClipboard();
+        no
+    }
+}
 fn clip_loop(s: &S) {
+    // Windows propose aussi de dire « pas dans l'historique » : zéro, le plus souvent posé par un coffre de mots de passe.
+    let history = unsafe { RegisterClipboardFormatW(w!("CanIncludeInClipboardHistory")) };
     let ban = unsafe {
         [
             w!("ExcludeClipboardContentFromMonitorProcessing"),
@@ -1140,6 +1263,7 @@ fn clip_loop(s: &S) {
             || ban
                 .iter()
                 .any(|f| unsafe { IsClipboardFormatAvailable(*f) }.is_ok())
+            || refused(history)
         {
             continue;
         }
@@ -1974,11 +2098,44 @@ pub(super) unsafe fn icon_pixels(h: HICON) -> Option<(u32, u32, Vec<u8>)> {
         v
     }
 }
+/// L'icône lue dans son fichier. L'autre voie laisse chaque image dans une liste de Windows, en grand, tant que Lucarne tourne.
+unsafe fn drawn(it: &IShellItem, px: u32) -> Option<egui::ColorImage> {
+    unsafe {
+        let x: IExtractIconW = it.BindToHandler(None, &BHID_SFUIObject).ok()?;
+        let (mut path, mut at, mut flags) = ([0u16; 1024], 0, 0);
+        x.GetIconLocation(GIL_FORSHELL, &mut path, &mut at, &mut flags)
+            .ok()?;
+        let mut h = HICON::default();
+        let path = PCWSTR(path.as_ptr());
+        if flags & GIL_NOTFILENAME == 0 {
+            SHDefExtractIconW(path, at, 0, Some(&mut h), None, px)
+                .ok()
+                .ok()?
+        } else {
+            x.Extract(path, at as u32, Some(&mut h), None, px).ok()?
+        }
+        if h.is_invalid() {
+            return None;
+        }
+        let got = icon_pixels(h);
+        let _ = DestroyIcon(h);
+        // Sans transparence, une vieille icône aurait un fond noir : l'autre voie sait la détourer.
+        let (w, h, v) = got.filter(|(_, _, v)| v.chunks_exact(4).any(|p| p[3] < 255))?;
+        Some(egui::ColorImage::from_rgba_unmultiplied(
+            [w as usize, h as usize],
+            &v,
+        ))
+    }
+}
 pub fn icon(name: &str, px: u32) -> Option<egui::ColorImage> {
     unsafe {
         let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
         let n = HSTRING::from(name);
-        let f: IShellItemImageFactory = SHCreateItemFromParsingName(&n, None).ok()?;
+        let it: IShellItem = SHCreateItemFromParsingName(&n, None).ok()?;
+        if let Some(i) = drawn(&it, px) {
+            return Some(i);
+        }
+        let f: IShellItemImageFactory = windows::core::Interface::cast(&it).ok()?;
         let bmp = f
             .GetImage(
                 SIZE {

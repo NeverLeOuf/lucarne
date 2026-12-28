@@ -193,7 +193,11 @@ barre en haut, grand dock en bas), Barre unique (applications à gauche, heure a
 thèmes**, chacun clair et sombre, **deux polices**, le verre dépoli, et les **sons** : oui ou non. Les animations suivent le réglage du système.
 
 « Remplacer la barre de KDE » range celle de Plasma, et Lucarne répond aux touches et à la molette de volume à sa place : un petit cran au lieu du « pop », et le niveau dans
-l'encoche, même devant un plein écran. Réglages de Plasma et barre reviennent dès que Lucarne se ferme. `lucarne kde` les remet après un arrêt brutal.
+l'encoche, même devant un plein écran. Réglages de Plasma et barre reviennent dès que Lucarne se ferme. Même tuée net : un second processus minuscule,
+endormi, rend alors la barre du bureau (KDE ou Windows) en deux ou trois secondes. `lucarne kde` la remet à la main.
+
+**Presse-papiers.** Entrée colle la ligne choisie là où tu écrivais, Maj+Entrée sans mise en forme, Ctrl+Entrée copie seulement. Les terminaux reçoivent leur propre raccourci (Ctrl+Maj+V).
+Si rien ne peut recevoir le texte, il reste copié et l'encoche le dit. Une application qui demande ton attention saute une fois et prend un point ambre.
 
 ## Vie privée
 
@@ -201,12 +205,16 @@ l'encoche, même devant un plein écran. Réglages de Plasma et barre reviennent
   et agendas ne se connectent que si tu t'en sers.
 - Les images reçues ou déposées sont lues sur place pour y chercher un QR code 2FA. Rien ne quitte le PC.
 - Mots de passe pour application et clés 2FA : dans le trousseau du système. Adresses d'agenda : dans `~/.config/lucarne/agendas.json`, lisible par toi seul.
-- Tâches, notes et récents : `~/.local/share/lucarne/store.json`, en clair ; n'y garde pas de mot de passe. L'historique du presse-papiers reste en mémoire vive.
+- Tâches, notes et récents : `~/.local/share/lucarne/store.json`, en clair ; n'y garde pas de mot de passe. L'historique du presse-papiers reste en mémoire vive ; ce que les gestionnaires de mots de passe marquent n'y entre pas.
+- Pour coller à ta place, Lucarne demande à KDE le droit d'appuyer sur des touches. Elle n'envoie que Ctrl+V ou Ctrl+Maj+V, après ton Entrée.
 - La liste des noms de fichiers, sans leur contenu, est gardée dans `~/.cache/lucarne`.
 
 ## Limites connues
 
-**0.26.0** : essayée par tests et rendus hors écran, puis sur un PC KDE. Windows : compilé seulement.
+**0.28.0** : pas encore publiée ; essayée par tests et rendus hors écran. Windows : compilé seulement.
+
+- Collage par Entrée : xterm et quelques vieux terminaux n'ont pas de raccourci sûr, Lucarne y copie seulement. Sous Windows, une fenêtre lancée en administrateur refuse ses touches.
+- La barre rendue après un arrêt brutal ne l'est pas si la sentinelle (« lucarne-garde ») est tuée aussi : `lucarne kde`, ou relancer Lucarne, la remet.
 
 - Musique et vidéo dans le même navigateur : il n'annonce qu'un seul lecteur, Lucarne ne peut pas les départager. Il faut une application de musique à part (Spotify, Strawberry…).
 - « Ouvrir le mail » ouvre la boîte, pas le message précis. Boîtes reconnues : Gmail, iCloud, Outlook, Proton et Yahoo sur le web, Thunderbird, KMail, Geary, Evolution, Outlook. Un code qui n'arrive par

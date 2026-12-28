@@ -648,6 +648,20 @@ pub fn tidy() {
     unsafe {
         libc::malloc_trim(0);
     }
+    #[cfg(windows)]
+    unsafe {
+        use windows::Win32::System::{Memory::*, SystemServices::*};
+        let i = HEAP_OPTIMIZE_RESOURCES_INFORMATION {
+            Version: HEAP_OPTIMIZE_RESOURCES_CURRENT_VERSION,
+            Flags: 0,
+        };
+        let _ = HeapSetInformation(
+            None,
+            HeapOptimizeResources,
+            Some((&raw const i).cast()),
+            size_of_val(&i),
+        );
+    }
 }
 
 /// La même chose dans un instant, sur un thread à part : l'interface n'attend pas.

@@ -202,6 +202,15 @@ fn fit(c: Color32, on: Color32, min: f32) -> Color32 {
 }
 
 impl Theme {
+    /// « Une application t'appelle » : ambre, pour ne pas ressembler à une erreur.
+    pub fn call(&self) -> Color32 {
+        let c = if self.dark {
+            Color32::from_rgb(251, 191, 36)
+        } else {
+            Color32::from_rgb(180, 83, 9)
+        };
+        fit(c, self.surface, 3.6)
+    }
     pub fn from_palette(p: &Palette, dark: bool) -> Theme {
         let [bg, surface, raised, text, dim, accent, second, warn] =
             if dark { p.dark } else { p.light }
@@ -477,6 +486,7 @@ mod tests {
                         (t.fill, ratio(t.on_accent, t.fill), ratio(t.fill, t.surface))
                     );
                     assert!(ratio(t.warn, t.surface) >= 3.5, "alerte {n}");
+                    assert!(ratio(t.call(), t.surface) >= 3.5, "appel {n}");
                 }
             }
         }

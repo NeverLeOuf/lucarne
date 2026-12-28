@@ -172,6 +172,11 @@ impl SpringRect {
             s.step(dt, k, z);
         }
     }
+    /// Quelque chose vient de s'y poser : il s'enfonce à peine, s'élargit d'autant, et revient.
+    pub fn land(&mut self) {
+        self.0[2].v += 150.0;
+        self.0[3].v -= 110.0
+    }
     pub fn rect(&self) -> Rect {
         let [cx, t, w, h] = self.0.map(|s| s.x);
         Rect::from_min_size(pos2(cx - w / 2.0, t), vec2(w.max(1.0), h.max(1.0)))

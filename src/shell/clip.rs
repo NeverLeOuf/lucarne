@@ -562,7 +562,14 @@ impl Panel for Clip {
             .or_else(|| go.and_then(|i| all.get(i)).cloned());
         if let Some(entry) = chosen {
             cx.learn(Tip::Clip);
-            let paste = into && !ui.input(|i| i.modifiers.ctrl);
+            // Celles de la frappe même : Ctrl peut être déjà relâché quand l'image se dessine.
+            let ctrl = ui.input(|i| {
+                i.modifiers.ctrl
+                    || i.events.iter().any(|e| {
+                        matches!(e, egui::Event::Key { key: Key::Enter, pressed: true, modifiers, .. } if modifiers.ctrl)
+                    })
+            });
+            let paste = into && !ctrl;
             if enter {
                 self.due = Some((entry, paste, cx.now))
             } else {
