@@ -219,6 +219,7 @@ pub(crate) struct View {
     edge_kwin: bool,
     cpu: Vec<f32>,
     room: Option<f32>, // place de l'encoche entre ses voisins, si elle lui est comptée
+    slim: usize,       // boutons effacés faute de place
     effort: Option<[u8; 2]>, // ce que font le processeur et la mémoire, en seizièmes
     ram: Vec<f32>,
     down: Vec<f32>,
@@ -889,6 +890,10 @@ impl Shell {
             (v.heard, v.media) = (d.media.clone(), d.media.clone());
             // « Artiste - Titre (Official Video) » → un titre lisible.
             if let Some(m) = &mut v.media {
+                // Le badge le dit déjà.
+                if m.is_live() {
+                    m.title = without_live(&m.title).to_owned()
+                }
                 let (a, t) = clean_song(&m.artist, &m.title);
                 if !t.is_empty() {
                     (m.artist, m.title) = (a, t)
@@ -1896,6 +1901,10 @@ impl Shell {
             )
         }
         let mut clip = r.shrink(1.0).intersect(shown);
+        // Une pastille déborde un peu de son îlot : rien à rogner.
+        if i == Slot::Dock && self.v.cfg.single() {
+            clip = r.expand(4.0).intersect(shown)
+        }
         // Les icônes du dock sortent du verre en grandissant.
         if i == Slot::Dock && self.v.cfg.dock() {
             clip.min.y -= 20.0
@@ -2167,7 +2176,7 @@ impl Shell {
     /// Demande sa part à chaque îlot, partage, puis dit à chacun ce qu'il a obtenu.
     fn plan(&mut self, p: &Painter, pill: f32) -> place::Plan {
         let width = self.width;
-        let mut room = 0.0;
+        let (mut room, mut slim) = (0.0, 0);
         let plan = self.lend(|pieces, cx| {
             let mut want = place::Want {
                 pill,
@@ -2179,6 +2188,7 @@ impl Shell {
                     x.want(p, cx, &mut want)
                 }
             }
+            slim = place::yield_soft(width, &mut want);
             room = place::pill_room(width, &want);
             let plan = place::solve(width, &want);
             for i in Slot::FIXED {
@@ -2188,6 +2198,7 @@ impl Shell {
             }
             plan
         });
+        self.v.slim = slim;
         // Elle choisit quoi dire avec la place d'ici ; à l'image suivante, elle tient dedans.
         if self.v.room != Some(room) {
             self.v.room = Some(room);

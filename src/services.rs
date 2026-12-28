@@ -822,6 +822,7 @@ fn stats(s: &S) {
                     q.pop_front();
                 }
             }
+            let moved = st.effort != effort;
             st.effort = effort;
             st.cores = sy.cpus().iter().map(|c| c.usage() / 100.0).collect();
             (st.ram_used, st.ram_total, st.temp, st.gpu) =
@@ -845,7 +846,7 @@ fn stats(s: &S) {
             }
             let new_alert = st.alert != alert;
             st.alert = alert;
-            new_alert || level == 2
+            new_alert || level == 2 || d.cfg.single() && moved
         });
         if left {
             tidy()

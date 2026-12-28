@@ -1278,14 +1278,17 @@ impl Pill {
                             },
                         )
                     }
-                    text(
-                        &p,
-                        pos2(a.left() - 8.0, y),
-                        Align2::RIGHT_CENTER,
-                        date_label(now),
-                        regular(13.0),
-                        t.dim,
-                    );
+                    // Serrée, l'encoche ne garde que l'heure.
+                    if w > HOUR {
+                        text(
+                            &p,
+                            pos2(a.left() - 8.0, y),
+                            Align2::RIGHT_CENTER,
+                            date_label(now),
+                            regular(13.0),
+                            t.dim,
+                        );
+                    }
                 }
                 Cell::Timer => {
                     let Some(tm) = &cx.v.timer else { continue };
@@ -1440,7 +1443,7 @@ impl Pill {
                     let (art, valid_len, live) =
                         cx.v.media
                             .as_ref()
-                            .map(|m| (m.art.clone(), m.valid_len(), m.is_live()))
+                            .map(|m| (m.art.clone(), m.valid_len(), cx.v.on_air()))
                             .unwrap_or_default();
                     let pos = cx.v.media_at();
                     // Couleur tirée de la pochette.
@@ -1589,6 +1592,30 @@ fn squeeze(v: &mut Vec<(Cell, f32)>, room: f32) {
         v.retain(|x| x.0 != Cell::Controls)
     }
 }
+/// L'heure sans sa date.
+const HOUR: f32 = 72.0;
+/// L'encoche ne dépasse jamais sa place : la date part d'abord, puis ce qui se retrouve dans la Journée ou les Contrôles.
+/// Une alerte et une demande d'agent restent.
+fn trim(v: &mut Vec<(Cell, f32)>, room: f32) {
+    let over = |v: &[(Cell, f32)]| v.iter().map(|c| c.1).sum::<f32>() > room;
+    if over(v)
+        && let Some(c) = v.iter_mut().find(|c| c.0 == Cell::Clock)
+    {
+        c.1 = HOUR
+    }
+    for gone in [
+        Cell::Soon,
+        Cell::Media,
+        Cell::Live,
+        Cell::Phone,
+        Cell::Timer,
+        Cell::Clock,
+    ] {
+        if over(v) && v.len() > 1 {
+            v.retain(|c| c.0 != gone)
+        }
+    }
+}
 /// Compartiments présents et leur largeur ; le plus long se serre pour que tout tienne.
 /// Quand l'heure vit à droite, l'encoche centrale reste réservée aux activités vivantes et temporaires.
 fn cells(p: &Painter, cx: &Look, seen: &agents::Seen) -> Vec<(Cell, f32)> {
@@ -1659,7 +1686,8 @@ fn cells(p: &Painter, cx: &Look, seen: &agents::Seen) -> Vec<(Cell, f32)> {
         v.push((Cell::Controls, 72.0))
     }
     let playing = cx.v.media.as_ref().is_some_and(|m| m.playing);
-    let wide = cx.v.room.unwrap_or(WIDE);
+    let all = cx.v.room.unwrap_or(f32::INFINITY);
+    let wide = all.min(WIDE);
     squeeze(&mut v, if playing { wide - 78.0 } else { wide });
     if playing {
         let (a, b) = cx.v.media_line();
@@ -1690,6 +1718,7 @@ fn cells(p: &Painter, cx: &Look, seen: &agents::Seen) -> Vec<(Cell, f32)> {
             ),
         );
     }
+    trim(&mut v, all);
     if v.is_empty() {
         v.push((Cell::Quiet, 72.0));
     }
@@ -1879,5 +1908,18 @@ mod serre {
         };
         assert_eq!(what(370.0).len(), 3, "tout tient : rien ne bouge");
         assert_eq!(what(300.0).len(), 2, "l'agent passe avant réseau et son");
+        let all = [
+            (Cell::Clock, 121.0),
+            (Cell::Media, 78.0),
+            (Cell::Timer, 105.0),
+            (Cell::Soon, 180.0),
+            (Cell::Agent, 170.0),
+        ];
+        for room in 170..700 {
+            let mut v = all.to_vec();
+            trim(&mut v, room as f32);
+            assert!(v.iter().map(|c| c.1).sum::<f32>() <= room as f32, "{room}");
+            assert!(v.iter().any(|c| c.0 == Cell::Agent), "{room}");
+        }
     }
 }

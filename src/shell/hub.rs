@@ -1176,7 +1176,7 @@ fn music_strip(ui: &mut Ui, r: Rect, cx: &mut Cx) {
     let y = r.center().y;
     let (tx, bx) = (r.left() + 60.0, r.right() - 122.0);
     // Durée inconnue : pas de barre, et le titre prend sa place.
-    let mid = if m.valid_len().is_some() || m.is_live() {
+    let mid = if m.valid_len().is_some() || cx.v.on_air() {
         r.left() + r.width() * 0.44
     } else {
         bx
@@ -1245,7 +1245,7 @@ fn music_strip(ui: &mut Ui, r: Rect, cx: &mut Cx) {
         if m.playing {
             ui.ctx().request_repaint_after_secs(1.0)
         }
-    } else if m.is_live() {
+    } else if cx.v.on_air() {
         let mid_bar = (mid + bx) * 0.5;
         live_badge(&p, pos2(mid_bar, y), Align2::CENTER_CENTER, &t);
     }

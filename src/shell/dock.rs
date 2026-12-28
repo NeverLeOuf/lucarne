@@ -34,6 +34,7 @@ pub(super) struct Dock {
     pub anim: std::collections::HashMap<String, Anim>,
     gen_: u64,
     glide: Option<Rangef>,
+    aside: f32, // écart de cette surbrillance, gardé pendant qu'elle s'efface
     vol_ring: Option<(String, f64)>, // volume réglé à la molette sur une icône : anneau montré un instant
     drag_app: Option<(String, f64)>,
 }
@@ -328,9 +329,11 @@ impl Dock {
             && k > 0.0
         {
             // Elle suit son icône, écartée par la voisine qu'on survole.
-            let by = act.map_or(0.0, |i| place[i].6);
+            if let Some(i) = act {
+                self.aside = place[i].6
+            }
             let cell = Rect::from_x_y_ranges(r.left() + q.min..=r.left() + q.max, r.y_range())
-                .translate(vec2(by, 0.0));
+                .translate(vec2(self.aside, 0.0));
             // Le dock laisse ses icônes nues : le trait dessous suffit à dire laquelle est devant.
             if !mac {
                 rr(
@@ -367,7 +370,7 @@ impl Dock {
             if !active && !mac {
                 rr(
                     p,
-                    cell.shrink2(vec2(2.0, 3.0)),
+                    cell.shrink2(vec2(2.0, 3.0)).translate(vec2(push, 0.0)),
                     R_CTRL,
                     t.raised.gamma_multiply(0.6 * h),
                 );
@@ -473,8 +476,8 @@ impl Dock {
                 );
             }
             if !active && calls {
-                p.circle_filled(c + vec2(-10.0, -9.0) * z, 5.0, t.bg);
-                p.circle_filled(c + vec2(-10.0, -9.0) * z, 3.5, t.call());
+                p.circle_filled(c + vec2(push, 0.0) + vec2(-10.0, -9.0) * z, 5.0, t.bg);
+                p.circle_filled(c + vec2(push, 0.0) + vec2(-10.0, -9.0) * z, 3.5, t.call());
             }
             let d = ui.input(|i| i.smooth_scroll_delta().y);
             if resp.hovered() && d != 0.0 && !ids.is_empty() {
@@ -499,6 +502,7 @@ impl Dock {
                 && now - at < 1.2
             {
                 let p = ui.painter();
+                let c = c + vec2(push, 0.0);
                 p.circle_filled(c, 16.0 * z, t.bg);
                 ring(p, c, 13.5 * z, vol, 3.0, t.accent, t.raised);
                 text(

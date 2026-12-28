@@ -332,12 +332,23 @@ impl Media {
             || PLAYERS.iter().any(|x| from[1].contains(x))
             || title.ends_with(" - twitch")
             || live_word(&self.title)
-            || live_word(&self.artist)
+            // « Live » est aussi le nom d'un groupe.
+            || self.artist != "Live" && live_word(&self.artist)
             // Dans un navigateur, « Radio Nova » est une radio ; dans un lecteur de films, « Radio Days » n'en est pas une.
-            || ["chrom", "firefox", "helium", "brave", "edge", "vivaldi", "opera"]
-                .iter()
-                .any(|x| from[1].contains(x))
-                && title.split(|c: char| !c.is_alphanumeric()).any(|w| w == "radio")
+            || gecko(&self.player).is_some()
+                && [title, self.artist.to_lowercase()].iter().any(|s| {
+                    s.split(|c: char| !c.is_alphanumeric()).any(|w| w == "radio")
+                })
+    }
+    /// Le navigateur ne dit pas toujours ce qu'il joue : sa fenêtre, si. Twitch y écrit son nom.
+    pub fn on_air(&self, windows: &[Win]) -> bool {
+        self.is_live()
+            || self.valid_len().is_none()
+                && gecko(&self.player).is_some_and(|k| {
+                    windows.iter().any(|w| {
+                        gecko(&w.app) == Some(k) && w.title.to_lowercase().contains(" - twitch")
+                    })
+                })
     }
 
     /// Durée exploitable en secondes pour une barre de progression, `None` quand le lecteur ne la dit pas.
@@ -346,11 +357,47 @@ impl Media {
             .then_some(self.len)
     }
 }
+/// « France 24 – LIVE » : « France 24 ». Un titre qui ne dit rien d'autre reste entier.
+pub fn without_live(title: &str) -> &str {
+    let says = |s: &str| {
+        let s = s
+            .trim_matches(|c: char| !c.is_alphanumeric())
+            .to_lowercase();
+        ["live", "direct", "en direct", "twitch"].contains(&s.as_str())
+    };
+    let mut t = title.trim();
+    for sep in [" - ", " – ", " — ", " | ", " : "] {
+        if let Some((a, b)) = t.rsplit_once(sep)
+            && says(b)
+            && !a.trim().is_empty()
+        {
+            t = a.trim()
+        }
+        if let Some((a, b)) = t.split_once(sep)
+            && says(a)
+            && !b.trim().is_empty()
+        {
+            t = b.trim()
+        }
+    }
+    t
+}
+/// Un navigateur ? Et de la famille de Firefox (vrai), ou de Chrome (faux) ?
+fn gecko(app: &str) -> Option<bool> {
+    let app = app.to_lowercase();
+    let has = |v: &[&str]| v.iter().any(|x| app.contains(x));
+    // Sous Windows, Firefox s'annonce par ce numéro.
+    if has(&["firefox", "librewolf", "floorp", "zen", "308046b0af4a39cb"]) {
+        Some(true)
+    } else {
+        has(&["chrom", "helium", "brave", "edge", "vivaldi", "opera"]).then_some(false)
+    }
+}
 /// « LIVE », « [Live] », « En direct : … » : le mot annonce un direct. « Live Free or Die Hard » ou « Contact direct » non.
 fn live_word(s: &str) -> bool {
     let low = s.to_lowercase();
     if s.contains('🔴')
-        || ["en direct", "livestream", "live stream"]
+        || ["livestream", "live stream"]
             .iter()
             .any(|x| low.contains(x))
     {
@@ -364,6 +411,18 @@ fn live_word(s: &str) -> bool {
         let b = bare.to_lowercase();
         if b != "live" && b != "direct" {
             return false;
+        }
+        // « En direct de Lyon », mais ni « En direction de Lyon » ni « Lien direct ».
+        if b == "direct"
+            && i.checked_sub(1)
+                .and_then(|i| words.get(i))
+                .is_some_and(|w| {
+                    w.trim_matches(|c: char| !c.is_alphanumeric())
+                        .to_lowercase()
+                        == "en"
+                })
+        {
+            return true;
         }
         // Mis à part par des crochets, une ponctuation, ou crié au milieu d'un titre écrit normalement.
         let open = w.starts_with(|c: char| !c.is_alphanumeric())
@@ -1197,6 +1256,7 @@ mod tests {
             "DIRECT : la cérémonie",
             "lofi hip hop radio - beats",
             "Live | Assemblée",
+            "En direct de Lyon",
         ] {
             assert!(said(t, "chromium", "", 0.0), "{t}");
             assert!(
@@ -1213,6 +1273,8 @@ mod tests {
             "Le Directeur",
             "LIVE FREE OR DIE HARD",
             "Radio Days",
+            "En direction de Paris",
+            "Lien direct",
         ] {
             assert!(!said(t, "nuvio", "", 0.0), "{t}")
         }
@@ -1235,5 +1297,33 @@ mod tests {
             0.0
         ));
         assert_eq!(with_len(215.0).valid_len(), Some(215.0));
+        for (t, want) in [
+            ("France 24 – LIVE", "France 24"),
+            ("Partie du soir - Twitch", "Partie du soir"),
+            ("DIRECT : la cérémonie", "la cérémonie"),
+            ("🔴 LIVE - Lofi", "Lofi"),
+            ("LIVE", "LIVE"),
+            ("Orphée - Acte 2", "Orphée - Acte 2"),
+        ] {
+            assert_eq!(without_live(t), want)
+        }
+        let by = |artist: &str, player: &str| Media {
+            title: "Nocturne".into(),
+            artist: artist.into(),
+            player: player.into(),
+            ..Default::default()
+        };
+        assert!(!by("Live", "chromium").is_live() && !by("Radiohead", "chromium").is_live());
+        assert!(by("Radio Nova", "firefox").is_live());
+        // Seule la fenêtre dit Twitch, et seulement celle du navigateur qui joue.
+        let win = |app: &str, title: &str| Win {
+            app: app.into(),
+            title: title.into(),
+            ..Default::default()
+        };
+        let twitch = [win("firefox", "quelquun - Twitch — Mozilla Firefox")];
+        assert!(by("", "firefox").on_air(&twitch));
+        assert!(!by("", "nuvio").on_air(&twitch) && !by("", "chromium").on_air(&twitch));
+        assert!(!by("", "firefox").on_air(&[win("firefox", "Nuvio — Mozilla Firefox")]));
     }
 }
