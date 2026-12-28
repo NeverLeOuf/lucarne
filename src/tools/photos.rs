@@ -82,6 +82,10 @@ impl Photos {
     }
 }
 impl Tool for Photos {
+    fn close(&mut self) {
+        self.img.clear_all();
+        self.list.clear();
+    }
     fn ui(&mut self, ui: &mut Ui) {
         let t = theme(&self.s);
         let c = ui.ctx().clone();

@@ -12,6 +12,9 @@ impl Panel for Prefs {
     fn open(&mut self, cx: &mut Cx) {
         self.page = Some(crate::tools::Prefs::new(cx.s))
     }
+    fn close(&mut self) {
+        self.page = None
+    }
     fn draw(&mut self, ui: &mut Ui, r: Rect, _: &mut Cx) {
         let Some(p) = &mut self.page else { return };
         let clip = ui.clip_rect();

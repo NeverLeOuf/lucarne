@@ -444,11 +444,12 @@ pub struct Config {
     pub liquid: bool, // verre liquide : le fond d'écran dévié sur les bords ; sinon, simplement dépoli
     pub tint: f32,    // densité du verre, 0 à 1
     pub solid: bool,  // barre pleine au lieu d'îlots
-    pub center: bool, // icônes au centre (dispositions séparées)
-    pub thick: bool,  // grandes icônes en bas
+    pub top_strip: bool, // bandeau supérieur continu intégrant l'encoche et les widgets (dock bas flottant)
+    pub center: bool,    // icônes au centre (dispositions séparées)
+    pub thick: bool,     // grandes icônes en bas
     pub auto_hide: bool, // la barre du système a été rangée par le choix d'une disposition
-    pub edge: Edge,   // où le bord appelle la barre
-    pub zoom: f32,    // taille de toute l'interface
+    pub edge: Edge,      // où le bord appelle la barre
+    pub zoom: f32,       // taille de toute l'interface
     pub motion: Moves,
     pub pace: f32,                  // vitesse des animations
     pub live: bool,                 // micro et caméra en service signalés dans la pilule
@@ -547,9 +548,14 @@ impl Config {
                 && (self.app_menu || !self.studio_on(Side::Left).is_empty())
                 && self.info_in_pill())
     }
+    /// Bandeau supérieur continu en verre dépoli intégrant l'encoche vivante et les widgets gauche/droite.
+    pub fn top_bar_continuous(&self) -> bool {
+        self.top_strip && self.split && (self.status_top() || self.side_top() || !self.low_pill())
+    }
     /// La barre pleine passe sous l'encoche : celle-ci s'y fond au lieu d'y dessiner un deuxième fond.
     pub fn fused(&self) -> bool {
-        self.solid && (!self.split || self.status_top() || self.side_top())
+        self.top_bar_continuous()
+            || (self.solid && (!self.split || self.status_top() || self.side_top()))
     }
     /// Bord d'un îlot. Vrai : en bas. Une bulle suit l'îlot qui l'appelle : à lui de répondre.
     pub fn low(&self, i: Slot) -> bool {
@@ -705,10 +711,11 @@ impl Config {
         (
             self.notch,
             self.solid,
+            self.top_strip,
             self.show_apps,
             self.pill_status,
             self.tray,
-        ) = (true, false, true, false, true);
+        ) = (true, false, i != BARE, true, false, true);
         // « Pro » se lit comme une barre des tâches : compacte, à gauche, une fenêtre par bouton.
         (self.thick, self.center, self.labels, self.app_menu) =
             (i == FLUID || i == MAC, i != PRO, i == PRO, i == MAC);
@@ -914,7 +921,7 @@ const TASTES: [(&str, &str); 13] = [
     ("pace", "animations"),
 ];
 /// Tout ce qu'une barre toute prête peut changer, gardé dans « Ma barre ».
-const BAR: [&str; 27] = [
+const BAR: [&str; 28] = [
     "base",
     "own",
     "split",
@@ -931,6 +938,7 @@ const BAR: [&str; 27] = [
     "notch",
     "center",
     "solid",
+    "top_strip",
     "labels",
     "show_apps",
     "pill_status",
@@ -1024,6 +1032,7 @@ impl Config {
             liquid: true,
             tint: 0.45,
             solid: false,
+            top_strip: false,
             center: true,
             thick: true,
             auto_hide: false,
@@ -1110,10 +1119,11 @@ const STEPS: [fn(&mut Fields); 4] = [
     },
     // 2 → 3 : encoche vivante et Widget Studio. Les préférences existantes restent intactes.
     |_| {},
-    // 3 → 4 : Signature Smooth arrive avec Média et Météo pré-posés. Les fichiers existants gardent leurs modules.
+    // 3 → 4 : Signature Smooth arrive avec bandeau supérieur continu, Média et Météo pré-posés. Les fichiers existants gardent leurs réglages.
     |m| {
         if !m.is_empty() {
             m.entry("studio").or_insert(serde_json::json!([]));
+            m.entry("top_strip").or_insert(false.into());
         }
     },
 ];
@@ -1602,8 +1612,8 @@ mod tests {
         migrate(&mut m);
         assert_eq!(
             Value::Object(m.clone()),
-            serde_json::json!({"version": VERSION, "city": "Lille", "expert": true, "split": false, "info": "auto", "status": "barre", "notch": false, "hide_taskbar": false, "auto_hide": false, "studio": [],
-            "mine": {"solid": true, "expert": true, "split": false, "info": "auto", "status": "barre", "notch": false, "hide_taskbar": false, "auto_hide": false, "studio": []}})
+            serde_json::json!({"version": VERSION, "city": "Lille", "expert": true, "split": false, "info": "auto", "status": "barre", "notch": false, "hide_taskbar": false, "auto_hide": false, "studio": [], "top_strip": false,
+            "mine": {"solid": true, "expert": true, "split": false, "info": "auto", "status": "barre", "notch": false, "hide_taskbar": false, "auto_hide": false, "studio": [], "top_strip": false}})
         );
         let once = m.clone();
         migrate(&mut m);

@@ -21,6 +21,10 @@ pub(super) struct Shelf {
     leave: Option<f64>,
     /// Les appareils à qui envoyer en lâchant dessus, là où ils sont dessinés.
     pub aims: Vec<(Rect, String)>,
+    /// Édition express : floutage d'une zone sensible directement sur l'aperçu.
+    blurring: bool,
+    sel: Option<(Pos2, Pos2)>, // coordonnées normalisées (0..=1) dans l'aperçu
+    last_n: u64,
 }
 /// Les appareils proposés sous la zone de dépôt. Un texte ne part pas comme un fichier.
 fn peers(v: &View) -> &[crate::share::Peer] {
@@ -42,7 +46,8 @@ fn job(j: Job) -> &'static str {
         Job::Light => "Alléger",
         Job::Png => "En PNG",
         Job::Webp => "En WebP",
-        Job::Read => "Lire le texte",
+        Job::Read => "Copier le texte",
+        Job::Blur => "Flouter une zone",
         Job::Sum => "Résumer",
         Job::Translate => "Traduire",
     }
@@ -55,6 +60,11 @@ impl Panel for Shelf {
             let send = if peers(cx.v).is_empty() { 0.0 } else { SEND };
             return vec2(400.0, 136.0 + send);
         }
+        let blur_h = if self.blurring && x.what() == What::Images && !x.files.is_empty() {
+            244.0
+        } else {
+            0.0
+        };
         let jobs = if x.jobs().is_empty() { 0.0 } else { ROW };
         let out = match (&x.busy, &x.out) {
             (Some(_), _) => 48.0,
@@ -63,14 +73,28 @@ impl Panel for Shelf {
             (_, Some(Out::Bad(_))) => 56.0,
             _ => 0.0,
         };
-        vec2(W, HEAD + jobs + ROW + out + 8.0)
+        vec2(
+            W,
+            (HEAD + blur_h + jobs + ROW + out + 8.0).min(cx.high - 2.0 * cx.band - BACK),
+        )
     }
     fn open(&mut self, cx: &mut Cx) {
         (self.leave, self.called) = (None, false);
+        self.blurring = false;
+        self.sel = None;
         self.aims.clear();
         crate::share::look(cx.s)
     }
+    fn close(&mut self) {
+        self.blurring = false;
+        self.sel = None;
+    }
     fn draw(&mut self, ui: &mut Ui, r: Rect, cx: &mut Cx) {
+        if self.last_n != cx.v.shelf.n {
+            self.last_n = cx.v.shelf.n;
+            self.blurring = false;
+            self.sel = None;
+        }
         if live(&cx.v.drag) || cx.v.shelf.is_empty() {
             // Le reçu qui arrive garde les places d'où il a été lâché.
             let aims = magnet(ui, r, cx);
@@ -78,7 +102,7 @@ impl Panel for Shelf {
                 self.aims = aims
             }
         } else {
-            item(ui, r, cx)
+            self.draw_item(ui, r, cx)
         }
     }
 }
@@ -232,291 +256,385 @@ fn magnet(ui: &mut Ui, r: Rect, cx: &mut Cx) -> Vec<(Rect, String)> {
     aims
 }
 
-fn item(ui: &mut Ui, r: Rect, cx: &mut Cx) {
-    let t = cx.t;
-    let x = cx.v.shelf.clone();
-    let p = ui.painter().clone();
-    let b = r.shrink2(vec2(16.0, 0.0));
-    // Ce que c'est.
-    let pic = Rect::from_min_size(b.min + vec2(0.0, 16.0), Vec2::splat(48.0));
-    let first = x.files.first();
-    let tex = first
-        .filter(|f| desk::previewable(f))
-        .and_then(|f| cx.img.get(&format!("file:{}", f.to_string_lossy()), 256));
-    match tex {
-        Some(i) => cover(&p, pic, R_CTRL, &i, ui.opacity()),
-        None => {
-            rr(&p, pic, R_CTRL, t.raised);
-            text(
-                &p,
-                pic.center(),
-                Align2::CENTER_CENTER,
-                first.map_or(ic::TEXT_AA, |f| kind_icon(f, cx.is_dir(f))),
-                icon(22.0),
-                t.accent,
-            );
+impl Shelf {
+    fn draw_item(&mut self, ui: &mut Ui, r: Rect, cx: &mut Cx) {
+        let t = cx.t;
+        let x = cx.v.shelf.clone();
+        let p = ui.painter().clone();
+        let b = r.shrink2(vec2(16.0, 0.0));
+        // Ce que c'est.
+        let pic = Rect::from_min_size(b.min + vec2(0.0, 16.0), Vec2::splat(48.0));
+        let first = x.files.first();
+        let tex = first
+            .filter(|f| desk::previewable(f))
+            .and_then(|f| cx.img.get(&format!("file:{}", f.to_string_lossy()), 256));
+        match &tex {
+            Some(i) => cover(&p, pic, R_CTRL, i, ui.opacity()),
+            None => {
+                rr(&p, pic, R_CTRL, t.raised);
+                text(
+                    &p,
+                    pic.center(),
+                    Align2::CENTER_CENTER,
+                    first.map_or(ic::TEXT_AA, |f| kind_icon(f, cx.is_dir(f))),
+                    icon(22.0),
+                    t.accent,
+                );
+            }
         }
-    }
-    let name = first
-        .map(|f| {
-            f.file_name()
-                .unwrap_or(f.as_os_str())
-                .to_string_lossy()
-                .into_owned()
-        })
-        .unwrap_or_else(|| {
-            x.text.as_ref().map_or(String::new(), |t| {
-                t.chars()
-                    .take(200)
-                    .collect::<String>()
-                    .split_whitespace()
-                    .collect::<Vec<_>>()
-                    .join(" ")
+        let name = first
+            .map(|f| {
+                f.file_name()
+                    .unwrap_or(f.as_os_str())
+                    .to_string_lossy()
+                    .into_owned()
             })
-        });
-    let name = if x.files.len() > 1 {
-        format!(
-            "{name} et {} autre{}",
-            x.files.len() - 1,
-            if x.files.len() > 2 { "s" } else { "" }
-        )
-    } else {
-        name
-    };
-    let left = pic.right() + 12.0;
-    text_clip(
-        &p,
-        pos2(left, pic.center().y - 9.0),
-        Align2::LEFT_CENTER,
-        &name,
-        semi(13.0),
-        t.text,
-        b.right() - left - 36.0,
-    );
-    text_clip(
-        &p,
-        pos2(left, pic.center().y + 10.0),
-        Align2::LEFT_CENTER,
-        &x.about,
-        regular(12.0),
-        t.dim,
-        b.right() - left - 36.0,
-    );
-    if icon_btn(
-        ui,
-        pos2(b.right() - 8.0, pic.center().y),
-        14.0,
-        ic::X,
-        &t,
-        "fermer",
-    )
-    .clicked()
-    {
-        cx.go(Open::None)
-    }
-    let mut y = r.top() + HEAD;
-    let row = |y: f32| Rect::from_min_size(pos2(b.left(), y), vec2(b.width(), 32.0));
-    // Ce qu'on peut en faire.
-    let jobs = x.jobs();
-    let wants_ai = jobs.first().is_some_and(|j| j.needs_ai());
-    if wants_ai && !cx.s.get().ai.ready() {
-        let q = row(y);
+            .unwrap_or_else(|| {
+                x.text.as_ref().map_or(String::new(), |t| {
+                    t.chars()
+                        .take(200)
+                        .collect::<String>()
+                        .split_whitespace()
+                        .collect::<Vec<_>>()
+                        .join(" ")
+                })
+            });
+        let name = if x.files.len() > 1 {
+            format!(
+                "{name} et {} autre{}",
+                x.files.len() - 1,
+                if x.files.len() > 2 { "s" } else { "" }
+            )
+        } else {
+            name
+        };
+        let left = pic.right() + 12.0;
         text_clip(
             &p,
-            q.left_center(),
+            pos2(left, pic.center().y - 9.0),
             Align2::LEFT_CENTER,
-            "Résumer, traduire : il faut une IA",
-            regular(13.0),
-            t.dim,
-            q.width() - 140.0,
-        );
-        if act(
-            ui,
-            q.with_min_x(q.right() - 128.0),
-            "Choisir une IA",
-            true,
-            cx,
-        ) {
-            cx.ask(Ask::Settings("Données"))
-        }
-        y += ROW;
-    } else if !jobs.is_empty() {
-        let hit = acts(
-            ui,
-            row(y),
-            &jobs.iter().map(|j| job(*j)).collect::<Vec<_>>(),
-            x.busy.is_none(),
-            cx,
-        );
-        if let Some(i) = hit {
-            desk::start(cx.s, jobs[i])
-        }
-        y += ROW;
-    }
-    // Ce qui vaut pour tout.
-    if let Some(f) = first {
-        match acts(ui, row(y), &["Copier", "Ouvrir", "Montrer"], false, cx) {
-            Some(0) => copy_files(&x.files, cx),
-            Some(1) => cx.s.act(Action::Open(f.clone())),
-            Some(2) => cx.s.act(Action::Reveal(f.clone())),
-            _ => {}
-        }
-    } else if let Some(s) = &x.text
-        && acts(ui, row(y), &["Copier"], false, cx).is_some()
-    {
-        copy(s, cx)
-    }
-    y += ROW;
-    // Ce que ça a donné.
-    if x.busy.is_none() && x.out.is_none() {
-        return;
-    }
-    hrule(&p, b.x_range(), y, &t);
-    y += 8.0;
-    if let Some(j) = x.busy {
-        text(
-            &p,
-            pos2(b.left(), y + 14.0),
-            Align2::LEFT_CENTER,
-            j.doing(),
+            &name,
             semi(13.0),
             t.text,
+            b.right() - left - 36.0,
         );
-        if j.needs_ai() {
-            let ai = cx.s.get().ai.clone();
-            text(
-                &p,
-                pos2(b.right(), y + 14.0),
-                Align2::RIGHT_CENTER,
-                if ai.here() {
-                    "Sur ce PC".into()
-                } else {
-                    format!("Envoyé à {}", ai.who.name())
-                },
-                regular(12.0),
-                t.dim,
-            );
+        text_clip(
+            &p,
+            pos2(left, pic.center().y + 10.0),
+            Align2::LEFT_CENTER,
+            &x.about,
+            regular(12.0),
+            t.dim,
+            b.right() - left - 36.0,
+        );
+        if icon_btn(
+            ui,
+            pos2(b.right() - 8.0, pic.center().y),
+            14.0,
+            ic::X,
+            &t,
+            "fermer",
+        )
+        .clicked()
+        {
+            cx.go(Open::None)
         }
-        // Une lueur qui passe : le travail avance, sans dire de combien.
-        let bar = Rect::from_min_size(pos2(b.left(), y + 32.0), vec2(b.width(), 3.0));
-        rr(&p, bar, FULL, t.raised);
-        let k = if pace().kind == Motion::Off {
-            0.5
-        } else {
-            ui.ctx().request_repaint_after_secs(0.033);
-            (cx.now / 1.6).fract() as f32
-        };
-        let m = lerp(bar.left() - 60.0..=bar.right() + 60.0, k);
-        let g = Rect::from_x_y_ranges(m - 60.0..=m + 60.0, bar.y_range()).intersect(bar);
-        if g.width() > 3.0 {
-            rr(&p, g, FULL, t.fill)
+        let mut y = r.top() + HEAD;
+
+        // Éditeur express de floutage directement dans l'encoche (tracé rectangle à la souris sur la capture).
+        if self.blurring
+            && x.what() == What::Images
+            && let Some(f) = first
+        {
+            let big_tex = cx
+                .img
+                .get(&format!("grand:{}", f.to_string_lossy()), 800)
+                .or(tex);
+            let canvas = Rect::from_min_size(pos2(b.left(), y), vec2(b.width(), 196.0));
+            rr(&p, canvas, R_CARD, t.surface);
+            let img_r = if let Some(ref i) = big_tex {
+                let sz = i.resolution_vec2();
+                let sc = (canvas.width() / sz.x.max(1.0)).min(canvas.height() / sz.y.max(1.0));
+                let draw_r = Rect::from_center_size(canvas.center(), sz * sc);
+                p.image(
+                    i.id(),
+                    draw_r,
+                    Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
+                    Color32::WHITE.gamma_multiply(ui.opacity()),
+                );
+                draw_r
+            } else {
+                canvas.shrink(8.0)
+            };
+            let resp = ui.interact(
+                img_r,
+                ui.scope_id().with("flou-zone"),
+                Sense::click_and_drag(),
+            );
+            if resp.hovered() {
+                ui.ctx().set_cursor_icon(CursorIcon::Crosshair);
+            }
+            let to_norm = |pt: Pos2| {
+                pos2(
+                    ((pt.x - img_r.left()) / img_r.width().max(1.0)).clamp(0.0, 1.0),
+                    ((pt.y - img_r.top()) / img_r.height().max(1.0)).clamp(0.0, 1.0),
+                )
+            };
+            if resp.drag_started()
+                && let Some(pt) = resp.interact_pointer_pos()
+            {
+                let n = to_norm(pt);
+                self.sel = Some((n, n));
+            } else if resp.dragged()
+                && let Some(pt) = resp.interact_pointer_pos()
+                && let Some((a, _)) = self.sel
+            {
+                self.sel = Some((a, to_norm(pt)));
+            }
+            let (a, z) = self.sel.unwrap_or((pos2(0.22, 0.32), pos2(0.78, 0.68)));
+            let sel_r = Rect::from_two_pos(
+                pos2(
+                    img_r.left() + a.x * img_r.width(),
+                    img_r.top() + a.y * img_r.height(),
+                ),
+                pos2(
+                    img_r.left() + z.x * img_r.width(),
+                    img_r.top() + z.y * img_r.height(),
+                ),
+            );
+            p.rect_filled(sel_r, CornerRadius::same(4), t.fill.gamma_multiply(0.32));
+            p.rect_stroke(
+                sel_r,
+                CornerRadius::same(4),
+                Stroke::new(1.5, t.fill),
+                StrokeKind::Inside,
+            );
+            let bar =
+                Rect::from_min_size(pos2(b.left(), canvas.bottom() + 8.0), vec2(b.width(), 32.0));
+            match acts(ui, bar, &["Appliquer le flou", "Annuler"], true, cx) {
+                Some(0) => {
+                    desk::blur_region(cx.s, [a.x, a.y, z.x, z.y]);
+                    self.blurring = false;
+                    self.sel = None;
+                }
+                Some(1) => {
+                    self.blurring = false;
+                    self.sel = None;
+                }
+                _ => {}
+            }
+            y = bar.bottom() + 8.0;
         }
-        return;
-    }
-    match x.out.as_ref() {
-        Some(Out::Bad(e)) => {
-            text(
-                &p,
-                pos2(b.left() + 9.0, y + 20.0),
-                Align2::CENTER_CENTER,
-                ic::INFO,
-                icon(18.0),
-                t.warn,
-            );
-            let g = p.layout(e.clone(), regular(13.0), t.text, b.width() - 32.0);
-            p.galley(
-                pos2(b.left() + 28.0, y + 20.0 - g.size().y.min(40.0) / 2.0),
-                g,
-                t.text,
-            );
-        }
-        Some(Out::Files(v, say)) => {
-            text(
-                &p,
-                pos2(b.left() + 9.0, y + 16.0),
-                Align2::CENTER_CENTER,
-                ic::CHECK,
-                icon(18.0),
-                t.accent,
-            );
-            let w = text(
-                &p,
-                pos2(b.right(), y + 16.0),
-                Align2::RIGHT_CENTER,
-                say,
-                regular(12.0),
-                t.dim,
-            );
-            let n = v
-                .first()
-                .and_then(|f| f.file_name())
-                .unwrap_or_default()
-                .to_string_lossy()
-                .into_owned();
+
+        let row = |y: f32| Rect::from_min_size(pos2(b.left(), y), vec2(b.width(), 32.0));
+        // Ce qu'on peut en faire.
+        let jobs = x.jobs();
+        let wants_ai = jobs.first().is_some_and(|j| j.needs_ai());
+        if wants_ai && !cx.s.get().ai.ready() {
+            let q = row(y);
             text_clip(
                 &p,
-                pos2(b.left() + 28.0, y + 16.0),
+                q.left_center(),
                 Align2::LEFT_CENTER,
-                &if v.len() > 1 {
-                    format!("{} images prêtes", v.len())
-                } else {
-                    n
-                },
-                semi(13.0),
-                t.text,
-                w.left() - b.left() - 40.0,
+                "Résumer, traduire : il faut une IA",
+                regular(13.0),
+                t.dim,
+                q.width() - 140.0,
             );
-            match acts(
+            if act(
                 ui,
-                row(y + 40.0),
-                &["Copier le résultat", "Ouvrir", "Montrer"],
+                q.with_min_x(q.right() - 128.0),
+                "Choisir une IA",
                 true,
                 cx,
             ) {
-                Some(0) => copy_files(v, cx),
-                Some(1) => {
-                    if let Some(f) = v.first() {
-                        cx.s.act(Action::Open(f.clone()))
-                    }
+                cx.ask(Ask::Settings("Données"))
+            }
+            y += ROW;
+        } else if !jobs.is_empty() {
+            let hit = acts(
+                ui,
+                row(y),
+                &jobs.iter().map(|j| job(*j)).collect::<Vec<_>>(),
+                x.busy.is_none(),
+                cx,
+            );
+            if let Some(i) = hit {
+                if jobs[i] == Job::Blur {
+                    self.blurring = !self.blurring;
+                    self.sel = None;
+                } else {
+                    desk::start(cx.s, jobs[i]);
                 }
-                Some(2) => {
-                    if let Some(f) = v.first() {
-                        cx.s.act(Action::Reveal(f.clone()))
-                    }
-                }
+            }
+            y += ROW;
+        }
+        // Ce qui vaut pour tout.
+        if let Some(f) = first {
+            match acts(ui, row(y), &["Copier", "Ouvrir", "Montrer"], false, cx) {
+                Some(0) => copy_files(&x.files, cx),
+                Some(1) => cx.s.act(Action::Open(f.clone())),
+                Some(2) => cx.s.act(Action::Reveal(f.clone())),
                 _ => {}
             }
+        } else if let Some(s) = &x.text
+            && acts(ui, row(y), &["Copier"], false, cx).is_some()
+        {
+            copy(s, cx)
         }
-        Some(Out::Text(say, s)) => {
-            title(&p, pos2(b.left(), y + 10.0), say, &t);
-            let q = Rect::from_min_max(pos2(b.left(), y + 26.0), pos2(b.right(), y + TEXT - 12.0));
-            let mut u = ui.new_child(UiBuilder::new().max_rect(q).id_salt("texte"));
-            u.set_clip_rect(ui.clip_rect().intersect(q));
-            ScrollArea::vertical()
-                .id_salt(x.n)
-                .auto_shrink([false, false])
-                .show(&mut u, |u| {
-                    u.add(
-                        Label::new(RichText::new(&**s).font(regular(13.0)).color(t.text))
-                            .wrap()
-                            .selectable(false),
-                    );
-                });
-            // Un texte lu dans une image se résume ou se traduit à son tour.
-            let more = x.what() == What::Images && cx.s.get().ai.ready();
-            let names: &[&str] = if more {
-                &["Copier ce texte", "Résumer", "Traduire"]
+        y += ROW;
+        // Ce que ça a donné.
+        if x.busy.is_none() && x.out.is_none() {
+            return;
+        }
+        hrule(&p, b.x_range(), y, &t);
+        y += 8.0;
+        if let Some(j) = x.busy {
+            text(
+                &p,
+                pos2(b.left(), y + 14.0),
+                Align2::LEFT_CENTER,
+                j.doing(),
+                semi(13.0),
+                t.text,
+            );
+            if j.needs_ai() {
+                let ai = cx.s.get().ai.clone();
+                text(
+                    &p,
+                    pos2(b.right(), y + 14.0),
+                    Align2::RIGHT_CENTER,
+                    if ai.here() {
+                        "Sur ce PC".into()
+                    } else {
+                        format!("Envoyé à {}", ai.who.name())
+                    },
+                    regular(12.0),
+                    t.dim,
+                );
+            }
+            // Une lueur qui passe : le travail avance, sans dire de combien.
+            let bar = Rect::from_min_size(pos2(b.left(), y + 32.0), vec2(b.width(), 3.0));
+            rr(&p, bar, FULL, t.raised);
+            let k = if pace().kind == Motion::Off {
+                0.5
             } else {
-                &["Copier ce texte"]
+                ui.ctx().request_repaint_after_secs(0.033);
+                (cx.now / 1.6).fract() as f32
             };
-            match acts(ui, row(y + TEXT - 8.0), names, true, cx) {
-                Some(0) => copy(s, cx),
-                Some(1) => desk::start(cx.s, Job::Sum),
-                Some(2) => desk::start(cx.s, Job::Translate),
-                _ => {}
+            let m = lerp(bar.left() - 60.0..=bar.right() + 60.0, k);
+            let g = Rect::from_x_y_ranges(m - 60.0..=m + 60.0, bar.y_range()).intersect(bar);
+            if g.width() > 3.0 {
+                rr(&p, g, FULL, t.fill)
             }
+            return;
         }
-        None => {}
+        match x.out.as_ref() {
+            Some(Out::Bad(e)) => {
+                text(
+                    &p,
+                    pos2(b.left() + 9.0, y + 20.0),
+                    Align2::CENTER_CENTER,
+                    ic::INFO,
+                    icon(18.0),
+                    t.warn,
+                );
+                let g = p.layout(e.clone(), regular(13.0), t.text, b.width() - 32.0);
+                p.galley(
+                    pos2(b.left() + 28.0, y + 20.0 - g.size().y.min(40.0) / 2.0),
+                    g,
+                    t.text,
+                );
+            }
+            Some(Out::Files(v, say)) => {
+                text(
+                    &p,
+                    pos2(b.left() + 9.0, y + 16.0),
+                    Align2::CENTER_CENTER,
+                    ic::CHECK,
+                    icon(18.0),
+                    t.accent,
+                );
+                let w = text(
+                    &p,
+                    pos2(b.right(), y + 16.0),
+                    Align2::RIGHT_CENTER,
+                    say,
+                    regular(12.0),
+                    t.dim,
+                );
+                let n = v
+                    .first()
+                    .and_then(|f| f.file_name())
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .into_owned();
+                text_clip(
+                    &p,
+                    pos2(b.left() + 28.0, y + 16.0),
+                    Align2::LEFT_CENTER,
+                    &if v.len() > 1 {
+                        format!("{} images prêtes", v.len())
+                    } else {
+                        n
+                    },
+                    semi(13.0),
+                    t.text,
+                    w.left() - b.left() - 40.0,
+                );
+                match acts(
+                    ui,
+                    row(y + 40.0),
+                    &["Copier le résultat", "Ouvrir", "Montrer"],
+                    true,
+                    cx,
+                ) {
+                    Some(0) => copy_files(v, cx),
+                    Some(1) => {
+                        if let Some(f) = v.first() {
+                            cx.s.act(Action::Open(f.clone()))
+                        }
+                    }
+                    Some(2) => {
+                        if let Some(f) = v.first() {
+                            cx.s.act(Action::Reveal(f.clone()))
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            Some(Out::Text(say, s)) => {
+                title(&p, pos2(b.left(), y + 10.0), say, &t);
+                let q =
+                    Rect::from_min_max(pos2(b.left(), y + 26.0), pos2(b.right(), y + TEXT - 12.0));
+                let mut u = ui.new_child(UiBuilder::new().max_rect(q).id_salt("texte"));
+                u.set_clip_rect(ui.clip_rect().intersect(q));
+                ScrollArea::vertical()
+                    .id_salt(x.n)
+                    .auto_shrink([false, false])
+                    .show(&mut u, |u| {
+                        u.add(
+                            Label::new(RichText::new(&**s).font(regular(13.0)).color(t.text))
+                                .wrap()
+                                .selectable(false),
+                        );
+                    });
+                // Un texte lu dans une image se résume ou se traduit à son tour.
+                let more = x.what() == What::Images && cx.s.get().ai.ready();
+                let names: &[&str] = if more {
+                    &["Copier ce texte", "Résumer", "Traduire"]
+                } else {
+                    &["Copier ce texte"]
+                };
+                match acts(ui, row(y + TEXT - 8.0), names, true, cx) {
+                    Some(0) => copy(s, cx),
+                    Some(1) => desk::start(cx.s, Job::Sum),
+                    Some(2) => desk::start(cx.s, Job::Translate),
+                    _ => {}
+                }
+            }
+            None => {}
+        }
     }
 }
 fn copy(s: &str, cx: &mut Cx) {

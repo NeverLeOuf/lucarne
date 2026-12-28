@@ -61,6 +61,7 @@ pub enum Job {
     Png,
     Webp,
     Read,
+    Blur,
     Sum,
     Translate,
 }
@@ -70,6 +71,7 @@ impl Job {
             Job::Light => "Compression…",
             Job::Png | Job::Webp => "Conversion…",
             Job::Read => "Lecture du texte…",
+            Job::Blur => "Floutage de la zone…",
             Job::Sum => "Résumé en cours…",
             Job::Translate => "Traduction en cours…",
         }
@@ -119,14 +121,18 @@ impl Shelf {
             What::Text => vec![Job::Sum, Job::Translate],
             What::Images => {
                 let all = |e: &str| self.files.iter().all(|f| ext(f) == e);
-                let mut v = vec![Job::Light];
+                let mut v = vec![];
+                if self.files.len() == 1 {
+                    v.push(Job::Blur);
+                }
+                v.push(Job::Read);
+                v.push(Job::Light);
                 if !all("png") {
                     v.push(Job::Png)
                 }
                 if !all("webp") {
                     v.push(Job::Webp)
                 }
-                v.push(Job::Read);
                 v
             }
         }
@@ -265,6 +271,108 @@ pub fn start(s: &S, job: Job) {
         crate::services::tidy();
     });
 }
+
+/// Floute de façon irréversible une zone sensible `[x0, y0, x1, y1]` (coordonnées 0..=1) sur la première image déposée.
+pub fn blur_region(s: &S, norm: [f32; 4]) {
+    let (n, file) = {
+        let mut d = s.get();
+        if d.shelf.busy.is_some() || d.shelf.files.is_empty() {
+            return;
+        }
+        let f = d.shelf.files[0].clone();
+        let x = Arc::make_mut(&mut d.shelf);
+        (x.busy, x.out) = (Some(Job::Blur), None);
+        (x.n, f)
+    };
+    let s = s.clone();
+    spawn("flouter", move || {
+        let out = crate::guard::catch(|| {
+            let mut shot = open(&file)?;
+            let mut rgba = shot.pixels.to_rgba8();
+            apply_mosaic_blur(&mut rgba, norm);
+            shot.pixels = DynamicImage::ImageRgba8(rgba);
+            let bytes = encode(&shot, ImageFormat::Png)?;
+            let saved = write(&file, "-floute", "png", &bytes)?;
+            Ok::<Out, String>(Out::Files(
+                vec![saved],
+                "Zone floutée · prête à partager".into(),
+            ))
+        })
+        .unwrap_or_else(|| Err("Floutage impossible sur cette image".into()));
+        let made = match &out {
+            Ok(Out::Files(v, _)) => v.clone(),
+            _ => vec![],
+        };
+        s.update(|d| {
+            for f in &made {
+                d.store.keep(f.clone());
+            }
+            if d.shelf.n == n {
+                let x = Arc::make_mut(&mut d.shelf);
+                (x.busy, x.out) = (None, Some(out.unwrap_or_else(Out::Bad)));
+            }
+            true
+        });
+        if !made.is_empty() {
+            s.toast("Zone floutée enregistrée à côté de l'original");
+        }
+        crate::services::tidy();
+    });
+}
+
+/// Mosaïque par blocs suivie d'un lissage local : protège durablement un mail, un token ou une clé API.
+pub(crate) fn apply_mosaic_blur(img: &mut image::RgbaImage, norm: [f32; 4]) {
+    let (w, h) = img.dimensions();
+    if w == 0 || h == 0 {
+        return;
+    }
+    let x0 = ((norm[0].min(norm[2]).clamp(0.0, 1.0)) * w as f32).floor() as u32;
+    let y0 = ((norm[1].min(norm[3]).clamp(0.0, 1.0)) * h as f32).floor() as u32;
+    let x1 = ((norm[0].max(norm[2]).clamp(0.0, 1.0)) * w as f32).ceil() as u32;
+    let y1 = ((norm[1].max(norm[3]).clamp(0.0, 1.0)) * h as f32).ceil() as u32;
+    let (x1, y1) = (x1.min(w), y1.min(h));
+    if x1 <= x0 || y1 <= y0 {
+        return;
+    }
+    let rw = x1 - x0;
+    let rh = y1 - y0;
+    let block = (rw.min(rh) / 8).clamp(10, 26);
+    let mut by = y0;
+    while by < y1 {
+        let ey = (by + block).min(y1);
+        let mut bx = x0;
+        while bx < x1 {
+            let ex = (bx + block).min(x1);
+            let (mut sr, mut sg, mut sb, mut sa, mut n) = (0u64, 0u64, 0u64, 0u64, 0u64);
+            for y in by..ey {
+                for x in bx..ex {
+                    let px = img.get_pixel(x, y).0;
+                    sr += px[0] as u64;
+                    sg += px[1] as u64;
+                    sb += px[2] as u64;
+                    sa += px[3] as u64;
+                    n += 1;
+                }
+            }
+            if let Some(d) = std::num::NonZeroU64::new(n) {
+                let d = d.get();
+                let avg = image::Rgba([
+                    (sr / d) as u8,
+                    (sg / d) as u8,
+                    (sb / d) as u8,
+                    (sa / d) as u8,
+                ]);
+                for y in by..ey {
+                    for x in bx..ex {
+                        img.put_pixel(x, y, avg);
+                    }
+                }
+            }
+            bx = ex;
+        }
+        by = ey;
+    }
+}
 fn work(job: Job, files: &[PathBuf], text: Option<&str>, brain: &ai::Ai) -> Result<Out, String> {
     match job {
         Job::Light => {
@@ -335,6 +443,7 @@ fn work(job: Job, files: &[PathBuf], text: Option<&str>, brain: &ai::Ai) -> Resu
                 Ok(Out::Text("Texte lu dans l'image", all.join("\n\n").into()))
             }
         }
+        Job::Blur => Err("Sélectionne la zone à flouter sur l'aperçu".into()),
         Job::Sum | Job::Translate => {
             let own;
             let t = match text {
@@ -779,10 +888,13 @@ mod tests {
             files: v.iter().map(PathBuf::from).collect(),
             ..Default::default()
         };
-        assert_eq!(of(&["a.PNG"]).jobs(), [Job::Light, Job::Webp, Job::Read]);
+        assert_eq!(
+            of(&["a.PNG"]).jobs(),
+            [Job::Blur, Job::Read, Job::Light, Job::Webp]
+        );
         assert_eq!(
             of(&["a.png", "b.jpg"]).jobs(),
-            [Job::Light, Job::Png, Job::Webp, Job::Read]
+            [Job::Read, Job::Light, Job::Png, Job::Webp]
         );
         assert_eq!(of(&["a.rs"]).jobs(), [Job::Sum, Job::Translate]);
         assert!(
@@ -844,5 +956,23 @@ mod tests {
             put(&s, &mut d, vec![], Some("  \n".into()));
         }
         assert_eq!(s.get().shelf.about, "2 mots", "un dépôt vide n'efface rien");
+    }
+    #[test]
+    fn floutage_zone_sensible() {
+        // Damier contrasté 40×40 : la moitié droite est floutée, la moitié gauche reste intacte.
+        let mut img = image::RgbaImage::new(40, 40);
+        for y in 0..40 {
+            for x in 0..40 {
+                let c = if (x + y) % 2 == 0 { 255 } else { 0 };
+                img.put_pixel(x, y, image::Rgba([c, c, c, 255]));
+            }
+        }
+        apply_mosaic_blur(&mut img, [0.5, 0.0, 1.0, 1.0]);
+        // Hors zone (gauche) : pixels inchangés.
+        assert_eq!(img.get_pixel(0, 0).0[0], 255);
+        assert_eq!(img.get_pixel(1, 0).0[0], 0);
+        // Dans la zone (droite) : moyenne autour de 127, plus de noir pur ni blanc pur.
+        let p = img.get_pixel(25, 15).0[0];
+        assert!((110..=145).contains(&p), "pixel flouté inattendu : {p}");
     }
 }

@@ -3185,8 +3185,11 @@ impl Tool for Files {
                 },
             );
         }
-        for p in &self.panes {
+        for p in &mut self.panes {
             p.nav.fetch_add(1, Relaxed);
+            p.img.clear_all();
+            p.list.clear();
+            p.raw.clear();
         }
     }
     fn input(&mut self, c: &Context, raw: &mut RawInput) {

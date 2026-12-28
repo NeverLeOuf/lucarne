@@ -1280,6 +1280,24 @@ impl Images {
             }
         }
     }
+    /// Libère les textures temporaires lourdes (captures, aperçus de fichiers, presse-papiers) dès que les panneaux se ferment.
+    pub fn prune_transient(&mut self) {
+        self.map.retain(|k, _| {
+            !(k.starts_with("file:") || k.starts_with("grand:") || k.starts_with("clip:"))
+        });
+        let mut g = self.q.0.lock().unwrap_or_else(|e| e.into_inner());
+        g.v.retain(|(k, _)| {
+            !(k.starts_with("file:") || k.starts_with("grand:") || k.starts_with("clip:"))
+        });
+    }
+    /// Libère tout le cache de textures à la fermeture d'un outil autonome (Fichiers, Photos).
+    pub fn clear_all(&mut self) {
+        self.map.clear();
+        self.mono.clear();
+        self.tint.clear();
+        self.lost.clear();
+        self.q.0.lock().unwrap_or_else(|e| e.into_inner()).v.clear();
+    }
     /// Couleur dominante d'une pochette.
     pub fn tint(&self, key: &str) -> Option<egui::Color32> {
         self.hues(key).map(|h| h[0])

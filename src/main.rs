@@ -2,6 +2,7 @@
 mod agendas;
 mod agents;
 mod ai;
+mod color;
 mod config;
 mod glass;
 mod guard;

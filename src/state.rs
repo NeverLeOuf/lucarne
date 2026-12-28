@@ -547,6 +547,7 @@ pub struct Data {
     pub mail: Arc<crate::mail::MailState>, // codes de connexion reçus par e-mail
     pub clips: VecDeque<ClipEntry>,
     pub share: Arc<crate::share::Share>, // échanges avec le téléphone
+    pub picked_color: Option<(u8, u8, u8)>, // dernière couleur capturée via /couleur
     pub own_copy: Option<String>,
     pub apps: Arc<Vec<App>>,
     pub index: Arc<Index>,
