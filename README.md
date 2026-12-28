@@ -612,8 +612,8 @@ ou un jeton gardé en clair dans `~/.config/lucarne/github.json`, lisible par to
 
 ## Limites connues
 
-- Agendas dans les deux sens (0.22.0) : ajout, suppression et retrait d'une fois dans une série essayés contre un vrai serveur d'agenda local (Radicale), **jamais encore avec un vrai
-  compte iCloud ni Google**. Un rendez-vous ne se modifie pas : supprime-le et recrée-le. Google : le mot de passe pour application n'a été essayé avec aucun compte et peut être
+- Agendas dans les deux sens (0.22.0) : ajout, suppression et retrait d'une fois dans une série essayés contre un vrai serveur d'agenda local (Radicale), pas encore confirmés avec
+  un vrai compte. La connexion à un vrai compte iCloud marche ; aucun compte Google n'a été essayé en écriture. Un rendez-vous ne se modifie pas : supprime-le et recrée-le. Google : le mot de passe pour application n'a été essayé avec aucun compte et peut être
   refusé, ou cesser de marcher un jour ; l'autorisation par le navigateur n'est pas activée dans les versions publiées ; seul l'agenda principal peut apparaître.
   Supprimer un rendez-vous où tu as invité du monde peut prévenir les invités. L'heure de fin ne se choisit pas encore.
 - Import de fichiers (0.22.0) : essayé avec des exports fabriqués ; 40 agendas par archive, 32 Mo chacun. Un `.zip` protégé par un mot de passe est ignoré.
