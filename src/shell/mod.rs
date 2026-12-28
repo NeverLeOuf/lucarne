@@ -23,6 +23,7 @@ mod desks;
 pub(crate) mod guide;
 mod headset;
 mod hub;
+mod launcher;
 mod monitor;
 mod music;
 mod net;
@@ -1182,6 +1183,12 @@ impl Shell {
                         self.toggle(Open::Search)
                     }
                 }
+                // Pendant l'accueil, la touche allume aussi les touches montrées.
+                Cmd::Launcher => {
+                    if !self.first_power() {
+                        self.toggle(Open::Launcher)
+                    }
+                }
                 Cmd::Clip => self.toggle(Open::Clip),
                 Cmd::Hub => {
                     self.toggle(Open::Hub);
@@ -1319,7 +1326,10 @@ impl Shell {
             .find(|w| w.active)
             .map(|w| w.id.clone());
         if act != self.active {
-            if self.modal() && act.is_some() && !matches!(self.open, Open::Search | Open::App) {
+            if self.modal()
+                && act.is_some()
+                && !matches!(self.open, Open::Search | Open::Launcher | Open::App)
+            {
                 self.set_open(Open::None)
             }
             self.active = act;

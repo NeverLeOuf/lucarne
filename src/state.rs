@@ -98,7 +98,8 @@ pub struct Store {
     pub stash: Vec<PathBuf>,
     pub timer: Option<Timer>,
     pub usage: HashMap<String, u32>,
-    pub favs: Vec<String>, // éléments en tête de la recherche vide : « app:… », « file:… »
+    pub recent: Vec<(String, i64)>, // « app:… », « file:… », et quand ; le dernier devant
+    pub favs: Vec<String>,          // éléments en tête de la recherche vide : « app:… », « file:… »
     pub aliases: HashMap<String, String>, // mot tapé -> élément
     pub picks: HashMap<String, String>, // début de frappe -> dernier élément choisi
     pub links: Vec<crate::launch::Link>,
@@ -117,6 +118,12 @@ impl Store {
             self.stash.insert(0, f)
         }
         self.stash.truncate(STASH);
+    }
+    /// Vient de s'ouvrir : le lanceur le montre dans ses récents.
+    pub fn opened(&mut self, key: String, at: i64) {
+        self.recent.retain(|r| r.0 != key);
+        self.recent.insert(0, (key, at));
+        self.recent.truncate(40);
     }
     pub fn used(&mut self, key: &str) {
         *self.usage.entry(key.into()).or_default() += 1;
@@ -392,6 +399,7 @@ pub struct Stats {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Cmd {
     Search,
+    Launcher, // la grille d'applications, sur la touche Super
     Switch,
     Clip,
     Hub,
@@ -415,8 +423,9 @@ pub enum Cmd {
     App(usize),         // n-ième icône de la barre
 }
 impl Cmd {
-    pub const ALL: [(&'static str, Cmd); 19] = [
+    pub const ALL: [(&'static str, Cmd); 20] = [
         ("search", Cmd::Search),
+        ("launcher", Cmd::Launcher),
         ("switch", Cmd::Switch),
         ("clip", Cmd::Clip),
         ("hub", Cmd::Hub),
@@ -452,6 +461,16 @@ impl Cmd {
             .find(|(n, _)| *n == s)
             .map(|(_, c)| c.clone())
     }
+}
+
+/// Une application ou un fichier qui vient de servir.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Recent {
+    pub key: String, // « app:… » ou « file:… »
+    pub name: String,
+    pub at: DateTime<Local>,
+    pub path: Option<PathBuf>, // rien pour une application
+    pub dir: bool,
 }
 
 /// Actions exécutées hors du thread d'interface.
@@ -504,7 +523,7 @@ pub enum Action {
     Fresh,                    // va sur un bureau vide
     Shots(Vec<String>),
     Kwin(&'static str),  // action de KWin
-    Power(&'static str), // promptShutDown | promptReboot | promptLogout
+    Power(&'static str), // promptShutDown | promptReboot | promptLogout ; reboot | shutdown sous Windows, sans rien demander
     NightLight,
     SystemSettings(&'static str),
 }

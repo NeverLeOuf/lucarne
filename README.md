@@ -28,13 +28,14 @@ Avec les sources : `./install.sh`, puis `lucarne`. `./install.sh --remove` défa
 
 | Raccourci | Windows | KDE |
 |---|---|---|
-| Recherche | Alt+Espace ou Win | Meta+Espace, ou Alt+Espace après `lucarne hotkey` |
+| Lanceur d'applications | Win | Meta, avec « Remplacer la barre de KDE » |
+| Recherche | Alt+Espace | Meta+Espace, ou Alt+Espace après `lucarne hotkey` |
 | Changer de fenêtre | Alt+Tab | Meta+Tab s'il est libre, sinon `lucarne switch` |
 | Presse-papiers | Win+V | Meta+V s'il est libre |
 | Application 1 à 9 | Win+1 à 9 (Windows) | Meta+1 à 9 s'il est libre, sinon Meta+Alt+1 à 9 |
 | Résultat 1 à 9 dans la recherche | Alt+1 à 9 | Alt+1 à 9 |
 
-Sur un autre bureau, associe un raccourci à `lucarne search`.
+Sur un autre bureau, associe un raccourci à `lucarne search` et un à `lucarne launcher`.
 
 ## Premier lancement
 
@@ -54,6 +55,19 @@ Il ne prend ni le clavier ni les clics d'à côté : on peut continuer à travai
 Ensuite, des **astuces** : une ligne au pied de la recherche, de l'encoche, des contrôles et du presse-papiers, et un mot de l'encoche la première
 fois que la barre s'efface. Faire le geste, ou la croix, la retire pour de bon ; sinon elle se tait après cinq fois. Réglages, Avancé, Données, « Astuces »
 les coupe toutes.
+
+## Le lanceur
+
+La touche **Meta** (Win sous Windows) ouvre une grille : tes applications épinglées et favorites, puis les applications et fichiers qui viennent de servir.
+La même touche la referme. « Toutes les applications » les range par ordre alphabétique. Sans la touche : clic droit sur la barre, « Toutes les applications ».
+
+- **Tape** pour filtrer les applications et les fichiers récents, Entrée ouvre. « Chercher partout » passe la frappe à la recherche, qui sait aussi calculer
+  et convertir : Alt+Espace reste sa porte directe.
+- **Au clavier** : flèches d'une case à l'autre, Ctrl+Entrée pour épingler ou retirer, Échap pour reculer d'un pas.
+- **Clic droit** : épingler, actions de l'application (nouvelle fenêtre…), montrer un fichier dans son dossier.
+- **En bas** : Verrouiller, Veille, Redémarrer, Éteindre. KDE demande avant les deux derniers ; sous Windows, un second clic confirme.
+
+Sous KDE, Meta appartient au menu de Plasma tant que « Remplacer la barre de KDE » est coupé ; elle lui revient dès qu'on le coupe.
 
 ## La recherche
 
@@ -374,7 +388,7 @@ panneau habituel. Si KWin refuse de donner les menus, Lucarne le dit et ne retir
 ### Remplacer la barre de KDE
 
 Réglages, « Remplacer la barre de KDE » : elle se range hors de l'écran et
-Lucarne reprend Meta et Meta+1 à 9. L'état d'origine est noté atomiquement dans `~/.local/share/lucarne/barre-kde.json` avant tout
+Lucarne reprend Meta (le lanceur) et Meta+1 à 9. L'état d'origine est noté atomiquement dans `~/.local/share/lucarne/barre-kde.json` avant tout
 changement ; il est remis immédiatement quand on coupe le réglage, avec `lucarne quit`, sur `SIGTERM`/`SIGINT`/`SIGQUIT` (même si l'affichage se fige), ou au lancement suivant après un arrêt brutal.
 Fermer le terminal qui a lancé Lucarne (`SIGHUP`) la détache proprement sans fermer la barre.
 Si Lucarne ne démarre plus : `lucarne kde` (qui débloque aussi tout panneau du bas resté réduit même si son identifiant Plasma a changé).
@@ -508,6 +522,7 @@ choisi peut garder ce texte un temps (30 jours avec Claude Opus 5.6, le modèle 
 `~/.config/lucarne/ia.json`, en clair mais lisible par toi seul sous Linux. Une image glissée depuis une page web peut être téléchargée depuis cette page.
 Une recherche web ouvre ton navigateur, rien ne part avant Entrée. Favoris, alias, textes gardés et choix appris restent
 dans `~/.local/share/lucarne/store.json` (en clair : n'y garde pas de mot de passe) ; « Oublier les choix appris » efface l'apprentissage.
+Le lanceur y garde aussi les quarante dernières ouvertures faites depuis Lucarne, effacées par la même commande, et lit sur place la liste des fichiers récents du bureau.
 
 Agents IA : tout reste sur le PC. Lucarne garde le nom de l'agent, son dossier, son état et ses quotas, jamais ce que vous vous écrivez. Elle ne modifie les réglages d'un
 agent que si tu le branches. GitHub : rien ne part tant qu'aucun dépôt n'est ajouté ; ensuite Lucarne demande leur état à `api.github.com`, avec le compte de l'outil `gh`
@@ -515,6 +530,9 @@ ou un jeton gardé en clair dans `~/.config/lucarne/github.json`, lisible par to
 
 ## Limites connues
 
+- Lanceur (0.18.0) : vérifié par tests et rendus hors écran, pas encore installé ni essayé sur un vrai KDE ou un vrai Windows. L'échange de la touche Meta avec
+  Plasma est essayé avec le vrai service de raccourcis de KDE (version 5) et un faux Plasma, sans presser la touche ; sous Windows, compilé seulement. Les applications récentes sont celles ouvertes depuis Lucarne. Les fichiers viennent de la liste partagée du bureau : une application qui n'y écrit pas n'y
+  paraît pas. Redémarrer et Éteindre demandent Plasma sous Linux.
 - AppImage : essayée dans un bureau Wayland sans écran (Sway), pas encore sur un vrai KDE ni avec CachyOS Package Installer, Gear Lever ou AM. PC 64 bits
   Intel ou AMD, glibc 2.35 au moins (Ubuntu 22.04, Debian 12, Fedora 36 et après).
 - Setup Windows : pose, remplacement pendant que la barre tourne et retrait essayés chez GitHub, sur Windows Server 2025. Le bouton « Installer » des réglages n'a pas encore

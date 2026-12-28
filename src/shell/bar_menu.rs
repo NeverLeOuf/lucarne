@@ -12,8 +12,8 @@ impl Default for BarMenu {
 
 impl Panel for BarMenu {
     fn size(&self, _: &Look) -> Vec2 {
-        // 4 actions (4×36) + filet (12) + 2 bascules (2×40) + filet (12) + Quitter (48) + marges (24)
-        vec2(272.0, 320.0)
+        // 5 actions (5×36) + filet (12) + 2 bascules (2×40) + filet (12) + Quitter (48) + marges (24)
+        vec2(272.0, 356.0)
     }
     fn from(&self) -> Option<Slot> {
         Some(self.anchor)
@@ -58,6 +58,12 @@ impl Panel for BarMenu {
         y += 36.0;
 
         let actions = [
+            (
+                ic::APP_WINDOW,
+                "Toutes les applications",
+                Open::Launcher,
+                "menu-lanceur",
+            ),
             (
                 ic::SLIDERS_HORIZONTAL,
                 "Contrôles rapides",
