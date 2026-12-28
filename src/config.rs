@@ -56,10 +56,10 @@ pub enum Style {
     #[default]
     #[serde(rename = "lucarne")]
     Lucarne,
-    /// La barre des menus en haut, le dock en bas.
+    /// La barre des menus en haut, un dock détaché en bas.
     #[serde(rename = "mac")]
     Mac,
-    /// L'état du PC en haut, une barre des tâches titrée en bas.
+    /// Tout sur une seule barre, en bas ou en haut.
     #[serde(rename = "pro")]
     Pro,
 }
@@ -69,23 +69,32 @@ impl Style {
         (
             Style::Lucarne,
             "Lucarne",
-            "Une encoche en haut, tes applications en bas. Le reste vient quand il sert.",
+            "Une encoche en haut, tes applications en bas. Les deux s'effacent devant une fenêtre et reviennent au bord.",
         ),
         (
             Style::Mac,
             "Façon Mac",
             if cfg!(target_os = "linux") {
-                "Une barre en haut avec les menus de l'application, un dock en bas."
+                "Les menus de l'application, l'encoche et l'état du PC sur une fine barre en haut ; un grand dock en bas."
             } else {
-                "Une barre en haut avec le nom de l'application, un dock en bas."
+                "Le nom de l'application, l'encoche et l'état du PC sur une fine barre en haut ; un grand dock en bas."
             },
         ),
         (
             Style::Pro,
-            "Barre des tâches",
-            "Chaque fenêtre avec son titre en bas, l'état du PC en haut.",
+            "Barre unique",
+            "Une seule barre : tes applications à gauche, l'heure au centre, l'état du PC à droite.",
         ),
     ];
+}
+/// Où se tient la barre unique.
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Edge {
+    #[default]
+    #[serde(rename = "bas")]
+    Bottom,
+    #[serde(rename = "haut")]
+    Top,
 }
 /// Quand une barre se montre.
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -110,14 +119,6 @@ pub enum Moves {
     Calm,
     #[serde(rename = "aucune")]
     Off,
-}
-/// Une mesure ou un rappel de la barre.
-#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Hash, Debug)]
-#[serde(rename_all = "lowercase")]
-pub enum Meter {
-    Cpu,
-    Ram,
-    Weather,
 }
 /// Une astuce montrée tant qu'on ne s'en est pas servi.
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
@@ -223,7 +224,8 @@ impl<'de> Deserialize<'de> for Colors {
 #[serde(default)]
 pub struct Config {
     pub style: Style,
-    pub mode: Show,      // la barre du bas
+    pub edge: Edge,      // de la barre unique
+    pub mode: Show,      // la barre du bas, ou la barre unique
     pub pill_mode: Show, // l'encoche, et ce qui l'entoure
     pub notch: bool,     // soudée au bord ; sinon, une pilule
     pub corner: bool,    // réseau, son, batterie et notifications en haut à droite
@@ -260,7 +262,8 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             style: Style::Lucarne,
-            mode: Show::Fixed,
+            edge: Edge::Bottom,
+            mode: Show::Dodge,
             pill_mode: Show::Dodge,
             notch: true,
             corner: true,
@@ -294,49 +297,96 @@ impl Default for Config {
         }
     }
 }
-/// Ce que la barre des tâches montre du PC, dans le coin gauche.
-pub const METERS: [Meter; 3] = [Meter::Cpu, Meter::Ram, Meter::Weather];
 impl Config {
-    /// Change de style. Le haut de l'écran appartient aux onglets : seules les barres qui y portent des informations y restent.
+    /// Change de style. Lucarne laisse l'écran entier aux fenêtres ; les deux autres portent des informations qu'on lit d'un
+    /// coup d'œil, elles restent.
     pub fn wear(&mut self, s: Style) {
         self.style = s;
-        self.mode = Show::Fixed;
-        self.pill_mode = if s == Style::Lucarne {
+        let show = if s == Style::Lucarne {
             Show::Dodge
         } else {
             Show::Fixed
         };
+        (self.mode, self.pill_mode) = (show, show);
     }
-    /// Le haut est une barre continue : l'encoche s'y fond au lieu d'y dessiner un deuxième fond.
+    /// L'encoche vit sur une barre continue.
     pub fn fused(&self) -> bool {
         self.style != Style::Lucarne
     }
-    /// L'heure vit à droite avec l'état du PC : l'encoche reste réservée aux activités en cours.
-    pub fn clock_in_status(&self) -> bool {
-        self.corner && self.fused()
+    /// Un dock détaché du bord, aux grandes icônes nues.
+    pub fn dock(&self) -> bool {
+        self.style == Style::Mac
     }
-    /// Une fenêtre, un bouton, avec son titre.
-    pub fn labels(&self) -> bool {
+    /// Tout tient sur une barre.
+    pub fn single(&self) -> bool {
         self.style == Style::Pro
+    }
+    /// L'encoche tient au bord de l'écran, au lieu de flotter.
+    pub fn welded(&self) -> bool {
+        match self.style {
+            Style::Lucarne => self.notch,
+            Style::Mac => true,
+            Style::Pro => false,
+        }
+    }
+    /// L'état du PC à droite : au choix avec l'encoche seule, toujours sur une barre continue.
+    pub fn corners(&self) -> bool {
+        self.corner || self.fused()
+    }
+    /// L'heure au bout de la barre des menus, là où un Mac la montre. Ailleurs, l'encoche la porte.
+    pub fn clock_in_status(&self) -> bool {
+        self.style == Style::Mac
     }
     /// Les menus de l'application active quittent sa fenêtre.
     pub fn app_menu(&self) -> bool {
         self.style == Style::Mac
     }
-    /// Les applications et leurs panneaux vivent en bas, le reste en haut. Une bulle suit l'îlot qui l'appelle : à lui de
-    /// répondre.
+    /// Les applications et leurs panneaux vivent en bas, le reste en haut ; la barre unique met tout du même côté. Une bulle
+    /// suit l'îlot qui l'appelle : à lui de répondre.
     pub fn low(&self, i: Slot) -> bool {
-        matches!(i, Slot::Dock | Slot::Bubble)
-    }
-    /// Hauteur des îlots de la barre, et de la bande qu'elle occupe.
-    pub fn bar_h(&self) -> f32 {
-        if self.labels() { 36.0 } else { 48.0 }
-    }
-    pub fn band(&self, low: bool) -> f32 {
-        if low {
-            self.bar_h() + 12.0
+        if self.single() {
+            self.edge == Edge::Bottom
         } else {
-            crate::shell::BAR
+            matches!(i, Slot::Dock | Slot::Bubble)
+        }
+    }
+    /// Quand se montre ce qui vit à ce bord.
+    pub fn show(&self, low: bool) -> Show {
+        if low || self.single() {
+            self.mode
+        } else {
+            self.pill_mode
+        }
+    }
+    /// Les îlots d'un bord : leur distance au bord de l'écran, et leur hauteur.
+    pub fn row(&self, low: bool) -> (f32, f32) {
+        match (self.style, low) {
+            (Style::Lucarne, true) => (6.0, 48.0),
+            (Style::Lucarne, false) => (6.0, 36.0),
+            (Style::Mac, true) => (8.0, 60.0),
+            (Style::Mac, false) => (0.0, 32.0),
+            (Style::Pro, _) => (0.0, 48.0),
+        }
+    }
+    /// L'encoche fermée, comptée de même : sur la barre unique, une capsule au milieu de sa hauteur.
+    pub fn pill_row(&self) -> (f32, f32) {
+        if self.single() {
+            (6.0, 36.0)
+        } else {
+            self.row(false)
+        }
+    }
+    /// Hauteur des applications.
+    pub fn bar_h(&self) -> f32 {
+        self.row(true).1
+    }
+    /// Ce qu'un bord occupe, marges comprises ; rien au bord opposé à la barre unique.
+    pub fn band(&self, low: bool) -> f32 {
+        let (y, h) = self.row(low);
+        if self.single() && low != self.low(Slot::Dock) {
+            0.0
+        } else {
+            2.0 * y + h
         }
     }
     /// Allure des animations. `still` : le système demande de les couper.
@@ -745,24 +795,30 @@ mod tests {
     /// Un style change la barre, jamais les goûts ; et il se montre tel qu'annoncé, d'où qu'on vienne.
     #[test]
     fn trois_styles() {
-        for (style, top) in [
-            (Style::Lucarne, Show::Dodge),
-            (Style::Mac, Show::Fixed),
-            (Style::Pro, Show::Fixed),
+        for (style, show, places) in [
+            (Style::Lucarne, Show::Dodge, [true, false, false, false]),
+            (Style::Mac, Show::Fixed, [true, false, false, false]),
+            (Style::Pro, Show::Fixed, [true; 4]),
         ] {
             let mut c = Config {
                 pinned: vec!["a".into()],
                 theme: Shade::Light,
                 zoom: 1.4,
                 city: "Lille".into(),
-                mode: Show::Dodge,
+                corner: false,
                 ..Default::default()
             };
             c.wear(style);
-            assert_eq!((c.style, c.mode, c.pill_mode), (style, Show::Fixed, top));
-            assert_eq!(Slot::FIXED.map(|n| c.low(n)), [true, false, false, false]);
+            assert_eq!((c.style, c.mode, c.pill_mode), (style, show, show));
+            assert_eq!(Slot::FIXED.map(|n| c.low(n)), places);
             assert_eq!(c.app_menu(), style == Style::Mac);
-            assert_eq!(c.labels(), style == Style::Pro);
+            assert!(!c.corner && c.corners() == (style != Style::Lucarne));
+            // Un seul bord occupé par la barre unique, celui qu'on a choisi.
+            for (edge, low) in [(Edge::Bottom, true), (Edge::Top, false)] {
+                c.edge = edge;
+                let empty = c.band(!low) == 0.0;
+                assert!(c.band(low) > 0.0 && empty == (style == Style::Pro));
+            }
             assert!(
                 c.pinned == ["a"] && c.theme == Shade::Light && c.zoom == 1.4 && c.city == "Lille"
             );
@@ -819,7 +875,7 @@ mod tests {
         let c = read(&json(
             r#"{"version":6,"mode":"flottante","palette":"nord","zoom":null,"font":"Comic Sans","city":"Lille","notch":false}"#,
         ));
-        assert!(c.mode == Show::Fixed && c.palette == Colors::Wall && c.zoom == 1.2);
+        assert!(c.mode == Show::Dodge && c.palette == Colors::Wall && c.zoom == 1.2);
         assert!(c.font == crate::fonts::Face::Inter && c.city == "Lille" && !c.notch);
     }
     #[test]

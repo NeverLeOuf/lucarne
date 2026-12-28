@@ -119,7 +119,11 @@ impl Island for Status {
 fn zones(p: &Painter, cx: &Look) -> Vec<(&'static str, &'static str, String, String, f32)> {
     let s = &cx.v.st;
     let mut v = vec![];
-    if !cx.v.cfg.corner {
+    // Sur une barre continue, chaque état est une icône à sa place, à distance égale : le volume se lit à son dessin, et son
+    // chiffre au survol.
+    let calm = cx.v.cfg.fused();
+    let one = |w: f32| if calm { 36.0 } else { w };
+    if !cx.v.cfg.corners() {
         return v;
     }
     let (g, net) = cx.v.net();
@@ -128,7 +132,7 @@ fn zones(p: &Painter, cx: &Look) -> Vec<(&'static str, &'static str, String, Str
         g,
         String::new(),
         format!("{net}\nClic : choisir un réseau"),
-        30.0,
+        one(30.0),
     ));
     if s.bt.is_some() {
         let (g, tip) = if let Some((n, b)) = &s.bt_dev {
@@ -142,7 +146,7 @@ fn zones(p: &Painter, cx: &Look) -> Vec<(&'static str, &'static str, String, Str
                 "Bluetooth désactivé\nClic : Bluetooth".into(),
             )
         };
-        v.push(("bluetooth", g, String::new(), tip, 28.0))
+        v.push(("bluetooth", g, String::new(), tip, one(28.0)))
     }
     if cx.v.awake {
         v.push((
@@ -150,7 +154,7 @@ fn zones(p: &Painter, cx: &Look) -> Vec<(&'static str, &'static str, String, Str
             ic::COFFEE,
             String::new(),
             "Le PC reste éveillé\nClic : les contrôles".into(),
-            28.0,
+            one(28.0),
         ))
     }
     if s.mic_muted {
@@ -159,7 +163,7 @@ fn zones(p: &Painter, cx: &Look) -> Vec<(&'static str, &'static str, String, Str
             ic::MICROPHONE_SLASH,
             String::new(),
             "Micro coupé\nClic : les contrôles".into(),
-            28.0,
+            one(28.0),
         ))
     }
     if let Some((b, ch)) = s.battery {
@@ -184,13 +188,22 @@ fn zones(p: &Painter, cx: &Look) -> Vec<(&'static str, &'static str, String, Str
         v.push((
             "son",
             vol_icon(s.vol, s.muted),
-            if s.muted {
+            if calm {
+                String::new()
+            } else if s.muted {
                 "Coupé".into()
             } else {
                 format!("{:.0} %", s.vol * 100.0)
             },
-            "Son\nClic : volume par application · Molette : régler".into(),
-            if s.muted { 74.0 } else { 68.0 },
+            format!(
+                "Son · {}\nClic : volume par application · Molette : régler",
+                if s.muted {
+                    "coupé".into()
+                } else {
+                    format!("{:.0} %", s.vol * 100.0)
+                }
+            ),
+            one(if s.muted { 74.0 } else { 68.0 }),
         ))
     }
     {
@@ -218,7 +231,7 @@ fn zones(p: &Painter, cx: &Look) -> Vec<(&'static str, &'static str, String, Str
             } else if n > 0 {
                 43.0
             } else {
-                30.0
+                one(30.0)
             },
         ));
     }

@@ -247,6 +247,14 @@ pub fn run(args: &[String]) -> Result<(), String> {
             })
             .to_vec()
     }
+    if args.iter().any(|a| a == "--notes") {
+        let v = [
+            "Courses\n- lait\n- pain complet",
+            "Idées pour le salon\nUn mur vert ?",
+            "Tailles de Léa",
+        ];
+        s.get().store.notes = Some(v.map(String::from).to_vec())
+    }
     let mouse = opt("--mouse=")
         .and_then(|m| m.split_once(','))
         .and_then(|(x, y)| Some(pos2(x.parse().ok()?, y.parse().ok()?)));
@@ -276,6 +284,10 @@ pub fn run(args: &[String]) -> Result<(), String> {
         });
         s.meter.put([0.95, 0.62, 0.78, 0.45, 0.3]);
         d.media_pos = (120.0, Some(Instant::now()));
+        if args.iter().any(|a| a == "--menus") {
+            let v = ["Fichier", "Édition", "Affichage", "Aller", "Outils", "Aide"];
+            d.titles = (1..).zip(v.map(String::from)).collect()
+        }
         if args.iter().any(|a| a == "--paroles") {
             d.cfg.lyrics = true;
             // Verlaine, dans le domaine public.

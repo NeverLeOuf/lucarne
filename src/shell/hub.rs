@@ -21,7 +21,11 @@ pub(super) struct Hub {
     pub month: Option<i32>,          // le mois est déplié, à tant de mois d'ici
     note: note::Note,                // ce qui est en train de s'écrire
     ink: bool,                       // elle a le clavier
-    memo: bool,                      // la note libre, à la place des tâches
+    #[cfg(test)]
+    pub spots: std::collections::HashMap<String, Pos2>, // où sont les boutons des notes
+    pub memo: bool,                  // les notes, à la place des tâches
+    page: usize,                     // celle qu'on lit
+    pen: bool,                       // elle prend le clavier dès qu'elle est là
     seen: Option<NaiveDate>,         // jour dont la liste s'est déjà placée
     line: rdv::Rdv,                  // supprimer, ou savoir pourquoi c'est impossible
     ticked: Option<(String, f64)>,   // tâche cochée, qui s'en va
@@ -88,6 +92,7 @@ impl Panel for Hub {
     }
     fn open(&mut self, cx: &mut Cx) {
         (self.day, self.month, self.memo, self.seen) = (None, None, false, None);
+        self.page = 0;
         self.note.close();
         self.tick(true, cx);
         crate::agendas::look(cx.s);
@@ -690,11 +695,11 @@ impl Hub {
             }
         ));
     }
-    /// Les tâches, ou la note : deux mots, et la lumière passe de l'un à l'autre.
+    /// Les tâches, ou les notes : deux mots, et la lumière passe de l'un à l'autre.
     fn aside(&mut self, ui: &mut Ui, p: &Painter, c: Rect, cx: &mut Cx) {
         let t = cx.t;
         let mut x = c.left() + 8.0;
-        for (i, name) in ["À faire", "Note"].into_iter().enumerate() {
+        for (i, name) in ["À faire", "Notes"].into_iter().enumerate() {
             let on = self.memo == (i == 1);
             let w = width(p, name, semi(12.0)) + 16.0;
             let q = Rect::from_min_size(pos2(x, c.top() + 8.0), vec2(w, 24.0));
@@ -716,7 +721,7 @@ impl Hub {
         }
         let list = Rect::from_min_max(c.min + vec2(8.0, 36.0), c.max - vec2(8.0, 0.0));
         if self.memo {
-            return self.sheet(ui, p, list, cx);
+            return self.notes(ui, p, c, list, cx);
         }
         let todo: Vec<Todo> = cx.v.todos.iter().filter(|t| !t.done).cloned().collect();
         if todo.len() > 3 {
@@ -752,9 +757,24 @@ impl Hub {
                 }
             });
     }
-    /// La note : du texte libre, gardé à mesure qu'il s'écrit.
-    fn sheet(&mut self, ui: &mut Ui, p: &Painter, r: Rect, cx: &mut Cx) {
+    /// Passe à une autre note. Celles qu'on a laissées vides s'en vont.
+    fn leaf(&mut self, ctx: &Context, to: usize, v: &mut Vec<String>) {
+        let mut at = 0;
+        self.page = v[..to.min(v.len())]
+            .iter()
+            .filter(|n| !n.trim().is_empty())
+            .count();
+        v.retain(|n| {
+            at += 1;
+            at - 1 == to || !n.trim().is_empty()
+        });
+        // Ctrl+Z dans l'une ne doit jamais y ramener les mots d'une autre.
+        TextEdit::store_state(ctx, Id::unique("note libre"), Default::default())
+    }
+    /// Les notes : du texte libre, gardé à mesure qu'il s'écrit. `c` : la carte, dont l'en-tête porte les boutons.
+    fn notes(&mut self, ui: &mut Ui, p: &Painter, c: Rect, r: Rect, cx: &mut Cx) {
         let t = cx.t;
+        self.ink = false;
         if cx.v.veil {
             text(
                 p,
@@ -770,9 +790,118 @@ impl Hub {
             }
             return;
         }
+        let mut all = cx.s.get().store.notes.clone().unwrap_or_default();
+        let was = all.clone();
+        self.page = self.page.min(all.len().saturating_sub(1));
+        let blank = all.get(self.page).is_none_or(|n| n.trim().is_empty());
+        // Les deux gestes, en toutes lettres, là où on les cherche.
+        let mut x = c.right() - 8.0;
+        #[cfg(test)]
+        let mut spots = std::collections::HashMap::new();
+        let mut button = |ui: &mut Ui, glyph: &str, s: &str, strong: bool| {
+            let w = width(p, s, semi(12.0)) + 36.0;
+            let q = Rect::from_min_size(pos2(x - w, c.top() + 8.0), vec2(w, 24.0));
+            x -= w + 4.0;
+            let (resp, h) = hot(ui, q, ("notes", s));
+            #[cfg(test)]
+            spots.insert(s.to_owned(), q.center());
+            let ink = if strong { t.accent } else { t.dim };
+            let back = if strong {
+                t.accent.gamma_multiply(0.14 + 0.12 * h)
+            } else {
+                t.raised.gamma_multiply(h)
+            };
+            rr(p, q, R_CTRL, back);
+            text(
+                p,
+                pos2(q.left() + 14.0, q.center().y),
+                Align2::CENTER_CENTER,
+                glyph,
+                icon(14.0),
+                ink,
+            );
+            text(
+                p,
+                pos2(q.left() + 26.0, q.center().y),
+                Align2::LEFT_CENTER,
+                s,
+                semi(12.0),
+                ink.lerp_to_gamma(t.text, if strong { 0.6 } else { h }),
+            );
+            resp.clicked()
+        };
+        let new = button(ui, ic::PLUS, "Nouvelle", true);
+        let gone = !blank && button(ui, ic::TRASH, "Supprimer", false);
+        #[cfg(test)]
+        {
+            self.spots = spots
+        }
+        if new {
+            if !blank {
+                all.insert(0, String::new());
+                self.leaf(ui.ctx(), 0, &mut all)
+            }
+            self.pen = true
+        }
+        if gone && self.page < all.len() {
+            let old = all.remove(self.page);
+            let to = self.page.min(all.len().saturating_sub(1));
+            let at = self.page;
+            self.leaf(ui.ctx(), to, &mut all);
+            ui.memory_mut(|m| m.surrender_focus(Id::unique("note libre")));
+            cx.s.offer("Note supprimée", crate::state::Back::Note(at, old))
+        }
+        // Une seule note n'a pas besoin de liste.
+        let mut r = r;
+        if all.len() > 1 {
+            let row = r.with_max_y(r.top() + 24.0);
+            r.min.y += 32.0;
+            let mut to = None;
+            let mut u = ui.new_child(UiBuilder::new().max_rect(row).id_salt("liste des notes"));
+            u.spacing_mut().item_spacing.x = 4.0;
+            ScrollArea::horizontal()
+                .scroll_bar_visibility(scroll_area::ScrollBarVisibility::AlwaysHidden)
+                .show(&mut u, |ui| {
+                    ui.horizontal(|ui| {
+                        for (i, n) in all.iter().enumerate() {
+                            let name = n.lines().map(str::trim).find(|l| !l.is_empty());
+                            let name = name.unwrap_or("Nouvelle note");
+                            let name: String = name.chars().take(40).collect();
+                            let w = width(p, &name, semi(12.0)).min(112.0) + 24.0;
+                            let (q, _) = ui.allocate_exact_size(vec2(w, 24.0), Sense::hover());
+                            let (resp, h) = hot(ui, q, ("une note", i));
+                            #[cfg(test)]
+                            self.spots.insert(name.clone(), q.center());
+                            let k = fade(ui.ctx(), resp.id.with("on"), i == self.page, 0.16);
+                            let back = t.raised.gamma_multiply((0.45 + 0.3 * h).max(k));
+                            rr(ui.painter(), q, FULL, back);
+                            text_clip(
+                                ui.painter(),
+                                pos2(q.left() + 12.0, q.center().y),
+                                Align2::LEFT_CENTER,
+                                &name,
+                                semi(12.0),
+                                t.dim.lerp_to_gamma(t.text, h.max(k)),
+                                w - 22.0,
+                            );
+                            if i == self.page && self.pen {
+                                ui.scroll_to_rect(q, None)
+                            }
+                            if resp.clicked() && i != self.page {
+                                to = Some(i)
+                            }
+                        }
+                    })
+                });
+            if let Some(i) = to {
+                self.leaf(ui.ctx(), i, &mut all);
+                self.pen = true
+            }
+        }
         rr(p, r, R_CTRL, t.surface);
-        let mut s = cx.s.get().store.note.clone().unwrap_or_default();
+        let mut s = all.get(self.page).cloned().unwrap_or_default();
         let id = Id::unique("note libre");
+        let pen = std::mem::take(&mut self.pen);
         let mut u = ui.new_child(UiBuilder::new().max_rect(r.shrink(8.0)).id_salt("note"));
         ScrollArea::vertical()
             .auto_shrink(false)
@@ -792,12 +921,21 @@ impl Hub {
                                 .color(t.dim),
                         ),
                 );
-                if e.changed() {
-                    cx.s.get().store.note = Some(s);
-                    cx.s.save_soon()
+                if pen {
+                    e.request_focus()
                 }
-                self.ink = e.has_focus()
+                if e.changed() {
+                    match all.get_mut(self.page) {
+                        Some(n) => *n = s,
+                        None => all = vec![s],
+                    }
+                }
+                self.ink = e.has_focus() || pen
             });
+        if all != was {
+            cx.s.get().store.notes = Some(all);
+            cx.s.save_soon()
+        }
     }
     fn todo(&mut self, ui: &mut Ui, q: Rect, i: usize, td: &Todo, cx: &mut Cx) {
         let t = cx.t;

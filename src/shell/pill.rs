@@ -507,8 +507,8 @@ impl Island for Pill {
     fn draw(&mut self, ui: &mut Ui, r: Rect, cx: &mut Cx) {
         // Alignement vertical strict avec les îlots latéraux : quand l'encoche est soudée au bord haut (42 px),
         // son contenu vit dans les 36 px du bas (même ligne centrale y = 24 px que gauche et droite).
-        let band = if cx.notched && !cx.low(Slot::Pill) && r.height() > H + 1.0 {
-            Rect::from_min_max(pos2(r.left(), r.bottom() - H), r.max)
+        let band = if cx.notched && r.height() > cx.v.cfg.pill_row().1 {
+            r.with_min_y(r.bottom() - cx.v.cfg.pill_row().1)
         } else {
             r
         };
@@ -1419,7 +1419,7 @@ fn cells(p: &Painter, cx: &Look, seen: &agents::Seen) -> Vec<(Cell, f32)> {
         ))
     }
     // Réseau et son dans l'encoche seulement si tous les boutons y vivent.
-    if !c.corner {
+    if !c.corners() {
         v.push((Cell::Controls, 72.0))
     }
     let playing = cx.v.media.as_ref().is_some_and(|m| m.playing);

@@ -139,8 +139,6 @@ const PARTS: [&str; 5] = ["Barre", "Apparence", "Agendas", "Services", "Système
 enum Bit {
     Notch,
     Apps,
-    Titles,
-    Words,
     Menus,
     Buttons,
 }
@@ -160,7 +158,7 @@ fn backdrop(p: &Painter, s: Rect, t: &Theme) {
     wash(p, s, 10.0, a, b);
 }
 /// Les morceaux de chaque style : lesquels, où (0 à gauche, 1 à droite), et si c'est en haut.
-fn bits(s: Style) -> &'static [(Bit, f32, bool)] {
+fn bits(s: Style, edge: Edge) -> &'static [(Bit, f32, bool)] {
     match s {
         Style::Lucarne => &[
             (Bit::Notch, 0.5, true),
@@ -173,16 +171,20 @@ fn bits(s: Style) -> &'static [(Bit, f32, bool)] {
             (Bit::Buttons, 1.0, true),
             (Bit::Apps, 0.5, false),
         ],
-        Style::Pro => &[
-            (Bit::Words, 0.0, true),
+        Style::Pro if edge == Edge::Top => &[
+            (Bit::Apps, 0.0, true),
             (Bit::Notch, 0.5, true),
             (Bit::Buttons, 1.0, true),
-            (Bit::Titles, 0.5, false),
+        ],
+        Style::Pro => &[
+            (Bit::Apps, 0.0, false),
+            (Bit::Notch, 0.5, false),
+            (Bit::Buttons, 1.0, false),
         ],
     }
 }
 /// Bureau miniature : fond, fenêtre, et les morceaux de la barre à leur place.
-fn desk(p: &Painter, s: Rect, t: &Theme, style: Style) {
+fn desk(p: &Painter, s: Rect, t: &Theme, style: Style, edge: Edge) {
     backdrop(p, s, t);
     let k = (s.width() / 160.0).clamp(0.7, 1.4);
     let win = Rect::from_center_size(s.center(), vec2(s.width() * 0.5, s.height() * 0.44));
@@ -215,12 +217,45 @@ fn desk(p: &Painter, s: Rect, t: &Theme, style: Style) {
     } else {
         Color32::from_black_alpha(150)
     };
-    for &(b, x, top) in bits(style) {
+    // La barre continue : fine en haut façon Mac, plus haute quand elle porte tout.
+    let mac = style == Style::Mac;
+    let strip = match style {
+        Style::Lucarne => 0.0,
+        Style::Mac => 7.0 * k,
+        Style::Pro => 12.0 * k,
+    };
+    let high = mac || edge == Edge::Top;
+    if strip > 0.0 {
+        let r = if high {
+            s.with_max_y(s.top() + strip)
+        } else {
+            s.with_min_y(s.bottom() - strip)
+        };
+        let c = R_CTRL as u8;
+        let round = if high {
+            CornerRadius {
+                nw: c,
+                ne: c,
+                ..CornerRadius::ZERO
+            }
+        } else {
+            CornerRadius {
+                sw: c,
+                se: c,
+                ..CornerRadius::ZERO
+            }
+        };
+        p.rect_filled(r, round, glass);
+    }
+    for &(b, x, top) in bits(style, edge) {
+        let on = strip > 0.0 && top == high;
         let (w, h) = match b {
+            Bit::Notch if mac => (30.0, 7.0),
+            Bit::Notch if on => (30.0, 7.0),
             Bit::Notch => (34.0, 9.0),
+            Bit::Apps if mac => (62.0, 14.0),
+            Bit::Apps if on => (46.0, 10.0),
             Bit::Apps => (50.0, 11.0),
-            Bit::Titles => (112.0, 9.0),
-            Bit::Words => (30.0, 8.0),
             Bit::Menus => (40.0, 8.0),
             Bit::Buttons => (24.0, 8.0),
         };
@@ -232,7 +267,13 @@ fn desk(p: &Painter, s: Rect, t: &Theme, style: Style) {
         } else {
             s.center().x
         };
-        let y = if top {
+        let y = if on {
+            if high {
+                s.top() + strip / 2.0
+            } else {
+                s.bottom() - strip / 2.0
+            }
+        } else if top {
             if matches!(b, Bit::Notch) {
                 s.top() + h / 2.0
             } else {
@@ -274,6 +315,10 @@ fn desk(p: &Painter, s: Rect, t: &Theme, style: Style) {
             )
         };
         match b {
+            Bit::Notch if on && !mac => {
+                rr(p, r, FULL, ink.gamma_multiply(0.22));
+                line(cx, w * 0.45)
+            }
             Bit::Notch => {
                 p.rect_filled(
                     r,
@@ -293,34 +338,20 @@ fn desk(p: &Painter, s: Rect, t: &Theme, style: Style) {
                 )
             }
             Bit::Apps => {
-                rr(p, r, h / 2.0, glass);
+                if !on {
+                    rr(p, r, if mac { 4.0 * k } else { h / 2.0 }, glass)
+                }
                 dots(cx, 5, &app)
             }
-            Bit::Titles => {
-                rr(p, r, h / 2.0, glass);
-                for i in 0..4 {
-                    let x = r.left() + (9.0 + i as f32 * 26.0) * k;
-                    rr(
-                        p,
-                        Rect::from_center_size(pos2(x, y), Vec2::splat(5.0 * k)),
-                        1.8,
-                        app(i),
-                    );
-                    line(x + 10.0 * k, 11.0 * k)
-                }
-            }
-            Bit::Words => {
-                rr(p, r, h / 2.0, glass);
-                line(cx, w * 0.62)
-            }
             Bit::Buttons => {
-                rr(p, r, h / 2.0, glass);
+                if !on {
+                    rr(p, r, h / 2.0, glass)
+                }
                 for i in -1..=1 {
                     p.circle_filled(pos2(cx + i as f32 * 6.0 * k, y), 1.6 * k, ink);
                 }
             }
             Bit::Menus => {
-                rr(p, r, h / 2.0, glass);
                 for (x, w) in [(-11.0, 10.0), (1.0, 7.0), (12.0, 8.0)] {
                     line(cx + x * k, w * k)
                 }
@@ -386,7 +417,7 @@ fn style_tiles(ui: &mut Ui, t: &Theme, art: &Theme, c: &mut Config) {
                         q.min + vec2(8.0, 8.0),
                         pos2(q.right() - 8.0, q.bottom() - 30.0),
                     );
-                    desk(p, q, art, i)
+                    desk(p, q, art, i, c.edge)
                 },
             );
             if r.hovered() {
@@ -429,8 +460,8 @@ fn shade_tiles(ui: &mut Ui, t: &Theme, seed: Seed, c: &mut Config) {
                         )
                     };
                     match s {
-                        Shade::Light => desk(p, q, &look(false), c.style),
-                        Shade::Dark => desk(p, q, &look(true), c.style),
+                        Shade::Light => desk(p, q, &look(false), c.style, c.edge),
+                        Shade::Dark => desk(p, q, &look(true), c.style, c.edge),
                         // Une moitié de chaque : le jour à gauche, la nuit à droite.
                         Shade::Auto => {
                             for dark in [false, true] {
@@ -446,6 +477,7 @@ fn shade_tiles(ui: &mut Ui, t: &Theme, seed: Seed, c: &mut Config) {
                                     q,
                                     &look(dark),
                                     c.style,
+                                    c.edge,
                                 )
                             }
                         }
@@ -743,9 +775,9 @@ impl Settings {
                     t,
                     title,
                     if *m == Show::Fixed {
-                        "Elle ne s'efface que devant un plein écran."
+                        "Ne s'efface que devant un plein écran."
                     } else {
-                        "Elle s'efface devant une fenêtre ; pousse la souris contre le bord pour la revoir."
+                        "S'efface devant une fenêtre ; pousse la souris contre le bord pour l'appeler."
                     },
                     |ui| {
                         let mut on = *m == Show::Fixed;
@@ -755,13 +787,31 @@ impl Settings {
                     },
                 )
             };
-            fixed(ui, &mut self.c.mode, "Barre du bas toujours visible");
-            let top = if self.c.fused() {
-                "Barre du haut toujours visible"
+            if self.c.single() {
+                line(
+                    ui,
+                    t,
+                    "Place",
+                    "La barre entière change de bord, ses panneaux avec elle.",
+                    |ui| {
+                        let e = self.c.edge;
+                        let of = [Edge::Bottom, Edge::Top];
+                        let opts = [("En bas", e == of[0]), ("En haut", e == of[1])];
+                        if let Some(i) = choice(ui, t, &opts) {
+                            self.c.edge = of[i]
+                        }
+                    },
+                );
+                fixed(ui, &mut self.c.mode, "Barre toujours visible")
             } else {
-                "Encoche toujours visible"
-            };
-            fixed(ui, &mut self.c.pill_mode, top);
+                let (low, top) = if self.c.fused() {
+                    ("Dock toujours visible", "Barre du haut toujours visible")
+                } else {
+                    ("Barre du bas toujours visible", "Encoche toujours visible")
+                };
+                fixed(ui, &mut self.c.mode, low);
+                fixed(ui, &mut self.c.pill_mode, top)
+            }
             if !self.c.fused() {
                 line(
                     ui,
@@ -776,15 +826,17 @@ impl Settings {
                     },
                 );
             }
-            line(
-                ui,
-                t,
-                "Réseau, son et batterie en haut à droite",
-                "Sans eux, tout reste à portée dans l'encoche, onglet Contrôles.",
-                |ui| {
-                    toggle(ui, &mut self.c.corner, t);
-                },
-            );
+            if !self.c.fused() {
+                line(
+                    ui,
+                    t,
+                    "Réseau, son et batterie en haut à droite",
+                    "Sans eux, tout reste à portée dans l'encoche, onglet Contrôles.",
+                    |ui| {
+                        toggle(ui, &mut self.c.corner, t);
+                    },
+                );
+            }
             line(
                 ui,
                 t,

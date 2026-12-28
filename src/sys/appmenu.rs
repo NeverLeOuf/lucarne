@@ -16,6 +16,8 @@ use wayland_protocols_plasma::plasma_window_management::client::{
 const VIEW: &str = "org.kde.kappmenuview";
 
 pub fn start(s: &S) {
+    let c = s.clone();
+    spawn("titres-menus", move || titles(c));
     let s = s.clone();
     spawn("menus", move || {
         // `ready` : KWin nous montre ses fenêtres. Sans cela, se déclarer viderait les fenêtres de leurs menus pour rien.
@@ -51,6 +53,59 @@ pub fn start(s: &S) {
             s.pause(Duration::from_secs(3600), |d| d.cfg.app_menu() != on);
         }
     });
+}
+
+/// Les titres des menus de la fenêtre au premier plan, relus quand elle change. La barre qui prend le clavier ne compte
+/// pas : la dernière fenêtre active reste la bonne.
+fn titles(s: S) {
+    let front = |d: &Data| {
+        d.windows
+            .iter()
+            .find(|w| w.active)
+            .map(|w| key(&w.id))
+            .filter(|_| d.cfg.app_menu())
+    };
+    let mut was: Option<(String, Option<(String, String)>)> = None;
+    loop {
+        let now = {
+            let d = s.get();
+            if d.cfg.app_menu() {
+                front(&d)
+                    .map(|k| {
+                        let at = d.app_menus.get(&k).cloned();
+                        (k, at)
+                    })
+                    .or_else(|| was.clone())
+            } else {
+                None
+            }
+        };
+        if now != was {
+            let at = now.as_ref().and_then(|n| n.1.clone());
+            // Une application qui démarre publie parfois son menu avant de l'avoir rempli : un second essai suffit.
+            let mut v = at.as_ref().map(super::tray::titles).unwrap_or_default();
+            if v.is_empty() && at.is_some() {
+                std::thread::sleep(Duration::from_millis(600));
+                v = at.as_ref().map(super::tray::titles).unwrap_or_default()
+            }
+            s.update(|d| {
+                let c = d.titles != v;
+                d.titles = v;
+                c
+            });
+            was = now;
+            continue;
+        }
+        s.pause(Duration::from_secs(3600), |d| {
+            if !d.cfg.app_menu() {
+                return was.is_some();
+            }
+            front(d).is_some_and(|k| {
+                was.as_ref()
+                    .is_none_or(|w| w.0 != k || w.1.as_ref() != d.app_menus.get(&k))
+            })
+        })
+    }
 }
 
 struct St(S);

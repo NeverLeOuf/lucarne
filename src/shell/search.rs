@@ -1018,7 +1018,7 @@ impl Search {
     }
     fn front_rows(cx: &Look) -> Vec<Item> {
         let Some(it) =
-            cx.v.dock(false)
+            cx.v.dock()
                 .into_iter()
                 .find(|i| i.wins.iter().any(|w| w.id == cx.v.front))
         else {

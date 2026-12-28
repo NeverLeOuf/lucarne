@@ -216,7 +216,7 @@ fn run(s: &S, a: Action) {
         Action::Note(t) => {
             s.get().store.jot(&t);
             s.save_store();
-            s.toast("Ajouté à ta note, dans la Journée");
+            s.toast("Noté : c'est dans la Journée, onglet Notes");
             Ok(())
         }
         Action::CopyImage(p) => sys::copy_image(&p),
@@ -679,7 +679,7 @@ fn stats(s: &S) {
     let mut gpu = crate::sys::probe::Gpu::default();
     const CPU: [&str; 4] = ["Tctl", "Package", "CPU", "Tdie"];
     let (mut last, mut disk_at, mut temp_at) = (Instant::now(), None::<Instant>, None::<Instant>);
-    let (mut level, mut fresh, mut said, mut hot) = (1u8, true, String::new(), 0u8);
+    let (mut level, mut fresh, mut hot) = (1u8, true, 0u8);
     loop {
         // Personne ne regarde : un coup d'œil toutes les dix secondes, juste pour les alertes.
         let nap = match level {
@@ -811,15 +811,7 @@ fn stats(s: &S) {
             }
             let new_alert = st.alert != alert;
             st.alert = alert;
-            // Dans la barre, on ne redessine que si un chiffre affiché change.
-            let on = |f: &dyn Fn() -> String| {
-                if d.cfg.labels() { f() } else { String::new() }
-            };
-            let pct = |v: f32| format!("{:.0}", v * 100.0);
-            let now = [on(&|| pct(sy.global_cpu_usage() / 100.0)), on(&|| pct(ram))].join(" ");
-            let c = now != said;
-            said = now;
-            c || new_alert || level == 2
+            new_alert || level == 2
         });
         if left {
             tidy()

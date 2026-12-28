@@ -95,9 +95,10 @@ pub fn start(s: &S) {
         let key = |g: &Config, zen: bool, on: &[String]| {
             (
                 format!(
-                    "{} {:?} {} {:?} {:?}",
+                    "{} {:?} {:?} {} {:?} {:?}",
                     g.zoom(),
                     g.style,
+                    g.edge,
                     g.corner,
                     g.mode,
                     g.pill_mode
@@ -409,7 +410,7 @@ pub fn tray_menu(s: &S, id: &str, path: &str) -> Result<(), String> {
     )
     .ok_or("menu absent")?;
     let _ = p.call_method("AboutToShow", &(0i32,));
-    let mut v = layout(&p)?;
+    let mut v = layout(&p, -1)?;
     // Beaucoup d'applications ne remplissent un sous-menu qu'au moment de l'ouvrir : on les prévient, puis on relit.
     // Deux tours : les menus, puis les listes qu'ils contiennent (fichiers récents…).
     fn asleep(v: &[MenuItem], top: bool, out: &mut Vec<i32>) {
@@ -436,7 +437,7 @@ pub fn tray_menu(s: &S, id: &str, path: &str) -> Result<(), String> {
         if !again {
             break;
         }
-        v = layout(&p)?;
+        v = layout(&p, -1)?;
     }
     tidy(&mut v);
     s.update(|d| {
@@ -445,13 +446,26 @@ pub fn tray_menu(s: &S, id: &str, path: &str) -> Result<(), String> {
     });
     Ok(())
 }
-fn layout(p: &zbus::blocking::Proxy) -> Result<Vec<MenuItem>, String> {
+/// Les titres d'une barre de menus, sans ce qu'ils contiennent.
+pub(super) fn titles((dest, path): &(String, String)) -> Vec<(i32, String)> {
+    session()
+        .and_then(|c| proxy(c, dest, path, MENU))
+        .and_then(|p| layout(&p, 1).ok())
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|m| !m.sep && m.enabled && !m.label.is_empty())
+        .map(|m| (m.id, m.label))
+        .take(12)
+        .collect()
+}
+/// `deep` : combien d'étages, -1 pour tous.
+fn layout(p: &zbus::blocking::Proxy, deep: i32) -> Result<Vec<MenuItem>, String> {
     let r = p
         .call_method(
             "GetLayout",
             &(
                 0i32,
-                -1i32,
+                deep,
                 &[
                     "type",
                     "label",

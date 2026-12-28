@@ -64,7 +64,6 @@ use {
 };
 
 pub const HEIGHT: f32 = 720.0;
-pub const BAR: f32 = 48.0;
 const Y: f32 = 6.0;
 const H: f32 = 36.0;
 const M: f32 = 10.0;
@@ -147,11 +146,11 @@ struct Vis {
     grace: f64,
 }
 
-/// Ce que montre l'îlot de gauche : le nom de l'application au premier plan, un widget modulaire, ou une mesure.
+/// Ce que montre l'îlot de gauche : le nom de l'application au premier plan, puis ses menus.
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Word {
     Front,
-    Meter(Meter),
+    Menu(i32),
 }
 
 /// Instantané de l'état partagé, pris une fois par image.
@@ -165,6 +164,7 @@ pub(crate) struct View {
     windows: Vec<Win>,
     tray: Vec<Tray>,
     menu: Option<(String, Vec<MenuItem>)>,
+    titles: Vec<(i32, String)>, // les menus de l'application au premier plan
     badges: std::collections::HashMap<String, Badge>,
     desks: Vec<(String, String, bool)>,
     streams: Vec<Stream>,
@@ -416,14 +416,11 @@ impl Shell {
         }
         // Barre cachée : deux pixels au bord suffisent à la rappeler.
         // KWin s'en charge s'il le peut : aucun clic volé aux onglets d'un navigateur.
-        for (g, i) in [(Band::Main, Slot::Dock), (Band::Top, Slot::Pill)] {
+        for (g, low) in [(Band::Main, true), (Band::Top, false)] {
             if (self.vis[g].hidden && (!self.v.edge_kwin || self.staged().is_some()))
                 || self.vis[g].summoned
             {
-                v.push(self.on(
-                    Rect::from_min_size(Pos2::ZERO, vec2(16000.0, 3.0)),
-                    self.low(i),
-                ))
+                v.push(self.on(Rect::from_min_size(Pos2::ZERO, vec2(16000.0, 3.0)), low))
             }
         }
         v.extend(self.strips().into_iter().map(|(r, low)| self.on(r, low)));
@@ -453,7 +450,7 @@ impl Shell {
                 None
             })
             .unwrap_or(Slot::Status);
-        if from == Slot::Status && !self.v.cfg.corner {
+        if from == Slot::Status && !self.v.cfg.corners() {
             Slot::Pill
         } else {
             from
@@ -466,35 +463,34 @@ impl Shell {
     fn vis_of(&self, i: Slot) -> &Vis {
         &self.vis[self.side(self.low(i))]
     }
-    /// Hauteur des îlots d'un bord : seule la barre des tâches peut être épaisse.
-    fn row_h(&self, low: bool) -> f32 {
-        if self.side(low) == Band::Top {
-            H
-        } else {
-            self.v.bar_h()
-        }
-    }
     /// Bande occupée par les îlots d'un bord, marges comprises.
     fn band(&self, low: bool) -> f32 {
-        self.row_h(low) + 12.0
+        self.v.cfg.band(low)
     }
-    /// Le bandeau continu du haut, quand le style en a un : l'encoche et les coins s'y fondent. En bas, le dock flotte.
+    /// La barre continue, quand le style en a une : ce qui vit à ce bord s'y pose sans fond à soi.
     fn strips(&self) -> Vec<(Rect, bool)> {
-        let y = self.body[Slot::Meters].rect.rect().top() - Y;
-        if !self.v.cfg.fused() || y <= -self.band(false) {
+        if !self.v.cfg.fused() {
             return vec![];
         }
-        let r = Rect::from_min_size(pos2(0.0, y), vec2(self.width, self.band(false)));
-        vec![(r, false)]
+        let low = self.v.cfg.low(Slot::Pill);
+        let y = self.body[Slot::Status].rect.rect().top() - self.v.cfg.row(low).0;
+        if y <= -self.band(low) {
+            return vec![];
+        }
+        let r = Rect::from_min_size(pos2(0.0, y), vec2(self.width, self.band(low)));
+        vec![(r, low)]
     }
     /// D'où sort la bulle d'un panneau.
     fn pop_x(&self, o: Open) -> f32 {
         match o {
+            Open::App if self.pieces.app.top => {
+                self.pieces.meters.x_of(None).unwrap_or(M) + self.panel_size(o).x / 2.0
+            }
             Open::App => {
                 let r = self.body[Slot::Dock].rect.rect();
                 self.pieces
                     .dock
-                    .middle(&self.pieces.app.key, &self.v)
+                    .middle(&self.pieces.app.key)
                     .map_or(r.center().x, |x| r.left() + x)
             }
             // Au-dessus des points, à droite des icônes.
@@ -506,8 +502,10 @@ impl Shell {
                     r.center().x
                 }
             }
+            // Le menu tombe sous son titre, bord gauche contre bord gauche.
             Open::Tray if self.pieces.tray.app.is_some() => {
-                self.body[Slot::Meters].rect.rect().left() + 150.0
+                let at = self.pieces.meters.x_of(self.pieces.tray.root());
+                at.unwrap_or(M) + tray::WIDE / 2.0
             }
             Open::Net => self
                 .pieces
@@ -553,11 +551,12 @@ impl Shell {
             return (false, false);
         }
         let c = &self.v.cfg;
-        (c.mode == Show::Fixed, c.pill_mode == Show::Fixed)
+        let kept = |low| c.band(low) > 0.0 && c.show(low) == Show::Fixed;
+        (kept(true), kept(false))
     }
     /// La pilule prend la forme d'une encoche soudée au bord.
     pub fn notched(&self) -> bool {
-        self.v.cfg.notch && !self.v.cfg.fused()
+        self.v.cfg.welded()
     }
     pub fn keyboard(&self) -> bool {
         self.modal() || (matches!(self.open, Open::Hub | Open::Welcome | Open::Link) && self.typing)
@@ -691,6 +690,13 @@ impl Shell {
             hub: pill.prog > 0.0 && pill.shown == Open::Hub,
             lead: self.lead,
             notched: self.notched(),
+            menu: match self.open {
+                Open::Tray if self.pieces.tray.app.is_some() => {
+                    Some(self.pieces.tray.root().map_or(Word::Front, Word::Menu))
+                }
+                Open::App if self.pieces.app.top => Some(Word::Front),
+                _ => None,
+            },
             low: Slot::ALL.map(|i| self.low(i)),
             shut: Slot::ALL.map(|i| self.body[i].prog == 0.0),
         }
@@ -754,10 +760,10 @@ impl Shell {
             }
             Ask::App(key) => {
                 self.set_open(Open::None);
-                self.pieces.app.key = key;
+                (self.pieces.app.key, self.pieces.app.top) = (key, false);
                 self.set_open(Open::App)
             }
-            Ask::Front => self.open_front(),
+            Ask::Front(at) => self.open_front(at),
             Ask::Menu(id) => self.open_menu(&id),
             Ask::Fill(q) => {
                 self.set_open(Open::Search);
@@ -811,6 +817,9 @@ impl Shell {
         }
         if v.menu != d.menu {
             v.menu = d.menu.clone()
+        }
+        if v.titles != d.titles {
+            v.titles = d.titles.clone()
         }
         if v.badges != d.badges {
             v.badges = d.badges.clone()
@@ -1069,7 +1078,7 @@ impl Shell {
                 }
                 Cmd::Do(c) => self.key_do(c),
                 Cmd::App(n) => {
-                    if let Some(it) = self.v.dock(self.v.cfg.labels()).get(n - 1).cloned() {
+                    if let Some(it) = self.v.dock().get(n - 1).cloned() {
                         self.lend(|p, cx| p.dock.activate(&it, cx))
                     }
                 }
@@ -1226,29 +1235,29 @@ impl Shell {
         };
         self.pieces.pill.update(&self.v, now, &ctx, around);
         let pw = self.lend(|pieces, cx| pieces.pill.width(&p, cx));
-        let plan = self.plan(&p);
+        let plan = self.plan(&p, pw);
         let (ww, sw) = (plan.meters.w, plan.buttons.w);
-        let mk = |x: f32, w: f32, h: f32| Rect::from_min_size(pos2(x, Y), vec2(w, h));
+        let mk =
+            |s: place::Span, (y, h): (f32, f32)| Rect::from_min_size(pos2(s.x, y), vec2(s.w, h));
+        let row = |i: Slot| self.v.cfg.row(self.low(i));
         let mut closed = Slots([Rect::NOTHING; 5]);
-        closed[Slot::Dock] = mk(plan.apps.x, plan.apps.w, hb);
-        closed[Slot::Meters] = mk(plan.meters.x, ww, self.row_h(self.low(Slot::Meters)));
-        closed[Slot::Status] = mk(plan.buttons.x, sw, self.row_h(self.low(Slot::Status)));
-        closed[Slot::Pill] = mk((screen.width() - pw) / 2.0, pw, H);
+        closed[Slot::Dock] = mk(plan.apps, row(Slot::Dock));
+        closed[Slot::Meters] = mk(plan.meters, row(Slot::Meters));
+        closed[Slot::Status] = mk(plan.buttons, row(Slot::Status));
+        closed[Slot::Pill] = mk(plan.pill, self.v.cfg.pill_row());
         // Une bulle naît au ras de la barre, sous l'élément qui l'appelle.
         let pop = if self.opened() == Some(Slot::Bubble) {
             self.open
         } else {
             self.body[Slot::Bubble].shown
         };
-        let under = Y + self.row_h(self.low(Slot::Bubble));
+        let (y, h) = row(Slot::Bubble);
+        let under = y + h;
         closed[Slot::Bubble] =
             Rect::from_center_size(pos2(self.pop_x(pop), under + 6.0), vec2(70.0, 8.0));
         let nh = self.notched();
         if nh {
-            closed[Slot::Pill] = Rect::from_min_max(
-                pos2(closed[Slot::Pill].left(), 0.0),
-                pos2(closed[Slot::Pill].right(), Y + H),
-            )
+            closed[Slot::Pill].min.y = 0.0
         }
 
         self.visibility(&ctx, Band::Main);
@@ -1267,8 +1276,8 @@ impl Shell {
         }
         // Devant un navigateur, l'alerte flotte sous les onglets et l'adresse au lieu de les couvrir.
         if self.vis_of(Slot::Pill).hidden && keep && self.over_tabs(self.low(Slot::Pill)) {
-            closed[Slot::Pill] = mk((screen.width() - pw) / 2.0, pw, H)
-                .translate(vec2(0.0, 96.0 / self.v.cfg.zoom()))
+            closed[Slot::Pill] =
+                mk(plan.pill, (Y, H)).translate(vec2(0.0, 96.0 / self.v.cfg.zoom()))
         }
         let mut targets = Slots(closed.0);
         // Dès que la souris arrive, l'encoche s'étire vers elle : on sent qu'elle va s'ouvrir.
@@ -1457,10 +1466,7 @@ impl Shell {
         let controls = self.open == Open::Hub && self.pieces.hub.tab == hub::CONTROLS;
         let want = if controls {
             2
-        } else if matches!(self.open, Open::Net)
-            || (self.pieces.meters.shown.iter().any(|w| w.0 != Word::Front)
-                && !self.vis_of(Slot::Meters).hidden)
-        {
+        } else if matches!(self.open, Open::Net) {
             1
         } else {
             0
@@ -1540,19 +1546,17 @@ impl Shell {
 
     /// Décide si la barre se montre : jamais devant une application, sauf appel du curseur au bord.
     fn visibility(&mut self, ctx: &Context, g: Band) {
-        let low = self.low(match g {
-            Band::Main => Slot::Dock,
-            Band::Top => Slot::Pill,
-        });
+        let low = g == Band::Main;
+        // Rien ne vit au bord opposé à la barre unique.
+        if self.band(low) == 0.0 {
+            self.vis[g] = Vis::default();
+            return;
+        }
         let covered = if let Some(hide) = self.staged() {
             hide
         } else {
             self.v.zen
-                || match if g == Band::Top {
-                    self.v.cfg.pill_mode
-                } else {
-                    self.v.cfg.mode
-                } {
+                || match self.v.cfg.show(low) {
                     Show::Fixed => self.fullscreen_here(),
                     Show::Dodge => {
                         !self.v.desktop
@@ -1782,15 +1786,32 @@ impl Shell {
                 .lerp_to_gamma(crate::tools::theme(&self.s).bg, 0.35 * k)
         }
         // Sur une barre pleine, l'encoche fermée n'a pas de fond à elle ; il vient quand elle s'ouvre.
-        let fused = i == Slot::Pill
-            && self.v.cfg.fused()
-            && self.strips().iter().any(|s| s.1 == self.low(Slot::Pill));
-        if fused && k < 0.02 {
+        let fused = i == Slot::Pill && !self.strips().is_empty();
+        if fused && self.v.cfg.single() && k < 0.02 {
+            // Une capsule à peine plus claire que la barre : l'heure et ce qui se passe forment un seul objet.
+            let ink = self.t.raised.gamma_multiply(0.75);
+            rr(root.painter(), r, FULL, ink)
         } else if i == Slot::Pill && self.notched() && self.body[Slot::Pill].rect.rect().top() < 1.5
         {
             // Plus sombre que les îlots : elle prolonge le bord de l'écran.
-            let shadow = Color32::from_black_alpha(if self.t.dark { 110 } else { 50 });
-            let c = if self.v.cfg.frost {
+            let shadow = if self.t.dark { 110.0 } else { 50.0 };
+            // Sur la barre des menus, rien ne la soulève tant qu'elle est fermée.
+            let lift = if fused { (k * 3.0).min(1.0) } else { 1.0 };
+            let shadow = Color32::from_black_alpha((shadow * lift) as u8);
+            let c = if fused {
+                // Posée sur la barre des menus, elle s'en détache par un ton plus sombre ; ouverte, c'est un panneau.
+                if self.v.cfg.frost && k > 0.0 {
+                    self.panes
+                        .push((r.with_min_y(r.top() - radius), radius.min(r.height() / 2.0)))
+                }
+                let mark = if self.t.dark {
+                    Color32::from_black_alpha(150)
+                } else {
+                    self.t.raised.gamma_multiply(0.75)
+                };
+                skin.bg = skin.bg.gamma_multiply((k * 5.0).min(1.0));
+                skin.bg.lerp_to_gamma(mark, (1.0 - k * 5.0).max(0.0))
+            } else if self.v.cfg.frost {
                 // Le flou déborde de l'écran : les deux coins du bord restent droits.
                 self.panes
                     .push((r.with_min_y(r.top() - radius), radius.min(r.height() / 2.0)));
@@ -1810,7 +1831,11 @@ impl Shell {
             }
             self.plate(&p, r, radius, &skin, k)
         }
-        let clip = r.shrink(1.0).intersect(shown);
+        let mut clip = r.shrink(1.0).intersect(shown);
+        // Les icônes du dock sortent du verre en grandissant.
+        if i == Slot::Dock && self.v.cfg.dock() {
+            clip.min.y -= 20.0
+        }
         // Contenu fermé : s'efface dès que l'îlot grandit.
         // L'heure qui part vers son coin passe sur la date : celle-ci lui laisse la place aussitôt.
         let a = (1.0
@@ -2076,10 +2101,14 @@ impl Shell {
 
     // ---------- widgets ----------
     /// Demande sa part à chaque îlot, partage, puis dit à chacun ce qu'il a obtenu.
-    fn plan(&mut self, p: &Painter) -> place::Plan {
+    fn plan(&mut self, p: &Painter, pill: f32) -> place::Plan {
         let width = self.width;
         self.lend(|pieces, cx| {
-            let mut want = place::Want::default();
+            let mut want = place::Want {
+                pill,
+                single: cx.v.cfg.single(),
+                ..Default::default()
+            };
             for i in Slot::FIXED {
                 if let Some(x) = pieces.island(i) {
                     x.want(p, cx, &mut want)
@@ -2124,16 +2153,10 @@ pub(crate) struct DockItem {
     key: String,
     name: String,
     wins: Vec<Win>,
-    titled: bool,
-    w: f32,
 }
 impl DockItem {
     fn id(&self) -> String {
-        if self.titled {
-            format!("{}#{}", self.key, self.wins.first().map_or("", |w| &w.id))
-        } else {
-            self.key.clone()
-        }
+        self.key.clone()
     }
     fn icon_key(&self) -> String {
         if let Some(w) = self.wins.first() {
@@ -2730,10 +2753,10 @@ mod essais {
         }
         fn icone(&self, key: &str) -> Pos2 {
             let r = self.shell.seen(Slot::Dock);
-            let it = self.shell.v.dock(self.shell.v.cfg.labels());
+            let it = self.shell.v.dock();
             let id = it.iter().find(|i| i.key == key).unwrap().id();
             pos2(
-                r.left() + self.shell.pieces.dock.anim[&id].x.x + self.shell.v.unit() / 2.0,
+                r.left() + self.shell.pieces.dock.anim[&id].x.x + self.shell.pieces.dock.unit / 2.0,
                 r.center().y,
             )
         }
@@ -3984,6 +4007,62 @@ mod essais {
         b.images(5, vec![esc()]);
         assert_eq!(b.shell.open, Open::None);
     }
+    /// Écrire, en commencer une autre, passer de l'une à l'autre, supprimer, se raviser : une note ne déborde jamais sur une autre.
+    #[test]
+    fn notes_de_bout_en_bout() {
+        let mut b = Banc::new();
+        b.s.get().store.notes = Some(vec![]);
+        b.shell.hub_at(hub::DAY);
+        b.images(60, vec![]);
+        b.shell.pieces.hub.memo = true;
+        b.images(30, vec![]);
+        let has = |b: &Banc, want: &[&str]| {
+            let v = b.s.get().store.notes.clone().unwrap_or_default();
+            assert_eq!(v, want)
+        };
+        let press = |b: &mut Banc, s: &str| {
+            let m = b.shell.pieces.hub.spots[s];
+            b.clic(m);
+            b.images(20, vec![])
+        };
+        let write = |b: &mut Banc, s: &str| b.images(4, vec![egui::Event::Text(s.into())]);
+        let undo = egui::Event::Key {
+            key: Key::Z,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::COMMAND,
+        };
+        assert!(!b.shell.pieces.hub.spots.contains_key("Supprimer"));
+        press(&mut b, "Nouvelle");
+        write(&mut b, "Courses");
+        has(&b, &["Courses"]);
+        press(&mut b, "Nouvelle");
+        write(&mut b, "Idée");
+        has(&b, &["Idée", "Courses"]);
+        // Deux fois « Nouvelle » sans rien écrire : une seule page blanche, qui s'en va quand on la quitte.
+        press(&mut b, "Nouvelle");
+        press(&mut b, "Nouvelle");
+        has(&b, &["", "Idée", "Courses"]);
+        press(&mut b, "Courses");
+        has(&b, &["Idée", "Courses"]);
+        write(&mut b, " !");
+        has(&b, &["Idée", "Courses !"]);
+        // Ctrl+Z dans la note n'y ramène pas les mots de la précédente.
+        b.images(4, vec![undo.clone()]);
+        assert_eq!(b.s.get().store.notes.as_ref().unwrap()[0], "Idée");
+        let left = b.s.get().store.notes.as_ref().unwrap()[1].clone();
+        assert!(left.starts_with("Courses"), "{left}");
+        press(&mut b, "Supprimer");
+        has(&b, &["Idée"]);
+        assert!(b.s.get().undoable());
+        b.images(10, vec![undo]);
+        has(&b, &["Idée", &left]);
+        // Copier ailleurs n'y écrit rien.
+        b.s.get().clips = ["un secret".into()].into();
+        b.images(60, vec![]);
+        has(&b, &["Idée", &left]);
+    }
     /// Un panneau ou un îlot en faute ne fait tomber ni la barre ni ses voisins.
     #[test]
     fn une_panne_reste_chez_elle() {
@@ -4527,7 +4606,7 @@ mod essais {
         let mut b = Banc::new();
         {
             let mut d = b.s.get();
-            d.cfg.wear(Style::Pro);
+            d.cfg.wear(Style::Mac);
             d.cfg.pill_mode = Show::Dodge;
             d.windows[0].top = true;
             d.edge_kwin = false;
@@ -4721,6 +4800,74 @@ mod essais {
             ))],
         );
         assert!(b.shell.peek.on() && !b.shell.peek.low);
+    }
+    /// Un titre de menu déplie le sien ; passer sur le voisin y mène sans rien refermer ; un second clic le range.
+    #[test]
+    fn menus_dans_la_barre() {
+        let mut b = Banc::new();
+        {
+            let mut d = b.s.get();
+            d.cfg.wear(Style::Mac);
+            d.windows[0].active = true;
+            d.titles = vec![(4, "Fichier".into()), (7, "Édition".into())];
+            d.app_menus
+                .insert("a".into(), (":1.9".into(), "/MenuBar".into()));
+        }
+        b.images(60, vec![]);
+        let y = b.shell.seen(Slot::Meters).center().y;
+        let at = |b: &Banc, n| b.shell.pieces.meters.x_of(Some(n)).unwrap() + 12.0;
+        b.clic(pos2(at(&b, 4), y));
+        b.images(30, vec![]);
+        assert!(b.shell.open == Open::Tray && b.shell.pieces.tray.root() == Some(4));
+        let left = b.shell.seen(Slot::Bubble).left();
+        assert!(
+            (left - (at(&b, 4) - 12.0)).abs() < 2.0,
+            "sous son titre : {left}"
+        );
+        let next = pos2(at(&b, 7), y);
+        b.images(40, vec![egui::Event::PointerMoved(next)]);
+        assert!(b.shell.open == Open::Tray && b.shell.pieces.tray.root() == Some(7));
+        b.clic(next);
+        assert_eq!(b.shell.open, Open::None);
+        // Une application sans menus : son nom ouvre ses fenêtres, juste dessous.
+        (b.s.get().titles, b.s.get().app_menus) = Default::default();
+        b.images(30, vec![]);
+        b.clic(pos2(b.shell.pieces.meters.x_of(None).unwrap() + 12.0, y));
+        b.images(40, vec![]);
+        assert!(b.shell.open == Open::App && b.shell.seen(Slot::Bubble).top() < 100.0);
+    }
+    /// La barre unique tient entière d'un seul côté, ses panneaux avec elle, et ne réserve rien en face.
+    #[test]
+    fn barre_unique_d_un_bord_a_l_autre() {
+        use crate::config::Edge;
+        let mut b = Banc::new();
+        b.s.get().cfg.wear(Style::Pro);
+        for (edge, low) in [
+            (Edge::Bottom, true),
+            (Edge::Top, false),
+            (Edge::Bottom, true),
+        ] {
+            b.s.get().cfg.edge = edge;
+            b.images(90, vec![]);
+            assert_eq!(b.shell.reserves(), (low, !low));
+            for i in [Slot::Dock, Slot::Pill, Slot::Status] {
+                assert_eq!(b.shell.seen(i).center().y > 450.0, low, "{i:?} {edge:?}")
+            }
+            b.shell.set_open(Open::Sound);
+            b.images(60, vec![]);
+            assert_eq!(b.shell.seen(Slot::Bubble).center().y > 450.0, low);
+            b.shell.set_open(Open::None);
+            // Effacée devant une fenêtre, elle revient du bord où elle vit.
+            b.s.get().cfg.mode = Show::Dodge;
+            (b.s.get().windows[0].top, b.s.get().windows[0].low) = (!low, low);
+            b.images(90, vec![egui::Event::PointerMoved(pos2(800.0, 450.0))]);
+            assert!(b.shell.vis_of(Slot::Dock).hidden && b.shell.vis_of(Slot::Pill).hidden);
+            let y = if low { 899.5 } else { 0.5 };
+            b.images(60, vec![egui::Event::PointerMoved(pos2(300.0, y))]);
+            assert!(!b.shell.vis_of(Slot::Dock).hidden, "{edge:?}");
+            b.s.get().cfg.mode = Show::Fixed;
+            b.images(30, vec![egui::Event::PointerMoved(pos2(800.0, 450.0))]);
+        }
     }
     /// En deux barres, l'aperçu d'un bouton du haut sort du haut, et s'efface seul quand la souris s'en va.
     #[test]
@@ -5087,7 +5234,7 @@ mod essais {
     #[test]
     fn place_reservee_suit_le_reglage() {
         let mut b = Banc::new();
-        b.s.get().cfg.wear(Style::Pro);
+        b.s.get().cfg.wear(Style::Mac);
         b.images(30, vec![]);
         assert_eq!(b.shell.reserves(), (true, true));
         let all = [Show::Fixed, Show::Dodge];

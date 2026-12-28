@@ -7,7 +7,7 @@ Une barre, une encoche et une recherche, dans un seul programme léger. Linux (K
 Trois gestes suffisent :
 
 - **L'encoche**, en haut : ta journée, tes notifications, tes contrôles.
-- **Alt+Espace** : tes applications, puis tout ce que tu tapes.
+- **Alt+Espace** : tape ce que tu veux faire, calculer ou ouvrir. **La touche Windows** : tes applications, en images.
 - **Glisser un fichier vers l'encoche** : elle dit ce qu'elle sait en faire.
 
 ## Installer
@@ -25,7 +25,7 @@ Tout est sur la page des [versions](https://github.com/NeverLeOuf/lucarne/releas
   puis « Exécuter quand même ».
 
 Pour retirer Lucarne sous Linux : `./Lucarne-x86_64.AppImage remove` (ou `lucarne remove` avec AM), puis supprime l'AppImage. Sous Windows, depuis les
-applications installées. Ta note et tes réglages restent.
+applications installées. Tes notes et tes réglages restent.
 
 Au lancement, l'AppImage pose une copie dans `~/.local/share/lucarne/app` : KWin n'accorde les miniatures et les menus qu'à un
 programme qui ne change pas de place.
@@ -37,7 +37,7 @@ Avec les sources : `./install.sh`, puis `lucarne`. `./install.sh --remove` défa
 | Pour | Windows | KDE |
 |---|---|---|
 | Toutes tes applications | Win | Meta, avec « Remplacer la barre de KDE » |
-| Rechercher | Alt+Espace | Meta+Espace, ou Alt+Espace après `lucarne hotkey` |
+| Palette : actions, calculs, réglages | Alt+Espace | Meta+Espace, ou Alt+Espace après `lucarne hotkey` |
 | Tes copies | Win+V | Meta+Ctrl+V |
 | Ouvrir l'icône n° 1 à 9 | (celles de Windows) | Meta+1 à 9 s'il est libre, sinon Meta+Alt+1 à 9 |
 
@@ -48,9 +48,12 @@ Sur un autre bureau que KDE, associe un raccourci à `lucarne search` et un à `
 
 ## L'encoche
 
-**Journée.** Le prochain rendez-vous, la météo, sept jours, tes tâches et une note libre. Un seul champ : « Dentiste demain 16h », « acheter du pain »,
+**Journée.** Le prochain rendez-vous, la météo, sept jours, tes tâches et tes notes. Un seul champ : « Dentiste demain 16h », « acheter du pain »,
 « minuteur 10 min ». Chaque ligne se modifie d'un clic, et tout ce qui s'efface s'annule pendant sept secondes. « Calendrier » déplie le mois. La musique, le
 minuteur et les fichiers gardés n'apparaissent que s'il y en a.
+
+**Notes.** À côté des tâches : « + Nouvelle » en commence une, « Supprimer » la retire, avec sept secondes pour changer d'avis. Rien n'y entre tout seul : il faut cliquer « Noter » sur un texte
+déposé, ou `Ctrl+N` sur une copie, et chacun fait sa propre note.
 
 **Notifications.** Celles que tu as manquées. Un code reçu, en chiffres ou avec des lettres (« K7X-Q2P »), se copie d'un clic. Si un mail annonce un code sans le montrer,
 « Ouvrir le mail » mène à ta boîte.
@@ -75,7 +78,8 @@ qui est privé.
 
 ![La recherche](docs/search.png)
 
-Avant de taper : tes applications épinglées et ce qui vient de servir. Clic droit : épingler, ou une action de l'application. En bas : Verrouiller, Veille, Redémarrer, Éteindre.
+**Alt+Espace, la palette** : au repos, tes dernières actions et de quoi commencer à taper ; aucune icône d'application. **La touche Windows, le lanceur** : tes applications épinglées et ce qui
+vient de servir, en grille. Clic droit : épingler, ou une action de l'application. En bas : Verrouiller, Veille, Redémarrer, Éteindre. Dans les deux, tape : la recherche est la même.
 
 | Tape | Effet |
 |---|---|
@@ -88,7 +92,14 @@ Avant de taper : tes applications épinglées et ce qui vient de servir. Clic dr
 
 Tab filtre par sorte. Ctrl+K : tout ce qu'on peut faire d'un résultat. Alt+1 à 9 ouvre directement.
 
+## La musique
+
+Un clic sur le morceau dans l'encoche ouvre la pochette et les paroles, si tu les as activées. La ligne chantée est grande et nette, les autres s'atténuent ; un clic sur une ligne y saute, la molette
+relit, et le texte reprend sa place trois secondes après.
+
 ## Glisser vers l'encoche
+
+Une image prise sur une page Web ou dans Discord est récupérée en entier, pas seulement son adresse. Si le site ne la donne pas, l'encoche le dit.
 
 ![L'encoche qui s'ouvre](docs/aimant.png)
 
@@ -158,7 +169,8 @@ Un autre outil peut se signaler avec `lucarne agent start|wait|done|end "Nom" "d
 
 ## Régler
 
-Une page, un aperçu en direct. **Trois styles** : Lucarne (l'encoche et une barre d'icônes), Façon Mac (menus de l'application en haut), Barre des tâches (chaque fenêtre avec son titre en bas). **Trois
+Une page, un aperçu en direct. **Trois styles** : Lucarne (l'encoche et une barre d'icônes, qui s'effacent devant une fenêtre et reviennent au bord), Façon Mac (menus de l'application, encoche et état du PC sur une fine
+barre en haut, grand dock en bas), Barre unique (applications à gauche, heure au centre, état du PC à droite ; en bas ou en haut). **Trois
 thèmes**, chacun clair et sombre, **deux polices**, le verre dépoli, et les **sons** : oui ou non. Les animations suivent le réglage du système.
 
 « Remplacer la barre de KDE » range celle de Plasma, et Lucarne répond aux touches et à la molette de volume à sa place : un petit cran au lieu du « pop », et le niveau dans
@@ -170,7 +182,7 @@ l'encoche, même devant un plein écran. Réglages de Plasma et barre reviennent
   et agendas ne se connectent que si tu t'en sers.
 - Les images reçues ou déposées sont lues sur place pour y chercher un QR code 2FA. Rien ne quitte le PC.
 - Mots de passe pour application et clés 2FA : dans le trousseau du système. Adresses d'agenda : dans `~/.config/lucarne/agendas.json`, lisible par toi seul.
-- Tâches, note et récents : `~/.local/share/lucarne/store.json`, en clair ; n'y garde pas de mot de passe. L'historique du presse-papiers reste en mémoire vive.
+- Tâches, notes et récents : `~/.local/share/lucarne/store.json`, en clair ; n'y garde pas de mot de passe. L'historique du presse-papiers reste en mémoire vive.
 - La liste des noms de fichiers, sans leur contenu, est gardée dans `~/.cache/lucarne`.
 
 ## Limites connues
@@ -193,13 +205,15 @@ l'encoche, même devant un plein écran. Réglages de Plasma et barre reviennent
 - Codes de connexion : la page est reconnue à son titre. Un site trompeur peut imiter un titre, regarde l'adresse avant de coller. Garde les codes de secours donnés par chaque site : il n'y a pas d'export.
 - Partage d'écran : sous Linux, seuls les partages qui passent par PipeWire sont vus (tous ceux de Wayland). Le masque arrive un instant après le début.
 - Linux : fenêtres, miniatures et bureaux virtuels demandent KDE. Ailleurs, la barre s'affiche sans eux ; sous GNOME, comme une simple fenêtre X11.
-- Menus des applications (Façon Mac) : KDE et Qt surtout. Il faut relancer les applications déjà ouvertes.
+- Menus des applications (Façon Mac) : KDE et Qt surtout ; les autres ne montrent que leur nom, qui ouvre leurs fenêtres. Il faut relancer les applications déjà ouvertes.
+- Images glissées depuis Discord : essayées avec un serveur local, pas encore à la souris depuis Discord. Une image privée d'un site où il faut être connecté peut être refusée.
+- Barre unique : la 0.26 ne montre plus le titre de chaque fenêtre ni le processeur et la mémoire. Le survol montre les fenêtres, le Moniteur le reste.
 - AppImage : 64 bits, glibc 2.35 au moins (Ubuntu 22.04, Debian 12, Fedora 36 et après).
 - Windows : l'ouverture et le setup sont essayés chez GitHub, jamais sur un vrai PC. Il faut OpenGL. Pas de luminosité, ni d'aperçu des fenêtres ; une seule barre, sur l'écran
   principal ; notifications soumises à l'accord de Windows.
 
 **Partis avec la 0.25** : l'explorateur de fichiers, la visionneuse de photos, la calculatrice et le bloc-notes séparés, le Widget Studio, le temps d'écran, la lecture des codes par
-e-mail et par webcam, le suivi GitHub, les assistants à clé et le serveur MCP. Les brouillons du bloc-notes sont repris une fois dans la note de la Journée, et
+e-mail et par webcam, le suivi GitHub, les assistants à clé et le serveur MCP. Les brouillons du bloc-notes sont repris une fois dans les notes de la Journée, et
 `~/.local/share/lucarne/notes.json` reste intact.
 
 ## Compiler

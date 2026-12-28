@@ -101,7 +101,7 @@ impl Shell {
     fn mute_front(&mut self) {
         let Some(it) = self
             .v
-            .dock(false)
+            .dock()
             .into_iter()
             .find(|i| i.wins.iter().any(|w| w.active))
         else {

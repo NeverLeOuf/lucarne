@@ -5,19 +5,17 @@ impl View {
     pub fn bar_h(&self) -> f32 {
         self.cfg.bar_h()
     }
-    /// Côté d'une case d'application.
+    /// Côté d'une case d'application, quand la place ne manque pas.
     pub fn unit(&self) -> f32 {
-        if self.bar_h() > 40.0 { 46.0 } else { 34.0 }
+        if self.cfg.dock() { 52.0 } else { 46.0 }
     }
-    /// `split` : un élément par fenêtre, avec son titre, au lieu d'un par application.
-    pub fn dock(&self, split: bool) -> Vec<DockItem> {
+    /// Les applications de la barre : celles qu'on y garde, puis celles qui sont ouvertes.
+    pub fn dock(&self) -> Vec<DockItem> {
         let new = |app: Option<App>, key: String, name: String| DockItem {
             app,
             key,
             name,
             wins: vec![],
-            titled: false,
-            w: self.unit(),
         };
         let mut v: Vec<DockItem> = self
             .cfg
@@ -32,12 +30,8 @@ impl View {
         for w in wins {
             let app = find_app(&self.apps, &w.app);
             let key = app.map_or(w.app.clone(), |a| a.id.clone());
-            let last = v.iter().rposition(|i| i.key == key);
-            if let Some(i) = last
-                && (!split || v[i].wins.is_empty())
-            {
-                v[i].wins.push(w.clone());
-                v[i].titled = split;
+            if let Some(i) = v.iter_mut().find(|i| i.key == key) {
+                i.wins.push(w.clone());
                 continue;
             }
             let mut it = new(
@@ -46,10 +40,9 @@ impl View {
                 app.map_or_else(|| w.title.clone(), |a| a.name.clone()),
             );
             it.wins.push(w.clone());
-            it.titled = split;
-            v.insert(last.map_or(v.len(), |i| i + 1), it);
+            v.push(it);
         }
-        v.truncate(if split { 20 } else { 14 });
+        v.truncate(14);
         v
     }
     /// Le son d'une application vient de ses processus ; à défaut, du même nom.
@@ -135,7 +128,7 @@ impl View {
             return String::new();
         };
         let mut v: Vec<(usize, String)> = self
-            .dock(false)
+            .dock()
             .into_iter()
             .map(|d| {
                 (
