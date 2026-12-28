@@ -60,7 +60,7 @@ déposé, « Garder en note » après une double copie, ou `Ctrl+N` sur une copi
 **Notifications.** Celles que tu as manquées. Un code reçu, en chiffres ou avec des lettres (« K7X-Q2P »), se copie d'un clic. Si un mail annonce un code sans le montrer,
 « Ouvrir le mail » mène à ta boîte.
 
-Une notification descend même quand la barre est cachée. Devant un plein écran, ou quand l'encoche est déjà ouverte, elle attend jusqu'à trois minutes. Un clic la montre en entier.
+Une notification descend même quand la barre est cachée. Devant un plein écran, ou quand l'encoche est déjà ouverte, elle attend jusqu'à trois minutes. Un jeu laissé ouvert derrière une autre fenêtre ne la retient pas. Un clic la montre en entier.
 
 **Pendant ton absence.** Après une partie, un film ou une session verrouillée d'au moins une minute, une phrase résume : « 2 livrables prêts, 1 notification, rendez-vous dans
 40 min ». Un clic mène au plus pressé. S'il n'y a rien à dire, rien ne s'affiche.

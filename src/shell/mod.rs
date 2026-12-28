@@ -547,8 +547,12 @@ impl Shell {
         !free || self.by_key
     }
     /// Une fenêtre plein écran (jeu ou vidéo) couvre cet écran : même en mode Toujours visible, la barre s'efface.
+    /// Laissée ouverte derrière la fenêtre où l'on est, elle ne compte plus. Une petite fenêtre posée dessus ne change rien.
     fn fullscreen_here(&self) -> bool {
-        !self.v.desktop && self.v.windows.iter().any(|w| self.here(w) && w.fullscreen)
+        let here = || self.v.windows.iter().filter(|w| self.here(w));
+        !self.v.desktop
+            && here().any(|w| w.fullscreen)
+            && !here().any(|w| w.id == self.v.front && !w.fullscreen && (w.top || w.low))
     }
     /// Les bords où une barre toujours visible réserve sa place, les fenêtres s'arrêtent dessous : celui de la barre principale,
     /// puis le haut de l'écran quand il a la sienne. Cachée (plein écran, tout cacher), elle rend la place.
@@ -4610,6 +4614,24 @@ mod essais {
         b.images(60, vec![]);
         presse(&mut b, yes);
         assert_eq!(b.shell.open, Open::None, "répondu");
+    }
+    /// Un jeu laissé en plein écran derrière le navigateur ne retient plus l'encoche ; une petite fenêtre par-dessus, si.
+    #[test]
+    fn jeu_laisse_derriere() {
+        let mut b = Banc::new();
+        b.s.get().windows[0].fullscreen = true;
+        let mut devant = |i: usize, top: bool| {
+            for (k, w) in b.s.get().windows.iter_mut().enumerate() {
+                w.active = k == i
+            }
+            b.s.get().windows[1].top = top;
+            b.images(3, vec![]);
+            b.shell.fullscreen_here()
+        };
+        assert!(devant(0, false), "en pleine partie");
+        assert!(devant(1, false), "une petite fenêtre par-dessus");
+        assert!(!devant(1, true), "le navigateur");
+        assert!(devant(0, true), "retour au jeu");
     }
     /// Barre cachée par une fenêtre : une notification descend quand même, se lit, puis repart. Pas devant un jeu ni en silence.
     #[test]
