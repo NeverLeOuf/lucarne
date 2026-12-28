@@ -51,6 +51,10 @@ impl Panel for Codes {
         self.top = (self.sel + 1).saturating_sub(ROWS) as f32 * LINE;
         vault::open(cx.s, true)
     }
+    /// Une clé tapée puis abandonnée ne reste pas en mémoire.
+    fn shut(&mut self) {
+        self.clear()
+    }
     fn back(&mut self) -> bool {
         let had = self.adding || self.gone.is_some();
         self.clear();
@@ -355,7 +359,14 @@ impl Codes {
                 .map(str::trim)
                 .filter(|s| !s.is_empty() && s.len() <= 512)
                 .map(str::to_owned);
-        if self.key.is_empty()
+        if self.key.is_empty() && cx.v.caught.is_some() {
+            let wide = (r.right() - 16.0 - next_x).min(168.0);
+            let q = Rect::from_min_size(pos2(next_x, cx.brim - 48.0), vec2(wide, 32.0));
+            if cx.chip(ui, q, "Ajouter le lien copié", "lien-copie") {
+                vault::accept(cx.s);
+                self.clear()
+            }
+        } else if self.key.is_empty()
             && let Some(clip) = clip_hint
         {
             let paste_w = (r.right() - 16.0 - next_x).min(156.0);

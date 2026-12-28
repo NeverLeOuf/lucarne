@@ -362,9 +362,9 @@ fn item(ui: &mut Ui, r: Rect, cx: &mut Cx) {
             _ => {}
         }
     } else if let Some(s) = &x.text
-        && acts(ui, row(y), &["Copier"], false, cx).is_some()
+        && let Some(i) = acts(ui, row(y), &["Copier", "En faire une note"], false, cx)
     {
-        copy(s, cx)
+        if i == 0 { copy(s, cx) } else { note(s, cx) }
     }
     y += ROW;
     // Ce que ça a donné.
@@ -505,14 +505,15 @@ fn item(ui: &mut Ui, r: Rect, cx: &mut Cx) {
             // Un texte lu dans une image se résume ou se traduit à son tour.
             let more = x.what() == What::Images && cx.s.get().ai.ready();
             let names: &[&str] = if more {
-                &["Copier ce texte", "Résumer", "Traduire"]
+                &["Copier", "En note", "Résumer", "Traduire"]
             } else {
-                &["Copier ce texte"]
+                &["Copier ce texte", "En faire une note"]
             };
             match acts(ui, row(y + TEXT - 8.0), names, true, cx) {
                 Some(0) => copy(s, cx),
-                Some(1) => desk::start(cx.s, Job::Sum),
-                Some(2) => desk::start(cx.s, Job::Translate),
+                Some(1) => note(s, cx),
+                Some(2) => desk::start(cx.s, Job::Sum),
+                Some(3) => desk::start(cx.s, Job::Translate),
                 _ => {}
             }
         }
@@ -522,6 +523,10 @@ fn item(ui: &mut Ui, r: Rect, cx: &mut Cx) {
 fn copy(s: &str, cx: &mut Cx) {
     cx.s.act(Action::Copy(s.into()));
     cx.s.toast("Copié, prêt à coller");
+    cx.go(Open::None)
+}
+fn note(s: &str, cx: &mut Cx) {
+    cx.s.act(Action::Note(s.into()));
     cx.go(Open::None)
 }
 fn copy_files(v: &[std::path::PathBuf], cx: &mut Cx) {

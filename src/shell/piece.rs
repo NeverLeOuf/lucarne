@@ -22,6 +22,8 @@ pub(super) trait Panel {
     fn back(&mut self) -> bool {
         false
     }
+    /// Il est refermé depuis un moment : il rend ce qui pèse. `open` doit savoir repartir d'ici.
+    fn shut(&mut self) {}
     /// L'îlot d'où il sort cette fois, si ce n'est pas celui de la liste.
     fn from(&self) -> Option<Slot> {
         None
@@ -55,6 +57,8 @@ macro_rules! panels {
         pub(super) struct Pieces { pub dock: dock::Dock, pub meters: meters::Meters, pub status: status::Status, pub pill: pill::Pill, $(pub $field: $piece),* }
         impl Pieces {
             pub fn panel(&self, o: Open) -> Option<&dyn Panel> { match o { Open::None => None, $(Open::$open => Some(&self.$field)),* } }
+            /// Plus rien d'ouvert : chaque panneau rend ce qu'il gardait.
+            pub fn shut(&mut self) { $(self.$field.shut();)* }
             pub fn panel_mut(&mut self, o: Open) -> Option<&mut dyn Panel> { match o { Open::None => None, $(Open::$open => Some(&mut self.$field)),* } }
         }
     };

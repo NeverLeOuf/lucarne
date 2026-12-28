@@ -453,8 +453,8 @@ impl Index {
                 .join("lucarne/index.bin")
         }
     }
-    pub fn save(&self) {
-        let _ = self.save_to(&Self::file());
+    pub fn save(&self) -> bool {
+        self.save_to(&Self::file()).is_ok()
     }
     fn save_to(&self, p: &Path) -> std::io::Result<()> {
         let mut b: Vec<u8> = Vec::with_capacity(

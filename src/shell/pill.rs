@@ -15,6 +15,7 @@ enum Mode {
     Done(bool),
     Agent(Box<News>),
     Code(Wanted),
+    Key(String), // un lien pour le coffre vient d'être copié
 }
 /// Compartiments de l'encoche : activités vivantes en priorité ; l'heure reste ici seulement si elle n'est pas à droite.
 #[derive(Clone, Copy, Debug, PartialEq, Hash)]
@@ -60,6 +61,8 @@ const SWAP: f32 = 0.30;
 const OUT: f32 = 0.09;
 /// Un code reste proposé deux minutes : le temps de se connecter, pas celui d'oublier la page ouverte.
 const OFFER: f32 = 120.0;
+/// Un lien copié pour le coffre se propose une demi-minute ; le presse-papiers et le coffre le gardent un peu plus.
+const CATCH: f32 = 30.0;
 /// Largeur maximale de la pilule.
 pub(super) const WIDE: f32 = 440.0;
 
@@ -135,6 +138,7 @@ impl Pill {
                     | Mode::Headset(..)
                     | Mode::Agent(_)
                     | Mode::Code(_)
+                    | Mode::Key(_)
             )
     }
     /// L'heure est là, et rien ne la remplace.
@@ -144,7 +148,7 @@ impl Pill {
     pub fn hoverable(&self) -> bool {
         !matches!(
             self.mode,
-            Mode::Notif | Mode::Done(_) | Mode::Agent(_) | Mode::Code(_)
+            Mode::Notif | Mode::Done(_) | Mode::Agent(_) | Mode::Code(_) | Mode::Key(_)
         )
     }
 
@@ -238,6 +242,12 @@ impl Pill {
             .filter(|t| t.1.elapsed().as_secs_f32() < 4.0)
         {
             Mode::Toast(s.clone())
+        } else if let Some((s, _)) = v
+            .caught
+            .as_ref()
+            .filter(|c| c.1.elapsed().as_secs_f32() < CATCH)
+        {
+            Mode::Key(s.clone())
         } else if fresh(self.code_at, OFFER).is_some()
             && fresh(self.vol_at, 1.4).is_none()
             && fresh(self.light_at, 1.4).is_none()
@@ -294,6 +304,7 @@ impl Pill {
             Mode::Time if soon => Some(20.0),
             Mode::Time => None,
             Mode::Code(_) => Some(1.0 - vault::now().fract() as f32 + 0.01),
+            Mode::Key(_) => Some(1.0),
             _ => Some(0.25),
         };
         if let Some(n) = next {
@@ -358,6 +369,7 @@ impl Pill {
             }
             Mode::Code(Wanted::One(_)) => 300.0,
             Mode::Code(k) => w(&which(k)) + 58.0,
+            Mode::Key(s) => w(s) + width(p, KEEP, semi(12.0)) + 74.0,
         })
         .clamp(72.0, WIDE)
     }
@@ -466,6 +478,7 @@ impl Island for Pill {
                         cx.go(Open::Codes)
                     }
                 }
+                Mode::Key(_) => vault::accept(cx.s),
                 _ => match self.cell {
                     Some(Cell::Guide) if cx.touring => cx.go(Open::Guide),
                     Some(Cell::Agent) => match self.seen.say(cx.v).and_then(|s| s.one) {
@@ -715,6 +728,26 @@ impl Pill {
                     semi(13.0),
                     t.text,
                     room,
+                );
+            }
+            Mode::Key(s) => {
+                ico(ic::KEY, t.accent);
+                let b = text(
+                    &p,
+                    pos2(r.right() - 16.0, y),
+                    Align2::RIGHT_CENTER,
+                    KEEP,
+                    semi(12.0),
+                    t.accent,
+                );
+                text_clip(
+                    &p,
+                    pos2(tx, y),
+                    Align2::LEFT_CENTER,
+                    s,
+                    semi(13.0),
+                    t.text,
+                    b.left() - tx - 12.0,
                 );
             }
             Mode::Done(f) => {
@@ -1086,6 +1119,8 @@ impl Pill {
     }
 }
 /// Le site est reconnu, pas le compte ; ou la page demande un code sans dire de quel site.
+/// Ce que fait le clic quand un lien de double authentification vient d'être copié.
+const KEEP: &str = "Ajouter au coffre";
 fn which(k: &Wanted) -> String {
     match k {
         Wanted::Many(s) if !s.is_empty() => format!("{s} : choisir le compte"),

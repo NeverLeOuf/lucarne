@@ -79,6 +79,13 @@ impl Peek {
         }
         ctx.request_repaint_after_secs(every as f32);
     }
+    /// Plus rien à montrer : les images des fenêtres visibles seront reprises au prochain survol. Celles qu'on ne voit
+    /// pas (réduites, autre bureau) ne se laissent plus photographier : la dernière connue reste.
+    pub fn rest(&mut self, s: &S, v: &View) {
+        let keep = |id: &String| v.windows.iter().any(|w| w.id == *id && w.area.is_none());
+        self.tex.retain(|k, _| keep(k));
+        s.get().shots.retain(|k, _| keep(k));
+    }
     fn forget_thumbs(&mut self, s: &S, v: &View) {
         let live: std::collections::HashSet<&String> = v.windows.iter().map(|w| &w.id).collect();
         self.tex.retain(|k, _| live.contains(k));

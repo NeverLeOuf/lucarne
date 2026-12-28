@@ -5,7 +5,7 @@ use crate::{index::fold, state::*, sys::keyring};
 use aws_lc_rs::hmac;
 use std::{
     sync::{Arc, Mutex},
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 use zeroize::Zeroizing;
 
@@ -528,9 +528,17 @@ pub fn add(s: &S, site: &str, raw: &str) -> Result<(), String> {
         .clips
         .retain(|c| c.as_text().is_none_or(|t| t.trim() != raw.show()));
     work(s, move |s| {
-        match keyring::put(&a.id, &format!("Lucarne : {}", a.name()), &a.uri()) {
+        let kept = if cfg!(test) {
+            Ok(())
+        } else {
+            keyring::put(&a.id, &format!("Lucarne : {}", a.name()), &a.uri())
+        };
+        match kept {
             Ok(()) => {
-                forget(raw.show());
+                if !cfg!(test) {
+                    forget(raw.show())
+                }
+                s.toast(format!("{} est dans le coffre", a.site));
                 change(s, |v| v.list.push(a));
                 s.set(|c| c.vault = true)
             }
@@ -545,6 +553,62 @@ pub fn remove(s: &S, id: &str) {
         Ok(()) => change(s, |v| v.list.retain(|a| a.id != id)),
         Err(e) => s.toast(e),
     })
+}
+
+// ---------- un lien copié ----------
+/// Un lien `otpauth://` copié ou déposé : une clé, donc jamais dans l'historique. Il attend ici un oui, peu de temps.
+#[derive(Clone, Debug)]
+pub struct Caught {
+    link: Hush,
+    pub site: String,
+    pub at: Instant,
+}
+/// Passé ce délai, le lien est oublié.
+const WAIT: Duration = Duration::from_secs(120);
+pub fn is_key(t: &str) -> bool {
+    t.trim_start()
+        .get(..8)
+        .is_some_and(|x| x.eq_ignore_ascii_case("otpauth:") || x.eq_ignore_ascii_case("otpauth-"))
+}
+/// Met une clé de côté. Faux si ce texte n'en est pas une : il suit alors son chemin habituel.
+pub fn catch(s: &S, d: &mut Data, t: &str) -> bool {
+    if !is_key(t) {
+        return false;
+    }
+    match parse("", t) {
+        // Déjà rangée : rien à proposer.
+        Ok(a) if d.vault.list.iter().any(|b| b.key == a.key) => d.caught = None,
+        Ok(a) => {
+            let at = Instant::now();
+            d.caught = Some(Caught {
+                link: Hush::new(t.trim().to_owned()),
+                site: a.site,
+                at,
+            });
+            let s = s.clone();
+            crate::services::spawn("oubli", move || {
+                std::thread::sleep(WAIT);
+                s.update(|d| {
+                    let old = d.caught.as_ref().is_some_and(|c| c.at == at);
+                    if old {
+                        d.caught = None
+                    }
+                    old
+                })
+            })
+        }
+        Err(e) => d.toast = Some((e, Instant::now())),
+    }
+    true
+}
+/// Oui : la clé attendue va dans le coffre.
+pub fn accept(s: &S) {
+    let Some(c) = s.get().caught.take() else {
+        return;
+    };
+    if let Err(e) = add(s, "", c.link.show()) {
+        s.toast(e)
+    }
 }
 
 // ---------- le presse-papiers ----------
@@ -633,6 +697,49 @@ mod tests {
             let e = parse(site, bad).unwrap_err();
             assert!(!e.contains("JBSW") && !e.contains("0189"), "{e}")
         }
+    }
+    /// Un lien copié n'entre ni dans l'historique, ni chez un assistant ; un oui le range, une fois.
+    #[test]
+    fn lien_copie_mis_de_cote() {
+        const LINK: &str = "otpauth://totp/GitHub:moi?secret=JBSWY3DPEHPK3PXP&issuer=GitHub";
+        let s = Shared::demo();
+        s.copied("bonjour".into());
+        s.copied(ClipEntry::Text(format!(" {LINK}\n")));
+        {
+            let d = s.get();
+            assert_eq!(d.clips.len(), 1, "seul « bonjour » est dans l'historique");
+            assert_eq!(d.caught.as_ref().map(|c| c.site.as_str()), Some("GitHub"));
+            assert!(
+                !format!("{:?}", d.caught).contains("JBSW"),
+                "ni dans un journal"
+            );
+        }
+        accept(&s);
+        for _ in 0..200 {
+            if !s.get().vault.list.is_empty() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10))
+        }
+        assert_eq!(s.get().vault.list.len(), 1);
+        assert!(s.get().caught.is_none());
+        s.copied(ClipEntry::Text(LINK.into()));
+        assert!(s.get().caught.is_none(), "déjà rangé : rien à proposer");
+        // Illisible ou groupé : pas de proposition, mais toujours pas d'historique.
+        for bad in [
+            "otpauth-migration://offline?data=JBSWY3DP",
+            "OTPAUTH://totp/x?secret=1",
+        ] {
+            s.copied(ClipEntry::Text(bad.into()));
+            let d = s.get();
+            assert!(d.caught.is_none() && d.clips.len() == 1);
+            assert!(!d.toast.as_ref().unwrap().0.contains("JBSW"))
+        }
+        // Déposé sur l'encoche : même chemin, il ne reste pas sur l'étagère.
+        s.get().vault = Default::default();
+        crate::shelf::put(&s, &mut s.get(), vec![], Some(LINK.into()));
+        assert!(s.get().shelf.is_empty() && s.get().caught.is_some());
+        assert!(!is_key("otpaut") && !is_key("ééééé otpauth:"));
     }
     #[test]
     fn toutes_les_longueurs_de_cle() {

@@ -184,7 +184,7 @@ impl Facts {
 
 #[derive(Default)]
 pub(super) struct Search {
-    pick: Picker,
+    pub(super) pick: Picker,
     hunt: Option<Latest<Vec<index::Hit>>>, // recherche de fichiers, à part
     last: Option<(String, Kind, [usize; 4])>, // frappe, filtre, et ce qui a servi à répondre
     hits: Vec<index::Hit>,                 // fichiers trouvés, ajoutés au reste dès qu'ils arrivent
@@ -328,6 +328,10 @@ impl Panel for Search {
         spawn("index", move || reindex(&s));
         let s = cx.s.clone();
         spawn("fichiers", move || peek(&s));
+    }
+    /// Résultats, index emprunté et thread de recherche s'en vont.
+    fn shut(&mut self) {
+        *self = Default::default()
     }
     fn back(&mut self) -> bool {
         self.back_up()
@@ -1277,6 +1281,13 @@ impl Search {
             if !same {
                 let (q, kind, usage) = (q.clone(), self.kind, store.usage.clone());
                 self.since = Some(Instant::now());
+                // Une recherche restée ouverte longtemps retrouve son index.
+                let s = cx.s.clone();
+                if ix.len() == 0 {
+                    spawn("index", move || crate::services::rouse(&s))
+                } else {
+                    s.get().index_used = Some(Instant::now())
+                }
                 let hunt = self.hunt.get_or_insert_with(|| Latest::new(ctx));
                 hunt.ask(move || ix.search(&q, kind, None, 60, &|p| boost(&usage, p)));
                 // Presque toujours là avant l'image suivante. Sinon la liste s'affiche sans attendre, avec ce qui

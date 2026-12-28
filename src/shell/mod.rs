@@ -182,6 +182,7 @@ pub(crate) struct View {
     vault: Arc<crate::vault::Vault>,
     wanted: crate::vault::Wanted, // le code que la fenêtre active demande
     asked: String,                // son titre, tel qu'il a été jugé
+    caught: Option<(String, Instant)>, // un lien pour le coffre vient d'être copié : son site, et quand
     weather: Option<Weather>,
     weather_err: Option<String>,
     apps: Arc<Vec<App>>,
@@ -270,6 +271,7 @@ pub struct Shell {
     fallen: Open,           // panneau tombé sur une erreur : il se referme sans être redessiné
     edit_widgets: bool,     // mode réorganisation directe des widgets sur la barre
     drag_widget: Option<(Module, Pos2)>, // widget en cours de glissement direct sur la barre
+    busy_at: Option<f64>, // dernière image avec un panneau ou un aperçu ; rien une fois la mémoire rendue
 }
 
 impl Drop for Shell {
@@ -336,6 +338,7 @@ impl Shell {
             fallen: Open::None,
             edit_widgets: false,
             drag_widget: None,
+            busy_at: None,
         }
     }
     pub(crate) fn target(s: &S) -> Theme {
@@ -972,6 +975,7 @@ impl Shell {
             v.vault = d.vault.clone();
             v.wanted = v.vault.wanted(title)
         }
+        v.caught = d.caught.as_ref().map(|c| (c.site.clone(), c.at));
         v.weather = d.weather.clone();
         v.weather_err = d.weather_err.clone();
         v.apps = d.apps.clone();
@@ -1028,7 +1032,7 @@ impl Shell {
         if !Arc::ptr_eq(&v.day, &d.screen) {
             v.day = d.screen.clone();
         }
-        let mut send = None;
+        let (mut send, mut key) = (None, false);
         // Un raccourci ou un fichier déposé ne concerne qu'une barre.
         let (files, words, cmds, ask) = if self.lead {
             (
@@ -1053,8 +1057,9 @@ impl Shell {
                     d.store.keep(p.clone())
                 }
                 v.stash = d.store.stash.clone();
+                key = files.is_empty() && words.as_deref().is_some_and(crate::vault::is_key);
                 crate::shelf::put(&self.s, &mut d, files, words);
-                self.pieces.shelf.landed = true;
+                self.pieces.shelf.landed = !key;
             }
         }
         v.drag = if self.lead {
@@ -1069,6 +1074,10 @@ impl Shell {
             crate::share::send(&self.s, &to, files);
             self.set_open(Open::Phone);
             self.pieces.phone.auto = true
+        }
+        if key {
+            // L'encoche, refermée, le propose au coffre.
+            self.set_open(Open::None)
         }
         if turned {
             self.s.poke()
@@ -1128,6 +1137,10 @@ impl Shell {
                 }
                 Cmd::Phone => self.toggle(Open::Phone),
                 Cmd::Studio => self.toggle(Open::Studio),
+                Cmd::Send(v) => {
+                    self.set_open(Open::Phone);
+                    self.pieces.phone.give(v)
+                }
                 Cmd::Do(c) => self.guide_do(c),
                 Cmd::App(n) => {
                     if let Some(it) = self.v.dock(self.v.cfg.labels).get(n - 1).cloned() {
@@ -1437,6 +1450,7 @@ impl Shell {
             }
         }
         self.first = false;
+        self.rest(&ctx);
 
         self.welcome_tick();
         self.shelf_tick(&ctx);
@@ -1549,7 +1563,9 @@ impl Shell {
             }
         }
         let dock = std::mem::take(&mut self.pieces.dock.items);
+        self.img.guest = true;
         self.peek_ui(root, &dock);
+        self.img.guest = false;
         self.pieces.dock.items = dock;
         // Les mesures ne tournent vraiment que si quelqu'un les regarde.
         let want =
@@ -1600,6 +1616,31 @@ impl Shell {
         draw_glow(root, &self.t);
         let ms = 60_000 - (now.second() * 1000 + now.timestamp_subsec_millis()) as u64 % 60_000;
         ctx.request_repaint_after(std::time::Duration::from_millis(ms + 20));
+    }
+
+    /// Un panneau refermé rend sa mémoire : son état, ses images, celles des fenêtres. La barre garde ses icônes.
+    /// Une seconde et demie de répit : rouvrir aussitôt le même panneau ne recharge rien.
+    fn rest(&mut self, ctx: &Context) {
+        const WAIT: f64 = 1.5;
+        if self.open != Open::None
+            || Slot::ALL.iter().any(|i| self.body[*i].shown != Open::None)
+            || self.peek.visible()
+        {
+            self.busy_at = Some(self.now);
+            return;
+        }
+        let Some(at) = self.busy_at else { return };
+        let left = WAIT - (self.now - at);
+        if left > 0.0 {
+            ctx.request_repaint_after(std::time::Duration::from_secs_f64(left));
+            return;
+        }
+        self.busy_at = None;
+        self.pieces.shut();
+        self.peek.rest(&self.s, &self.v);
+        self.img.rest();
+        // La carte graphique ne reprend les images qu'à la fin de celle-ci : on range juste après, hors de l'interface.
+        crate::services::tidy_soon()
     }
 
     /// Place sur l'écran de ce qui se compte depuis un bord.
@@ -2010,9 +2051,11 @@ impl Shell {
                     u.disable();
                     let (wave, typing) = (std::mem::replace(&mut self.wave.0, -9.0), self.typing);
                     // Celui qui s'en va peut être celui qui vient de tomber : il part alors sans fondu.
+                    self.img.guest = true;
                     if guard::catch(|| self.panel(&mut u, old, was, r.bottom(), clip)).is_none() {
                         self.left = None
                     }
+                    self.img.guest = false;
                     (self.wave.0, self.typing) = (wave, typing);
                     if old == Open::Hub && !self.v.cfg.clock_in_status() {
                         self.draw_hinge(root, was, clip, 1.0, b * (1.0 - out))
@@ -2039,9 +2082,11 @@ impl Shell {
             } else {
                 f32::NEG_INFINITY
             };
+            self.img.guest = true;
             if guard::catch(|| self.panel(&mut u, what, full, brim, clip)).is_none() {
                 self.panel_fell(what)
             }
+            self.img.guest = false;
             // Partie de la pilule, l'heure reste allumée tout le long ; si l'heure vit déjà à droite, jamais de doublon.
             if what == Open::Hub && !self.v.cfg.clock_in_status() {
                 self.draw_hinge(root, r, clip, k, if lit { 1.0 } else { b })
@@ -4025,6 +4070,104 @@ mod essais {
         b.images(5, vec![key(Key::Enter, true)]);
         assert!(matches!(rx.try_iter().last(), Some(Action::Secret(_))));
         assert!(b.shell.open == Open::None);
+    }
+    /// Un panneau refermé rend ce qu'il gardait, après un court répit ; et la barre se rendort.
+    #[test]
+    fn panneau_ferme_memoire_rendue() {
+        let mut b = Banc::new();
+        b.s.get().cfg.welcomed = true;
+        b.images(60, vec![]);
+        b.shell.set_open(Open::Search);
+        b.shell.pieces.search.pick.q = "firefox".into();
+        b.images(60, vec![]);
+        b.shell.set_open(Open::None);
+        b.images(30, vec![]);
+        assert!(b.shell.body[Slot::Pill].prog == 0.0);
+        assert!(!b.shell.pieces.search.pick.q.is_empty(), "le répit");
+        b.images(120, vec![]);
+        assert!(b.shell.pieces.search.pick.q.is_empty() && b.shell.busy_at.is_none());
+        assert!(b.next > 0.9, "rien ne tourne ensuite : {}", b.next);
+        b.shell.set_open(Open::Prefs);
+        b.images(60, vec![]);
+        assert!(b.shell.pieces.prefs.page.is_some());
+        b.shell.set_open(Open::None);
+        b.images(150, vec![]);
+        assert!(b.shell.pieces.prefs.page.is_none());
+    }
+    /// Des fichiers choisis dans Fichiers : tous proposés, rien d'envoyé avant le choix de l'appareil.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn fichiers_vers_le_telephone() {
+        let mut b = Banc::new();
+        b.s.get().share = Arc::new(crate::share::demo("seul"));
+        let v: Vec<std::path::PathBuf> = (0..6).map(|i| format!("/x/{i}.jpg").into()).collect();
+        b.s.get().store.stash = vec!["/x/ancien.pdf".into()];
+        b.s.get().cmds.push(Cmd::Send(v.clone()));
+        b.images(60, vec![]);
+        assert_eq!(b.shell.open, Open::Phone);
+        assert_eq!(b.shell.pieces.phone.picked(&b.shell.v), v);
+        // Rouvert plus tard, il repart de la réserve.
+        b.shell.set_open(Open::None);
+        b.images(60, vec![]);
+        b.shell.set_open(Open::Phone);
+        b.images(5, vec![]);
+        assert_eq!(
+            b.shell.pieces.phone.picked(&b.shell.v),
+            [std::path::PathBuf::from("/x/ancien.pdf")]
+        );
+    }
+    /// Un lien `otpauth://` copié : l'encoche le propose, un clic suffit.
+    #[test]
+    fn lien_du_coffre_en_un_clic() {
+        let mut b = Banc::new();
+        b.s.get().cfg.welcomed = true;
+        b.images(60, vec![]);
+        b.s.copied(ClipEntry::Text(
+            "otpauth://totp/Discord:moi?secret=JBSWY3DPEHPK3PXP".into(),
+        ));
+        b.images(60, vec![]);
+        assert!(b.shell.pieces.pill.alert());
+        let c = b.shell.body[Slot::Pill].rect.rect().center();
+        for pressed in [true, false] {
+            b.images(
+                2,
+                vec![
+                    egui::Event::PointerMoved(c),
+                    egui::Event::PointerButton {
+                        pos: c,
+                        button: PointerButton::Primary,
+                        pressed,
+                        modifiers: Modifiers::NONE,
+                    },
+                ],
+            )
+        }
+        assert!(b.s.get().caught.is_none(), "il est parti vers le coffre");
+        assert_eq!(b.shell.open, Open::None);
+    }
+    /// Le presse-papiers : une touche garde le texte choisi dans Notes.
+    #[test]
+    fn copie_gardee_en_note() {
+        let mut b = Banc::new();
+        let (tx, rx) = std::sync::mpsc::channel();
+        *b.s.tx.lock().unwrap() = Some(tx);
+        b.s.get().clips = ["un".into(), "deux".into()].into();
+        b.shell.set_open(Open::Clip);
+        b.images(30, vec![]);
+        let key = |key, modifiers| egui::Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers,
+        };
+        b.images(2, vec![key(Key::ArrowDown, Modifiers::NONE)]);
+        b.images(2, vec![key(Key::N, Modifiers::COMMAND)]);
+        assert!(
+            matches!(rx.try_iter().last(), Some(Action::Note(t)) if t == "deux"),
+            "la copie choisie"
+        );
+        assert_eq!(b.shell.open, Open::None);
     }
     /// Chaque panneau de la liste s'ouvre à sa taille, se dessine sans faute, puis rend la place.
     #[test]

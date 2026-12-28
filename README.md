@@ -126,6 +126,8 @@ vivent que là tant qu'on ne demande rien d'autre ; l'encoche ne les signale que
 « Infos système » : Encoche ou Barre, pour toutes les dispositions ; En haut ou En bas quand il y a deux bords. Ce choix reste
 quand on change de disposition, s'il y garde un sens.
 Sur une barre, une petite courbe (processeur) et des anneaux (mémoire, disque) les accompagnent s'il reste de la place.
+Un clic sur une mesure ouvre le Moniteur à la bonne page : qui occupe le processeur, la mémoire, le disque ou le réseau. Déjà ouvert, il revient
+devant. Le petit panneau reste là avec `lucarne monitor`.
 
 **Contrôles** : Wi-Fi, Bluetooth, micro, nuit, éveil, silence, volume, luminosité, capture, verrouillage, réglages. Toujours
 là, où que soient les boutons des barres. L'encoche fermée peut aussi montrer réseau et son (réglable).
@@ -163,7 +165,7 @@ Une fois déposé, elle propose ce qui va avec :
 
 - **Image** : alléger (moins de 10 Mo, pour un message ou un site qui refuse les gros fichiers), passer en PNG ou en WebP, lire le texte qu'elle contient. La copie
   se range à côté de l'original, qui n'est jamais modifié.
-- **Texte ou code** : résumer, traduire (en français, ou en anglais s'il l'est déjà).
+- **Texte ou code** : résumer, traduire (en français, ou en anglais s'il l'est déjà), en faire une note.
 - **Tout** : copier, ouvrir, montrer dans son dossier. Les fichiers restent dans la réserve ; « Actions », au survol d'une ligne, rouvre ce panneau.
 
 Lire une image se fait sur le PC, sans rien installer. Résumer et traduire demandent une IA, à choisir dans Réglages, Données : Claude ou OpenAI avec ta clé, Ollama
@@ -180,6 +182,7 @@ Fichiers, photos, liens et messages passent entre le téléphone et le PC, sur l
 - **Recevoir** : l'encoche descend et dit qui envoie quoi. Rien n'est écrit sans « Recevoir » ; deux minutes sans réponse valent un non. Les fichiers vont dans
   Téléchargements, sans jamais en remplacer un autre.
 - **Envoyer** : glisse un fichier, les appareils à portée apparaissent sous la zone de dépôt, lâche-le sur l'un d'eux. Ou choisis un fichier de la réserve dans le panneau.
+  Depuis Fichiers : clic droit, « Envoyer sur mon téléphone » (Ctrl+Maj+E), puis choisis l'appareil dans l'encoche. Rien ne part avant ce choix.
 - Un transfert en cours se suit dans l'encoche, et s'en va avec lui.
 
 ## Quatre dispositions
@@ -236,6 +239,8 @@ Le coffre calcule les codes à 6 chiffres de la connexion en deux étapes, à la
 
 - **Ajouter un compte** : sur le site, devant le QR code, choisis « Saisir la clé à la main » et colle-la avec le nom du site. Un lien `otpauth://` marche
   aussi et remplit tout seul. Le site demande ensuite un code : il est déjà affiché.
+- **Lien `otpauth://` copié** : l'encoche propose « Ajouter au coffre », un clic suffit ; le presse-papiers de Lucarne aussi (Ctrl+D). Ce lien n'entre jamais
+  dans l'historique et Lucarne l'oublie après deux minutes. Il faut que l'historique du presse-papiers soit allumé : sinon Lucarne ne lit pas les copies.
 - **À la connexion** : quand le titre de la fenêtre parle de connexion et nomme un de tes sites, l'encoche montre le code deux minutes au plus. Un clic
   le copie. Si deux comptes conviennent, elle propose de choisir. Rien d'autre du coffre ne reste affiché.
 - **Codes reçus** par notification : même geste, trente secondes. Ils restent en mémoire vive.
@@ -436,6 +441,8 @@ renommage en lot (F2), ZIP, copies avec progression et arrêt, Ctrl+Z pour reven
 - Copier, couper et coller marchent avec Dolphin et les autres applications. Une capture d'écran copiée se colle en fichier.
 - Un nom est déjà pris ? Lucarne demande : garder les deux, remplacer (l'ancien part à la corbeille), fusionner deux dossiers ou ignorer.
 - « Ouvrir avec… », favoris, duplication, propriétés et corbeille à parcourir, restaurer ou vider : au clic droit ou dans la barre latérale.
+- Vers l'encoche : au survol d'un fichier ou au clic droit, « Mettre dans la réserve de l'encoche » (Ctrl+Maj+R) et « Envoyer sur mon téléphone »
+  (Ctrl+Maj+E). Si le fichier fait partie d'une sélection, elle part en entier.
 - Disques et clés USB à ouvrir et à éjecter (Linux, avec udisks2).
 - À la place de Dolphin, si tu dis oui à la première ouverture ou dans Réglages, Données : tous les dossiers s'ouvrent dans Lucarne,
   « Afficher dans le dossier » des navigateurs compris. Couper le réglage rend sa place à l'explorateur d'avant.
@@ -458,9 +465,24 @@ Rien n'est écrasé. Une suppression va à la corbeille ; seul « Supprimer déf
 Rien ne tourne quand il est fermé ; caché derrière d'autres fenêtres, il mesure cinq fois moins souvent. La mémoire que les processus d'une
 application se partagent n'est comptée qu'une fois.
 
-**Notes** : brouillons gardés tout seuls. Deux fenêtres ouvertes en même temps réunissent leurs onglets au lieu de
+**Notes** : brouillons gardés tout seuls. Une copie devient une note depuis le presse-papiers (au survol, ou Ctrl+N). Deux fenêtres ouvertes en même temps réunissent leurs onglets au lieu de
 s'écraser ; si le même onglet est modifié des deux côtés, la dernière version enregistrée l'emporte. Une session
 illisible est gardée à côté, en `notes.json.bak`.
+
+## Mémoire
+
+Fichiers, Moniteur, Notes, Photos, Calculatrice et Réglages en fenêtre sont des programmes à part : fermés, ils ne prennent rien. La barre, elle, rend ce
+qu'un panneau avait chargé une seconde et demie après sa fermeture : résultats, images, aperçus des fenêtres. Elle ne garde que ses propres icônes.
+Après cinq minutes sans recherche, la liste des noms de fichiers retourne sur le disque ; la recherche suivante la relit.
+
+Mesuré dans le cloud, sans carte graphique, avec 200 000 fichiers, après avoir ouvert puis fermé quinze panneaux (mémoire propre à la barre) :
+
+| | 0.16.0 | 0.17.0 |
+|---|---|---|
+| Panneaux refermés, essai 1 | 96 Mo | 65 Mo |
+| Panneaux refermés, essai 2 | 114 Mo | 64 Mo |
+
+Une bonne part de ce qui reste (environ 35 Mo) est le dessin par le processeur, faute de carte graphique : sur un vrai PC, les chiffres seront différents.
 
 ## Vie privée
 
@@ -520,6 +542,10 @@ ou un jeton gardé en clair dans `~/.config/lucarne/github.json`, lisible par to
   Essayé avec KWin X11 et Openbox dans le cloud, jamais sur un vrai PC, et pas encore installé. Pas de bande réservée en mode
   fixe, et une seule barre. `lucarne` lancé dans un terminal dit « mode fenêtre » dans ce cas. Le `.exe` n'est pas fait pour Wine.
 - Encoche vivante, statuts indépendants à droite, Widget Studio et Temps d'écran par catégorie (0.16.0) : vérifiés par tests et contrôle des places sur toutes les largeurs, pas encore installés ni essayés sur un vrai écran KDE ou Windows. Les mini-panneaux Réseau, Bluetooth, Énergie, Espace IA (avec anneaux de quotas en direct) et Temps d'écran (répartition par catégorie, 100 % local, oublié chaque nuit) s'ouvrent sous leur icône ou module respectif. Le comptage du temps d'écran et la détection d'absence (`ext-idle-notify-v1` sous Wayland, `GetLastInputInfo` sous Windows) n'ont pas encore tourné dans une vraie session.
+- Mémoire rendue et outils reliés (0.17.0) : essayés dans un bureau Wayland sans écran (Sway), pas encore installés ni mesurés sur un vrai KDE. Windows :
+  compilé seulement. Pas essayés en vrai : l'envoi depuis Fichiers jusqu'à un téléphone, l'ajout d'un lien copié dans un vrai trousseau, et le retour au premier
+  plan d'un Moniteur déjà ouvert. Fichiers a besoin que la barre tourne pour la réserve et le téléphone. Le presse-papiers du système garde le lien `otpauth://`
+  tant qu'il n'est pas ajouté au coffre ; un autre historique, comme celui de KDE, peut l'avoir gardé.
 - Résilience SIGHUP / SIGTERM / SIGQUIT et restauration KDE/Windows (0.16.0) : vérifiées par tests unitaires et compilation Linux/Windows, pas encore installées ni éprouvées lors d'une vraie déconnexion de session Plasma ou Windows.
 - Coffre des codes (0.14.0) : pas encore installé. Essayé avec GNOME Keyring et un bureau Wayland sans écran, jamais avec KWallet ; sous Windows, compilé seulement.
   La page est reconnue à son titre : un site qui n'y écrit ni son nom ni « connexion » n'est pas vu, et un site trompeur peut imiter ce titre, donc regarde

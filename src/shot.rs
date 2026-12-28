@@ -483,6 +483,21 @@ pub fn run(args: &[String]) -> Result<(), String> {
         {
             s.get().cmds.push(c)
         }
+        // « cle » : un lien otpauth:// copié. « envoi » : des fichiers choisis dans Fichiers.
+        if f == 2 && name == "cle" {
+            s.copied(ClipEntry::Text(
+                "otpauth://totp/GitHub:moi?secret=JBSWY3DPEHPK3PXP".into(),
+            ))
+        }
+        if f == 2 && name == "envoi" {
+            s.get().share =
+                std::sync::Arc::new(crate::share::demo(if arg == "seul" { arg } else { "" }));
+            s.order(Cmd::Send(
+                (1..=6)
+                    .map(|i| format!("/tmp/vacances-{i}.jpg").into())
+                    .collect(),
+            ))
+        }
         // L'aimant : « aimant » pendant le glisser, « depot:image », « depot:texte », « depot:resume » une fois lâché.
         if f == 2 && name == "aimant" {
             let mut d = s.get();

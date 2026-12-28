@@ -157,6 +157,10 @@ fn wordy(p: &Path) -> bool {
 
 /// Remplace le dépôt. Les détails, qui demandent de lire le disque, arrivent ensuite.
 pub fn put(s: &S, d: &mut Data, files: Vec<PathBuf>, text: Option<String>) {
+    // Un lien de double authentification est une clé : il va vers le coffre, pas vers l'IA ni la réserve.
+    if files.is_empty() && text.as_ref().is_some_and(|t| crate::vault::catch(s, d, t)) {
+        return;
+    }
     let text: Option<Arc<str>> = text
         .filter(|t| files.is_empty() && !t.trim().is_empty())
         .map(Into::into);

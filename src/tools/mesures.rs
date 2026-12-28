@@ -28,6 +28,71 @@ pub enum Kind {
     Disk,
     Net,
 }
+impl Kind {
+    pub const ALL: [(Kind, &str); 5] = [
+        (Kind::Cpu, "processeur"),
+        (Kind::Ram, "memoire"),
+        (Kind::Gpu, "graphique"),
+        (Kind::Disk, "disque"),
+        (Kind::Net, "reseau"),
+    ];
+    pub fn word(self) -> &'static str {
+        Kind::ALL.iter().find(|k| k.0 == self).map_or("", |k| k.1)
+    }
+}
+/// Ce que la barre demande au Moniteur de montrer : le détail d'une ressource, ou la vue d'ensemble.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Page {
+    #[default]
+    All,
+    One(Kind),
+}
+/// Devant l'argument : « lucarne tasks carte:memoire ».
+const CARD: &str = "carte:";
+impl Page {
+    pub fn arg(self) -> String {
+        match self {
+            Page::All => String::new(),
+            Page::One(k) => format!("{CARD}{}", k.word()),
+        }
+    }
+    pub fn parse(s: &str) -> Option<Page> {
+        let w = s.strip_prefix(CARD)?;
+        Kind::ALL.iter().find(|k| k.1 == w).map(|k| Page::One(k.0))
+    }
+    fn wish() -> std::path::PathBuf {
+        if cfg!(test) {
+            return std::env::temp_dir().join(format!("lucarne-moniteur-{}", std::process::id()));
+        }
+        dirs::cache_dir()
+            .unwrap_or_else(std::env::temp_dir)
+            .join("lucarne/moniteur")
+    }
+    /// Laisse la demande à un Moniteur déjà ouvert, qui la prend à son prochain relevé.
+    pub fn leave(self) {
+        let p = Page::wish();
+        let _ = p.parent().map(std::fs::create_dir_all);
+        let _ = std::fs::write(
+            p,
+            if self == Page::All {
+                CARD.into()
+            } else {
+                self.arg()
+            },
+        );
+    }
+    /// La demande laissée, une seule fois. Vieille de plus de dix secondes, elle ne compte plus.
+    fn take() -> Option<Page> {
+        let p = Page::wish();
+        let at = std::fs::metadata(&p).ok()?.modified().ok()?;
+        let s = std::fs::read_to_string(&p).unwrap_or_default();
+        let _ = std::fs::remove_file(&p);
+        if at.elapsed().is_ok_and(|t| t.as_secs() > 10) {
+            return None;
+        }
+        Some(Page::parse(&s).unwrap_or_default())
+    }
+}
 /// Une application ouverte par quelqu'un, un programme de fond, ou un rouage du système.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum Class {
@@ -121,6 +186,7 @@ pub struct Tap {
     pub stop: AtomicBool,
     pub hold: AtomicBool,
     pub freq: AtomicBool,
+    pub page: Mutex<Option<Page>>, // demandée par la barre
     drawn: AtomicU64,
     thread: OnceLock<std::thread::Thread>,
 }
@@ -640,6 +706,10 @@ pub fn run(l: &Mutex<Live>, tap: &Tap, c: &Context) {
     let (mut last, mut n) = (Instant::now(), 0u32);
     let physical = System::physical_core_count().unwrap_or(0);
     while !tap.stop.load(Relaxed) {
+        if let Some(p) = Page::take() {
+            *tap.page.lock().unwrap_or_else(|e| e.into_inner()) = Some(p);
+            c.request_repaint()
+        }
         sy.refresh_cpu_usage();
         sy.refresh_memory();
         nets.refresh(true);
@@ -1146,6 +1216,19 @@ pub fn demo(l: &mut Live) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// Ce que la barre demande arrive au Moniteur, une seule fois.
+    #[test]
+    fn page_demandee_par_la_barre() {
+        for (k, _) in Kind::ALL {
+            assert_eq!(Page::parse(&Page::One(k).arg()), Some(Page::One(k)))
+        }
+        assert_eq!(Page::parse("firefox"), None);
+        Page::One(Kind::Ram).leave();
+        assert_eq!(Page::take(), Some(Page::One(Kind::Ram)));
+        assert_eq!(Page::take(), None);
+        Page::All.leave();
+        assert_eq!(Page::take(), Some(Page::All));
+    }
     fn app(id: &str, name: &str, exec: &str) -> App {
         App {
             id: id.into(),

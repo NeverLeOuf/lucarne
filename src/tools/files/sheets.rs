@@ -109,7 +109,7 @@ fn read_bin() -> Result<Vec<Item>, String> {
 }
 
 /// L'aide : ce qui existe, avec le geste ou la touche.
-const HELP: [(&str, &str, &str); 14] = [
+const HELP: [(&str, &str, &str); 16] = [
     (
         ic::MAGNIFYING_GLASS,
         "Taper un nom cherche ici et dans tous les sous-dossiers",
@@ -159,6 +159,16 @@ const HELP: [(&str, &str, &str); 14] = [
         ic::TRASH,
         "Rien n'est effacé pour de bon : la corbeille se parcourt et se restaure",
         "Suppr",
+    ),
+    (
+        ic::DEVICE_MOBILE,
+        "Envoyer sur mon téléphone, puis choisir l'appareil dans l'encoche",
+        "Ctrl+Maj+E",
+    ),
+    (
+        ic::TRAY,
+        "Mettre dans la réserve de l'encoche",
+        "Ctrl+Maj+R",
     ),
     (
         ic::PUSH_PIN,

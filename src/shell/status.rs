@@ -169,7 +169,7 @@ impl Island for Status {
                 cx.peek.dismiss();
                 match wid {
                     Module::Media => cx.toggle(Open::Music),
-                    Module::Perf => cx.toggle(Open::Monitor),
+                    Module::Perf => meters::watch(crate::tools::mesures::Page::All, cx),
                     Module::Weather => cx.toggle(Open::Calendar),
                     Module::Ai => cx.ask(Ask::Ai(Slot::Status)),
                     Module::ScreenTime => cx.ask(Ask::Screen(Slot::Status)),

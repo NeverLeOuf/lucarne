@@ -3,6 +3,11 @@ use super::{picker::HEAD, *};
 use crate::index;
 
 const ROW: f32 = 48.0;
+/// La clé de connexion qui vient d'être copiée, au-dessus de la liste.
+const KEY: f32 = 56.0;
+fn offer(v: &View) -> f32 {
+    if v.caught.is_some() { KEY } else { 0.0 }
+}
 
 /// La recherche, le nombre de copies, et l'empreinte de la première.
 type Asked = (String, usize, ClipEntry);
@@ -55,6 +60,8 @@ fn hex_swatch(s: &str) -> Option<Color32> {
         _ => None,
     }
 }
+/// Largeur du bouton « En faire une note ».
+const NOTE: f32 = 128.0;
 /// Le panneau a la taille de ce qu'il montre.
 fn rows(s: &S) -> usize {
     let n = s.get().clips.len();
@@ -62,13 +69,27 @@ fn rows(s: &S) -> usize {
 }
 impl Panel for Clip {
     fn size(&self, cx: &Look) -> Vec2 {
-        vec2(580.0, HEAD + rows(cx.s) as f32 * ROW + 52.0)
+        vec2(580.0, HEAD + offer(cx.v) + rows(cx.s) as f32 * ROW + 52.0)
     }
     fn open(&mut self, _: &mut Cx) {
         *self = Default::default()
     }
+    fn shut(&mut self) {
+        *self = Default::default()
+    }
     fn draw(&mut self, ui: &mut Ui, r: Rect, cx: &mut Cx) {
         let t = cx.t;
+        // Pris avant le champ : ces touches ne sont pas du texte.
+        let (note, key) = if ui.is_enabled() {
+            ui.input_mut(|i| {
+                (
+                    i.consume_key(Modifiers::COMMAND, Key::N),
+                    i.consume_key(Modifiers::COMMAND, Key::D),
+                )
+            })
+        } else {
+            (false, false)
+        };
         let enter = self.pick.field(
             ui,
             Rect::from_min_size(r.min, vec2(r.width(), HEAD)),
@@ -80,9 +101,53 @@ impl Panel for Clip {
         let (all, on) = (self.copies(&q, cx.s), cx.v.cfg.clipboard);
         self.pick.clamp(all.len(), 7);
         let list = Rect::from_min_size(
-            pos2(r.left() + 8.0, r.top() + HEAD),
+            pos2(r.left() + 8.0, r.top() + HEAD + offer(cx.v)),
             vec2(r.width() - 16.0, rows(cx.s) as f32 * ROW),
         );
+        if let Some((site, _)) = cx.v.caught.clone() {
+            let b = Rect::from_min_size(
+                pos2(list.left(), r.top() + HEAD),
+                vec2(list.width(), KEY - 8.0),
+            );
+            let p = ui.painter().clone();
+            rr(&p, b, R_CTRL, t.accent.gamma_multiply(0.12));
+            text(
+                &p,
+                pos2(b.left() + 30.0, b.center().y),
+                Align2::CENTER_CENTER,
+                ic::KEY,
+                icon(18.0),
+                t.accent,
+            );
+            let q = Rect::from_min_max(
+                pos2(b.right() - 152.0, b.top() + 8.0),
+                b.max - vec2(8.0, 8.0),
+            );
+            for (dy, s, f, c) in [
+                (-9.0, site.as_str(), semi(13.0), t.text),
+                (
+                    9.0,
+                    "Clé de double authentification, absente de cette liste",
+                    regular(12.0),
+                    t.dim,
+                ),
+            ] {
+                text_clip(
+                    &p,
+                    pos2(b.left() + 62.0, b.center().y + dy),
+                    Align2::LEFT_CENTER,
+                    s,
+                    f,
+                    c,
+                    q.left() - b.left() - 74.0,
+                );
+            }
+            if shelf::act(ui, q, "Ajouter au coffre", true, cx) || key {
+                crate::vault::accept(cx.s);
+                cx.go(Open::None);
+                return;
+            }
+        }
         if all.is_empty() {
             let p = ui.painter().clone();
             text(
@@ -129,6 +194,12 @@ impl Panel for Clip {
             cx.ask(Ask::Name(c.clone()));
             return;
         }
+        // Un texte choisi devient une note, qui reste après l'arrêt de Lucarne.
+        let mut kept = note
+            .then(|| all.get(self.pick.sel.max(0) as usize))
+            .flatten()
+            .and_then(ClipEntry::as_text)
+            .map(str::to_owned);
         let mut remove: Option<ClipEntry> = None;
         for (row, entry) in all.iter().skip(self.pick.scroll).take(7).enumerate() {
             let q_rect = Rect::from_min_size(
@@ -224,8 +295,21 @@ impl Panel for Clip {
                 .input(|i| i.pointer.hover_pos())
                 .is_some_and(|m| q_rect.contains(m));
             let text_left = thumb_r.right() + 12.0;
-            let right_reserve =
-                if hovered_row { 40.0 } else { 16.0 } + if sub_s.is_empty() { 0.0 } else { 78.0 };
+            // Au survol d'un texte, le détail laisse place à ce qu'on peut en faire.
+            let words = entry.as_text().filter(|_| hovered_row);
+            let sub_s = if words.is_some() {
+                String::new()
+            } else {
+                sub_s
+            };
+            let right_reserve = if hovered_row { 40.0 } else { 16.0 }
+                + if words.is_some() {
+                    NOTE + 8.0
+                } else if sub_s.is_empty() {
+                    0.0
+                } else {
+                    78.0
+                };
             text_clip(
                 &p,
                 pos2(text_left, q_rect.center().y),
@@ -268,10 +352,25 @@ impl Panel for Clip {
                 remove = Some(entry.clone());
                 go = None;
             }
+            if let Some(s) = words {
+                let q = Rect::from_center_size(
+                    pos2(x_r.left() - 4.0 - NOTE / 2.0, q_rect.center().y),
+                    vec2(NOTE, 28.0),
+                );
+                if cx.chip(ui, q, "En faire une note", "clip-note") {
+                    kept = Some(s.to_owned());
+                    go = None;
+                }
+            }
         }
         if let Some(dead) = remove {
             cx.s.get().clips.retain(|c| *c != dead);
             self.found = None;
+            return;
+        }
+        if let Some(s) = kept {
+            cx.s.act(Action::Note(s));
+            cx.go(Open::None);
             return;
         }
         let fy = cx.brim - 22.0;
@@ -284,20 +383,19 @@ impl Panel for Clip {
             ui.painter(),
             r.left() + 16.0,
             fy,
-            &[("Entrée", "Copier"), ("Ctrl Entrée", "Garder")],
+            &[
+                ("Entrée", "Copier"),
+                ("Ctrl Entrée", "Garder"),
+                ("Ctrl N", "Note"),
+            ],
             &t,
         );
         let total = cx.s.get().clips.len();
-        let foot = if total > 0 {
-            format!("{total} en mémoire · Oublié à l'arrêt")
-        } else {
-            "Oublié à l'arrêt".into()
-        };
         text_clip(
             ui.painter(),
             pos2(x, fy),
             Align2::LEFT_CENTER,
-            &foot,
+            "Oublié à l'arrêt",
             regular(12.0),
             t.dim,
             (r.right() - 96.0 - x).max(40.0),

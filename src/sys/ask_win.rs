@@ -36,7 +36,7 @@ fn name() -> String {
 /// Attend les questions, sans rien consommer entre deux.
 pub(super) fn listen(s: &S) {
     let s = s.clone();
-    serve(&name(), move |q| crate::mcp::answer(&s, q))
+    serve(&name(), move |q| crate::errand::answer(&s, q))
 }
 fn serve(name: &str, answer: impl Fn(&str) -> String + Clone + Send + 'static) {
     let path = HSTRING::from(name);

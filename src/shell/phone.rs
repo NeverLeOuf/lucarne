@@ -14,8 +14,9 @@ pub(super) struct Phone {
     pub auto: bool,
     /// Dernière demande montrée.
     pub seen: u64,
-    calm: Option<f64>,             // plus rien en cours depuis
-    skip: Vec<std::path::PathBuf>, // fichiers de la réserve à ne pas envoyer
+    calm: Option<f64>,              // plus rien en cours depuis
+    skip: Vec<std::path::PathBuf>,  // fichiers à ne pas envoyer
+    given: Vec<std::path::PathBuf>, // choisis dans Fichiers : ils passent avant la réserve
 }
 /// « 3 fichiers, 12 Mo ».
 fn count(n: usize, size: u64) -> String {
@@ -65,11 +66,25 @@ impl Phone {
             o.names.len().min(3) as f32 * 20.0 + 8.0
         } + 48.0
     }
+    /// Des fichiers choisis ailleurs, tous cochés. Le panneau est déjà ouvert.
+    pub fn give(&mut self, v: Vec<std::path::PathBuf>) {
+        (self.given, self.auto) = (v, false);
+        self.skip.clear()
+    }
+    /// Ce qu'on propose d'envoyer, et combien de lignes le montrent. La dernière résume le reste s'il y en a trop.
+    fn listed<'a>(&'a self, v: &'a View) -> (&'a [std::path::PathBuf], usize) {
+        if self.given.is_empty() {
+            let n = v.stash.len().min(4);
+            (&v.stash[..n], n)
+        } else {
+            (&self.given, self.given.len().min(4))
+        }
+    }
     /// Ce qui partirait vers l'appareil choisi. Le dernier posé d'abord ; les autres se cochent.
-    fn picked(&self, v: &View) -> Vec<std::path::PathBuf> {
-        v.stash
+    pub(super) fn picked(&self, v: &View) -> Vec<std::path::PathBuf> {
+        self.listed(v)
+            .0
             .iter()
-            .take(4)
             .filter(|p| !self.skip.contains(p))
             .cloned()
             .collect()
@@ -333,10 +348,9 @@ impl Phone {
         }
     }
     fn send_h(&self, v: &View) -> f32 {
-        if v.stash.is_empty() {
-            0.0
-        } else {
-            TITLE + v.stash.len().min(4) as f32 * 32.0 + 8.0
+        match self.listed(v).1 {
+            0 => 0.0,
+            n => TITLE + n as f32 * 32.0 + 8.0,
         }
     }
 }
@@ -352,7 +366,7 @@ impl Panel for Phone {
             h += if x.peers.is_empty() {
                 160.0
             } else {
-                let empty_stash = if cx.v.stash.is_empty() { 44.0 } else { 0.0 };
+                let empty_stash = if self.listed(cx.v).1 == 0 { 44.0 } else { 0.0 };
                 TITLE + x.peers.len().min(5) as f32 * ROW + self.send_h(cx.v) + empty_stash
             }
         }
@@ -362,6 +376,7 @@ impl Panel for Phone {
         (self.auto, self.calm) = (false, None);
         // Un seul fichier part d'office, le dernier posé : jamais toute la réserve par surprise.
         self.skip = cx.v.stash.iter().skip(1).cloned().collect();
+        self.given.clear();
         share::look(cx.s)
     }
     fn draw(&mut self, ui: &mut Ui, r: Rect, cx: &mut Cx) {
@@ -377,6 +392,17 @@ impl Panel for Phone {
             semi(15.0),
             t.text,
         );
+        // Personne à qui les donner encore : on dit qu'ils attendent.
+        if !self.given.is_empty() && x.peers.is_empty() {
+            text(
+                &p,
+                pos2(r.right() - 56.0, r.top() + 26.0),
+                Align2::RIGHT_CENTER,
+                format!("{} à envoyer", count(self.given.len(), 0)),
+                regular(12.0),
+                t.dim,
+            );
+        }
         if icon_btn(
             ui,
             pos2(r.right() - 28.0, r.top() + 26.0),
@@ -475,11 +501,27 @@ impl Panel for Phone {
             return;
         }
         let files = self.picked(cx.v);
-        if !cx.v.stash.is_empty() {
+        let (list, rows) = {
+            let (v, n) = self.listed(cx.v);
+            (v.to_vec(), n)
+        };
+        if rows > 0 {
             title(&p, pos2(l + 16.0, y + 18.0), "À envoyer", &t);
             y += TITLE;
-            for (i, f) in cx.v.stash.iter().take(4).enumerate() {
+            for (i, f) in list.iter().take(rows).enumerate() {
                 let q = Rect::from_min_size(pos2(l, y), vec2(w, 32.0));
+                if i + 1 == rows && list.len() > rows {
+                    text(
+                        &p,
+                        pos2(q.left() + 48.0, q.center().y),
+                        Align2::LEFT_CENTER,
+                        format!("et {} autres", list.len() + 1 - rows),
+                        regular(13.0),
+                        t.dim,
+                    );
+                    y += 32.0;
+                    continue;
+                }
                 let on = !self.skip.contains(f);
                 let (resp, h) = hot(ui, q, ("à envoyer", i));
                 rr(&p, q, R_CTRL, t.raised.gamma_multiply(h * 0.7));
