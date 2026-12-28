@@ -69,9 +69,11 @@ impl Panel for Screen {
             if !active {
                 if cx.chip(ui, act_r, "Épingler dans la barre", "ecran activer") {
                     cx.s.set(|c| {
-                        if !c.studio.contains(&Module::ScreenTime) {
-                            c.studio.push(Module::ScreenTime);
-                        }
+                        c.arrange(|c| {
+                            if !c.studio.contains(&Module::ScreenTime) {
+                                c.studio.push(Module::ScreenTime);
+                            }
+                        })
                     });
                 }
             } else if cx.chip(ui, act_r, "Organiser mes widgets", "ecran studio") {

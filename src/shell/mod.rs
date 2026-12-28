@@ -653,14 +653,14 @@ impl Shell {
     fn fullscreen_here(&self) -> bool {
         !self.v.desktop && self.v.windows.iter().any(|w| self.here(w) && w.fullscreen)
     }
-    /// Barre fixe active : réserve sa place sauf quand un jeu ou une vidéo plein écran est affiché.
-    pub fn fixed_active(&self) -> bool {
-        self.v.cfg.mode == Show::Fixed && !self.fullscreen_here()
-    }
-    /// Barre toujours visible : elle réserve sa place, les fenêtres s'arrêtent dessous.
-    #[cfg(windows)]
-    pub fn fixed(&self) -> bool {
-        self.fixed_active()
+    /// Les bords où une barre toujours visible réserve sa place, les fenêtres s'arrêtent dessous : celui de la barre principale,
+    /// puis le haut de l'écran quand il a la sienne. Cachée (plein écran, tout cacher), elle rend la place.
+    pub fn reserves(&self) -> (bool, bool) {
+        if self.v.zen || self.fullscreen_here() {
+            return (false, false);
+        }
+        let c = &self.v.cfg;
+        (c.mode == Show::Fixed, c.split && c.pill_mode == Show::Fixed)
     }
     /// La pilule prend la forme d'une encoche soudée au bord.
     pub fn notched(&self) -> bool {
@@ -865,15 +865,17 @@ impl Shell {
             Ask::DragWidget(d) => self.drag_widget = d,
             Ask::MoveWidget(wid, side, before) => {
                 self.s.set(|c| {
-                    c.studio_sides.insert(wid, side);
-                    c.studio.retain(|x| *x != wid);
-                    if let Some(target) = before
-                        && let Some(pos) = c.studio.iter().position(|x| *x == target)
-                    {
-                        c.studio.insert(pos, wid);
-                    } else {
-                        c.studio.push(wid);
-                    }
+                    c.arrange(|c| {
+                        c.studio_sides.insert(wid, side);
+                        c.studio.retain(|x| *x != wid);
+                        if let Some(target) = before
+                            && let Some(pos) = c.studio.iter().position(|x| *x == target)
+                        {
+                            c.studio.insert(pos, wid);
+                        } else {
+                            c.studio.push(wid);
+                        }
+                    })
                 });
             }
             Ask::CycleWidget(side, wid, dir) => {
@@ -4245,7 +4247,10 @@ mod essais {
         b.shell.pieces.guide.sel = 0;
         b.images(60, vec![key(Key::V)]);
         b.shell.set_open(Open::None);
-        b.s.get().cfg.preset(0);
+        {
+            let mut d = b.s.get();
+            (d.cfg.mode, d.cfg.pill_mode) = (Show::Hidden, Show::Hidden);
+        }
         b.images(400, vec![]);
         assert!(
             b.shell.touring() && b.shell.body[Slot::Pill].rect.rect().bottom() > 10.0,
@@ -4575,7 +4580,11 @@ mod essais {
     #[test]
     fn une_bulle_fait_venir_sa_barre() {
         let mut b = Banc::new();
-        b.s.get().cfg.preset(0);
+        {
+            let mut d = b.s.get();
+            d.cfg.preset(0);
+            (d.cfg.mode, d.cfg.pill_mode) = (Show::Hidden, Show::Hidden);
+        }
         b.images(60, vec![]);
         assert!(b.shell.vis[Band::Main].hidden, "rien à l'écran au repos");
         b.shell.set_open(Open::Quick);
@@ -5081,12 +5090,54 @@ mod essais {
         }];
         b.images(30, vec![]);
         assert!(!b.shell.vis_of(Slot::Dock).hidden && !b.shell.vis_of(Slot::Pill).hidden);
-        assert!(b.shell.fixed_active());
+        assert!(b.shell.reserves().0);
         // En plein écran, la barre et l'encoche s'effacent et rendent toute la place.
         b.s.get().windows[0].fullscreen = true;
         b.images(30, vec![]);
         assert!(b.shell.vis_of(Slot::Dock).hidden && b.shell.vis_of(Slot::Pill).hidden);
-        assert!(!b.shell.fixed_active());
+        assert_eq!(b.shell.reserves(), (false, false));
+    }
+    /// Toujours, Auto, Cachée : la place réservée en bas et en haut suit dès l'image du réglage, dans tous les sens.
+    #[test]
+    fn place_reservee_suit_le_reglage() {
+        let mut b = Banc::new();
+        b.s.get().cfg.choose(crate::config::PRO);
+        b.images(30, vec![]);
+        assert_eq!(b.shell.reserves(), (true, true));
+        let all = [Show::Fixed, Show::Dodge, Show::Hidden];
+        for low in all {
+            for top in all {
+                {
+                    let mut d = b.s.get();
+                    (d.cfg.mode, d.cfg.pill_mode) = (low, top);
+                }
+                b.images(1, vec![]);
+                assert_eq!(
+                    b.shell.reserves(),
+                    (low == Show::Fixed, top == Show::Fixed),
+                    "{low:?} {top:?}"
+                );
+                b.s.get().windows[0].fullscreen = true;
+                b.images(1, vec![]);
+                assert_eq!(b.shell.reserves(), (false, false));
+                b.s.get().windows[0].fullscreen = false;
+                b.images(1, vec![]);
+            }
+        }
+        // Tout cacher rend aussi la place ; une seule barre n'a qu'un bord.
+        {
+            let mut d = b.s.get();
+            (d.cfg.mode, d.cfg.pill_mode, d.zen) = (Show::Fixed, Show::Fixed, true);
+        }
+        b.images(1, vec![]);
+        assert_eq!(b.shell.reserves(), (false, false));
+        {
+            let mut d = b.s.get();
+            d.zen = false;
+            d.cfg.set_layout(2);
+        }
+        b.images(1, vec![]);
+        assert_eq!(b.shell.reserves(), (true, false));
     }
     /// Menu clic droit (BarMenu) et entrées riches (images/fichiers) du presse-papiers.
     #[test]

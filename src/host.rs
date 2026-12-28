@@ -40,13 +40,16 @@ impl eframe::App for Host {
             // Un seul verrou à la fois : deux dans la même expression bloqueraient tout.
             let (low, band) = {
                 let g = self.s.get();
-                (g.cfg.low_main(), g.cfg.band(g.cfg.low_main()))
+                (
+                    g.cfg.low_main(),
+                    [g.cfg.band(g.cfg.low_main()), g.cfg.band(false)],
+                )
             };
             crate::sys::host_window(
                 _frame,
                 low,
-                self.shell.fixed(),
-                band * ctx.pixels_per_point(),
+                self.shell.reserves(),
+                band.map(|b| b * ctx.pixels_per_point()),
             );
             self.shell.super_held = crate::sys::alt_held();
             if self.shell.open == crate::shell::Open::Switch {
@@ -54,6 +57,8 @@ impl eframe::App for Host {
             }
         }
         // La fenêtre n'est qu'une bande de l'écran : le verre a besoin de savoir où est le reste.
+        #[cfg(windows)]
+        let kept = self.shell.reserves();
         let h = ctx.viewport_rect().height();
         self.shell.full = Some(Rect::from_min_size(
             pos2(
@@ -72,6 +77,10 @@ impl eframe::App for Host {
         crate::services::copied(&ctx);
         #[cfg(windows)]
         {
+            // Le réglage vient de changer : les fenêtres reprennent leur place dès l'image suivante.
+            if kept != self.shell.reserves() {
+                ctx.request_repaint()
+            }
             let v = self.shell.islands();
             crate::sys::shape(&v, ctx.pixels_per_point());
             crate::sys::sheet::close(&ctx, &v);

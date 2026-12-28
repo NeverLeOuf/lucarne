@@ -696,14 +696,7 @@ impl Config {
             },
             if i == BARE { Place::Pill } else { Place::Top },
         );
-        (self.mode, self.pill_mode) = if i == BARE {
-            (Show::Hidden, Show::Hidden)
-        } else if i == FLUID {
-            // Le haut de l'écran appartient aux onglets : l'encoche s'écarte dès qu'une fenêtre la touche.
-            (Show::Fixed, Show::Dodge)
-        } else {
-            (Show::Fixed, Show::Fixed)
-        };
+        (self.mode, self.pill_mode) = Self::rule(i);
         self.buttons = if i == PRO {
             vec![
                 Btn::Files,
@@ -764,6 +757,35 @@ impl Config {
             self.edge = Edge::Smart
         }
     }
+    /// Quand se montrent les barres (bas, haut) d'une barre toute prête : toujours là si le haut porte des informations, effacées
+    /// devant une fenêtre sinon. Le haut de l'écran appartient aux onglets.
+    fn rule(i: usize) -> (Show, Show) {
+        match i {
+            BARE => (Show::Dodge, Show::Dodge),
+            FLUID => (Show::Fixed, Show::Dodge),
+            _ => (Show::Fixed, Show::Fixed),
+        }
+    }
+    /// Des modules posés en haut de l'écran.
+    pub fn widgets_top(&self) -> bool {
+        self.split && !self.studio.is_empty()
+    }
+    /// Change les modules de la barre. Les premiers posés en haut la rendent toujours visible ; les derniers retirés lui
+    /// rendent la règle d'où l'on vient. Entre les deux, le choix fait à la main reste.
+    pub fn arrange(&mut self, f: impl FnOnce(&mut Config)) {
+        let was = self.widgets_top();
+        f(self);
+        match (was, self.widgets_top()) {
+            (false, true) => self.pill_mode = Show::Fixed,
+            (true, false) => {
+                self.pill_mode = self
+                    .base
+                    .filter(|i| *i < PRESETS.len())
+                    .map_or(Show::Dodge, |i| Self::rule(i).1)
+            }
+            _ => {}
+        }
+    }
     fn pure(&self, i: usize) -> Config {
         let mut c = self.clone();
         c.preset(i);
@@ -777,12 +799,15 @@ impl Config {
                 c.info_in_pill(),
                 c.info_top(),
                 c.status,
-                c.mode,
-                c.pill_mode,
                 c.app_menu,
             )
         };
-        shape(&self.pure(i)) == shape(self)
+        // Des modules en haut l'y gardent visible ; « Minimaliste » s'est longtemps cachée tout à fait.
+        let now = (self.mode, self.pill_mode);
+        let seen = now == Self::rule(i)
+            || (self.widgets_top() && now == (Self::rule(i).0, Show::Fixed))
+            || (i == BARE && now == (Show::Hidden, Show::Hidden));
+        seen && shape(&self.pure(i)) == shape(self)
     }
     pub fn preset_now(&self) -> Option<usize> {
         (0..4).find(|i| self.is_preset(*i))
@@ -825,7 +850,12 @@ impl Config {
     /// Choisit une barre toute prête. Les goûts réglés à la main la suivent ; une barre composée soi-même est gardée,
     /// pour y revenir.
     pub fn choose(&mut self, i: usize) {
-        if self.preset_now().is_none() {
+        // Des modules choisis un par un sont aussi une composition : « Reprendre » les rend.
+        let composed = match self.preset_now() {
+            Some(i) => !self.studio.is_empty() && self.studio != self.pure(i).studio,
+            None => true,
+        };
+        if composed {
             let mut m = fields(self);
             m.retain(|k, _| BAR.contains(&k.as_str()));
             self.mine = Some(m);
@@ -938,7 +968,7 @@ pub const PRESETS: [(usize, &str, &str, &str); 4] = [
         BARE,
         "Minimaliste",
         "L'écran rien qu'à toi",
-        "100 % de place pour tes fenêtres. Touche n'importe quel point du bord haut ou bas pour révéler la barre.",
+        "100 % de place pour tes fenêtres : la barre s'efface dès que l'une d'elles l'approche. Touche le bord pour la rappeler.",
     ),
 ];
 pub const BARE: usize = 0;
@@ -1319,12 +1349,14 @@ impl File {
     }
     /// Note ce qui change entre deux états, pour l'écrire bientôt.
     pub fn push(&self, old: &Config, new: &Config) {
+        // Une autre barre toute prête s'écrit entière : aucun ancien réglage du fichier ne lui survit.
+        let whole = old.base != new.base;
         let old = fields(old);
         let mut w = self.wait();
         w.patch.extend(
             fields(new)
                 .into_iter()
-                .filter(|(k, v)| old.get(k) != Some(v)),
+                .filter(|(k, v)| old.get(k) != Some(v) || (whole && BAR.contains(&k.as_str()))),
         );
         self.cv.notify_all();
     }
@@ -1892,6 +1924,62 @@ mod tests {
                 assert!(c.preset_now() == Some(i), "{name}");
             }
         }
+    }
+    /// La visibilité suit la barre choisie, et les modules posés en haut, sans jamais rester sur un ancien réglage.
+    #[test]
+    fn visibilite_de_chaque_barre() {
+        let want = [
+            (BARE, Show::Dodge, Show::Dodge),
+            (FLUID, Show::Fixed, Show::Dodge),
+            (MAC, Show::Fixed, Show::Fixed),
+            (PRO, Show::Fixed, Show::Fixed),
+        ];
+        for stuck in [Show::Dodge, Show::Hidden, Show::Fixed] {
+            for (i, low, top) in want {
+                let mut c = Config::default();
+                (c.mode, c.pill_mode) = (stuck, stuck);
+                c.choose(i);
+                assert_eq!((c.mode, c.pill_mode), (low, top), "{i} après {stuck:?}");
+                // La même, choisie de nouveau, revient aussi à sa règle.
+                (c.mode, c.pill_mode) = (stuck, stuck);
+                c.choose(i);
+                assert_eq!((c.mode, c.pill_mode), (low, top));
+            }
+        }
+        let mut c = Config::default();
+        c.choose(FLUID);
+        c.arrange(|c| c.studio.push(Module::Media));
+        assert!(c.pill_mode == Show::Fixed && c.is_preset(FLUID));
+        c.set_top_pinned(false);
+        c.arrange(|c| c.studio.push(Module::Weather));
+        assert!(c.pill_mode == Show::Dodge, "un choix à la main reste");
+        c.set_top_pinned(true);
+        c.arrange(|c| c.studio.clear());
+        assert!(
+            c.pill_mode == Show::Dodge,
+            "plus de module : retour à la règle"
+        );
+        // Une composition n'est pas perdue en rappelant la barre d'origine.
+        c.arrange(|c| c.studio.push(Module::Media));
+        c.choose(FLUID);
+        assert!(c.studio.is_empty() && c.pill_mode == Show::Dodge);
+        c.back();
+        assert!(c.studio == [Module::Media] && c.pill_mode == Show::Fixed);
+    }
+    /// Le fichier a gardé un ancien réglage que la mémoire n'a pas vu : choisir une barre toute prête l'emporte quand même.
+    #[test]
+    fn une_barre_choisie_ecrase_le_fichier() {
+        let p = dossier("barre-choisie");
+        let f = seul(&p);
+        let mut old = Config::default();
+        old.choose(FLUID);
+        let mut new = old.clone();
+        new.choose(MAC);
+        std::fs::write(&p, r#"{"version":5,"mode":"cachee","city":"Lille"}"#).unwrap();
+        f.push(&old, &new);
+        assert!(f.write());
+        let c = seul(&p).first();
+        assert!(c.mode == Show::Fixed && c.is_preset(MAC) && c.city == "Lille");
     }
     #[test]
     fn astuces_qui_se_taisent() {

@@ -439,7 +439,7 @@ fn preset_tiles(ui: &mut Ui, t: &Theme, art: &Theme, c: &mut Config, big: bool) 
                 if r.hovered() {
                     seen = Some(*i)
                 }
-                if r.clicked() && now != Some(*i) {
+                if r.clicked() {
                     c.choose(*i)
                 }
             }
