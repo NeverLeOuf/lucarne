@@ -12,6 +12,8 @@ pub(super) struct Way {
     from: String,
     to: String, // vide tant qu'on n'y est pas
     left: Option<Instant>,
+    since: DateTime<Local>,                                   // arrivé là-bas
+    here: String,                                             // la fenêtre devant à l'instant
     read: std::collections::HashMap<String, DateTime<Local>>, // application → dernière fois qu'on l'a regardée
     was: (String, u64),
 }
@@ -28,7 +30,14 @@ impl Way {
             if t.elapsed() > ARRIVE {
                 self.left = None
             } else if w.id != self.from {
-                (self.to, self.left) = (w.id.clone(), None)
+                (self.to, self.left, self.since) = (w.id.clone(), None, Local::now())
+            }
+        }
+        if self.here != w.id {
+            let was = std::mem::replace(&mut self.here, w.id.clone());
+            // Revenu là-bas par ses propres moyens : on ramènera d'où l'on vient cette fois.
+            if w.id == self.to && self.left.is_none() && !was.is_empty() {
+                (self.from, self.since) = (was, Local::now())
             }
         }
         // Une application regardée a dit ce qu'elle avait à dire.
@@ -62,7 +71,7 @@ enum Goal {
     Win(String),
 }
 impl Shell {
-    fn awaits(&self) -> Option<Goal> {
+    fn awaits(&self) -> Option<(DateTime<Local>, Goal)> {
         let v = &self.v;
         let agent = self.pieces.pill.seen.next(v);
         let lately = Local::now() - chrono::Duration::minutes(LATELY);
@@ -75,9 +84,9 @@ impl Shell {
         });
         match (agent, note) {
             // Une question bloque quelqu'un : elle passe devant. Sinon, le plus récent.
-            (Some(a), Some((at, g))) if a.phase != Phase::Waits && at > a.since => Some(g),
-            (Some(a), _) => Some(Goal::Agent(a.id.clone())),
-            (_, n) => n.map(|n| n.1),
+            (Some(a), Some((at, g))) if a.phase != Phase::Waits && at > a.since => Some((at, g)),
+            (Some(a), _) => Some((a.since, Goal::Agent(a.id.clone()))),
+            (_, n) => n,
         }
     }
     /// La touche. Arrivé là-bas, elle ramène ; sinon elle mène à ce qui attend, ou refait le dernier trajet.
@@ -88,15 +97,22 @@ impl Shell {
         }
         let there = |id: &str| !id.is_empty() && self.v.windows.iter().any(|w| w.id == id);
         let front = self.v.front.clone();
-        if front == self.way.to && there(&self.way.from) {
+        let next = self.awaits();
+        // Arrivé depuis, du neuf passe avant le retour.
+        let fresh = next.as_ref().is_some_and(|n| n.0 > self.way.since);
+        if !fresh && front == self.way.to && there(&self.way.from) {
             let from = self.way.from.clone();
             self.set_open(Open::None);
             return self.s.act(Action::Focus(from));
         }
-        if let Some(g) = self.awaits() {
+        if let Some((_, g)) = next {
+            // Pour un agent, c'est `go` qui dit si l'on part vraiment : une demande se lit sur place.
+            if let Goal::Agent(id) = g {
+                return self.lend(|p, cx| p.pill.seen.go(&id, cx));
+            }
             self.way.leave(&front);
             match g {
-                Goal::Agent(id) => return self.lend(|p, cx| p.pill.seen.go(&id, cx)),
+                Goal::Agent(_) => {}
                 Goal::Mail(m) => {
                     self.way.read.insert("mail".into(), Local::now());
                     crate::codes::open(&self.s, &m)

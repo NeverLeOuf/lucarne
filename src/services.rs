@@ -1011,7 +1011,8 @@ pub fn rates(s: &S) {
                     (d.rates.day, d.rates.per) = (old.day, old.per);
                     d.rates.rev += 1;
                     true
-                })
+                });
+                s.poke()
             }
         }
         let new = get(&agent(), "https://api.frankfurter.dev/v1/latest", &[])
@@ -1039,6 +1040,7 @@ pub fn rates(s: &S) {
             d.rates.rev += 1;
             true
         });
+        s.poke()
     });
 }
 fn weather(ag: &ureq::Agent, city: &str) -> Result<Weather, String> {

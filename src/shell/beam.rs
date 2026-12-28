@@ -94,11 +94,24 @@ impl Shell {
                 && self.pieces.beam.link.as_ref().is_some_and(|l| l.0 == *u);
             let b = &mut self.pieces.beam;
             (b.link, b.at, b.leave) = (Some((u.clone(), q.clone())), Some(*at), None);
+            // Un autre lien se cache à nouveau.
+            b.bare = false;
             // Le même geste le referme.
             self.set_open(if same { Open::None } else { Open::Beam });
             ctx.request_repaint()
         }
         if self.open != Open::Beam {
+            return;
+        }
+        // Une autre double copie : sa réponse a besoin de la place.
+        if self
+            .v
+            .twice
+            .as_ref()
+            .is_some_and(|t| self.pieces.beam.at != Some(t.1))
+        {
+            self.set_open(Open::None);
+            ctx.request_repaint();
             return;
         }
         let over = ctx

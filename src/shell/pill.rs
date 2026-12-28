@@ -173,7 +173,7 @@ impl Pill {
     pub fn private(&self) -> bool {
         matches!(
             self.mode,
-            Mode::Notif | Mode::Code(_) | Mode::Key(_) | Mode::Twice(_)
+            Mode::Notif | Mode::Code(_) | Mode::Key(_) | Mode::Twice(_) | Mode::Got(_)
         )
     }
     /// Mérite d'apparaître même quand la barre est cachée.

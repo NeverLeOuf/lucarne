@@ -108,29 +108,39 @@ fn read(t: &str) -> Is {
     }
     column(t).map_or(Is::Text, |(ask, say)| Is::Sum { ask, say })
 }
-/// Un nombre comme on l'écrit ici ou ailleurs : « 1 299,50 », « 1,299.50 », « 1.299,50 ».
+/// Un nombre comme on l'écrit ici ou ailleurs : « 1 299,50 », « 1,299.50 », « 1.299,50 ». Un téléphone, une version ou une
+/// adresse n'en sont pas : les milliers vont par trois, et rien ne commence par un zéro de trop.
 fn number(s: &str, english: bool) -> Option<f64> {
-    let s: String = s
-        .chars()
-        .filter(|c| !c.is_whitespace() && !matches!(c, '\'' | '’'))
+    let s = s.trim();
+    let body = s.strip_prefix(['-', '−']).unwrap_or(s);
+    let (c, p) = (body.rfind(','), body.rfind('.'));
+    let many = |x: char| body.matches(x).count() > 1;
+    // Le signe des décimales, s'il y en a un.
+    let point = match (c, p) {
+        (Some(c), Some(p)) => Some(c.max(p)),
+        (Some(_), _) if many(',') => None,
+        (_, Some(_)) if many('.') => None,
+        // Une virgule seule suivie de trois chiffres sépare les milliers dans un prix en dollars.
+        (Some(c), _) if english && body.len() - c == 4 && !body.starts_with("0,") => None,
+        (c, p) => c.or(p),
+    };
+    let (int, dec) = point.map_or((body, ""), |k| (&body[..k], &body[k + 1..]));
+    let groups: Vec<&str> = int
+        .split(|c: char| c.is_whitespace() || matches!(c, '\'' | '’' | ',' | '.'))
         .collect();
-    let body = s.strip_prefix(['-', '−']).unwrap_or(&s);
-    if !body.starts_with(|c: char| c.is_ascii_digit())
-        || !body.ends_with(|c: char| c.is_ascii_digit())
-        || body.contains(|c: char| !c.is_ascii_digit() && c != ',' && c != '.')
+    let digits = |x: &str| x.bytes().all(|b| b.is_ascii_digit());
+    let first = groups[0];
+    if first.is_empty()
+        || groups.len() > 1 && first.len() > 3
+        || first.len() > 1 && first.starts_with('0')
+        || groups[1..].iter().any(|g| g.len() != 3)
+        || !groups.iter().all(|g| digits(g))
+        || !digits(dec)
+        || point.is_some() && dec.is_empty()
     {
         return None;
     }
-    let clean = match (body.rfind(','), body.rfind('.')) {
-        (Some(c), Some(p)) if c > p => body.replace('.', "").replace(',', "."),
-        (Some(_), Some(_)) => body.replace(',', ""),
-        // Une virgule seule suivie de trois chiffres sépare les milliers dans un prix en dollars.
-        (Some(c), _) if english && body.len() - c == 4 => body.replace(',', ""),
-        (Some(_), _) if body.matches(',').count() > 1 => body.replace(',', ""),
-        (_, Some(_)) if body.matches('.').count() > 1 => body.replace('.', ""),
-        _ => body.replace(',', "."),
-    };
-    let n: f64 = clean.parse().ok()?;
+    let n: f64 = format!("{}.{dec}0", groups.concat()).parse().ok()?;
     Some(if body.len() < s.len() { -n } else { n })
 }
 /// Un prix dans une autre monnaie : « $49.99 », « 1 200 USD », « 30 dollars ».
@@ -178,9 +188,9 @@ fn measure(t: &str) -> Option<(String, String)> {
 /// Un calcul écrit sur une ligne, en euros ou non. Une date, un numéro de téléphone ou une version n'en sont pas.
 fn sum(t: &str) -> Option<(String, String)> {
     let euro = t.contains('€');
-    let q = t.replace('€', " ");
+    let q = t.replace('€', " ").replace('−', "-");
     let q = q.trim_end_matches([' ', '=']).trim();
-    if q.starts_with('+') || q.contains(':') {
+    if q.starts_with('+') || q.contains(':') || q.contains("0x") {
         return None;
     }
     // Sans espaces, « 2026-12-28 » ou « 06/12/25 » se lisent comme des dates.
@@ -189,8 +199,7 @@ fn sum(t: &str) -> Option<(String, String)> {
             .filter(|(_, x)| *x == c)
             .any(|(i, _)| !q[..i].ends_with(' ') && q[..i].ends_with(|x: char| x.is_ascii_digit()))
     };
-    let ops = |c: char| q.matches(c).count();
-    if tight('-') && !q.contains(['+', '*', '×', '(']) || tight('/') && ops('/') > 1 {
+    if (tight('-') || tight('/')) && !q.contains(['+', '*', '×', '(']) {
         return None;
     }
     // Que des chiffres et des signes : une phrase avec un tiret reste une phrase.
@@ -255,6 +264,17 @@ mod tests {
             ("06 12 34 56 78", "texte"),
             ("1.2.3", "texte"),
             ("16:9", "texte"),
+            ("14/07", "texte"),
+            ("0x10", "texte"),
+            ("2026−12−28", "texte"),
+            ("06 12 34 56 78\n07 12 34 56 78", "texte"),
+            ("06.12.34.56.78\n07.12.34.56.78", "texte"),
+            ("192.168.1.1\n192.168.1.2", "texte"),
+            ("1.2.3\n1.2.4", "texte"),
+            ("0,5 miles", "0,804672 km"),
+            ("0,125 miles", "0,201168 km"),
+            ("1.299,50\n0,50", "1300"),
+            ("12 / 4", "3"),
             ("mot-clé", "texte"),
             ("42", "texte"),
             ("fais 3 - 2 choses", "texte"),

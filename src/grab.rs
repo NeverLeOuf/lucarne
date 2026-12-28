@@ -43,6 +43,11 @@ fn short(s: &str, max: usize) -> String {
     let b: String = s.chars().skip(n - tail).collect();
     format!("{}…{b}", a.trim_end())
 }
+/// Un numéro jamais repris, même quand l'annonce d'avant a disparu.
+fn turn() -> u64 {
+    static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+}
 /// Des arrivées rapprochées se prennent d'un seul geste.
 const TOGETHER: Duration = Duration::from_secs(10);
 
@@ -141,7 +146,7 @@ fn landed(s: &S, v: Vec<PathBuf>) {
     }
     s.update(|d| {
         let old = d.got.as_ref();
-        let n = old.map_or(0, |g| g.n) + 1;
+        let n = turn();
         if let Some(g) = old.filter(|g| !g.dir && !g.busy && g.at.elapsed() < TOGETHER) {
             let mut all = g.files.clone();
             all.retain(|f| !v.contains(f));
@@ -159,13 +164,30 @@ fn landed(s: &S, v: Vec<PathBuf>) {
         true
     })
 }
+/// Supprimé ou rangé ailleurs : l'encoche ne tend pas un fichier qui n'est plus là.
+fn gone(s: &S, p: &Path) {
+    s.update(|d| {
+        let Some(g) = d.got.as_mut().filter(|g| g.files.iter().any(|f| f == p)) else {
+            return false;
+        };
+        let mut v = g.files.clone();
+        v.retain(|f| f != p);
+        if v.is_empty() {
+            d.got = None
+        } else {
+            let g = Arc::make_mut(g);
+            (g.act, g.files) = (best(&v), v)
+        }
+        true
+    })
+}
 /// Le dossier des téléchargements. Rien si c'est tout le dossier personnel : le moindre fichier y passerait.
 fn place() -> Option<PathBuf> {
     dirs::download_dir().filter(|d| Some(d) != dirs::home_dir().as_ref() && d.is_dir())
 }
 pub fn run(s: &S) {
     if let Some(d) = place() {
-        follow(&d, |v| landed(s, v));
+        follow(&d, |v| landed(s, v), |p| gone(s, &p));
     }
 }
 
@@ -194,9 +216,14 @@ impl Judge {
                 None
             }
             // Un fichier déjà là que l'on modifie n'est pas un téléchargement.
-            Ev::Written(n) => (!partial(&n) && self.born.contains(&n)).then_some(n),
+            Ev::Written(n) => {
+                let new = self.born.contains(&n);
+                // Annoncé une fois : l'enregistrer de nouveau n'en fait pas un autre téléchargement.
+                self.born.retain(|x| *x != n);
+                (new && !partial(&n)).then_some(n)
+            }
             Ev::Renamed(a, b) => {
-                self.born.retain(|x| *x != a);
+                self.born.retain(|x| *x != a && *x != b);
                 (partial(&a) && !partial(&b)).then_some(b)
             }
             Ev::Gone(n) => {
@@ -208,7 +235,7 @@ impl Judge {
 }
 
 #[cfg(target_os = "linux")]
-fn follow(dir: &Path, f: impl Fn(Vec<PathBuf>)) {
+fn follow(dir: &Path, f: impl Fn(Vec<PathBuf>), gone: impl Fn(PathBuf)) {
     use std::os::{
         fd::{AsRawFd, FromRawFd, OwnedFd},
         unix::ffi::OsStrExt,
@@ -233,7 +260,7 @@ fn follow(dir: &Path, f: impl Fn(Vec<PathBuf>)) {
     }
     let mut j = Judge::default();
     let mut ready: Vec<PathBuf> = vec![];
-    let mut from: Option<(u32, String)> = None;
+    let mut from: Vec<(u32, String)> = vec![]; // départs dont on attend l'arrivée
     // Aligné comme l'attend le noyau.
     let mut buf = [0u64; 1024];
     loop {
@@ -273,10 +300,17 @@ fn follow(dir: &Path, f: impl Fn(Vec<PathBuf>)) {
                 continue;
             }
             let e = if mask & libc::IN_MOVED_FROM != 0 {
-                from = Some((cookie, name.clone()));
+                from.push((cookie, name.clone()));
+                if from.len() > 64 {
+                    from.remove(0);
+                }
                 Ev::Gone(name)
             } else if mask & libc::IN_MOVED_TO != 0 {
-                match from.take_if(|f| f.0 == cookie) {
+                match from
+                    .iter()
+                    .position(|f| f.0 == cookie)
+                    .map(|k| from.remove(k))
+                {
                     Some((_, a)) => Ev::Renamed(a, name),
                     None => continue, // rangé ici à la main
                 }
@@ -287,6 +321,11 @@ fn follow(dir: &Path, f: impl Fn(Vec<PathBuf>)) {
             } else {
                 Ev::Written(name)
             };
+            if let Ev::Gone(n) | Ev::Renamed(n, _) = &e {
+                let x = dir.join(n);
+                ready.retain(|p| *p != x);
+                gone(x)
+            }
             if let Some(x) = j.see(e).map(|n| dir.join(n)) {
                 ready.retain(|p| *p != x);
                 ready.push(x)
@@ -295,7 +334,7 @@ fn follow(dir: &Path, f: impl Fn(Vec<PathBuf>)) {
     }
 }
 #[cfg(windows)]
-fn follow(dir: &Path, f: impl Fn(Vec<PathBuf>)) {
+fn follow(dir: &Path, f: impl Fn(Vec<PathBuf>), gone: impl Fn(PathBuf)) {
     let mut j = Judge::default();
     let mut old = String::new();
     crate::sys::names(dir, |v| {
@@ -311,6 +350,9 @@ fn follow(dir: &Path, f: impl Fn(Vec<PathBuf>)) {
                 2 => Ev::Gone(name),
                 _ => continue,
             };
+            if let Ev::Gone(n) | Ev::Renamed(n, _) = &e {
+                gone(dir.join(n))
+            }
             ready.extend(j.see(e).map(|n| dir.join(n)))
         }
         if !ready.is_empty() {
@@ -339,7 +381,7 @@ pub fn extract(s: &S, g: &Got) {
         Ok(dir) => {
             s.update(|d| {
                 d.got = Some(Arc::new(Got {
-                    n: d.got.as_ref().map_or(0, |g| g.n) + 1,
+                    n: turn(),
                     dir: dir.is_dir(),
                     act: Do::Open,
                     files: vec![dir],
@@ -387,14 +429,27 @@ fn unpack(f: &Path) -> Result<PathBuf, String> {
     }
     let name = stem(f);
     let to = unique(near, &name).map_err(|_| "Impossible d'écrire à côté de cette archive")?;
-    let done = tools(f, &to).into_iter().any(|mut c| {
+    let (mut done, mut found) = (false, false);
+    for mut c in tools(f, &to) {
+        // Ce qu'un premier essai manqué a laissé, un lien par exemple, ne doit pas guider le suivant.
+        if found {
+            let _ = std::fs::remove_dir_all(&to);
+            if std::fs::create_dir(&to).is_err() {
+                break;
+            }
+        }
         c.stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null());
         #[cfg(windows)]
         std::os::windows::process::CommandExt::creation_flags(&mut c, 0x0800_0000); // sans console
-        c.status().is_ok_and(|x| x.success())
-    });
+        let Ok(x) = c.status() else { continue };
+        found = true;
+        if x.success() {
+            done = true;
+            break;
+        }
+    }
     let mut inside = std::fs::read_dir(&to)
         .into_iter()
         .flatten()
@@ -402,10 +457,12 @@ fn unpack(f: &Path) -> Result<PathBuf, String> {
         .collect::<Vec<_>>();
     if !done || inside.is_empty() {
         let _ = std::fs::remove_dir_all(&to); // le dossier créé juste au-dessus
-        return Err(format!(
-            "« {} » ne s'extrait pas : protégée ou abîmée ?",
-            short(&f.file_name().unwrap_or_default().to_string_lossy(), 24)
-        ));
+        return Err(if found {
+            "L'archive ne s'ouvre pas : protégée ou abîmée ?"
+        } else {
+            "Il manque un outil : installe bsdtar ou 7z"
+        }
+        .into());
     }
     // Une archive qui contient déjà un seul dossier du même nom n'en demande pas deux l'un dans l'autre.
     if inside.len() == 1
@@ -417,36 +474,30 @@ fn unpack(f: &Path) -> Result<PathBuf, String> {
     }
     Ok(to)
 }
-/// Ceux qui savent faire, le meilleur d'abord. Aucun n'écrit hors du dossier demandé.
+/// Ceux qui savent faire, le meilleur d'abord. Aucun n'écrit hors du dossier demandé, ni ne suit un lien posé par l'archive.
 fn tools(f: &Path, to: &Path) -> Vec<Command> {
-    let cmd = |n: &str| Command::new(n);
-    let tar = |n: &str| {
-        let mut c = cmd(n);
-        c.arg("-xf").arg(f).arg("-C").arg(to);
+    let tar = |n: &str, more: &[&str]| {
+        let mut c = Command::new(n);
+        c.args(more).arg("-xf").arg(f).arg("-C").arg(to);
         c
     };
-    #[cfg(windows)]
-    return vec![tar("tar.exe")];
-    #[cfg(not(windows))]
-    {
-        let mut v = vec![tar("bsdtar")];
-        let mut z = cmd("7z");
+    // Un faux mot de passe : protégée, l'archive échoue tout de suite au lieu d'attendre qu'on le tape.
+    let bsd = |n: &str| tar(n, &["--passphrase", "lucarne"]);
+    if cfg!(windows) {
+        return vec![bsd("tar.exe")];
+    }
+    let n = low(f);
+    let zipped = [".zip", ".7z", ".rar"].iter().any(|e| n.ends_with(e));
+    let other = if zipped {
+        let mut c = Command::new("7z");
         let mut out = std::ffi::OsString::from("-o");
         out.push(to);
-        // Un mot de passe vide : sans lui, 7z attendrait qu'on le tape.
-        z.args(["x", "-y", "-p"]).arg(out).arg(f);
-        if low(f).ends_with(".zip") {
-            let mut u = cmd("unzip");
-            u.args(["-q", "-o", "-P", ""]).arg(f).arg("-d").arg(to);
-            v.push(u);
-            v.push(z)
-        } else if low(f).contains(".t") {
-            v.push(tar("tar"))
-        } else {
-            v.push(z)
-        }
-        v
-    }
+        c.args(["x", "-y", "-plucarne"]).arg(out).arg(f);
+        c
+    } else {
+        tar("tar", &[])
+    };
+    vec![bsd("bsdtar"), other]
 }
 
 #[cfg(any(test, target_os = "linux"))]
@@ -487,6 +538,11 @@ mod tests {
         assert_eq!(j.see(Ev::Written("vieux.txt".into())), None);
         assert_eq!(j.see(Ev::New("neuf.txt".into())), None);
         assert!(j.see(Ev::Written("neuf.txt".into())).is_some());
+        assert_eq!(j.see(Ev::Written("neuf.txt".into())), None, "une fois");
+        // Firefox pose d'abord un fichier vide au nom définitif.
+        j.see(Ev::New("f.pdf".into()));
+        assert!(j.see(r("f.pdf.part", "f.pdf")).is_some());
+        assert_eq!(j.see(Ev::Written("f.pdf".into())), None);
         j.see(Ev::Gone("neuf.txt".into()));
         assert_eq!(j.see(Ev::Written("neuf.txt".into())), None);
     }
@@ -503,6 +559,17 @@ mod tests {
         assert_eq!(stem(Path::new("/d/src.tar.gz")), "src");
         assert_eq!(stem(Path::new("/d/.zip")), "Archive");
     }
+    /// Supprimé, il n'est plus proposé ; les autres restent.
+    #[test]
+    fn disparu() {
+        let s = Shared::demo();
+        s.get().got = Some(Arc::new(Got::sample(&["/d/a.zip", "/d/b.zip"])));
+        gone(&s, Path::new("/d/x"));
+        gone(&s, Path::new("/d/a.zip"));
+        assert_eq!(s.get().got.as_ref().map(|g| g.act), Some(Do::Extract));
+        gone(&s, Path::new("/d/b.zip"));
+        assert!(s.get().got.is_none());
+    }
     /// Le vrai dossier, le vrai système : un fichier fini se propose, une archive se déplie sans rien remplacer.
     #[cfg(target_os = "linux")]
     #[test]
@@ -512,9 +579,13 @@ mod tests {
         let (tx, rx) = std::sync::mpsc::channel();
         let at = d.clone();
         std::thread::spawn(move || {
-            follow(&at, |v| {
-                let _ = tx.send(v);
-            })
+            follow(
+                &at,
+                |v| {
+                    let _ = tx.send(v);
+                },
+                |_| {},
+            )
         });
         std::thread::sleep(Duration::from_millis(100));
         std::fs::write(d.join("x.crdownload"), "abc").unwrap();

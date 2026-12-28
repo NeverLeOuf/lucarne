@@ -555,8 +555,10 @@ impl Shell {
     /// Quelque chose de privé est à l'écran. Windows ne dit pas qui filme : la barre sort alors de toutes les captures.
     #[cfg(windows)]
     pub fn private(&self) -> bool {
-        matches!(self.open, Open::Codes | Open::Phone | Open::Net)
-            || self.open == Open::Hub && self.pieces.hub.tab == hub::NOTIFS
+        matches!(
+            self.open,
+            Open::Codes | Open::Phone | Open::Net | Open::Beam
+        ) || self.open == Open::Hub && self.pieces.hub.tab == hub::NOTIFS
             || self.pieces.pill.private()
     }
     pub fn reserves(&self) -> (bool, bool) {
@@ -4553,6 +4555,21 @@ mod essais {
         assert_eq!(touche(&mut b).as_deref(), Some("a"), "retour");
         devant(&mut b, "a");
         assert_eq!(touche(&mut b).as_deref(), Some("b"), "et de nouveau");
+        devant(&mut b, "b");
+        // Du neuf arrivé depuis passe avant le retour.
+        {
+            let mut d = b.s.get();
+            let mut c = d.windows[0].clone();
+            (c.id, c.app, c.active) = ("c".into(), "c".into(), false);
+            d.windows.push(c);
+            let mut n = d.notifs[0].clone();
+            (n.app, n.at) = ("c".into(), Local::now());
+            d.notifs.insert(0, n);
+        }
+        b.images(3, vec![]);
+        assert_eq!(touche(&mut b).as_deref(), Some("c"));
+        devant(&mut b, "c");
+        assert_eq!(touche(&mut b).as_deref(), Some("b"));
         devant(&mut b, "b");
         // La fenêtre d'origine a été fermée : rien à ramener.
         b.s.get().windows.retain(|w| w.id == "b");
