@@ -277,7 +277,7 @@ Il reste affiché à côté du site d'Apple ou de Google, et prend tout seul ce 
 | **Lien** (`webcal://`, `.ics` : Outlook, Nextcloud, école, club…) | oui | non |
 | **Fichier `.ics`, ou `.zip` d'export** | une copie, sans mise à jour | non |
 
-- **Relier iCloud** : écris l'adresse de ton compte, « Ouvrir la page d'Apple », puis « Connexion et sécurité », « Mots de passe pour applications », **+**. Copie le mot de passe
+- **Relier iCloud** : écris l'adresse de ton compte, « Ouvrir la page d'Apple », puis « Connexion et sécurité », « Mots de passe pour applications » (pas « Mot de passe », qui est le vrai), **+**. Copie le mot de passe
   affiché : Lucarne se connecte, montre tes calendriers, et te laisse choisir où vont les nouveaux rendez-vous. Il faut la validation en deux étapes d'Apple. Ton vrai mot de passe
   n'est jamais demandé, et Lucarne refuse d'envoyer ce qui n'a pas la forme d'un mot de passe pour application.
 - **Voir Google Agenda** : à gauche, passe la souris sur ton agenda, ⋮, « Paramètres et partage », et tout en bas copie l'« Adresse secrète au format iCal ». L'adresse de la page ou
