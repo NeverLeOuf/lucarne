@@ -120,15 +120,19 @@ pub struct Store {
     pub timer: Option<Timer>,
     pub usage: HashMap<String, u32>,
     pub recent: Vec<(String, i64)>, // « app:… », « file:… », et quand ; le dernier devant
+    #[serde(skip_serializing)]
+    note: Option<String>, // avant la 0.26, une seule note : elle devient la première des suivantes
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub note: Option<String>, // la note libre de la Journée
+    pub notes: Option<Vec<String>>, // les notes de la Journée, la plus récente devant
+    pub did: Vec<String>, // les dernières actions lancées depuis la palette, la plus récente d'abord
     pub picks: HashMap<String, String>, // début de frappe -> dernier élément choisi
 }
 /// De quoi revenir sur ce qui vient d'être fait.
 #[derive(Clone)]
 pub enum Back {
-    Todo(String),  // cochée
-    Added(String), // une tâche notée
+    Todo(String),        // cochée
+    Added(String),       // une tâche notée
+    Note(usize, String), // une note supprimée, et sa place
     Clips(Vec<ClipEntry>),
     Notifs(Vec<Notif>),
     Stash(Vec<PathBuf>),
@@ -137,6 +141,20 @@ pub enum Back {
 /// Le temps de changer d'avis. Rien ne part vers un serveur avant.
 pub const REGRET: std::time::Duration = std::time::Duration::from_secs(7);
 impl Data {
+    /// La session se verrouille ou se rouvre. Vrai si cela change quelque chose.
+    pub fn lock(&mut self, on: bool) -> bool {
+        let was = std::mem::replace(&mut self.locked, on);
+        match (was, on) {
+            (false, true) => self.left = Some((Local::now(), None)),
+            (true, false) => {
+                if let Some(l) = &mut self.left {
+                    l.1 = Some(Local::now())
+                }
+            }
+            _ => {}
+        }
+        was != on
+    }
     /// Le message affiché propose de revenir en arrière.
     pub fn undoable(&self) -> bool {
         self.regrets() && self.back.as_ref().is_some_and(|b| b.0.elapsed() < REGRET)
@@ -150,7 +168,8 @@ impl Data {
 /// Ce que garde la réserve de l'encoche.
 pub const STASH: usize = 24;
 impl Store {
-    /// L'ancien bloc-notes à onglets, repris une fois dans la note de la Journée. Son fichier reste où il est.
+    /// L'ancien bloc-notes à onglets, et la note unique qui l'a suivi, repris une fois : un brouillon, une note. Leurs fichiers
+    /// restent où ils sont.
     fn with_notes(mut self, old: &Path) -> Store {
         #[derive(Deserialize, Default)]
         #[serde(default)]
@@ -164,38 +183,35 @@ impl Store {
         struct Notes {
             docs: Vec<Doc>,
         }
-        if self.note.is_none()
-            && let Ok(b) = std::fs::read(old)
+        if self.notes.is_some() {
+            return self;
+        }
+        let v = if let Some(n) = self.note.take() {
+            vec![n]
+        } else if let Ok(b) = std::fs::read(old)
             && let Ok(n) = serde_json::from_slice::<Notes>(&b)
         {
             // Un vrai fichier déjà enregistré est à sa place : seuls les brouillons viennent.
-            let v: Vec<&str> = n
-                .docs
-                .iter()
+            n.docs
+                .into_iter()
                 .filter(|d| d.path.is_none() || d.dirty)
-                .map(|d| d.text.trim())
-                .filter(|t| !t.is_empty())
-                .collect();
-            if !v.is_empty() {
-                self.note = Some(v.join("\n\n"))
-            }
-        }
+                .map(|d| d.text)
+                .collect()
+        } else {
+            return self;
+        };
+        self.notes = Some(v.into_iter().filter(|t| !t.trim().is_empty()).collect());
         self
     }
-    /// Ajoute un texte au bout de la note, une seule fois.
+    /// Garde un texte dans une note à lui, la première. Déjà là, il revient devant.
     pub fn jot(&mut self, s: &str) {
         let s = s.trim_end().replace("\r\n", "\n");
-        if s.is_empty() {
+        if s.trim().is_empty() {
             return;
         }
-        let n = self.note.get_or_insert_default();
-        // Des lignes entières : « lait » s'ajoute même si « laitue » y est.
-        if !format!("\n{n}\n").contains(&format!("\n{s}\n")) {
-            if !n.trim().is_empty() {
-                n.push_str("\n\n")
-            }
-            n.push_str(&s)
-        }
+        let v = self.notes.get_or_insert_default();
+        v.retain(|n| n.trim_end() != s);
+        v.insert(0, s)
     }
     /// Garde un fichier dans la réserve, le plus récent devant.
     pub fn keep(&mut self, f: PathBuf) {
@@ -410,6 +426,7 @@ pub struct Notif {
     pub body: String,
     pub at: DateTime<Local>,
     pub code: Option<String>,
+    pub mail: Option<crate::codes::Mail>, // elle annonce un code sans le montrer : où le lire
 }
 #[derive(Clone, Debug, PartialEq)]
 pub struct App {
@@ -625,8 +642,9 @@ pub struct Data {
     pub windows: Vec<Win>,
     pub desktop: bool, // « Afficher le bureau » est actif : les fenêtres existent mais ne se voient plus
     pub tray: Vec<Tray>,
+    pub titles: Vec<(i32, String)>, // les menus de la fenêtre au premier plan, dans l'ordre
     pub app_menus: HashMap<String, (String, String)>, // fenêtre → où lire son menu
-    pub menu: Option<(String, Vec<MenuItem>)>,        // menu demandé, une fois reçu
+    pub menu: Option<(String, Vec<MenuItem>)>, // menu demandé, une fois reçu
     pub badges: HashMap<String, Badge>,
     pub desks: Vec<(String, String, bool)>, // identifiant, nom, en cours
     pub shots: HashMap<String, (u64, Arc<egui::ColorImage>)>,
@@ -655,8 +673,11 @@ pub struct Data {
     pub clips: VecDeque<ClipEntry>,
     pub caught: Option<crate::vault::Caught>, // lien de double authentification copié, proposé au coffre
     pub share: Arc<crate::share::Share>,      // échanges avec le téléphone
-    pub mirror: Option<Option<String>>,       // l'écran de l'iPhone : absent, éteint ou allumé
-    pub unveil: bool, // « Montrer quand même », jusqu'à la fin de ce partage
+    pub plan: Option<(crate::plan::Plan, Instant)>, // un rendez-vous lu dans ce qui vient d'être copié
+    pub locked: bool,                               // la session est verrouillée
+    pub left: Option<(DateTime<Local>, Option<DateTime<Local>>)>, // dernier verrouillage : début, fin
+    pub mirror: Option<Option<String>>, // l'écran de l'iPhone : absent, éteint ou allumé
+    pub unveil: bool,                   // « Montrer quand même », jusqu'à la fin de ce partage
     pub picked_color: Option<(u8, u8, u8)>, // dernière couleur capturée via /couleur
     pub own_copy: Option<String>,
     pub apps: Arc<Vec<App>>,
@@ -781,6 +802,16 @@ impl Shared {
             {
                 return true;
             }
+            // Ce que Lucarne copie elle-même n'est pas une demande, et ce qui est déjà noté n'est plus à noter.
+            d.plan = c
+                .as_text()
+                .filter(|t| d.own_copy.as_deref() != Some(t))
+                .and_then(|t| crate::plan::read(t, Local::now()))
+                .filter(|p| {
+                    let mut all = d.store.events.iter().chain(d.agenda.iter());
+                    !all.any(|e| !e.all_day && e.at == p.at)
+                })
+                .map(|p| (p, Instant::now()));
             d.clips.retain(|x| *x != c);
             d.clips.push_front(c);
             d.clips.truncate(60);
@@ -788,6 +819,9 @@ impl Shared {
         })
     }
     pub fn act(&self, a: Action) {
+        if let Action::Volume(v) = a {
+            crate::haptic::turn(v)
+        }
         if let Some(tx) = self.tx.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
             let _ = tx.send(a);
         }
@@ -831,6 +865,11 @@ impl Shared {
                 if let Some(i) = d.store.todos.iter().position(|x| !x.done && x.text == t) {
                     d.store.todos.remove(i);
                 }
+            }
+            Back::Note(i, t) => {
+                let mut d = self.get();
+                let v = d.store.notes.get_or_insert_default();
+                v.insert(i.min(v.len()), t)
             }
             Back::Clips(v) => {
                 let mut d = self.get();
@@ -1006,98 +1045,37 @@ fn replace<T: Serialize>(p: &Path, v: &T, private: bool) -> bool {
     }
     done.is_ok()
 }
-/// Repère un code de connexion (4 à 8 chiffres) si le texte en parle.
-pub fn find_code(text: &str) -> Option<String> {
-    let low = text.to_lowercase();
-    if ![
-        "code",
-        "otp",
-        "vérification",
-        "verification",
-        "passcode",
-        "2fa",
-    ]
-    .iter()
-    .any(|k| low.contains(k))
-    {
-        return None;
-    }
-    let ch: Vec<char> = text.chars().collect();
-    let mut i = 0;
-    while i < ch.len() {
-        if !ch[i].is_ascii_digit() {
-            i += 1;
-            continue;
-        }
-        let st = i;
-        let mut digits = String::new();
-        while i < ch.len()
-            && (ch[i].is_ascii_digit()
-                || ((ch[i] == ' ' || ch[i] == '-')
-                    && digits.len() == 3
-                    && ch.get(i + 1).is_some_and(|c| c.is_ascii_digit())))
-        {
-            if ch[i].is_ascii_digit() {
-                digits.push(ch[i])
-            }
-            i += 1;
-        }
-        let before = st.checked_sub(1).map(|j| ch[j]);
-        let glued = before.is_some_and(|c| c.is_alphanumeric() || "+.,/€$".contains(c))
-            || ch
-                .get(i)
-                .is_some_and(|c| c.is_alphabetic() || "€$%/".contains(*c));
-        if (4..=8).contains(&digits.len()) && !glued {
-            return Some(digits);
-        }
-    }
-    None
-}
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    /// Les brouillons de l'ancien bloc-notes deviennent la note, une fois ; les vrais fichiers restent des fichiers.
+    /// Les brouillons de l'ancien bloc-notes deviennent des notes, une fois ; les vrais fichiers restent des fichiers.
     #[test]
     fn notes_reprises() {
         let f = std::env::temp_dir().join(format!("lucarne-notes-{}.json", std::process::id()));
         let old = r#"{"docs":[{"path":null,"text":"Courses\n- lait"},{"path":"/a.txt","text":"déjà rangé"},{"path":"/b.txt","text":"pas enregistré","dirty":true},{"text":"  "}],"cur":0}"#;
         assert!(std::fs::write(&f, old).is_ok());
+        let has = |s: &Store, want: &[&str]| s.notes.as_deref().unwrap_or_default() == want;
         let mut s = Store::default().with_notes(&f);
-        assert_eq!(s.note.as_deref(), Some("Courses\n- lait\n\npas enregistré"));
-        s.jot("Une idée\n");
-        s.jot("Une idée");
-        assert!(
-            s.note
-                .as_deref()
-                .is_some_and(|n| n.ends_with("enregistré\n\nUne idée"))
-        );
-        s.jot("Une");
-        assert!(
-            s.note
-                .as_deref()
-                .is_some_and(|n| n.ends_with("Une idée\n\nUne"))
-        );
-        // Vidée exprès, elle ne revient pas.
-        s.note = Some(String::new());
-        assert_eq!(s.with_notes(&f).note.as_deref(), Some(""));
+        assert!(has(&s, &["Courses\n- lait", "pas enregistré"]));
+        // Ce qu'on y envoie fait sa propre note, sans grossir une autre ni se répéter.
+        for x in ["Une idée\n", "Une", "Une idée", "  "] {
+            s.jot(x)
+        }
+        assert!(has(
+            &s,
+            &["Une idée", "Une", "Courses\n- lait", "pas enregistré"]
+        ));
+        // Tout supprimé, rien ne revient, même après un redémarrage.
+        s.notes = Some(vec![]);
+        let b = serde_json::to_vec(&s).unwrap_or_default();
+        let s = serde_json::from_slice::<Store>(&b).unwrap_or_default();
+        assert!(has(&s.with_notes(&f), &[]));
+        // La note unique d'avant devient la première, et l'ancien bloc-notes ne s'y ajoute pas.
+        let one = serde_json::from_str::<Store>(r#"{"note":"A\n\nB"}"#).unwrap_or_default();
+        assert!(has(&one.with_notes(&f), &["A\n\nB"]));
         assert_eq!(std::fs::read_to_string(&f).ok().as_deref(), Some(old));
         let _ = std::fs::remove_file(f);
-    }
-    #[test]
-    fn codes() {
-        assert_eq!(
-            find_code("Votre code est 482913.").as_deref(),
-            Some("482913")
-        );
-        assert_eq!(
-            find_code("G-123456 is your verification code").as_deref(),
-            Some("123456")
-        );
-        assert_eq!(find_code("Code : 123 456").as_deref(), Some("123456"));
-        assert_eq!(find_code("Rendez-vous en 2026"), None);
-        assert_eq!(find_code("code promo : 1500€ offerts"), None);
-        assert_eq!(find_code("aucun code ici"), None);
     }
     #[test]
     fn detection_media_live() {

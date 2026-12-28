@@ -112,7 +112,7 @@ pub(super) enum Ask {
     Link(link::Way),        // relier un agenda, par ce chemin
     App(String),            // le menu d'une application de la barre
     BarMenu(Slot),          // menu clic droit sur un îlot ou la pilule
-    Front,                  // celui de l'application au premier plan
+    Front(Option<i32>),     // les menus de l'application au premier plan, ou l'un d'eux
     Menu(String),           // celui d'une icône de notification
     Fill(String),           // la recherche, déjà remplie
     Key(char),              // ce que fait un raccourci
@@ -130,14 +130,15 @@ pub(super) struct Scene {
     pub clock: DateTime<Local>,
     pub width: f32, // de l'écran, comme `high`
     pub high: f32,
-    pub band: f32,       // la plus haute des deux bandes de la barre
-    pub brim: f32,       // bas du verre : les pieds de panneau s'y tiennent
-    pub veil: f32,       // rien de la ligne d'onglets ne se montre à gauche d'ici
-    pub hub: bool,       // le panneau central sort de la pilule
-    pub lead: bool,      // les ordres sont pour cette barre
-    pub notched: bool,   // encoche soudée au bord
-    pub low: [bool; 5],  // îlots du bord bas
-    pub shut: [bool; 5], // îlots sans panneau
+    pub band: f32,          // la plus haute des deux bandes de la barre
+    pub brim: f32,          // bas du verre : les pieds de panneau s'y tiennent
+    pub veil: f32,          // rien de la ligne d'onglets ne se montre à gauche d'ici
+    pub hub: bool,          // le panneau central sort de la pilule
+    pub lead: bool,         // les ordres sont pour cette barre
+    pub notched: bool,      // encoche soudée au bord
+    pub menu: Option<Word>, // le mot de gauche dont le menu est déplié
+    pub low: [bool; 5],     // îlots du bord bas
+    pub shut: [bool; 5],    // îlots sans panneau
 }
 /// Ce qu'une pièce peut lire.
 #[derive(Clone, Copy)]

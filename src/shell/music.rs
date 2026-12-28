@@ -3,7 +3,7 @@ use super::*;
 
 #[derive(Default)]
 pub(super) struct Music {
-    at: Option<Spring>,
+    verse: Verse,
 }
 impl Panel for Music {
     fn size(&self, cx: &Look) -> Vec2 {
@@ -14,7 +14,7 @@ impl Panel for Music {
         }
     }
     fn open(&mut self, _: &mut Cx) {
-        self.at = None
+        self.verse = Verse::default()
     }
     fn draw(&mut self, ui: &mut Ui, r: Rect, cx: &mut Cx) {
         let t = cx.t;
@@ -241,62 +241,194 @@ impl Panel for Music {
             }
             return;
         }
-        let i = ly.partition_point(|l| l.0 <= pos) as f32 - 1.0;
-        let dt = ui.input(|i| i.stable_dt).min(0.05);
-        let s = self.at.get_or_insert(Spring::new(i * 40.0));
-        if (s.x - i * 40.0).abs() > 400.0 {
-            *s = Spring::new(i * 40.0)
+        cx.aura(
+            &p.with_clip_rect(b.intersect(p.clip_rect())),
+            b.center(),
+            b.size() * vec2(0.62, 0.7),
+            &m.art,
+        );
+        if let Some(to) = self.verse.draw(ui, b.shrink(8.0), &ly, pos, &t) {
+            cx.s.act(Action::Seek(to));
+            // La ligne choisie s'allume sous le doigt, sans attendre la réponse du lecteur.
+            cx.s.get().media_pos = (to, m.playing.then(Instant::now));
         }
-        s.to = i * 40.0;
-        s.step(dt, 11.0, 1.0);
-        if !s.done() {
-            ui.ctx().request_repaint()
+    }
+}
+
+/// Les paroles : la ligne chantée en grand, les autres en retrait, chacune portée par son propre ressort.
+#[derive(Default)]
+struct Verse {
+    song: usize, // les paroles suivies : d'autres repartent de zéro
+    at: Vec<Spring>,
+    lit: Vec<Spring>,
+    look: Option<(f32, f64)>, // décalage choisi à la molette, et jusqu'à quand
+}
+/// La ligne chantée ; les autres sont la même, en plus petit : rien ne se recoupe quand l'une prend la place de l'autre.
+const BIG: f32 = 28.0;
+const SMALL: f32 = 0.68;
+const GAP: f32 = 16.0;
+/// Le ressort a besoin d'un peu d'avance pour arriver avec la voix.
+const LEAD: f64 = 0.25;
+/// Après un coup de molette, les paroles reprennent le fil d'elles-mêmes.
+const BROWSE: f64 = 3.0;
+impl Verse {
+    /// Dessine, et rend l'instant de la ligne cliquée.
+    fn draw(
+        &mut self,
+        ui: &Ui,
+        r: Rect,
+        ly: &Arc<Vec<(f64, String)>>,
+        pos: f64,
+        t: &Theme,
+    ) -> Option<f64> {
+        let p = ui.painter().with_clip_rect(r.intersect(ui.clip_rect()));
+        let (now, dt) = ui.input(|i| (i.time, i.stable_dt.min(0.05)));
+        let sung = ly.partition_point(|l| l.0 <= pos + LEAD).checked_sub(1);
+        let i = sung.unwrap_or(0);
+        let wrap = r.width() - 40.0;
+        let lines: Vec<_> = ly
+            .iter()
+            .map(|(_, s)| {
+                let quiet = s.trim().is_empty();
+                (!quiet).then(|| p.layout(s.trim().to_owned(), display(BIG), t.text, wrap))
+            })
+            .collect();
+        // Le haut de chaque ligne, sur toute la chanson. En retrait, une ligne prend moins de place qu'en grand.
+        let high = |n: usize| lines[n].as_ref().map_or(20.0, |g| g.size().y);
+        let mut tops = Vec::with_capacity(lines.len());
+        let mut y = 0.0;
+        for n in 0..lines.len() {
+            tops.push(y);
+            y += high(n) * if n == i { 1.0 } else { SMALL } + GAP;
         }
-        let off = s.x / 40.0;
-        let q = p.with_clip_rect(b.shrink(6.0).intersect(p.clip_rect()));
-        for (n, (at, line)) in ly.iter().enumerate() {
-            let d = n as f32 - off;
-            if d.abs() > 5.0 {
+        let song = Arc::as_ptr(ly) as usize;
+        let fresh = self.song != song || self.at.len() != ly.len();
+        if fresh {
+            self.song = song;
+            self.look = None;
+            self.lit = (0..ly.len())
+                .map(|n| Spring::new((Some(n) == sung) as u8 as f32))
+                .collect();
+        }
+        // La ligne chantée se tient un peu au-dessus du milieu : on lit surtout ce qui vient.
+        let rest = r.height() * 0.40 - tops[i] - high(i) / 2.0;
+        let turn = if ui.rect_contains_pointer(r) {
+            ui.input(|i| i.smooth_scroll_delta().y)
+        } else {
+            0.0
+        };
+        if turn != 0.0 && ui.is_enabled() {
+            let from = self.look.map_or(rest, |l| l.0);
+            let end = (r.height() * 0.5 - y).min(rest);
+            self.look = Some((
+                (from + turn).clamp(end, (r.height() * 0.4).max(rest)),
+                now + BROWSE,
+            ))
+        }
+        self.look = self.look.filter(|l| l.1 > now);
+        let browse = self.look.is_some();
+        let shift = self.look.map_or(rest, |l| l.0);
+        if fresh {
+            self.at = tops.iter().map(|y| Spring::new(y + shift)).collect()
+        }
+        let (mut moving, mut hit) = (false, None);
+        for n in 0..lines.len() {
+            let goal = tops[n] + shift;
+            let s = &mut self.at[n];
+            // Un grand saut dans le morceau : on arrive d'à côté, sans faire défiler toute la chanson.
+            if (s.x - goal).abs() > r.height() {
+                s.x = goal + (s.x - goal).signum() * 80.0;
+                s.v = 0.0
+            }
+            s.to = goal;
+            if browse {
+                (s.x, s.v) = (goal, 0.0)
+            } else {
+                // Les suivantes partent un rien après, comme entraînées par la première.
+                let after = n.saturating_sub(i).min(6) as f32;
+                s.step(dt, 13.0 - after, 1.0);
+            }
+            let l = &mut self.lit[n];
+            l.to = (Some(n) == sung) as u8 as f32;
+            // Un ressort compte en pixels : à l'échelle de 0 à 1, il s'arrêterait trop tôt.
+            l.x *= 100.0;
+            l.v *= 100.0;
+            l.to *= 100.0;
+            l.step(dt, 12.0, 1.0);
+            moving |= !(s.done() && l.done());
+            l.x /= 100.0;
+            l.v /= 100.0;
+            l.to /= 100.0;
+            let k = l.x.clamp(0.0, 1.0);
+            let size = SMALL + (1.0 - SMALL) * k;
+            let q = Rect::from_min_size(
+                r.min + vec2(20.0, s.x),
+                vec2(
+                    lines[n].as_ref().map_or(56.0, |g| g.size().x) * size,
+                    high(n) * size,
+                ),
+            );
+            if q.bottom() < r.top() || q.top() > r.bottom() {
                 continue;
             }
-            // Un clic sur une ligne y emmène la musique.
-            let zone = Rect::from_center_size(
-                pos2(b.center().x, b.center().y + d * 40.0),
-                vec2(b.width() - 24.0, 38.0),
-            )
-            .intersect(b.shrink(6.0));
-            let (resp, h) = if zone.is_positive() {
-                let x = hot(ui, zone, ("ligne", n));
-                (Some(x.0), x.1)
-            } else {
-                (None, 0.0)
-            };
-            rr(&q, zone, R_CTRL, t.raised.gamma_multiply(h * 0.7));
-            if resp.is_some_and(|r| r.clicked()) {
-                cx.s.act(Action::Seek(*at))
+            let zone =
+                Rect::from_x_y_ranges(r.x_range(), q.expand2(vec2(0.0, GAP / 2.0)).y_range());
+            let zone = zone.intersect(r);
+            let mut over = 0.0;
+            if zone.is_positive() {
+                let (resp, h) = hot(ui, zone, ("ligne", n));
+                over = h;
+                rr(
+                    &p,
+                    zone.shrink2(vec2(4.0, 0.0)),
+                    R_CTRL,
+                    t.raised.gamma_multiply(h * 0.5),
+                );
+                if resp.clicked() {
+                    hit = Some(ly[n].0)
+                }
             }
-            let near = (1.0 - d.abs()).clamp(0.0, 1.0).max(h * 0.6);
-            let c = t
-                .dim
-                .gamma_multiply((1.0 - d.abs() * 0.17).clamp(0.12, 1.0))
-                .lerp_to_gamma(t.text, near);
-            let s = if line.is_empty() { "♪" } else { line };
-            // Une ligne trop longue rétrécit avant d'être coupée.
-            let size = (15.0 + 5.0 * near)
-                .min(
-                    (15.0 + 5.0 * near) * (b.width() - 36.0)
-                        / width(&q, s, semi(15.0 + 5.0 * near)).max(1.0),
-                )
-                .max(13.0);
-            text_clip(
-                &q,
-                pos2(b.center().x, b.center().y + d * 40.0),
-                Align2::CENTER_CENTER,
-                s,
-                semi(size),
-                c,
-                b.width() - 32.0,
-            );
+            // Plus on s'éloigne de la ligne chantée, plus on s'efface ; et rien n'est tranché net au bord.
+            let far = (n as f32 - i as f32).abs();
+            let back = if browse {
+                0.75
+            } else {
+                (0.68 - 0.07 * (far - 1.0).max(0.0)).max(0.38)
+            };
+            let edge =
+                (((q.top() - r.top()).min(r.bottom() - q.bottom()) + 24.0) / 32.0).clamp(0.0, 1.0);
+            let show = (back + (1.0 - back) * k.max(over)) * edge;
+            if let Some(g) = &lines[n] {
+                let mut s = egui::epaint::TextShape::new(q.min, g.clone(), t.text);
+                if size < 0.999 {
+                    let at = q.min.to_vec2();
+                    s.transform(egui::emath::TSTransform::new(at * (1.0 - size), size))
+                }
+                s.opacity_factor *= show;
+                p.add(s);
+            } else {
+                // Un passage sans voix : trois points qui se remplissent jusqu'à la reprise.
+                let next = ly.get(n + 1).map_or(ly[n].0, |l| l.0);
+                let part = ((pos - ly[n].0) / (next - ly[n].0).max(0.1)).clamp(0.0, 1.0) as f32;
+                for d in 0..3 {
+                    let full = if Some(n) == sung {
+                        (part * 3.0 - d as f32).clamp(0.0, 1.0)
+                    } else {
+                        0.0
+                    };
+                    p.circle_filled(
+                        pos2(q.left() + 4.0 + d as f32 * 14.0, q.center().y),
+                        3.0 + full,
+                        t.text.gamma_multiply(show * (0.4 + 0.6 * full)),
+                    );
+                }
+            }
         }
+        if moving {
+            ui.ctx().request_repaint()
+        } else if browse {
+            ui.ctx().request_repaint_after_secs(0.2)
+        }
+        hit.inspect(|_| self.look = None)
     }
 }

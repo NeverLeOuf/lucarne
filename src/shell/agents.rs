@@ -74,6 +74,10 @@ impl Seen {
     pub fn go(&mut self, id: &str, cx: &mut Cx) {
         let v = cx.v;
         let a = v.agents.list.iter().find(|a| a.id == *id);
+        // On peut répondre d'ici : la demande s'ouvre, au lieu de T3 Code.
+        if cx.open != Open::Agents && v.agents.asks.iter().any(|x| x.from == *id) {
+            return cx.go(Open::Agents);
+        }
         if let Some(a) = a {
             self.add(a)
         }
@@ -144,14 +148,130 @@ pub(super) fn glyph(n: &News, t: &Theme) -> (&'static str, Color32) {
 
 // ---------- panneau ----------
 #[derive(Default)]
-pub(super) struct Agents;
+pub(super) struct Agents {
+    since: Option<(u32, f64)>, // la demande affichée, et depuis quand
+}
+/// Une demande qui vient d'apparaître sous la souris ne se valide pas d'un clic destiné à autre chose.
+const CALM: f64 = 0.6;
+const ROW: f32 = 16.0;
+/// La demande à montrer, et ses lignes si elles se lisent en entier.
+fn asked(v: &View) -> Option<(&crate::agents::ask::Ask, Option<Vec<String>>)> {
+    let a = v.agents.asks.first()?;
+    Some((a, a.rows().filter(|_| !v.veil)))
+}
+fn ask_high(v: &View) -> f32 {
+    asked(v).map_or(0.0, |(_, rows)| {
+        108.0 + rows.map_or(ROW, |r| r.len() as f32 * ROW) + 12.0
+    })
+}
+impl Agents {
+    /// La carte : ce que Claude veut faire, mot pour mot, puis oui ou non.
+    fn request(&mut self, ui: &Ui, q: Rect, cx: &mut Cx) {
+        let v = cx.v;
+        let Some((a, rows)) = asked(v) else { return };
+        let (t, p) = (cx.t, ui.painter().clone());
+        // Une ligne plus large que la carte ne se lirait pas en entier.
+        let fits = |s: &String| width(&p, s, FontId::monospace(12.0)) <= q.width() - 32.0;
+        let rows = rows.filter(|r| r.iter().all(fits));
+        // Compté depuis que la commande se lit : ni un partage d'écran qui finit, ni une carte rouverte n'abrègent ce temps.
+        if rows.is_none() {
+            self.since = None
+        } else if self.since.is_none_or(|s| s.0 != a.pid) {
+            self.since = Some((a.pid, cx.now))
+        }
+        let ready = self.since.is_some_and(|s| cx.now - s.1 >= CALM);
+        rr(&p, q, R_CARD, t.raised.gamma_multiply(0.55));
+        let l = q.left() + 16.0;
+        text(
+            &p,
+            pos2(l, q.top() + 24.0),
+            Align2::LEFT_CENTER,
+            a.title(),
+            semi(13.0),
+            t.text,
+        );
+        // De quel projet, et combien d'autres attendent : deux agents peuvent demander en même temps.
+        let from = v.agents.list.iter().find(|x| x.id == a.from);
+        let place = from.map_or_else(String::new, |x| x.folder());
+        let n = v.agents.asks.len();
+        let place = match n {
+            0 | 1 => place,
+            _ => format!("{place} · 1 sur {n}"),
+        };
+        text_clip(
+            &p,
+            pos2(q.right() - 16.0, q.top() + 24.0),
+            Align2::RIGHT_CENTER,
+            &place,
+            regular(12.0),
+            t.dim,
+            q.width() - 48.0 - width(&p, &a.title(), semi(13.0)),
+        );
+        let top = q.top() + 44.0;
+        for (i, s) in rows.iter().flatten().enumerate() {
+            text(
+                &p,
+                pos2(l, top + (i as f32 + 0.5) * ROW),
+                Align2::LEFT_CENTER,
+                s,
+                FontId::monospace(12.0),
+                t.text,
+            );
+        }
+        let b = |i: f32, n: f32| {
+            let w = (q.width() - 32.0 - 8.0 * (n - 1.0)) / n;
+            Rect::from_min_size(pos2(l + i * (w + 8.0), q.bottom() - 48.0), vec2(w, 36.0))
+        };
+        if rows.is_none() {
+            text(
+                &p,
+                pos2(l, top + ROW / 2.0),
+                Align2::LEFT_CENTER,
+                if v.veil {
+                    "Masqué pendant le partage d'écran."
+                } else {
+                    "Trop long pour être relu ici."
+                },
+                regular(12.0),
+                t.dim,
+            );
+            if cx.chip(ui, b(0.0, 1.0), "Répondre dans T3 Code", "y aller") {
+                Seen::default().go(&a.from, cx)
+            }
+            return;
+        }
+        if !ready {
+            ui.ctx().request_repaint_after_secs(0.1)
+        }
+        let no = cx.chip(ui, b(0.0, 2.0), "Refuser", "refuser");
+        let mut r = b(1.0, 2.0);
+        let (yes, h) = tap(ui, &mut r, "autoriser");
+        rr(&p, r, R_CTRL, t.fill.lerp_to_gamma(t.accent, 0.35 * h));
+        text(
+            &p,
+            r.center(),
+            Align2::CENTER_CENTER,
+            "Autoriser",
+            semi(12.0),
+            t.on_accent,
+        );
+        if ready && (no || yes.clicked()) {
+            crate::agents::ask::answer(cx.s, a, yes.clicked());
+            // Une autre attend : elle prend la place, avec le même temps pour la lire.
+            self.since = None;
+            if n < 2 {
+                cx.go(Open::None)
+            }
+        }
+    }
+}
 const W: f32 = 460.0;
 const HEAD: f32 = 56.0;
 const LINE: f32 = 48.0;
 const FOOT: f32 = 58.0;
 /// Ce qui tient, sur un petit écran comme sur un grand.
 fn count(cx: &Look) -> usize {
-    let room = cx.high - 2.0 * cx.band - BACK - 24.0 - HEAD - FOOT;
+    let room = cx.high - 2.0 * cx.band - BACK - 24.0 - HEAD - FOOT - ask_high(cx.v);
     cx.v.agents
         .list
         .len()
@@ -211,8 +331,14 @@ fn row(
     resp
 }
 impl Panel for Agents {
+    fn open(&mut self, _: &mut Cx) {
+        self.since = None
+    }
     fn size(&self, cx: &Look) -> Vec2 {
-        vec2(W, HEAD + count(cx).max(1) as f32 * LINE + FOOT)
+        vec2(
+            W,
+            HEAD + ask_high(cx.v) + count(cx).max(1) as f32 * LINE + FOOT,
+        )
     }
     fn draw(&mut self, ui: &mut Ui, r: Rect, cx: &mut Cx) {
         let (t, now, a, n) = (cx.t, cx.clock, cx.v.agents.clone(), count(cx));
@@ -235,6 +361,14 @@ impl Panel for Agents {
                 regular(12.0),
                 t.dim,
             );
+        }
+        let high = ask_high(cx.v);
+        if high > 0.0 {
+            let q = Rect::from_min_size(pos2(l, y), vec2(w, high - 12.0));
+            self.request(ui, q, cx);
+            y += high
+        } else {
+            self.since = None
         }
         if a.list.is_empty() {
             text(

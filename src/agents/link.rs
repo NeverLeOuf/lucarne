@@ -163,6 +163,10 @@ fn handler(k: Kind, exe: &Path, event: &str) -> Value {
     if k == Kind::Codex && matches!(event, "SessionEnd" | "Interrupt") {
         h["timeout"] = 3.into()
     }
+    // Un accord demandé dans T3 Code peut se donner d'ici : le hook attend la réponse, sans retenir T3 Code.
+    if k == Kind::Claude && event == "PermissionRequest" {
+        h["timeout"] = super::ask::PATIENCE.into()
+    }
     // Après chaque outil : l'agent n'a pas à nous attendre.
     if k == Kind::Claude && event == "PostToolUse" {
         h["async"] = true.into()

@@ -18,6 +18,8 @@ fn covers(o: Open) -> bool {
 #[derive(Default)]
 pub(super) struct Dock {
     pub items: Vec<DockItem>, // ce qu'il montre à cette image
+    pub unit: f32,            // côté d'une case, serrée quand la place manque
+    lens: f32,                // la recherche grossit sous la souris, comme les icônes
     pub anim: std::collections::HashMap<String, Anim>,
     gen_: u64,
     glide: Option<SpringRect>,
@@ -26,20 +28,12 @@ pub(super) struct Dock {
 }
 impl Island for Dock {
     fn want(&mut self, _: &Painter, cx: &Look, w: &mut place::Want) {
-        self.items = cx.v.dock(cx.v.cfg.labels());
-        (w.icons, w.titled) = (
-            self.items.len(),
-            self.items.iter().filter(|d| d.titled).count(),
-        );
+        self.items = cx.v.dock();
+        w.icons = self.items.len();
         (w.unit, w.ends, w.desks) = (cx.v.unit(), cx.v.bar_h(), cx.v.desks_width());
     }
     fn got(&mut self, plan: &place::Plan) {
-        for d in self.items.iter_mut().filter(|d| d.titled) {
-            match plan.title {
-                Some(w) => d.w = w,
-                None => d.titled = false,
-            }
-        }
+        self.unit = plan.unit
     }
     fn draw(&mut self, ui: &mut Ui, r: Rect, cx: &mut Cx) {
         // Prêtées le temps du dessin : cliquer une icône change l'îlot.
@@ -55,18 +49,18 @@ impl Dock {
         if !r.contains(m) {
             return None;
         }
-        v.dock(v.cfg.labels()).into_iter().find(|i| {
+        v.dock().into_iter().find(|i| {
             self.anim
                 .get(&i.id())
                 .is_some_and(|a| (a.x.x..a.x.x + a.w.x).contains(&(m.x - r.left())))
         })
     }
     /// Milieu de l'icône d'une application, depuis le bord gauche de l'îlot.
-    pub fn middle(&self, key: &str, v: &View) -> Option<f32> {
+    pub fn middle(&self, key: &str) -> Option<f32> {
         self.anim
             .iter()
-            .find(|a| a.0.split('/').next() == Some(key) || a.0.starts_with(key))
-            .map(|a| a.1.x.x + v.unit() / 2.0)
+            .find(|a| a.0 == key)
+            .map(|a| a.1.x.x + self.unit / 2.0)
     }
     pub fn activate(&mut self, it: &DockItem, cx: &Look) {
         match it.wins.iter().position(|w| w.active) {
@@ -88,19 +82,55 @@ impl Dock {
     }
     fn apps(&mut self, ui: &mut Ui, r: Rect, dock: &[DockItem], cx: &mut Cx) {
         let t = cx.t;
-        let (u, hb) = (cx.v.unit(), cx.v.bar_h());
+        let (u, hb) = (self.unit, cx.v.bar_h());
+        let mac = cx.v.cfg.dock();
         let z = u / 34.0;
+        // Taille d'une icône au repos, et ce qu'elle gagne sous la souris. Sur un dock elle grandit vers le haut, posée
+        // sur ses pieds, et sort un peu du verre.
+        let (size, grows) = if mac { (40.0, 14.0) } else { (u * 0.62, 5.0) };
         let c = pos2(r.left() + hb / 2.0, r.center().y);
         let (resp, h) = hot(
             ui,
             cx.reach(Rect::from_center_size(c, vec2(hb - 4.0, hb)), Slot::Dock),
             "loupe",
         );
-        ui.painter().circle_filled(
-            c,
-            hb / 2.0 - 4.0 + h,
-            t.accent.gamma_multiply(0.16 + 0.2 * h),
-        );
+        let (now, dt) = ui.input(|i| (i.time, i.stable_dt.min(0.05)));
+        let mouse = ui
+            .input(|i| i.pointer.hover_pos())
+            .filter(|m| cx.reach(r, Slot::Dock).contains(*m) && cx.open == Open::None);
+        // Loupe douce : l'icône sous la souris grossit, ses voisines un peu.
+        let near = |x: f32| {
+            mouse.map_or(0.0, |m| {
+                let d = ((m.x - x) / (1.7 * u)).abs().min(1.0);
+                (1.0 - d * d).powi(2)
+            })
+        };
+        let ink = t.accent.gamma_multiply(0.16 + 0.2 * h);
+        let c = if mac {
+            // Une icône parmi les autres : même taille, même geste.
+            let to = near(c.x);
+            self.lens += (to - self.lens) * (1.0 - (-dt * 18.0).exp());
+            if (self.lens - to).abs() < 0.004 {
+                self.lens = to
+            } else {
+                ui.ctx().request_repaint()
+            }
+            let s = size + grows * self.lens;
+            let q = Rect::from_center_size(c - vec2(0.0, (s - size) / 2.0 + 1.0), Vec2::splat(s));
+            rr(ui.painter(), q, R_CARD, ink);
+            q.center()
+        } else {
+            ui.painter().circle_filled(
+                c,
+                if cx.v.cfg.single() {
+                    18.0
+                } else {
+                    hb / 2.0 - 4.0
+                } + h,
+                ink,
+            );
+            c
+        };
         text(
             ui.painter(),
             c,
@@ -112,7 +142,7 @@ impl Dock {
         if resp.hovered() {
             cx.peek.hover = Some((
                 "loupe".into(),
-                "Rechercher\nApplications, fichiers, calculs · Alt+Espace".into(),
+                "Palette\nActions, calculs, réglages · Alt+Espace".into(),
                 c.x,
             ))
         }
@@ -124,45 +154,35 @@ impl Dock {
             cx.peek.dismiss();
             cx.ask(Ask::BarMenu(Slot::Dock))
         }
-        let (now, dt) = ui.input(|i| (i.time, i.stable_dt.min(0.05)));
         let mut left = hb;
         let centers: Vec<(String, f32)> = dock
             .iter()
             .scan(r.left() + left, |x, d| {
-                let c = *x + d.w / 2.0;
-                *x += d.w;
+                let c = *x + u / 2.0;
+                *x += u;
                 Some((d.key.clone(), c))
             })
             .collect();
         // Ressorts : une icône qui arrive grandit, celles qui la suivent s'écartent.
         self.gen_ += 1;
         let cold = self.anim.is_empty();
-        let mouse = ui
-            .input(|i| i.pointer.hover_pos())
-            .filter(|m| cx.reach(r, Slot::Dock).contains(*m) && cx.open == Open::None);
         let mut moving = false;
         let mut place = vec![];
         for it in dock {
             let a = self.anim.entry(it.id()).or_insert_with(|| Anim {
                 x: Spring::new(left),
-                w: Spring::new(it.w),
+                w: Spring::new(u),
                 s: Spring::new(if cold { 100.0 } else { 0.0 }),
                 near: 0.0,
                 jump: None,
                 seen: 0,
             });
-            (a.x.to, a.w.to, a.s.to, a.seen) = (left, it.w, 100.0, self.gen_);
-            left += it.w;
+            (a.x.to, a.w.to, a.s.to, a.seen) = (left, u, 100.0, self.gen_);
+            left += u;
             a.x.step(dt, 22.0, 0.82);
             a.w.step(dt, 22.0, 0.95);
             a.s.step(dt, 20.0, 0.62);
-            // Loupe douce : l'icône sous la souris grossit, ses voisines un peu.
-            let near = mouse.map_or(0.0, |m| {
-                let d = ((m.x - r.left() - a.x.x - u / 2.0) / (58.0 * z))
-                    .abs()
-                    .min(1.0);
-                (1.0 - d * d).powi(2)
-            });
+            let near = near(r.left() + a.x.x + u / 2.0);
             a.near += (near - a.near) * (1.0 - (-dt * 18.0).exp());
             if a.near < 0.004 {
                 a.near = near
@@ -243,12 +263,15 @@ impl Dock {
                 pos2(r.left() + q.left(), r.top()),
                 vec2(q.width(), r.height()),
             );
-            rr(
-                ui.painter(),
-                cell.shrink2(vec2(2.0, 3.0)),
-                R_CTRL,
-                t.raised.gamma_multiply(0.8 * k),
-            );
+            // Le dock laisse ses icônes nues : le trait dessous suffit à dire laquelle est devant.
+            if !mac {
+                rr(
+                    ui.painter(),
+                    cell.shrink2(vec2(2.0, 3.0)),
+                    R_CTRL,
+                    t.raised.gamma_multiply(0.8 * k),
+                )
+            }
             gleam(
                 ui.painter(),
                 pos2(cell.left() + u / 2.0, r.bottom() - 3.5),
@@ -272,9 +295,8 @@ impl Dock {
                 0.07,
             );
             let active = act == Some(n);
-            let ak = fade(ui.ctx(), id.with("a"), active, 0.18);
             let p = ui.painter();
-            if !active {
+            if !active && !mac {
                 rr(
                     p,
                     cell.shrink2(vec2(2.0, 3.0)),
@@ -290,8 +312,9 @@ impl Dock {
                     StrokeKind::Inside,
                 );
             }
-            let s = (21.0 * z + 5.0 * near) * grow * (1.0 - 0.14 * press);
-            let at = c + vec2(0.0, dy - 1.0);
+            let s = (size + grows * near) * grow * (1.0 - 0.14 * press);
+            let up = if mac { grows * near / 2.0 } else { 0.0 };
+            let at = c + vec2(0.0, dy - 1.0 - up);
             let flat = vec2(s * (1.0 + 0.08 * squash), s * (1.0 - 0.12 * squash));
             app_icon(
                 p,
@@ -301,19 +324,8 @@ impl Dock {
                 &it.name,
                 &t,
             );
-            if w > u + 26.0
-                && let Some(x) = it.wins.first()
-            {
-                text_clip(
-                    p,
-                    pos2(c.x + u / 2.0, c.y),
-                    Align2::LEFT_CENTER,
-                    &x.title,
-                    semi(12.0),
-                    t.dim.lerp_to_gamma(t.text, h.max(ak)),
-                    w - u - 8.0,
-                );
-            }
+            // Le coin de l'icône, où qu'elle soit montée.
+            let corner = at + vec2(0.43, -0.43) * s;
             // Un point par fenêtre, trois au plus.
             if !it.wins.is_empty() && !active {
                 let m = it.wins.len().min(3);
@@ -362,7 +374,7 @@ impl Dock {
                     b.count.to_string()
                 };
                 let q = Rect::from_center_size(
-                    c + vec2(9.0, -9.0) * z,
+                    corner,
                     vec2((width(p, &s, semi(10.0)) + 8.0).max(15.0), 15.0),
                 );
                 rr(p, q.expand(1.5), R_CTRL, t.bg);
@@ -376,7 +388,7 @@ impl Dock {
                     t.on_accent,
                 );
             } else if live || muted {
-                let q = c + vec2(9.0, -9.0) * z;
+                let q = corner;
                 p.circle_filled(q, 7.0, t.bg);
                 text(
                     p,

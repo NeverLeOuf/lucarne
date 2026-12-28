@@ -148,6 +148,17 @@ pub fn ask(q: &str) -> Option<Ask> {
 
 impl Store {
     /// Retient ce qui a été choisi pour cette frappe : la prochaine fois, ce sera devant.
+    /// Garde les dernières actions lancées, pour les reproposer sans rien taper. Une application n'en est pas une.
+    pub fn done(&mut self, key: &str) {
+        if ["cmd:", "knob:", "tool:"]
+            .iter()
+            .any(|k| key.starts_with(k))
+        {
+            self.did.retain(|k| k != key);
+            self.did.insert(0, key.into());
+            self.did.truncate(8)
+        }
+    }
     pub fn learn(&mut self, q: &str, key: &str) {
         let q = fold(q.trim());
         if q.is_empty() || q.len() > 24 {

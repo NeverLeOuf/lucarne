@@ -811,20 +811,80 @@ pub fn keep_image(b: &[u8], name: &str) -> Option<PathBuf> {
         b,
     )
 }
-/// Ce qu'une page a laissé : son image, si c'en est une, sinon le texte, sinon l'adresse. Peut télécharger.
-pub fn page(link: &str, html: &str, text: Option<String>) -> (Vec<PathBuf>, Option<String>) {
-    if let Some(f) = image_link(link, html).and_then(|u| fetch(&u)) {
-        return (vec![f], None);
+/// Ce qu'une page ou une messagerie a laissé : son image, si c'en est une, sinon le texte, sinon l'adresse. Peut télécharger.
+/// En dernier, ce qu'il faut dire si l'image n'est pas venue.
+pub fn page(
+    link: &str,
+    html: &str,
+    text: Option<String>,
+) -> (Vec<PathBuf>, Option<String>, Option<&'static str>) {
+    let first = |t: &str| {
+        t.lines()
+            .map(str::trim)
+            .find(|l| !l.is_empty() && !l.starts_with('#'))
+            .map(str::to_owned)
+    };
+    // Discord ne donne parfois que l'adresse, comme un simple texte.
+    let alone = text.as_deref().map(str::trim).unwrap_or_default();
+    let alone = (!alone.contains(char::is_whitespace)).then_some(alone);
+    let u = image_link(link, html).or_else(|| image_link(alone?, ""));
+    let mut why = None;
+    if let Some(u) = u {
+        match full(&u).as_deref().map(fetch) {
+            Some(Got::Image(f)) => return (vec![f], None, None),
+            _ => match fetch(&u) {
+                Got::Image(f) => return (vec![f], None, None),
+                Got::Other => {}
+                Got::Lost => {
+                    why = Some("L'image n'est plus à cette adresse, ou la connexion manque")
+                }
+            },
+        }
     }
-    let link = link
-        .lines()
-        .map(str::trim)
-        .find(|l| !l.is_empty() && !l.starts_with('#'));
     (
         vec![],
-        text.filter(|t| !t.trim().is_empty())
-            .or(link.map(str::to_owned)),
+        text.filter(|t| !t.trim().is_empty()).or(first(link)),
+        why,
     )
+}
+/// Discord montre une copie réduite : l'image entière est à la même place, sur son autre serveur.
+fn full(u: &str) -> Option<String> {
+    let rest = u.strip_prefix("https://media.discordapp.net/attachments/")?;
+    let (path, q) = rest.split_once('?').unwrap_or((rest, ""));
+    let keep: Vec<&str> = q
+        .split('&')
+        .filter(|p| ["ex=", "is=", "hm="].iter().any(|k| p.starts_with(k)))
+        .collect();
+    Some(format!(
+        "https://cdn.discordapp.com/attachments/{path}?{}",
+        keep.join("&")
+    ))
+}
+/// Une adresse qui mène à une image : par son nom, par ce qu'elle demande, ou parce que ce serveur ne sert que cela.
+fn shows_image(u: &str) -> bool {
+    const HOSTS: [&str; 6] = [
+        "pbs.twimg.com",
+        "i.redd.it",
+        "preview.redd.it",
+        "i.imgur.com",
+        "encrypted-tbn0.gstatic.com",
+        "lh3.googleusercontent.com",
+    ];
+    let (main, q) = u.split_once('?').unwrap_or((u, ""));
+    let main = main.split('#').next().unwrap_or_default();
+    let host = main.split('/').nth(2).unwrap_or_default();
+    let path = PathBuf::from(main);
+    let asks = q.split('&').any(|p| {
+        [
+            "format=png",
+            "format=jpg",
+            "format=jpeg",
+            "format=webp",
+            "fm=jpg",
+        ]
+        .contains(&p)
+    });
+    picture(&path) || ext(&path) == "gif" || asks || HOSTS.contains(&host)
 }
 /// L'adresse de l'image, si c'est bien une image qu'on a glissée depuis une page.
 fn image_link(link: &str, html: &str) -> Option<String> {
@@ -833,9 +893,8 @@ fn image_link(link: &str, html: &str) -> Option<String> {
         .map(str::trim)
         .find(|l| !l.is_empty() && !l.starts_with('#'))
         .filter(|l| l.starts_with("https://") || l.starts_with("http://"));
-    let path = |u: &str| PathBuf::from(u.split(['?', '#']).next().unwrap_or_default());
     if let Some(l) = link
-        && (picture(&path(l)) || ext(&path(l)) == "gif")
+        && shows_image(l)
     {
         return Some(l.into());
     }
@@ -871,24 +930,28 @@ fn strip(html: &str) -> String {
         })
         .collect()
 }
-fn fetch(url: &str) -> Option<PathBuf> {
+enum Got {
+    Image(PathBuf),
+    Other, // une page, malgré son nom
+    Lost,  // refusé, expiré ou injoignable
+}
+fn fetch(url: &str) -> Got {
     let ag: ureq::Agent = ureq::Agent::config_builder()
         .timeout_global(Some(Duration::from_secs(20)))
+        .user_agent(concat!("lucarne/", env!("CARGO_PKG_VERSION")))
         .build()
         .into();
     let b = ag
         .get(url)
         .call()
-        .ok()?
-        .body_mut()
-        .with_config()
-        .limit(40 << 20)
-        .read_to_vec()
-        .ok()?;
-    keep_image(
-        &b,
-        &crate::services::unescape(url.split(['?', '#']).next()?.rsplit('/').next()?),
-    )
+        .and_then(|mut r| r.body_mut().with_config().limit(40 << 20).read_to_vec());
+    let Ok(b) = b else { return Got::Lost };
+    let name = url
+        .split(['?', '#'])
+        .next()
+        .and_then(|u| u.rsplit('/').next())
+        .unwrap_or_default();
+    keep_image(&b, &crate::services::unescape(name)).map_or(Got::Other, Got::Image)
 }
 
 #[cfg(test)]
@@ -907,6 +970,47 @@ mod tests {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.0);
         }
+    }
+    /// Un vrai petit serveur : l'adresse seule, en texte, devient l'image ; expirée, elle reste une adresse, et on le dit.
+    #[test]
+    fn image_d_une_messagerie() {
+        use std::io::Read;
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let at = format!("http://{}", l.local_addr().unwrap());
+        let mut png = vec![];
+        noise(20, 20, false)
+            .write_to(&mut std::io::Cursor::new(&mut png), ImageFormat::Png)
+            .unwrap();
+        std::thread::spawn(move || {
+            for mut c in l.incoming().flatten() {
+                let mut b = [0; 2000];
+                let n = c.read(&mut b).unwrap_or(0);
+                let q = String::from_utf8_lossy(&b[..n]).into_owned();
+                let (code, body): (_, &[u8]) = match q.split(' ').nth(1).unwrap_or_default() {
+                    p if p.starts_with("/lucarne-essai.png?ex=1") => ("200 OK", &png),
+                    p if p.starts_with("/page.png") => ("200 OK", b"<html>"),
+                    _ => ("404 Not Found", b""),
+                };
+                let head = format!(
+                    "HTTP/1.1 {code}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                );
+                let _ = (c.write_all(head.as_bytes()), c.write_all(body));
+            }
+        });
+        let u = format!("{at}/lucarne-essai.png?ex=1&is=2");
+        let (f, t, why) = page("", "", Some(u));
+        assert!(f.len() == 1 && picture(&f[0]) && t.is_none() && why.is_none());
+        assert!(f[0].to_string_lossy().contains("lucarne-essai"));
+        std::fs::remove_file(&f[0]).unwrap();
+        let old = format!("{at}/vieille.png?ex=0");
+        let (f, t, why) = page("", "", Some(old.clone()));
+        assert!(f.is_empty() && t == Some(old) && why.is_some());
+        let (f, _, why) = page(&format!("{at}/page.png"), "", None);
+        assert!(
+            f.is_empty() && why.is_none(),
+            "une page n'est pas une image perdue"
+        );
     }
     /// D'une capture reçue du téléphone jusqu'au coffre, puis plus rien qui la montre.
     #[test]
@@ -1065,6 +1169,16 @@ mod tests {
             None
         );
         assert_eq!(image_link("file:///etc/passwd", ""), None);
+        let cdn = "https://cdn.discordapp.com/attachments/1/2/image.png?ex=6a&is=6b&hm=7c&";
+        assert_eq!(image_link(cdn, "").as_deref(), Some(cdn));
+        assert_eq!(
+            full("https://media.discordapp.net/attachments/1/2/image.png?ex=6a&is=6b&hm=7c&=&format=webp&width=400")
+                .as_deref(),
+            Some("https://cdn.discordapp.com/attachments/1/2/image.png?ex=6a&is=6b&hm=7c")
+        );
+        assert_eq!(full(cdn), None);
+        assert!(image_link("https://pbs.twimg.com/media/Gx?format=jpg&name=small", "").is_some());
+        assert_eq!(image_link("https://discord.com/channels/1/2", ""), None);
         assert!(keep_image(b"<html>pas une image", "x.png").is_none());
     }
     /// La vraie lecture d'une image, accents compris.

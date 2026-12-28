@@ -533,6 +533,10 @@ fn listen(s: &S, l: &mut Link) -> Res<()> {
 /// Joue les sons de Lucarne tant que `mix` en a. Le serveur demande, on remplit : rien n'est écrit d'avance, un cran part aussitôt.
 pub fn play(mix: &mut crate::haptic::Mix) -> Res<()> {
     let mut l = Link::open()?;
+    // Une sortie vivante redemande du son toutes les dix millisecondes. Muette si longtemps, elle est perdue : on la rouvre.
+    l.io.get_ref()
+        .set_read_timeout(Some(Duration::from_millis(1500)))
+        .map_err(z)?;
     let mut props = Props::new();
     props.set(Prop::MediaName, c"Retour haptique");
     props.set(Prop::MediaRole, c"event");
@@ -585,7 +589,7 @@ pub fn play(mix: &mut crate::haptic::Mix) -> Res<()> {
                 .and_then(|x| x.try_into().ok())
                 .map_or(0, u32::from_be_bytes)
         } else if k == CommandTag::PlaybackStreamKilled as u32 {
-            return Ok(());
+            return Err(z("la sortie a disparu"));
         } else {
             0
         }

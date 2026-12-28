@@ -78,13 +78,31 @@ pub(super) fn icons(ui: &mut Ui, r: Rect, cx: &mut Cx) {
     }
 }
 
+/// Largeur d'un menu.
+pub(super) const WIDE: f32 = 300.0;
 #[derive(Default)]
 pub(super) struct TrayMenu {
     pub id: String,
     pub app: Option<Tray>, // le menu montré est celui d'une application, pas d'une icône de notification
     pub path: Vec<i32>,
+    pub first: usize, // d'où part le chemin : 1 quand on a déplié un menu depuis son titre dans la barre
 }
 impl TrayMenu {
+    /// Le titre de la barre d'où pend ce menu.
+    pub fn root(&self) -> Option<i32> {
+        (self.first > 0)
+            .then(|| self.path.first().copied())
+            .flatten()
+    }
+    /// Ce qui se lit en tête : l'application, ou le menu où l'on est entré.
+    fn title(&self, v: &View) -> Option<String> {
+        let (last, up) = self.path.split_last()?;
+        let mut l = &v.menu.as_ref().filter(|m| m.0 == self.id)?.1;
+        for n in up {
+            l = &l.iter().find(|m| m.id == *n)?.sub
+        }
+        Some(l.iter().find(|m| m.id == *last)?.label.clone())
+    }
     fn owner(&self, v: &View) -> Option<Tray> {
         self.app
             .clone()
@@ -107,7 +125,7 @@ impl Panel for TrayMenu {
         self.app.is_some().then_some(Slot::Meters)
     }
     fn back(&mut self) -> bool {
-        self.path.pop().is_some()
+        self.path.len() > self.first && self.path.pop().is_some()
     }
     fn size(&self, cx: &Look) -> Vec2 {
         let h = self.rows(cx.v).map_or(44.0, |v| {
@@ -116,7 +134,7 @@ impl Panel for TrayMenu {
                 .sum::<f32>()
                 .max(34.0)
         });
-        vec2(300.0, (h + 58.0).min(640.0))
+        vec2(WIDE, (h + 58.0).min(640.0))
     }
     fn draw(&mut self, ui: &mut Ui, r: Rect, cx: &mut Cx) {
         let t = cx.t;
@@ -127,7 +145,7 @@ impl Panel for TrayMenu {
             return;
         };
         let head = Rect::from_min_size(r.min, vec2(r.width(), 46.0));
-        if self.path.is_empty() {
+        if self.path.len() <= self.first {
             let q = Rect::from_center_size(head.left_center() + vec2(28.0, 2.0), Vec2::splat(20.0));
             if let Some(x) = cx.img.get(&i.icon, 64) {
                 ui.painter().image(
@@ -158,7 +176,7 @@ impl Panel for TrayMenu {
             ui.painter(),
             head.left_center() + vec2(50.0, 2.0),
             Align2::LEFT_CENTER,
-            &i.name,
+            &self.title(cx.v).unwrap_or_else(|| i.name.clone()),
             semi(13.0),
             t.text,
             r.width() - 70.0,

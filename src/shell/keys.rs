@@ -14,7 +14,7 @@ pub(crate) const KEYS: [(char, &str, &str); 8] = [
 ];
 /// Ce qui se fait sans lettre.
 pub(super) const GESTURES: [(&str, &str, &str); 4] = [
-    ("Rechercher", "Alt+Espace", ic::MAGNIFYING_GLASS),
+    ("Ouvrir la palette", "Alt+Espace", ic::MAGNIFYING_GLASS),
     (
         "Toutes tes applications",
         if cfg!(windows) { "Win" } else { "Meta" },
@@ -101,7 +101,7 @@ impl Shell {
     fn mute_front(&mut self) {
         let Some(it) = self
             .v
-            .dock(false)
+            .dock()
             .into_iter()
             .find(|i| i.wins.iter().any(|w| w.active))
         else {

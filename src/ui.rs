@@ -961,20 +961,6 @@ pub fn switch(p: &Painter, r: Rect, k: f32, t: &Theme) {
     );
     rr(p, b, FULL, Color32::WHITE);
 }
-
-/// Courbe remplie, dessinée en un seul maillage. `v` dans 0..=1.
-pub fn sparkline(p: &Painter, r: Rect, v: &[f32], c: Color32) {
-    if v.len() < 2 {
-        return;
-    }
-    let pt = |i: usize| {
-        pos2(
-            egui::lerp(r.left()..=r.right(), i as f32 / (v.len() - 1) as f32),
-            egui::lerp(r.bottom()..=r.top(), v[i].clamp(0.0, 1.0)),
-        )
-    };
-    curve(p, &(0..v.len()).map(pt).collect::<Vec<_>>(), r.bottom(), c);
-}
 /// La même courbe, à partir de points déjà placés : les mesures n'y sont pas forcément régulières.
 pub fn curve(p: &Painter, pts: &[Pos2], bottom: f32, c: Color32) {
     if pts.len() < 2 {

@@ -90,12 +90,30 @@ pub fn all(c: &Config) -> Vec<Knob> {
         knob(
             B,
             "mode",
-            "Barre du bas",
+            match c.style {
+                Style::Lucarne => "Barre du bas",
+                Style::Mac => "Dock",
+                Style::Pro => "Barre",
+            },
             "cacher masquer toujours visible s'efface automatique",
             ic::EYE,
             show(|c| &mut c.mode),
         ),
-        knob(
+    ];
+    if c.single() {
+        v.push(knob(
+            B,
+            "edge",
+            "Place de la barre",
+            "en haut en bas bord position",
+            ic::LAYOUT,
+            vec![
+                way("En bas", c.edge == Edge::Bottom, &|c| c.edge = Edge::Bottom),
+                way("En haut", c.edge == Edge::Top, &|c| c.edge = Edge::Top),
+            ],
+        ))
+    } else {
+        v.push(knob(
             B,
             "pill_mode",
             if c.fused() {
@@ -106,17 +124,17 @@ pub fn all(c: &Config) -> Vec<Knob> {
             "cacher masquer toujours visible s'efface automatique",
             ic::EYE,
             show(|c| &mut c.pill_mode),
-        ),
-        flip(
+        ))
+    }
+    if !c.fused() {
+        v.push(flip(
             B,
             "corner",
             "Réseau, son et batterie en haut à droite",
             "wifi bluetooth état icônes coin",
             ic::SLIDERS_HORIZONTAL,
             |c| &mut c.corner,
-        ),
-    ];
-    if !c.fused() {
+        ));
         v.push(knob(
             B,
             "notch",

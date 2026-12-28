@@ -5,11 +5,12 @@ type Recents = Arc<std::sync::Mutex<Vec<std::path::PathBuf>>>;
 #[derive(Default)]
 pub(super) struct AppMenu {
     pub key: String,
+    pub top: bool, // appelé depuis son nom, en haut de l'écran
     recents: Recents,
 }
 impl AppMenu {
     fn item(&self, v: &View) -> Option<DockItem> {
-        v.dock(false).into_iter().find(|i| i.key == self.key)
+        v.dock().into_iter().find(|i| i.key == self.key)
     }
     /// « Bureau 1 2 3 » : y envoyer la fenêtre, sans la suivre.
     fn send_row(ui: &mut Ui, r: Rect, win: &Win, cx: &Look) {
@@ -57,6 +58,9 @@ impl AppMenu {
     }
 }
 impl Panel for AppMenu {
+    fn from(&self) -> Option<Slot> {
+        self.top.then_some(Slot::Meters)
+    }
     fn size(&self, cx: &Look) -> Vec2 {
         let i = self.item(cx.v);
         let n = i.as_ref().map_or(0, |i| i.wins.len().min(8)) as f32;

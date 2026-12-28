@@ -412,6 +412,7 @@ impl Shell {
             return;
         }
         self.pieces.tray.app = None;
+        self.pieces.tray.first = 0;
         self.show_menu(i);
         self.set_open(Open::Tray);
     }
@@ -423,10 +424,19 @@ impl Shell {
         self.s.act(Action::TrayMenu(i.id, i.menu));
     }
     /// Menu de l'application au premier plan ; à défaut, son panneau habituel, pour que le nom ne soit jamais muet.
-    pub(super) fn open_front(&mut self) {
-        let was = self.open;
+    /// `at` : celui de ses menus dont on a pris le titre dans la barre.
+    pub(super) fn open_front(&mut self, at: Option<i32>) {
+        let was = self.scene().menu;
+        let item = at;
+        let want = at.map_or(Word::Front, Word::Menu);
+        // Du titre au titre voisin : le même menu glisse, sans se refermer ni redemander ce qu'on a déjà.
+        if was.is_some() && was != Some(want) && self.open == Open::Tray {
+            (self.pieces.tray.path, self.pieces.tray.first) =
+                (at.into_iter().collect(), at.iter().count());
+            return;
+        }
         self.set_open(Open::None);
-        if matches!(was, Open::App) || (was == Open::Tray && self.pieces.tray.app.is_some()) {
+        if was.is_some() {
             return;
         }
         let Some(w) = self
@@ -447,6 +457,7 @@ impl Shell {
             .cloned();
         let Some((dest, path)) = at else {
             self.pieces.app.key = app.map_or(w.app, |a| a.id);
+            self.pieces.app.top = true;
             self.set_open(Open::App);
             return;
         };
@@ -459,6 +470,8 @@ impl Shell {
         };
         self.show_menu(i.clone());
         self.pieces.tray.app = Some(i);
+        (self.pieces.tray.path, self.pieces.tray.first) =
+            (item.into_iter().collect(), item.iter().count());
         self.set_open(Open::Tray);
     }
 }

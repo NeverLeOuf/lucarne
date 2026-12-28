@@ -151,7 +151,7 @@ fn agents(kind: &str) -> crate::agents::Agents {
         pid: None,
         pids: vec![],
         tab: None,
-        t3: kind == "t3",
+        t3: matches!(kind, "t3" | "demande"),
     };
     let works = agent("Codex", "/x/site-web", Phase::Works, "", 12);
     let waits = agent(
@@ -164,7 +164,7 @@ fn agents(kind: &str) -> crate::agents::Agents {
     let done = agent("Antigravity", "/x/notes", Phase::Done, "", 3);
     let list = match kind {
         "travaille" => vec![works],
-        "attend" => vec![waits],
+        "attend" | "demande" => vec![waits],
         "fini" => vec![done],
         "t3" => vec![agent("Claude Code", "/x/lucarne", Phase::Done, "", 0)],
         _ => vec![works, done, waits],
@@ -186,6 +186,11 @@ fn agents(kind: &str) -> crate::agents::Agents {
             from: from.into(),
         }),
         seq: matches!(kind, "fini" | "t3") as u64,
+        asks: if kind == "demande" {
+            vec![crate::agents::ask::Ask::sample()]
+        } else {
+            vec![]
+        },
         list,
         awake: true,
     }
@@ -193,7 +198,7 @@ fn agents(kind: &str) -> crate::agents::Agents {
 
 /// `scene` : nom de panneau (search, hub…), « welcome:fait » (gestes accomplis), « welcome:1 » à « 3 » (étapes de la suite), « welcome:vrai » (toute l'entrée en scène), « search:texte », « media », « files », « tasks:demo »…
 /// Options : `--cfg={"split":true}` (réglages), `--mouse=x,y` (curseur posé dès la trentième image), `--film`,
-/// `--taille=largeur,hauteur`, `--scroll=pixels`, `--agendas` (deux agendas en ligne), `--foule` (120 notifications), `--zone` (icônes de notification), `--bureaux` (quatre bureaux), `--agents=travaille|attend|fini|t3|tout` (agents IA), `--flou` (imite le flou du compositeur), `--fenetre=x,y,largeur,hauteur` (une fenêtre derrière la barre).
+/// `--taille=largeur,hauteur`, `--scroll=pixels`, `--agendas` (deux agendas en ligne), `--foule` (120 notifications), `--zone` (icônes de notification), `--bureaux` (quatre bureaux), `--agents=travaille|attend|fini|t3|demande|tout` (agents IA), `--dit=plan|mail` (ce que propose l'encoche), `--flou` (imite le flou du compositeur), `--fenetre=x,y,largeur,hauteur` (une fenêtre derrière la barre).
 pub fn run(args: &[String]) -> Result<(), String> {
     let scene = args.first().map_or("bar", |s| s.as_str());
     let out = args.get(1).cloned().unwrap_or("lucarne.png".into());
@@ -242,6 +247,14 @@ pub fn run(args: &[String]) -> Result<(), String> {
             })
             .to_vec()
     }
+    if args.iter().any(|a| a == "--notes") {
+        let v = [
+            "Courses\n- lait\n- pain complet",
+            "Idées pour le salon\nUn mur vert ?",
+            "Tailles de Léa",
+        ];
+        s.get().store.notes = Some(v.map(String::from).to_vec())
+    }
     let mouse = opt("--mouse=")
         .and_then(|m| m.split_once(','))
         .and_then(|(x, y)| Some(pos2(x.parse().ok()?, y.parse().ok()?)));
@@ -271,6 +284,21 @@ pub fn run(args: &[String]) -> Result<(), String> {
         });
         s.meter.put([0.95, 0.62, 0.78, 0.45, 0.3]);
         d.media_pos = (120.0, Some(Instant::now()));
+        if args.iter().any(|a| a == "--menus") {
+            let v = ["Fichier", "Édition", "Affichage", "Aller", "Outils", "Aide"];
+            d.titles = (1..).zip(v.map(String::from)).collect()
+        }
+        if args.iter().any(|a| a == "--paroles") {
+            d.cfg.lyrics = true;
+            // Verlaine, dans le domaine public.
+            d.lyrics = std::sync::Arc::new(
+                "Votre âme est un paysage choisi|Que vont charmant masques et bergamasques|Jouant du luth et dansant et quasi|Tristes sous leurs déguisements fantasques||Tout en chantant sur le mode mineur|L'amour vainqueur et la vie opportune|Ils n'ont pas l'air de croire à leur bonheur|Et leur chanson se mêle au clair de lune"
+                    .split('|')
+                    .enumerate()
+                    .map(|(i, l)| (100.0 + 6.0 * i as f64, l.to_owned()))
+                    .collect(),
+            );
+        }
     }
     if args.iter().any(|a| a == "--foule") {
         s.get().notifs = (0..120)
@@ -279,6 +307,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
                 body: String::new(),
                 at: chrono::Local::now(),
                 code: None,
+                mail: None,
             })
             .collect()
     }
@@ -341,6 +370,24 @@ pub fn run(args: &[String]) -> Result<(), String> {
             d.feeds.push(f);
         }
     }
+    match opt("--dit=") {
+        Some("plan") => s.copied("Jeudi 15h chez le dentiste".into()),
+        Some("mail") => {
+            let mut d = s.get();
+            d.notif_seq += 1;
+            d.notifs.insert(
+                0,
+                state::Notif {
+                    title: "Notion".into(),
+                    body: "mail.google.com\nVotre code de connexion".into(),
+                    at: chrono::Local::now(),
+                    code: None,
+                    mail: Some(crate::codes::Mail::App("thunderbird".into())),
+                },
+            )
+        }
+        _ => {}
+    }
     if let Some(n) = opt("--agents=") {
         s.get().agents = std::sync::Arc::new(agents(n))
     }
@@ -380,6 +427,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
                 body: "Un contenu privé".into(),
                 at: chrono::Local::now(),
                 code: None,
+                mail: None,
             })
             .into();
         d.notif_seq = 3
@@ -426,6 +474,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
             body: "Votre code est 482913".into(),
             at: chrono::Local::now(),
             code: Some("482913".into()),
+            mail: None,
         });
         d.notif_seq = 1
     }

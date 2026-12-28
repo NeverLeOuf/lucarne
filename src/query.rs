@@ -488,7 +488,7 @@ fn dates(q: &str, today: NaiveDate) -> Option<String> {
 }
 
 // ---------- rendez-vous ----------
-fn time(w: &str) -> Option<NaiveTime> {
+pub(crate) fn time(w: &str) -> Option<NaiveTime> {
     let (w, pm) = if let Some(x) = w.strip_suffix("pm") {
         (x, Some(true))
     } else if let Some(x) = w.strip_suffix("am") {
@@ -503,6 +503,10 @@ fn time(w: &str) -> Option<NaiveTime> {
     } else {
         return None;
     };
+    // « 3:1 » est un score, « 16:9 » un format d'image.
+    if w.contains(':') && m.len() != 2 {
+        return None;
+    }
     let mut h: u32 = h.parse().ok()?;
     let m: u32 = if m.is_empty() { 0 } else { m.parse().ok()? };
     if let Some(pm) = pm {
