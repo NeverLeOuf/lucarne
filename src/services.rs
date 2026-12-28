@@ -237,12 +237,24 @@ fn run(s: &S, a: Action) {
         // Sans identifiant : une commande tapée, qu'on ne retient pas.
         Action::Launch(app) if app.id.is_empty() => sys::launch(&app),
         Action::Launch(app) => {
-            s.get().store.used(&app.id);
+            {
+                let st = &mut s.get().store;
+                st.used(&app.id);
+                st.opened(format!("app:{}", app.id), chrono::Local::now().timestamp())
+            }
             s.save_store();
             sys::launch(&app)
         }
         Action::Open(p) => {
-            s.get().store.used(&p.to_string_lossy());
+            // Un raccourci de la liste des récents de Windows n'est pas le fichier : il ne compte pas.
+            if p.extension().is_none_or(|e| e != "lnk") {
+                let st = &mut s.get().store;
+                st.used(&p.to_string_lossy());
+                st.opened(
+                    format!("file:{}", p.display()),
+                    chrono::Local::now().timestamp(),
+                )
+            }
             s.save_store();
             open(&p)
         }
@@ -433,6 +445,67 @@ pub fn peek(s: &S) {
         c
     });
     BUSY.store(false, SeqCst);
+}
+
+/// Applications et fichiers qui viennent de servir, le dernier devant : ce que Lucarne a ouvert, et la liste du bureau.
+/// Lit le disque : jamais depuis l'interface.
+pub fn recents(s: &S) -> Vec<Recent> {
+    let (own, apps) = {
+        let d = s.get();
+        (d.store.recent.clone(), d.apps.clone())
+    };
+    merge(&own, &apps, sys::latest(), |p| {
+        std::fs::metadata(p).ok().map(|m| m.is_dir())
+    })
+}
+fn merge(
+    own: &[(String, i64)],
+    apps: &[App],
+    desk: Vec<(chrono::DateTime<chrono::Local>, PathBuf)>,
+    there: impl Fn(&Path) -> Option<bool>,
+) -> Vec<Recent> {
+    let file = |at, p: PathBuf| {
+        // Windows range des raccourcis « rapport.docx.lnk » : on montre le nom du fichier.
+        let name = p.file_name()?.to_string_lossy().into_owned();
+        Some(Recent {
+            key: format!("file:{}", p.display()),
+            name: name.strip_suffix(".lnk").unwrap_or(&name).into(),
+            at,
+            path: Some(p),
+            dir: false,
+        })
+    };
+    let mut v: Vec<Recent> = own
+        .iter()
+        .filter_map(|(k, at)| {
+            let at = chrono::DateTime::from_timestamp(*at, 0)?.with_timezone(&chrono::Local);
+            match k.split_once(':')? {
+                ("app", id) => apps.iter().find(|a| a.id == id).map(|a| Recent {
+                    key: k.clone(),
+                    name: a.name.clone(),
+                    at,
+                    path: None,
+                    dir: false,
+                }),
+                ("file", p) => file(at, p.into()),
+                _ => None,
+            }
+        })
+        .chain(desk.into_iter().filter_map(|(at, p)| file(at, p)))
+        .collect();
+    v.sort_by_key(|r| std::cmp::Reverse(r.at));
+    let mut seen = HashSet::new();
+    v.retain(|r| seen.insert(r.key.clone()));
+    // Un fichier effacé ou un disque retiré ne laisse pas de case morte.
+    v.into_iter()
+        .filter_map(|mut r| {
+            if let Some(p) = &r.path {
+                r.dir = there(p)?
+            }
+            Some(r)
+        })
+        .take(40)
+        .collect()
 }
 
 /// Sans recherche pendant ce temps, l'index des fichiers retourne sur le disque.
@@ -1776,6 +1849,54 @@ pub fn unescape(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// Le dernier devant, une seule fois chacun, sans ce qui a disparu.
+    #[test]
+    fn recents_reunis() {
+        let at = |n: i64| {
+            chrono::DateTime::from_timestamp(n, 0)
+                .unwrap()
+                .with_timezone(&chrono::Local)
+        };
+        let app = App {
+            id: "kate".into(),
+            name: "Kate".into(),
+            hint: String::new(),
+            exec: String::new(),
+            icon: String::new(),
+            class: String::new(),
+            terminal: false,
+            acts: vec![],
+        };
+        let mut st = Store::default();
+        for (k, n) in [
+            ("app:partie", 90),
+            ("file:/x/a.txt", 10),
+            ("app:kate", 20),
+            ("file:/x/a.txt", 30),
+        ] {
+            st.opened(k.into(), n)
+        }
+        assert_eq!(st.recent.len(), 3);
+        let desk = vec![
+            (at(40), "/x/a.txt".into()),
+            (at(35), "/x/dossier".into()),
+            (at(50), "/x/effacé.pdf".into()),
+            (at(5), "/x/plan.odt.lnk".into()),
+        ];
+        let v = merge(&st.recent, &[app], desk, |p| {
+            (!p.ends_with("effacé.pdf")).then(|| p.ends_with("dossier"))
+        });
+        let names: Vec<_> = v.iter().map(|r| (r.name.as_str(), r.dir)).collect();
+        assert_eq!(
+            names,
+            [
+                ("a.txt", false),
+                ("dossier", true),
+                ("Kate", false),
+                ("plan.odt", false)
+            ]
+        );
+    }
     /// Panneau refermé : ses images partent, celles de la barre restent.
     #[test]
     fn images_rendues_au_repos() {

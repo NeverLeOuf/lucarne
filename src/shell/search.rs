@@ -2283,7 +2283,8 @@ impl Search {
                 {
                     let mut d = s.get();
                     d.store.picks.clear();
-                    d.store.usage.clear()
+                    d.store.usage.clear();
+                    d.store.recent.clear()
                 }
                 s.act(Action::Save);
                 s.toast("La recherche repart de zéro")
@@ -2537,6 +2538,12 @@ fn commands() -> Vec<(&'static str, &'static str, &'static str, Do)> {
             "musique previous chanson",
             ic::SKIP_BACK,
             act(Action::Media("Previous")),
+        ),
+        (
+            "Lanceur d'applications",
+            "menu démarrer grille toutes les applications récents super windows launchpad",
+            ic::SQUARES_FOUR,
+            Do::Go(Open::Launcher),
         ),
         (
             "Presse-papiers",

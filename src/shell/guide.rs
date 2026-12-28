@@ -105,10 +105,13 @@ fn about(c: char) -> &'static str {
 /// Ce qui se fait sans ouvrir le guide.
 const TIPS: [(&str, &str); 6] = [
     ("Alt+Espace", "rechercher"),
+    (
+        if cfg!(windows) { "Win" } else { "Meta" },
+        "le lanceur d'applications",
+    ),
     ("Meta+1 à 9", "ouvrir l'icône n° 1 à 9"),
     ("Pousser contre le bord", "rappeler la barre"),
     ("Clic droit sur une icône", "ses options"),
-    ("Meta+Ctrl+← →", "changer de bureau"),
     ("Souris au centre", "journée, musique, système"),
 ];
 

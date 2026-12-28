@@ -685,7 +685,7 @@ pub(super) fn plasma(js: &str) -> Result<String, String> {
     .call("evaluateScript", &(js,))
     .map_err(|_| "La barre de KDE ne répond pas".into())
 }
-const META_KEY: i32 = 16_777_250; // la touche Meta seule
+use super::linux::META_KEY;
 /// Raccourci de Plasma → action de Lucarne. Seules les touches Meta+chiffre et Meta seule changent de main.
 fn moves() -> Vec<(String, String, String)> {
     let mut v: Vec<_> = (1..=9)
@@ -699,8 +699,8 @@ fn moves() -> Vec<(String, String, String)> {
         .collect();
     v.push((
         "activate application launcher".into(),
-        "search".into(),
-        "Rechercher".into(),
+        "launcher".into(),
+        "Lanceur".into(),
     ));
     v
 }
@@ -790,15 +790,30 @@ pub fn replace_panel(on: bool) -> Result<(), String> {
             let have = keys(&a, &src);
             let (take, stay): (Vec<i32>, Vec<i32>) = have
                 .into_iter()
-                .partition(|k| to != "search" || *k == META_KEY);
+                .partition(|k| to != "launcher" || *k == META_KEY);
             if take.is_empty() {
                 continue;
             }
             set(&a, &src, &stay)?;
+            // Inconnue de KDE, une action ne reçoit pas de touche : au tout premier lancement, elle n'est pas encore déclarée.
+            let _ = a.call_method("doRegister", &(&dst[..],));
             let mut mine = keys(&a, &dst);
             mine.extend(take);
             mine.dedup();
             set(&a, &dst, &mine)?;
+        }
+        // Jusqu'à la 0.17, Meta ouvrait la recherche : la touche passe au lanceur, une fois, s'il n'en a pas déjà reçu une autre.
+        let (find, grid) = (
+            ["lucarne", "search", "Lucarne", "Rechercher"],
+            ["lucarne", "launcher", "Lucarne", "Lanceur"],
+        );
+        let had = keys(&a, &find);
+        let got = keys(&a, &grid);
+        if had.contains(&META_KEY) && (got.is_empty() || got.contains(&META_KEY)) {
+            let rest: Vec<i32> = had.into_iter().filter(|k| *k != META_KEY).collect();
+            set(&a, &find, &rest)?;
+            let _ = a.call_method("doRegister", &(&grid[..],));
+            set(&a, &grid, &[META_KEY])?;
         }
         return Ok(());
     }
@@ -814,6 +829,13 @@ pub fn replace_panel(on: bool) -> Result<(), String> {
     // Toujours restaurer la barre Plasma en premier, même si kglobalaccel est déjà coupé lors d'un arrêt système.
     plasma(&js)?;
     if let (Some(sv), Some(a)) = (sv, accel()) {
+        // Meta a pu rester à la recherche, si une version d'avant l'y avait mise.
+        let find = ["lucarne", "search", "Lucarne", "Rechercher"];
+        let had = keys(&a, &find);
+        if had.contains(&META_KEY) {
+            let rest: Vec<i32> = had.into_iter().filter(|k| *k != META_KEY).collect();
+            let _ = set(&a, &find, &rest);
+        }
         for ((from, to, label), (_, old)) in moves().iter().zip(&sv.keys) {
             let dst = ["lucarne", to, "Lucarne", label];
             let mut mine: Vec<i32> = keys(&a, &dst)
