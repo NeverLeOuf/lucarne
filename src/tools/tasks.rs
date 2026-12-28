@@ -1508,11 +1508,14 @@ impl Tasks {
                         .frame(Frame::NONE)
                         .font(regular(13.0))
                         .align(Align2::LEFT_CENTER)
-                        .hint_text(RichText::new("Nom, :port ou /fichier").color(t.dim)),
+                        .hint_text(RichText::new("Chercher une application").color(t.dim)),
                 );
                 if f.changed() {
                     self.stale = true
                 }
+                f.clone().on_hover_text(
+                    "Ou « :8080 » : qui occupe ce port. Ou un chemin : qui utilise ce fichier",
+                );
                 if !self.q.is_empty()
                     && icon_btn(
                         ui,
@@ -1581,6 +1584,16 @@ impl Tasks {
     }
 
     fn keys(&mut self, ui: &Ui) {
+        // Une recherche en cours, même sans résultat : Échap l'efface d'abord.
+        if self.confirm.is_none()
+            && !self.q.is_empty()
+            && self.sel.is_none()
+            && self.focus.is_none()
+            && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key2::Escape))
+        {
+            self.q.clear();
+            self.stale = true
+        }
         if ui.ctx().egui_wants_keyboard_input() || self.confirm.is_some() || self.rows.is_empty() {
             return;
         }

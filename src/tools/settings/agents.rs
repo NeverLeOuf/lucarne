@@ -18,6 +18,7 @@ pub(super) struct Card {
     state: Arc<Mutex<State>>,
     asked: bool,
     repo: String,
+    odd: bool, // ce qui est écrit n'est pas un dépôt
     token: String,
 }
 impl Card {
@@ -110,14 +111,16 @@ impl Card {
                             c.github.push(r)
                         }
                         self.repo.clear();
+                        self.odd = false
                     }
-                    None => {
-                        self.state.lock().unwrap_or_else(|e| e.into_inner()).told = Some((
-                            "Dépôt attendu sous la forme propriétaire/dépôt".into(),
-                            true,
-                        ))
-                    }
+                    None => self.odd = true,
                 }
+            }
+            if self.odd {
+                ui.label(
+                    RichText::new("Écris-le comme « propriétaire/dépôt », ou colle son adresse.")
+                        .color(t.warn),
+                );
             }
             if c.github.is_empty() && !token {
                 return;

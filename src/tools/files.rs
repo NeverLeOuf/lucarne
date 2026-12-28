@@ -1,9 +1,9 @@
 //! Fichiers : deux volets, onglets, aperçu, tailles de dossiers, corbeille, annulation. Rien de bloquant.
 mod sheets;
 use super::{
-    Job, JobRef, Tool,
+    Job, JobRef, Tool, elems,
     ops::{self, Clash, Prog, Undo},
-    theme,
+    plain, theme,
 };
 use crate::{
     errand::Errand,
@@ -60,6 +60,10 @@ impl Tab {
     }
 }
 
+/// « déplacé », « déplacés ».
+fn past(s: &str, n: usize) -> String {
+    format!("{s}{}", if n > 1 { "s" } else { "" })
+}
 /// Dossier surveillé et sa date à la dernière lecture.
 type Eye = Arc<Mutex<(PathBuf, Option<SystemTime>)>>;
 /// Trouvés dans les sous-dossiers : où, pour quelle frappe, et quoi.
@@ -179,6 +183,7 @@ struct Pane {
     edit_path: Option<String>,
     jobs: Vec<JobRef>,
     msg: Option<(String, Instant, bool)>,
+    regret: bool, // ce message parle d'une chose qui s'annule
     last_q: String,
     focus_q: bool,
 }
@@ -200,7 +205,7 @@ fn stamp(d: &Path) -> Option<SystemTime> {
 fn read(dir: &Path) -> Result<Vec<Arc<Entry>>, String> {
     use rayon::prelude::*;
     let v: Vec<_> = std::fs::read_dir(dir)
-        .map_err(|e| e.to_string())?
+        .map_err(|e| plain(&e))?
         .flatten()
         .collect();
     Ok(v.into_par_iter()
@@ -320,6 +325,7 @@ impl Pane {
             edit_path: None,
             jobs: vec![],
             msg: None,
+            regret: false,
             last_q: String::new(),
             focus_q: false,
         };
@@ -483,7 +489,8 @@ impl Pane {
         }
     }
     fn say(&mut self, m: impl Into<String>, bad: bool) {
-        self.msg = Some((m.into(), Instant::now(), bad))
+        self.msg = Some((m.into(), Instant::now(), bad));
+        self.regret = false
     }
     fn refresh(&mut self) {
         let q = self.tabs[self.cur].q.trim().to_owned();
@@ -600,11 +607,13 @@ impl Pane {
     fn job(
         &mut self,
         label: String,
+        said: String,
         f: impl FnOnce(&Prog) -> (Option<Undo>, Vec<String>) + Send + 'static,
     ) {
         let prog = Arc::new(Prog::default());
         let j: JobRef = Arc::new(Mutex::new(Job {
             label,
+            said,
             prog: prog.clone(),
             ..Default::default()
         }));
@@ -612,6 +621,7 @@ impl Pane {
         let (c, sh) = (self.ctx.clone(), self.sh.clone());
         spawn("operation", move || {
             let (u, e) = f(&prog);
+            let back = u.is_some();
             if let Some(u) = u {
                 let mut l = sh.undo.lock().unwrap_or_else(|e| e.into_inner());
                 l.push(u);
@@ -620,7 +630,7 @@ impl Pane {
                 }
             }
             let mut j = j.lock().unwrap_or_else(|e| e.into_inner());
-            j.done = true;
+            (j.done, j.back) = (true, back);
             j.error = (!e.is_empty()).then(|| e.join(" ; "));
             c.request_repaint();
         });
@@ -682,9 +692,14 @@ impl Pane {
         }
         self.job(
             format!(
-                "{} de {} élément(s)",
+                "{} de {}",
                 if mv { "Déplacement" } else { "Copie" },
-                src.len()
+                elems(src.len())
+            ),
+            format!(
+                "{} {} ici",
+                elems(src.len()),
+                past(if mv { "déplacé" } else { "copié" }, src.len())
             ),
             move |g| {
                 // Un déplacement sur le même disque est instantané : rien à mesurer.
@@ -719,7 +734,8 @@ impl Pane {
             return;
         }
         self.job(
-            format!("{} élément(s) vers la corbeille", v.len()),
+            format!("{} vers la corbeille", elems(v.len())),
+            format!("{} à la corbeille", elems(v.len())),
             move |_| {
                 let at = chrono::Utc::now().timestamp();
                 let r = trash::delete_all(&v);
@@ -740,8 +756,7 @@ impl Pane {
             self.say("Rien à annuler", false);
             return;
         };
-        self.say(u.label(), false);
-        self.job("Annulation".into(), move |g| {
+        self.job("Annulation".into(), u.label().into(), move |g| {
             (None, u.run(g).err().into_iter().collect())
         });
     }
@@ -752,6 +767,12 @@ impl Pane {
         }
         self.job(
             if extract { "Extraction" } else { "Compression" }.into(),
+            if extract {
+                "Extrait ici"
+            } else {
+                "Compressé ici"
+            }
+            .into(),
             move |g| {
                 let (mut made, mut errs) = (vec![], vec![]);
                 if extract {
@@ -824,14 +845,14 @@ impl Pane {
         let p = ops::free_name(&self.dir(), "Nouveau dossier");
         match std::fs::create_dir(&p) {
             Ok(()) => self.made(p, true),
-            Err(e) => self.say(e.to_string(), true),
+            Err(e) => self.say(plain(&e), true),
         }
     }
     fn new_file(&mut self) {
         let p = ops::free_name(&self.dir(), "Nouveau fichier.txt");
         match std::fs::File::create_new(&p) {
             Ok(_) => self.made(p, true),
-            Err(e) => self.say(e.to_string(), true),
+            Err(e) => self.say(plain(&e), true),
         }
     }
     /// Un élément vient d'être créé : on peut l'annuler, il est choisi, et son nom prêt à changer.
@@ -1151,7 +1172,7 @@ impl Pane {
                 let v = self.chosen();
                 if !v.is_empty() {
                     self.say(
-                        format!("{} élément(s) prêt(s) à coller, ici ou ailleurs", v.len()),
+                        format!("{} à coller, ici ou ailleurs", elems(v.len())),
                         false,
                     );
                     *self.sh.clip.lock().unwrap_or_else(|e| e.into_inner()) =
@@ -1779,7 +1800,7 @@ impl Pane {
         ui.put(
             Rect::from_min_max(
                 pos2(sr.left() + 32.0, sr.top() + 4.0),
-                sr.max - vec2(8.0, 4.0),
+                sr.max - vec2(30.0, 4.0),
             ),
             TextEdit::singleline(&mut self.tabs[self.cur].q)
                 .id(id)
@@ -1788,6 +1809,20 @@ impl Pane {
                 .align(Align2::LEFT_CENTER)
                 .hint_text(RichText::new("Chercher ici").color(t.dim)),
         );
+        if !self.tabs[self.cur].q.is_empty()
+            && icon_btn(
+                ui,
+                pos2(sr.right() - 16.0, sr.center().y),
+                12.0,
+                ic::X,
+                t,
+                ("vider", self.n),
+            )
+            .on_hover_text("Effacer la recherche")
+            .clicked()
+        {
+            self.tabs[self.cur].q.clear()
+        }
         if self.focus_q {
             self.focus_q = false;
             ui.memory_mut(|m| m.request_focus(id));
@@ -2048,7 +2083,7 @@ impl Pane {
                 ui.painter(),
                 view.center(),
                 Align2::CENTER_CENTER,
-                format!("Impossible de lire ce dossier : {e}"),
+                format!("Ce dossier ne s'ouvre pas : {e}"),
                 regular(13.0),
                 t.dim,
             );
@@ -2069,7 +2104,9 @@ impl Pane {
                 ui.painter(),
                 view.center() + vec2(0.0, 14.0),
                 Align2::CENTER_CENTER,
-                if searching {
+                if searching && self.deep.pending() {
+                    "Recherche dans les sous-dossiers…"
+                } else if searching {
                     "Rien trouvé ici"
                 } else {
                     "Dossier vide"
@@ -2387,18 +2424,46 @@ impl Pane {
             }
             ui.ctx().request_repaint_after_secs(0.1);
         } else if let Some((m, at, bad)) = &self.msg {
-            let life = if *bad { 8.0 } else { 3.0 };
+            let life = if *bad {
+                8.0
+            } else if self.regret {
+                7.0
+            } else {
+                4.0
+            };
             if at.elapsed().as_secs_f32() < life {
+                let mut right = full.right() - 8.0;
+                let mut undo = false;
+                if self.regret {
+                    let w = width(ui.painter(), "Annuler", semi(12.0)) + 16.0;
+                    let q = Rect::from_min_size(pos2(right - w, y - 11.0), vec2(w, 22.0));
+                    let (resp, h) = hot(ui, q, "annuler l'opération");
+                    rr(ui.painter(), q, R_CTRL, t.raised.lerp_to_gamma(t.line, h));
+                    text(
+                        ui.painter(),
+                        q.center(),
+                        Align2::CENTER_CENTER,
+                        "Annuler",
+                        semi(12.0),
+                        t.text,
+                    );
+                    undo = resp.on_hover_text("Ctrl+Z").clicked();
+                    right = q.left() - 12.0
+                }
                 text_clip(
                     ui.painter(),
-                    pos2(full.right() - 8.0, y),
+                    pos2(right, y),
                     Align2::RIGHT_CENTER,
                     m,
                     semi(12.0),
                     if *bad { t.warn } else { t.accent },
                     full.width() * 0.6,
                 );
-                ui.ctx().request_repaint_after_secs(1.0)
+                ui.ctx().request_repaint_after_secs(1.0);
+                if undo {
+                    self.msg = None;
+                    self.undo()
+                }
             }
         }
     }
@@ -2617,10 +2682,11 @@ impl Pane {
             match ops::rename_many(&v) {
                 Ok(d) => {
                     self.say(
-                        format!("{} élément(s) renommé(s). Ctrl+Z pour revenir.", d.len()),
+                        format!("{} {}", elems(d.len()), past("renommé", d.len())),
                         false,
                     );
                     if !d.is_empty() {
+                        self.regret = true;
                         self.sh
                             .undo
                             .lock()
@@ -2834,10 +2900,18 @@ impl Pane {
             self.refresh()
         }
         let mut fin = false;
+        let mut said = None;
         let mut errs = vec![];
         self.jobs.retain(|j| {
             let j = j.lock().unwrap_or_else(|e| e.into_inner());
             fin |= j.done;
+            if j.done && j.error.is_none() {
+                said = Some(if j.prog.cancel.load(Relaxed) {
+                    ("Arrêté".into(), j.back)
+                } else {
+                    (j.said.clone(), j.back)
+                })
+            }
             errs.extend(j.error.clone());
             !j.done
         });
@@ -2847,6 +2921,10 @@ impl Pane {
             if self.bin.is_some() {
                 self.open_bin()
             }
+        }
+        if let Some((m, back)) = said {
+            self.say(m, false);
+            self.regret = back
         }
         for e in errs {
             self.say(e, true)
@@ -3212,7 +3290,7 @@ impl Files {
                 }
                 let ready = self.look.path == e.path;
                 if e.dir && ready {
-                    facts.push(format!("{} élément(s)", self.look.count))
+                    facts.push(elems(self.look.count))
                 }
                 if let Some(x) = &tex
                     && x.resolution_vec2().max_elem() < 700.0

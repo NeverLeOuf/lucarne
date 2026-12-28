@@ -593,6 +593,16 @@ impl Shelf {
                     g,
                     t.text,
                 );
+                if let Some(job) = x.last {
+                    let q = Rect::from_min_size(pos2(b.left() + 28.0, y + 44.0), vec2(96.0, 28.0));
+                    if cx.chip(ui, q, "Réessayer", "depot-encore") {
+                        crate::shelf::start(cx.s, job)
+                    }
+                    let q = Rect::from_min_size(pos2(q.right() + 8.0, q.top()), vec2(112.0, 28.0));
+                    if job.needs_ai() && cx.chip(ui, q, "Régler mon IA", "depot-ia") {
+                        cx.ask(Ask::Ai(Slot::Pill))
+                    }
+                }
             }
             Some(Out::Done(say)) => {
                 text(

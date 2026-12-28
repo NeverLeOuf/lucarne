@@ -98,7 +98,7 @@ impl Fault {
             }
             Fault::Password => "Apple refuse cette adresse ou ce mot de passe".into(),
             Fault::Denied => format!("{n} ne permet pas de modifier cet agenda"),
-            Fault::Once => format!("Cette date seule ne se retire pas d'ici, fais-le chez {n}"),
+            Fault::Once => format!("Celui-ci se répète : change-le chez {n}"),
             Fault::Gone => format!("{n} ne le trouve plus"),
             Fault::Changed => "Il vient d'être modifié ailleurs".into(),
             Fault::Away => format!("{n} ne répond pas"),
@@ -367,6 +367,25 @@ impl Client {
             Err(e) => Err(e),
         }
     }
+    /// Change le nom d'un rendez-vous, et ses heures si `when` en donne. Modifié ailleurs entre-temps, il est relu avant.
+    pub fn change(&self, href: &str, title: &str, when: Option<ics::When>) -> Res<()> {
+        let mut last = Fault::Changed;
+        for _ in 0..3 {
+            let r = self.send("GET", href, &[], "")?;
+            let t = ics::rewrite(&ics::unfold(r.body.as_bytes()), title, when)
+                .map_err(|()| Fault::Once)?;
+            let mut head = vec![TYPE];
+            if !r.etag.is_empty() {
+                head.push(("If-Match", r.etag.as_str()))
+            }
+            match self.send("PUT", href, &head, &t) {
+                Ok(_) => return Ok(()),
+                Err(Fault::Changed) => last = Fault::Changed,
+                Err(e) => return Err(e),
+            }
+        }
+        Err(last)
+    }
     /// Supprime un rendez-vous, ou une seule fois d'une série (`once`). Ce qui a changé ailleurs entre-temps est relu avant.
     pub fn delete(&self, href: &str, once: Option<chrono::DateTime<chrono::Local>>) -> Res<()> {
         let mut last = Fault::Changed;
@@ -543,6 +562,9 @@ fn base64(b: &[u8]) -> String {
     o
 }
 
+/// Un seul essai à la fois sur le serveur jetable.
+#[cfg(test)]
+pub static ESSAI: std::sync::Mutex<()> = std::sync::Mutex::new(());
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -614,6 +636,7 @@ mod tests {
         let Ok(door) = std::env::var("LUCARNE_AGENDA") else {
             return;
         };
+        let _seul = ESSAI.lock().unwrap_or_else(|e| e.into_inner());
         let c = Client::essai("secret");
         let bad = Client::essai("faux");
         assert!(matches!(
@@ -654,6 +677,33 @@ mod tests {
         let v = all();
         assert!(v.len() == 1 && v[0].0 == href && v[0].1.at == at);
         assert_eq!(v[0].1.title, "Dentiste, à 16 h");
+        let (a, b) = (
+            at + chrono::Duration::hours(3),
+            at + chrono::Duration::hours(5),
+        );
+        c.change(
+            &href,
+            "Dentiste déplacé",
+            Some(ics::When {
+                from: a,
+                to: b,
+                all_day: false,
+            }),
+        )
+        .unwrap();
+        let v = all();
+        assert!(v.len() == 1 && v[0].1.at == a && v[0].1.end == Some(b));
+        assert_eq!(v[0].1.title, "Dentiste déplacé");
+        // En journée entière, et retour.
+        let day = |d| Local.with_ymd_and_hms(year, 6, d, 0, 0, 0).unwrap();
+        let whole = ics::When {
+            from: day(4),
+            to: day(6),
+            all_day: true,
+        };
+        c.change(&href, "Pont", Some(whole)).unwrap();
+        let v = all();
+        assert!(v[0].1.all_day && v[0].1.at == day(4) && v[0].1.end == Some(day(6)));
         c.delete(&href, None).unwrap();
         assert!(all().is_empty());
         assert_eq!(c.delete(&href, None), Ok(()), "déjà supprimé ailleurs");

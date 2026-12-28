@@ -186,7 +186,7 @@ pub(super) fn live_modes(w: Module, cx: &Look) -> (&'static str, String, String,
                     ic::SPARKLE,
                     "IA".into(),
                     "IA".into(),
-                    "Agents locaux, quotas et IA ouvertes dans le navigateur".into(),
+                    "Tes assistants et leurs quotas".into(),
                     false,
                 )
             }
@@ -195,7 +195,7 @@ pub(super) fn live_modes(w: Module, cx: &Look) -> (&'static str, String, String,
             let short = crate::screen::spent(cx.v.day.total());
             let detail = match cx.v.day.kinds().first() {
                 Some((k, s, _)) => format!("Surtout {} : {}", k.title(), crate::screen::spent(*s)),
-                None => "Suivi local actif en arrière-plan (0 % CPU au repos)".into(),
+                None => "Compté sur ce PC".into(),
             };
             (ic::HOURGLASS, short.clone(), short, detail, false)
         }
@@ -240,6 +240,12 @@ pub(super) fn apply_modular(c: &mut Config) {
     }
 }
 
+/// Refait toute la barre d'un coup, et laisse revenir à celle d'avant.
+fn remake(cx: &Cx, say: &str, f: impl FnOnce(&mut Config)) {
+    let old = cx.s.get().cfg.clone();
+    cx.s.set(f);
+    cx.s.offer(say, crate::state::Back::Bar(Box::new(old)))
+}
 impl Panel for Studio {
     fn size(&self, cx: &Look) -> Vec2 {
         vec2(
@@ -277,19 +283,19 @@ impl Panel for Studio {
             &p,
             pos2(l, r.top() + 56.0),
             Align2::LEFT_CENTER,
-            "Glisse un module dans ta barre ou clique pour l'ajouter. Tout change en direct.",
+            "Glisse un widget dans ta barre, ou clique dessus.",
             regular(13.0),
             t.dim,
-            w,
+            w - 2.0 * mw - 24.0,
         );
         if mode_btn(ui, mac_r, "Façon Mac", is_mac, "studio mac", cx) {
-            cx.s.set(|c| {
+            remake(cx, "Barre façon Mac", |c| {
                 c.choose(MAC);
                 c.studio.clear();
             });
         }
-        if mode_btn(ui, mod_r, "Îlots modulaires", is_mod, "studio mod", cx) {
-            cx.s.set(|c| c.arrange(apply_modular));
+        if mode_btn(ui, mod_r, "Avec widgets", is_mod, "studio mod", cx) {
+            remake(cx, "Widgets ajoutés", |c| c.arrange(apply_modular));
         }
 
         // Zone 1 : Aperçu en direct de la barre supérieure (cible de glisser-déposer + réorganisation).
@@ -354,7 +360,7 @@ impl Panel for Studio {
                 } else if cx.v.cfg.app_menu {
                     "Nom de l'app · Cliquer pour ajouter"
                 } else {
-                    "+ Ajouter des modules ici"
+                    "+ Ajouter des widgets ici"
                 },
                 regular(12.0),
                 if drag_over_bar || lz_h > 0.2 {
@@ -655,10 +661,10 @@ impl Panel for Studio {
         if vis_resp.clicked() {
             cx.s.set(|c| c.set_top_pinned(!top_keep));
         }
-        y += 44.0;
+        y += 52.0;
 
         // Zone 2 : Tiroir de widgets avec aperçu en direct (grille 3 × 2, hauteur adaptée à l'écran).
-        title(&p, pos2(l, y), "Tiroir de modules (aperçu en direct)", &t);
+        title(&p, pos2(l, y), "Tous les widgets", &t);
         y += 16.0;
         let fy = r.bottom() - 32.0;
         let cw = (w - 16.0) / 3.0;
@@ -844,7 +850,7 @@ impl Panel for Studio {
             &p,
             pos2(l, fy),
             Align2::LEFT_CENTER,
-            "Clique sur un module ou glisse-le dans ta barre.",
+            "Tout change en direct dans ta barre.",
             regular(12.0),
             t.dim,
             (secondary_x - l - 12.0).max(80.0),
@@ -864,7 +870,7 @@ impl Panel for Studio {
             "Tout retirer",
             "studio vider",
         ) {
-            cx.s.set(|c| c.arrange(|c| c.studio.clear()));
+            remake(cx, "Widgets retirés", |c| c.arrange(|c| c.studio.clear()));
         }
         let mut ok_r = Rect::from_center_size(pos2(l + w - 56.0, fy), vec2(112.0, 32.0));
         let (ok, h) = tap(ui, &mut ok_r, "studio ok");

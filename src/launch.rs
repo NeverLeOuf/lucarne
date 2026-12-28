@@ -563,7 +563,7 @@ pub const SKILLS: [Skill; 20] = {
             "Organiser",
             "Ajouter une tâche",
             "todo liste à faire rappel",
-            "todo Acheter du pain",
+            "tâche Acheter du pain",
             ic::CHECK_CIRCLE,
         ),
         skill(
@@ -660,7 +660,7 @@ pub const SPARKS: [Spark; 12] = {
     use crate::icons as ic;
     [
         spark("calc", ic::CALCULATOR, "Calcule", "= 245 * 19%", ""),
-        spark("timer", ic::TIMER, "Tape", "timer 10m", ""),
+        spark("timer", ic::TIMER, "Tape", "minuteur 10 min", ""),
         spark("stash", ic::TRAY, "Glisse un fichier sur l'encoche", "", ""),
         spark("money", ic::CURRENCY_EUR, "Tape", "50 € en USD", ""),
         spark(
@@ -674,7 +674,13 @@ pub const SPARKS: [Spark; 12] = {
         spark("emoji", ic::TEXT_AA, "Tape", ":coeur", "pour un émoji"),
         spark("event", ic::CALENDAR_PLUS, "Tape", "Dentiste mardi 14h", ""),
         spark("volume", ic::SPEAKER_HIGH, "Tape", "volume 40", ""),
-        spark("todo", ic::CHECK_CIRCLE, "Tape", "todo Acheter du pain", ""),
+        spark(
+            "todo",
+            ic::CHECK_CIRCLE,
+            "Tape",
+            "tâche Acheter du pain",
+            "",
+        ),
         spark(
             "tune",
             ic::SLIDERS_HORIZONTAL,

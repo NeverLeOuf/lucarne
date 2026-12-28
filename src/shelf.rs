@@ -101,6 +101,7 @@ pub struct Shelf {
     pub about: String,
     pub dates: bool, // il y a un agenda là-dedans
     pub busy: Option<Job>,
+    pub last: Option<Job>, // le dernier lancé, à refaire s'il a échoué
     pub out: Option<Out>,
 }
 impl Shelf {
@@ -258,7 +259,7 @@ pub fn start(s: &S, job: Job) {
             _ => d.shelf.text.clone(),
         };
         let x = Arc::make_mut(&mut d.shelf);
-        (x.busy, x.out) = (Some(job), None);
+        (x.busy, x.last, x.out) = (Some(job), Some(job), None);
         (x.n, x.files.clone(), had, d.ai.clone())
     };
     let s = s.clone();

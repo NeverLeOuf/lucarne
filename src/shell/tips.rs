@@ -6,10 +6,12 @@ pub(super) const TIP: f32 = 40.0;
 
 #[derive(Default)]
 pub(super) struct Tips {
-    foot: Option<Tip>, // astuce au pied du panneau ouvert
-    told: Option<f64>, // dernière astuce dite par l'encoche
-    said: [bool; 2],   // déjà dites depuis le lancement : le bord, l'encoche
-    hid: bool,         // la barre était cachée à l'image d'avant
+    foot: Option<Tip>,      // astuce au pied du panneau ouvert
+    told: Option<f64>,      // dernière astuce dite par l'encoche
+    said: [bool; 2],        // déjà dites depuis le lancement : le bord, l'encoche
+    since: Option<Instant>, // ouverture du panneau : un message d'avant ne le suit pas
+    shown: f64,             // dernière fois qu'il y avait un pied
+    hid: bool,              // la barre était cachée à l'image d'avant
 }
 fn words(t: Tip) -> &'static str {
     match t {
@@ -22,6 +24,15 @@ fn words(t: Tip) -> &'static str {
     }
 }
 
+impl Tips {
+    /// Le pied est là, ou vient de s'en aller : le contenu se tient au bord d'en bas.
+    pub(super) fn lifts(&mut self, foot: bool, now: f64) -> bool {
+        if foot {
+            self.shown = now
+        }
+        foot || self.shown > 0.0 && now - self.shown < 0.6
+    }
+}
 impl Shell {
     /// La souris a poussé contre le bord.
     pub(super) fn pushed(&mut self) {
@@ -30,6 +41,7 @@ impl Shell {
     /// Un panneau s'ouvre : le geste est acquis, et ce panneau a peut-être quelque chose à apprendre.
     pub(super) fn greet(&mut self, o: Open) {
         self.tips.foot = None;
+        self.tips.since = Some(Instant::now());
         if o == Open::Hub {
             self.learn(Tip::Pill)
         }
@@ -96,8 +108,17 @@ impl Shell {
         self.s.set(|c| c.tip_seen(tip));
         self.s.toast(words(tip));
     }
+    /// Le message à dire au pied du panneau ouvert : l'encoche, qui le dirait, est dessous. Le guide a sa propre ligne.
+    fn told(&self) -> Option<(&str, bool)> {
+        let at = self.v.toast.as_ref()?.1;
+        self.v.said().filter(|x| {
+            !matches!(self.open, Open::None | Open::Guide)
+                && (x.1 || self.tips.since.is_some_and(|t| at >= t))
+        })
+    }
     pub(super) fn tip_h(&self, o: Open) -> f32 {
-        if self.tips.foot.is_some() && o == self.open
+        if o == self.open && self.told().is_some()
+            || self.tips.foot.is_some() && o == self.open
             || self.tips.foot.is_some() && self.open == Open::None
         {
             TIP
@@ -105,14 +126,18 @@ impl Shell {
             0.0
         }
     }
-    pub(super) fn tip_ui(&mut self, ui: &Ui, r: Rect) {
+    /// `edge` : le côté du panneau, où passe le filet.
+    pub(super) fn tip_ui(&mut self, ui: &mut Ui, r: Rect, edge: f32) {
+        if let Some((s, undo)) = self.told().map(|x| (x.0.to_owned(), x.1)) {
+            return self.say_ui(ui, r, edge, &s, undo);
+        }
         let (Some(tip), t) = (self.tips.foot, self.t) else {
             return;
         };
         let p = ui.painter();
         // Comprise, elle le dit, et ne reviendra plus.
         let ok = self.v.cfg.learned.get(&tip) == Some(&Tip::DONE);
-        hrule(p, Rangef::new(r.left() + 1.0, r.right() - 1.0), r.top(), &t);
+        hrule(p, Rangef::new(r.left() + 1.0, r.right() - 1.0), edge, &t);
         text(
             p,
             pos2(r.left() + 26.0, r.center().y),
@@ -143,5 +168,43 @@ impl Shell {
             self.learn(tip);
             self.tips.foot = None
         }
+    }
+    /// Ce qui vient d'être fait, et de quoi revenir dessus.
+    fn say_ui(&mut self, ui: &mut Ui, r: Rect, edge: f32, s: &str, undo: bool) {
+        let t = self.t;
+        let y = r.center().y;
+        hrule(
+            ui.painter(),
+            Rangef::new(r.left() + 1.0, r.right() - 1.0),
+            edge,
+            &t,
+        );
+        let mut room = r.width() - 60.0;
+        if undo {
+            let q = Rect::from_center_size(pos2(r.right() - 56.0, y), vec2(80.0, 28.0));
+            if self.see().chip(ui, q, "Annuler", "annuler") {
+                self.s.undo();
+            }
+            room -= 92.0
+        }
+        let p = ui.painter();
+        text(
+            p,
+            pos2(r.left() + 26.0, y),
+            Align2::CENTER_CENTER,
+            if undo { ic::CHECK } else { ic::INFO },
+            icon(14.0),
+            t.accent,
+        );
+        text_clip(
+            p,
+            pos2(r.left() + 42.0, y),
+            Align2::LEFT_CENTER,
+            s,
+            semi(12.0),
+            t.text,
+            room,
+        );
+        ui.ctx().request_repaint_after_secs(0.25)
     }
 }

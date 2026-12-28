@@ -1,7 +1,7 @@
 //! Le panneau central : un sujet par onglet.
 use super::*;
-use crate::query::Intent;
 use crate::tools::mesures::{Kind, Page};
+use crate::{query::Intent, state::Back};
 
 /// Bande de musique de la Journée, écart compris.
 const STRIP: f32 = 66.0;
@@ -11,21 +11,16 @@ const PAGES: [Kind; 4] = [Kind::Cpu, Kind::Ram, Kind::Disk, Kind::Net];
 const QUICK: f32 = 48.0;
 /// Le téléphone, sous les outils, écart compris.
 const PHONE: f32 = 64.0;
-/// Le champ des rendez-vous.
-const RDV: &str = "rendez-vous à écrire";
 
 #[derive(Default)]
 pub(super) struct Hub {
     pub tab: usize,
     left: Option<(usize, f64, f32)>, // onglet quitté, quand, et de quel côté il sort
     pub day: Option<NaiveDate>,      // jour choisi dans la Journée
-    pub input: String,               // tâche en train de s'écrire
-    rdv: String,                     // rendez-vous en train de s'écrire
+    note: note::Note,                // ce qui est en train de s'écrire
     line: rdv::Rdv,                  // supprimer, ou savoir pourquoi c'est impossible
-    pin: Option<DateTime<Local>>,    // son heure, choisie sur la ligne
     ticked: Option<(String, f64)>,   // tâche cochée, qui s'en va
     spin: f32,                       // glissement latéral entre les onglets
-    aim: bool,                       // le champ du rendez-vous prend le clavier dès qu'il est là
 }
 /// Le bandeau de la Journée, en haut de la page : résumé, météo, heures. `k` : la ligne des heures, dépliée ou non.
 pub(super) fn band(page: Rect, k: f32) -> Rect {
@@ -96,11 +91,14 @@ impl Panel for Hub {
     }
     fn open(&mut self, cx: &mut Cx) {
         self.day = None;
-        self.pin = None;
+        self.note.close();
         self.tick(true, cx);
         crate::agendas::look(cx.s);
         let s = cx.s.clone();
         spawn("fichiers", move || peek(&s))
+    }
+    fn back(&mut self) -> bool {
+        self.line.close() || self.note.close()
     }
     /// Panneau central : un sujet par onglet, toujours la même taille ; la Journée porte en plus le minuteur, et la musique quand il y en a.
     fn draw(&mut self, ui: &mut Ui, r: Rect, cx: &mut Cx) {
@@ -257,11 +255,26 @@ impl Panel for Hub {
 impl Hub {
     /// Quelque chose est commencé : on ne referme pas dessus.
     pub fn writing(&self) -> bool {
-        !self.input.is_empty() || !self.rdv.is_empty()
+        self.note.writing()
     }
     /// Une heure choisie sur la ligne : il ne reste qu'à écrire ce que c'est.
     pub fn plan(&mut self, at: DateTime<Local>) {
-        (self.pin, self.aim) = (Some(at), true)
+        (self.note.pin, self.note.aim) = (Some(at), true)
+    }
+    /// Le fond d'une ligne : survolée, en train d'être changée, ou à peine arrivée.
+    fn row(&self, p: &Painter, q: Rect, e: &Event, h: f32, cx: &Cx) {
+        let on = self.note.editing(e);
+        rr(
+            p,
+            q,
+            R_CTRL,
+            if on {
+                cx.t.accent.gamma_multiply(0.2)
+            } else {
+                cx.t.raised.gamma_multiply(0.6 * h)
+            },
+        );
+        self.note.glow(p, q, &e.title, cx)
     }
     /// Une tâche cochée part une fois barrée, même si elle a quitté la vue entre-temps.
     fn tick(&mut self, now: bool, cx: &Cx) {
@@ -275,7 +288,8 @@ impl Hub {
                 x.done = true
             }
         }
-        cx.s.save_store()
+        cx.s.save_soon();
+        cx.s.offer(format!("« {what} » : fait"), Back::Todo(what))
     }
     pub fn turn(&mut self, i: usize, cx: &mut Cx) {
         if i == self.tab || i > 5 {
@@ -322,15 +336,15 @@ impl Hub {
             hours::busy(cx.v, sel),
             0.22,
         );
-        let told = hours::draw(ui, band(b, k), sel, self.pin, k, cx);
+        let told = hours::draw(ui, band(b, k), sel, self.note.pin, k, cx);
         if let Some(at) = told.picked {
             self.plan(at)
         }
         if told.plan {
             // Une heure plausible, à changer d'une flèche ou en l'écrivant.
             let next = if sel == today { now.hour() + 1 } else { 9 };
-            self.pin = (next < 24).then(|| hours::at(sel, next as f32));
-            self.aim = true
+            self.note.pin = (next < 24).then(|| hours::at(sel, next as f32));
+            self.note.aim = true
         }
         b.min.y += hours::tall(k) + GAP;
         let dw = (b.width() - 6.0 * 8.0) / 7.0;
@@ -411,7 +425,8 @@ impl Hub {
                 } else {
                     self.day = Some(d);
                     // Un rendez-vous en cours d'écriture suit le jour choisi.
-                    self.pin = self
+                    self.note.pin = self
+                        .note
                         .pin
                         .map(|p| hours::at(d, hours::hour_of(p)))
                         .filter(|p| *p > now)
@@ -422,14 +437,14 @@ impl Hub {
         let card = |i: f32| {
             Rect::from_min_max(
                 pos2(b.left() + i * (cw + 8.0), b.top() + 70.0),
-                pos2(b.left() + i * (cw + 8.0) + cw, b.bottom()),
+                pos2(b.left() + i * (cw + 8.0) + cw, b.bottom() - 44.0),
             )
         };
         // Deux colonnes sur le même verre, qu'un filet suffit à séparer : ce qui a une heure, et ce qui n'en a pas.
         vrule(
             &p0,
             card(1.0).left() - 4.0,
-            Rangef::new(b.top() + 82.0, b.bottom() - 6.0),
+            Rangef::new(b.top() + 82.0, b.bottom() - 48.0),
             &t,
         );
         // Rendez-vous
@@ -525,7 +540,11 @@ impl Hub {
             && !self.line.asks(ui, place(c.top() + 57.0, 40.0), e, cx)
         {
             let q = place(c.top() + 57.0, 40.0);
-            let (_, h) = hot(ui, q, "rdv suivant");
+            let (rq, h) = hot(ui, q, "rdv suivant");
+            self.row(&p, q, e, h, cx);
+            if rq.clicked() && !self.note.take(e, cx) {
+                self.line.tell(e)
+            }
             let end_w = self.line.tail(ui, q, e, 0, h, cx);
             let day = e.at.date_naive();
             let when = if e.all_day {
@@ -555,7 +574,11 @@ impl Hub {
             if self.line.asks(ui, q, e, cx) {
                 continue;
             }
-            let (_, h) = hot(ui, q, ("rdv jour", i));
+            let (rq, h) = hot(ui, q, ("rdv jour", i));
+            self.row(&p, q, e, h, cx);
+            if rq.clicked() && !self.note.take(e, cx) {
+                self.line.tell(e)
+            }
             let end_w = self.line.tail(ui, q, e, i, h, cx);
             mark(e, y, 14.0);
             let on = e.at.date_naive().max(sel);
@@ -581,123 +604,100 @@ impl Hub {
                 cw - 82.0 - end_w,
             );
         }
-        let q = Rect::from_min_max(
-            pos2(c.left() + 8.0, c.bottom() - 40.0),
-            c.max - vec2(8.0, 8.0),
-        );
-        let hint = match self.pin {
-            Some(at) => format!("Quoi à {} ?", at.format("%H:%M")),
-            None => "Dentiste 16h…".into(),
-        };
-        let e = field(ui, &p, q, &mut self.rdv, &hint, RDV, &t);
-        let mut typing = e.clicked() || e.has_focus();
-        if std::mem::take(&mut self.aim) {
-            e.request_focus();
-            typing = true
-        }
-        // Au clavier aussi, l'heure se déplace : un quart d'heure par flèche.
-        if let Some(at) = self.pin.filter(|_| e.has_focus()) {
-            let d = ui.input_mut(|i| {
-                i.count_and_consume_key(Modifiers::NONE, Key::ArrowUp) as i64
-                    - i.count_and_consume_key(Modifiers::NONE, Key::ArrowDown) as i64
-            });
-            let to = at + chrono::Duration::minutes(15 * d);
-            if d != 0 && to > now && to.date_naive() == at.date_naive() {
-                self.pin = Some(to)
-            }
-        }
-        let enter = ui.input(|i| i.key_pressed(Key::Enter));
-        if enter && (e.has_focus() || e.lost_focus()) && !self.rdv.trim().is_empty() {
-            // Une heure écrite l'emporte sur celle choisie sur la ligne.
-            let said =
-                calendar::written(&self.rdv, sel, now).or(self.pin.map(|at| Intent::Event {
-                    title: self.rdv.trim().into(),
-                    at,
-                }));
-            match said {
-                Some(i) => {
-                    cx.apply(i);
-                    self.rdv.clear();
-                    self.pin = None
-                }
-                None => {
-                    cx.s.toast("À quelle heure ? Écris-la, ou clique sur la ligne")
-                }
-            }
-        }
         // À faire
         let (c, p) = cx.rise(ui, base, card(1.0), 6);
         title(&p, c.min + vec2(16.0, 20.0), "À faire", &t);
-        let todo: Vec<(usize, Todo)> =
-            cx.v.todos
-                .iter()
-                .cloned()
-                .enumerate()
-                .filter(|t| !t.1.done)
-                .take(3)
-                .collect();
-        for (n, (i, td)) in todo.iter().enumerate() {
-            let q = Rect::from_min_size(
-                c.min + vec2(8.0, 34.0 + n as f32 * 26.0),
-                vec2(cw - 16.0, 26.0),
-            );
-            let (resp, h) = hot(ui, q, ("tache", i));
+        let todo: Vec<Todo> = cx.v.todos.iter().filter(|t| !t.done).cloned().collect();
+        if todo.len() > 3 {
             text(
                 &p,
-                pos2(q.left() + 16.0, q.center().y),
-                Align2::CENTER_CENTER,
-                if h > 0.5 {
-                    ic::CHECK_CIRCLE
-                } else {
-                    ic::CIRCLE
-                },
-                icon(18.0),
-                t.accent,
+                pos2(c.right() - 16.0, c.top() + 20.0),
+                Align2::RIGHT_CENTER,
+                todo.len(),
+                semi(12.0),
+                t.dim,
             );
-            text_clip(
-                &p,
-                pos2(q.left() + 30.0, q.center().y),
-                Align2::LEFT_CENTER,
-                &td.text,
-                regular(13.0),
-                t.text,
-                q.width() - 34.0,
-            );
-            // Cochée : le trait la barre, puis elle s'en va.
-            if let Some(t0) = self.ticked.as_ref().filter(|x| x.0 == td.text).map(|x| x.1) {
-                let k = ((cx.now - t0) / 0.25).clamp(0.0, 1.0) as f32;
-                let w = width(&p, &td.text, regular(13.0)).min(q.width() - 34.0);
-                p.hline(
-                    q.left() + 30.0..=q.left() + 30.0 + w * k,
-                    q.center().y,
-                    Stroke::new(1.5, t.accent),
-                );
-                ui.ctx().request_repaint();
-            } else if resp.clicked() && self.ticked.is_none() {
-                self.ticked = Some((td.text.clone(), cx.now))
-            }
         }
         if todo.is_empty() {
             text(
                 &p,
                 c.min + vec2(16.0, 48.0),
                 Align2::LEFT_CENTER,
-                "Tout est fait.",
+                "Rien à faire.",
                 regular(13.0),
                 t.dim,
             );
         }
+        let list = Rect::from_min_max(c.min + vec2(8.0, 34.0), c.max - vec2(8.0, 0.0));
+        let mut u = ui.new_child(UiBuilder::new().max_rect(list).id_salt("taches"));
+        u.spacing_mut().item_spacing.y = 0.0;
+        ScrollArea::vertical()
+            .auto_shrink(false)
+            .show(&mut u, |ui| {
+                for (i, td) in todo.iter().enumerate() {
+                    let (q, _) = ui.allocate_exact_size(vec2(list.width(), 26.0), Sense::hover());
+                    if ui.is_rect_visible(q) {
+                        self.todo(ui, q, i, td, cx)
+                    }
+                }
+            });
+        // Un seul champ : il comprend si c'est un rendez-vous, une tâche ou un minuteur, et le dit.
         let q = Rect::from_min_max(
-            pos2(c.left() + 8.0, c.bottom() - 40.0),
-            c.max - vec2(8.0, 8.0),
+            pos2(b.left() + 8.0, b.bottom() - 36.0),
+            b.max - vec2(8.0, 0.0),
         );
-        let e = field(ui, &p, q, &mut self.input, "Ajouter…", "tâche à écrire", &t);
-        typing |= e.clicked() || e.has_focus();
+        let (q, p) = cx.rise(ui, base, q, 7);
+        let wrote = self.note.draw(ui, &p, q, sel, cx);
         // Le clavier n'est demandé au système que si on clique dans un champ, ou sur la ligne des heures.
-        cx.typing = typing || told.picked.is_some();
-        if enter && (e.has_focus() || e.lost_focus()) && !self.input.trim().is_empty() {
-            let x = std::mem::take(&mut self.input);
-            cx.apply(Intent::Todo(x.trim().into()));
+        cx.typing = wrote.typing || told.picked.is_some();
+        if let Some(Intent::Event { at, .. }) = wrote.noted {
+            // Noté pour un des jours affichés : on y va, il est là.
+            let d = at.date_naive();
+            if (0..7).contains(&(d - today).num_days()) {
+                self.day = Some(d)
+            }
+        }
+    }
+    fn todo(&mut self, ui: &mut Ui, q: Rect, i: usize, td: &Todo, cx: &mut Cx) {
+        let t = cx.t;
+        let (resp, h) = hot(ui, q, ("tache", i));
+        let p = ui.painter();
+        self.note.glow(p, q, &td.text, cx);
+        text(
+            p,
+            pos2(q.left() + 16.0, q.center().y),
+            Align2::CENTER_CENTER,
+            if h > 0.5 {
+                ic::CHECK_CIRCLE
+            } else {
+                ic::CIRCLE
+            },
+            icon(18.0),
+            t.accent,
+        );
+        text_clip(
+            p,
+            pos2(q.left() + 30.0, q.center().y),
+            Align2::LEFT_CENTER,
+            &td.text,
+            regular(13.0),
+            t.text,
+            q.width() - 34.0,
+        );
+        // Cochée : le trait la barre, puis elle s'en va.
+        if let Some(t0) = self.ticked.as_ref().filter(|x| x.0 == td.text).map(|x| x.1) {
+            let k = ((cx.now - t0) / 0.25).clamp(0.0, 1.0) as f32;
+            let w = width(p, &td.text, regular(13.0)).min(q.width() - 34.0);
+            p.hline(
+                q.left() + 30.0..=q.left() + 30.0 + w * k,
+                q.center().y,
+                Stroke::new(1.5, t.accent),
+            );
+            ui.ctx().request_repaint();
+        } else if resp.clicked() {
+            // La précédente n'attend pas la fin de son trait.
+            self.tick(true, cx);
+            self.ticked = Some((td.text.clone(), cx.now))
         }
     }
     /// L'état du PC en un coup d'œil : une phrase, quatre repères, ce qui travaille.
@@ -1145,7 +1145,7 @@ impl Hub {
             }
             if cx.chip(ui, cell(3), "Arrêter", "arret") {
                 cx.s.get().store.timer = None;
-                cx.s.save_store()
+                cx.s.save_soon()
             }
             // Molette sur le cadran : une minute par cran.
             let over = ui.input(|i| i.pointer.hover_pos().is_some_and(|x| x.distance(m) < 50.0));
@@ -1206,8 +1206,9 @@ impl Hub {
                 t.dim.lerp_to_gamma(t.text, hc),
             );
             if rc.clicked() {
-                cx.s.get().store.stash.clear();
-                cx.s.save_store();
+                let old = std::mem::take(&mut cx.s.get().store.stash);
+                cx.s.save_soon();
+                cx.s.offer("Réserve vidée", Back::Stash(old))
             }
         }
         if cx.v.stash.is_empty() {
@@ -1238,83 +1239,99 @@ impl Hub {
                 cx.go(Open::None);
             }
         }
-        for (i, f) in cx.v.stash.clone().iter().take(3).enumerate() {
-            let q = Rect::from_min_size(
-                c.min + vec2(8.0, 36.0 + i as f32 * 36.0),
-                vec2(cw - 16.0, 34.0),
-            );
-            let (resp, h) = hot(ui, q, ("reserve", i));
-            rr(&p, q, R_CTRL, t.raised.gamma_multiply(h));
-            let pic = Rect::from_center_size(pos2(q.left() + 18.0, q.center().y), vec2(26.0, 26.0));
-            let tex = crate::shelf::previewable(f)
-                .then(|| cx.img.get(&format!("file:{}", f.to_string_lossy()), 128))
-                .flatten();
-            if let Some(tex) = tex {
-                cover(&p, pic, R_CTRL, &tex, ui.opacity());
-                p.rect_stroke(
-                    pic,
-                    CornerRadius::same(R_CTRL as u8),
-                    Stroke::new(1.0, t.line),
-                    StrokeKind::Inside,
-                );
-            } else {
-                rr(&p, pic, R_CTRL, t.surface);
-                text(
-                    &p,
-                    pic.center(),
-                    Align2::CENTER_CENTER,
-                    kind_icon(f, cx.is_dir(f)),
-                    icon(18.0),
-                    t.accent,
-                );
-            }
-            text_clip(
-                &p,
-                pos2(q.left() + 38.0 + 2.0 * h, q.center().y),
-                Align2::LEFT_CENTER,
-                &f.file_name().unwrap_or_default().to_string_lossy(),
-                regular(13.0),
-                t.text,
-                q.width() - 70.0 - 60.0 * h,
-            );
-            let x = Rect::from_center_size(pos2(q.right() - 16.0, q.center().y), vec2(24.0, 24.0));
-            let (rx, hx) = hot(ui, x, ("oter", i));
-            text(
-                &p,
-                x.center(),
-                Align2::CENTER_CENTER,
-                ic::X,
-                icon(14.0),
-                t.dim.lerp_to_gamma(t.text, hx).gamma_multiply(h.max(hx)),
-            );
-            // Le même panneau qu'après un dépôt : alléger, convertir, lire le texte…
-            let acts = Rect::from_min_max(
-                pos2(x.left() - 60.0, q.top() + 4.0),
-                pos2(x.left() - 4.0, q.bottom() - 4.0),
-            );
-            let (ra, ha) = hot(ui, acts, ("agir", i));
-            text(
-                &p,
-                acts.center(),
-                Align2::CENTER_CENTER,
-                "Actions",
-                regular(12.0),
-                t.dim.lerp_to_gamma(t.accent, ha).gamma_multiply(h.max(ha)),
-            );
-            cx.carry(ui, &resp, std::slice::from_ref(f));
-            // Retire seulement de la réserve : le fichier n'est pas touché.
-            if rx.clicked() {
-                cx.s.get().store.stash.retain(|s| s != f);
-                cx.s.save_store();
-            } else if ra.clicked() {
-                crate::shelf::put(cx.s, &mut cx.s.get(), vec![f.clone()], None);
-                cx.ask(Ask::Open(Open::Shelf))
-            } else if resp.clicked() {
-                cx.s.act(Action::Open(f.clone()))
-            } else if resp.secondary_clicked() {
-                cx.s.act(Action::Reveal(f.clone()))
-            }
-        }
+        let all = cx.v.stash.clone();
+        let list = Rect::from_min_size(c.min + vec2(8.0, 36.0), vec2(cw - 16.0, 108.0));
+        let mut u = ui.new_child(UiBuilder::new().max_rect(list).id_salt("reserve"));
+        u.spacing_mut().item_spacing.y = 0.0;
+        ScrollArea::vertical()
+            .auto_shrink(false)
+            .show(&mut u, |ui| {
+                let p = ui.painter().clone();
+                for (i, f) in all.iter().enumerate() {
+                    let (q, _) = ui.allocate_exact_size(vec2(list.width(), 36.0), Sense::hover());
+                    let q = q.with_max_y(q.bottom() - 2.0);
+                    if !ui.is_rect_visible(q) {
+                        continue;
+                    }
+                    let (resp, h) = hot(ui, q, ("reserve", i));
+                    rr(&p, q, R_CTRL, t.raised.gamma_multiply(h));
+                    let pic = Rect::from_center_size(
+                        pos2(q.left() + 18.0, q.center().y),
+                        vec2(26.0, 26.0),
+                    );
+                    let tex = crate::shelf::previewable(f)
+                        .then(|| cx.img.get(&format!("file:{}", f.to_string_lossy()), 128))
+                        .flatten();
+                    if let Some(tex) = tex {
+                        cover(&p, pic, R_CTRL, &tex, ui.opacity());
+                        p.rect_stroke(
+                            pic,
+                            CornerRadius::same(R_CTRL as u8),
+                            Stroke::new(1.0, t.line),
+                            StrokeKind::Inside,
+                        );
+                    } else {
+                        rr(&p, pic, R_CTRL, t.surface);
+                        text(
+                            &p,
+                            pic.center(),
+                            Align2::CENTER_CENTER,
+                            kind_icon(f, cx.is_dir(f)),
+                            icon(18.0),
+                            t.accent,
+                        );
+                    }
+                    text_clip(
+                        &p,
+                        pos2(q.left() + 38.0 + 2.0 * h, q.center().y),
+                        Align2::LEFT_CENTER,
+                        &f.file_name().unwrap_or_default().to_string_lossy(),
+                        regular(13.0),
+                        t.text,
+                        q.width() - 70.0 - 60.0 * h,
+                    );
+                    let x = Rect::from_center_size(
+                        pos2(q.right() - 16.0, q.center().y),
+                        vec2(24.0, 24.0),
+                    );
+                    let (rx, hx) = hot(ui, x, ("oter", i));
+                    text(
+                        &p,
+                        x.center(),
+                        Align2::CENTER_CENTER,
+                        ic::X,
+                        icon(14.0),
+                        t.dim.lerp_to_gamma(t.text, hx).gamma_multiply(h.max(hx)),
+                    );
+                    // Le même panneau qu'après un dépôt : alléger, convertir, lire le texte…
+                    let acts = Rect::from_min_max(
+                        pos2(x.left() - 60.0, q.top() + 4.0),
+                        pos2(x.left() - 4.0, q.bottom() - 4.0),
+                    );
+                    let (ra, ha) = hot(ui, acts, ("agir", i));
+                    text(
+                        &p,
+                        acts.center(),
+                        Align2::CENTER_CENTER,
+                        "Actions",
+                        regular(12.0),
+                        t.dim.lerp_to_gamma(t.accent, ha).gamma_multiply(h.max(ha)),
+                    );
+                    cx.carry(ui, &resp, std::slice::from_ref(f));
+                    // Retire seulement de la réserve : le fichier n'est pas touché.
+                    if rx.clicked() {
+                        cx.s.get().store.stash.retain(|s| s != f);
+                        cx.s.save_soon();
+                    } else if ra.clicked() {
+                        crate::shelf::put(cx.s, &mut cx.s.get(), vec![f.clone()], None);
+                        cx.ask(Ask::Open(Open::Shelf))
+                    } else if resp.clicked() {
+                        cx.s.act(Action::Open(f.clone()))
+                    } else if resp.secondary_clicked() {
+                        cx.s.act(Action::Reveal(f.clone()))
+                    }
+                }
+            });
         let tw = (b.width() - 24.0) / 4.0;
         let tools: [(&str, &str, char); 4] = if cfg!(target_os = "linux") {
             [
@@ -1439,103 +1456,127 @@ impl Hub {
                 &p,
                 b.center() + vec2(0.0, 18.0),
                 Align2::CENTER_CENTER,
-                "Aucune notification",
+                if cx.v.quiet {
+                    "Le silence est activé : rien ne s'affiche ici"
+                } else {
+                    "Aucune notification"
+                },
                 regular(13.0),
                 t.dim,
             );
+            let q = Rect::from_center_size(b.center() + vec2(0.0, 52.0), vec2(168.0, 32.0));
+            if cx.v.quiet && cx.chip(ui, q, "Couper le silence", "notifs-silence") {
+                cx.s.get().quiet = false;
+                cx.s.act(Action::Quiet(false))
+            }
             return;
         }
         let base = ui.opacity();
-        for (i, n) in cx.v.notifs.clone().iter().take(4).enumerate() {
-            let (q, p) = cx.rise(
-                ui,
-                base,
-                Rect::from_min_size(b.min + vec2(0.0, i as f32 * 48.0), vec2(b.width(), 42.0)),
-                i,
-            );
-            let (resp, h) = hot(ui, q, ("notif", i));
-            rr(&p, q, FULL, t.raised.gamma_multiply(0.7 * h));
-            if i > 0 {
-                hrule(
-                    &p,
-                    Rangef::new(q.left() + 42.0, q.right() - 16.0),
-                    q.top() - 3.0,
-                    &t,
-                )
-            }
-            text(
-                &p,
-                pos2(q.left() + 22.0, q.center().y),
-                Align2::CENTER_CENTER,
-                if n.code.is_some() { ic::KEY } else { ic::BELL },
-                icon(18.0),
-                t.accent,
-            );
-            let a = text_clip(
-                &p,
-                pos2(q.left() + 42.0, q.center().y),
-                Align2::LEFT_CENTER,
-                if cx.v.veil {
-                    "Masquée au partage"
-                } else {
-                    &n.title
-                },
-                semi(13.0),
-                t.text,
-                220.0,
-            );
-            text_clip(
-                &p,
-                pos2(a.right() + 8.0, q.center().y),
-                Align2::LEFT_CENTER,
-                if cx.v.veil { "" } else { &n.body },
-                regular(13.0),
-                t.dim,
-                q.right() - 66.0 - a.right(),
-            );
-            // L'heure laisse place à la croix au survol.
-            text(
-                &p,
-                pos2(q.right() - 16.0, q.center().y),
-                Align2::RIGHT_CENTER,
-                n.at.format("%H:%M"),
-                regular(12.0),
-                t.dim.gamma_multiply(1.0 - h),
-            );
-            let x = Rect::from_center_size(pos2(q.right() - 24.0, q.center().y), Vec2::splat(28.0));
-            let (rx, hx) = hot(ui, x, ("notif x", i));
-            text(
-                &p,
-                x.center(),
-                Align2::CENTER_CENTER,
-                ic::X,
-                icon(14.0),
-                t.text.gamma_multiply(h.max(hx)),
-            );
-            if rx.clicked() {
-                cx.s.get()
-                    .notifs
-                    .retain(|m| m.at != n.at || m.title != n.title);
-                cx.wave = (cx.now, vec2(0.0, 10.0))
-            } else if resp.clicked() {
-                cx.s.act(match &n.code {
-                    Some(c) => Action::Secret(crate::vault::Hush::new(c.clone())),
-                    None => Action::Copy(n.body.clone()),
-                });
-                cx.s.toast(if n.code.is_some() {
-                    "Code copié"
-                } else {
-                    "Message copié"
-                })
-            }
-        }
+        let all = cx.v.notifs.clone();
+        let list = b.with_max_y(b.bottom() - 40.0);
+        let mut u = ui.new_child(UiBuilder::new().max_rect(list).id_salt("notifs"));
+        u.spacing_mut().item_spacing.y = 0.0;
+        ScrollArea::vertical()
+            .auto_shrink(false)
+            .show(&mut u, |ui| {
+                for (i, n) in all.iter().enumerate() {
+                    let (q, _) = ui.allocate_exact_size(vec2(b.width(), 48.0), Sense::hover());
+                    if !ui.is_rect_visible(q) {
+                        continue;
+                    }
+                    let (q, p) = cx.rise(ui, base, q.with_max_y(q.bottom() - 6.0), i.min(6));
+                    let (resp, h) = hot(ui, q, ("notif", i));
+                    rr(&p, q, FULL, t.raised.gamma_multiply(0.7 * h));
+                    if i > 0 {
+                        hrule(
+                            &p,
+                            Rangef::new(q.left() + 42.0, q.right() - 16.0),
+                            q.top() - 3.0,
+                            &t,
+                        )
+                    }
+                    text(
+                        &p,
+                        pos2(q.left() + 22.0, q.center().y),
+                        Align2::CENTER_CENTER,
+                        if n.code.is_some() { ic::KEY } else { ic::BELL },
+                        icon(18.0),
+                        t.accent,
+                    );
+                    let a = text_clip(
+                        &p,
+                        pos2(q.left() + 42.0, q.center().y),
+                        Align2::LEFT_CENTER,
+                        if cx.v.veil {
+                            "Masquée au partage"
+                        } else {
+                            &n.title
+                        },
+                        semi(13.0),
+                        t.text,
+                        220.0,
+                    );
+                    text_clip(
+                        &p,
+                        pos2(a.right() + 8.0, q.center().y),
+                        Align2::LEFT_CENTER,
+                        if cx.v.veil { "" } else { &n.body },
+                        regular(13.0),
+                        t.dim,
+                        q.right() - 66.0 - a.right(),
+                    );
+                    // L'heure laisse place à la croix au survol.
+                    text(
+                        &p,
+                        pos2(q.right() - 16.0, q.center().y),
+                        Align2::RIGHT_CENTER,
+                        n.at.format("%H:%M"),
+                        regular(12.0),
+                        t.dim.gamma_multiply(1.0 - h),
+                    );
+                    let x = Rect::from_center_size(
+                        pos2(q.right() - 24.0, q.center().y),
+                        Vec2::splat(28.0),
+                    );
+                    let (rx, hx) = hot(ui, x, ("notif x", i));
+                    text(
+                        &p,
+                        x.center(),
+                        Align2::CENTER_CENTER,
+                        ic::X,
+                        icon(14.0),
+                        t.text.gamma_multiply(h.max(hx)),
+                    );
+                    if rx.clicked() {
+                        let old = {
+                            let mut d = cx.s.get();
+                            let old = d.notifs.clone();
+                            d.notifs.retain(|m| m.at != n.at || m.title != n.title);
+                            old
+                        };
+                        cx.s.offer("Notification effacée", Back::Notifs(old));
+                        cx.wave = (cx.now, vec2(0.0, 10.0))
+                    } else if resp.clicked() {
+                        cx.s.act(match &n.code {
+                            Some(c) => Action::Secret(crate::vault::Hush::new(c.clone())),
+                            None => Action::Copy(n.body.clone()),
+                        });
+                        cx.s.toast(if n.code.is_some() {
+                            "Code copié"
+                        } else {
+                            "Message copié"
+                        })
+                    }
+                }
+            });
         if cx.chip(
             ui,
             Rect::from_min_max(pos2(b.right() - 120.0, b.bottom() - 32.0), b.max),
             "Tout effacer",
             "vider",
         ) {
-            cx.s.get().notifs.clear()
+            let old = std::mem::take(&mut cx.s.get().notifs);
+            cx.s.offer("Notifications effacées", Back::Notifs(old))
         }
         // Le partage tourne : dit pourquoi c'est vide, et laisse le choix.
         if cx.v.veil
@@ -1797,27 +1838,6 @@ fn music_strip(ui: &mut Ui, r: Rect, cx: &mut Cx) {
     ui.set_opacity(base);
 }
 /// Un minuteur sans changer d'onglet : la souris sur l'encoche, un clic sur la durée.
-/// Un champ d'une ligne, au pied d'une colonne.
-fn field(
-    ui: &mut Ui,
-    p: &Painter,
-    q: Rect,
-    s: &mut String,
-    hint: &str,
-    id: &str,
-    t: &Theme,
-) -> Response {
-    rr(p, q, R_CTRL, t.raised);
-    ui.put(
-        q.shrink2(vec2(10.0, 2.0)),
-        TextEdit::singleline(s)
-            .id(Id::unique(id))
-            .frame(Frame::NONE)
-            .font(regular(13.0))
-            .align(Align2::LEFT_CENTER)
-            .hint_text(RichText::new(hint).color(t.dim)),
-    )
-}
 fn timer_strip(ui: &mut Ui, r: Rect, cx: &mut Cx) {
     let now = cx.clock;
     let t = cx.t;
@@ -1888,7 +1908,7 @@ fn timer_strip(ui: &mut Ui, r: Rect, cx: &mut Cx) {
         }
         if cx.chip(ui, cell(3), "Arrêter", "arret") {
             cx.s.get().store.timer = None;
-            cx.s.save_store()
+            cx.s.save_soon()
         }
     } else {
         text(
@@ -1930,12 +1950,11 @@ fn add_time(m: i64, cx: &Look) {
     let now = cx.clock;
     {
         let mut d = cx.s.get();
-        if let Some(x) = &mut d.store.timer
-            && x.end + chrono::Duration::minutes(m) > now
-        {
-            x.end += chrono::Duration::minutes(m);
+        if let Some(x) = &mut d.store.timer {
+            // Moins d'une minute à retirer : c'est fini.
+            x.end = (x.end + chrono::Duration::minutes(m)).max(now);
             x.total = x.total.saturating_add_signed(m * 60).max(60)
         }
     }
-    cx.s.save_store();
+    cx.s.save_soon();
 }

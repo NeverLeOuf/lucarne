@@ -7,6 +7,7 @@ pub struct Calc {
     s: S,
     expr: String,
     hist: Vec<(String, String)>,
+    copied: Option<f64>,
 }
 impl Calc {
     pub fn new(s: &S) -> Calc {
@@ -14,6 +15,7 @@ impl Calc {
             s: s.clone(),
             expr: String::new(),
             hist: vec![],
+            copied: None,
         }
     }
     fn value(&self) -> Option<String> {
@@ -118,8 +120,11 @@ impl Tool for Calc {
                     e.request_focus()
                 }
                 let v = self.value().unwrap_or_else(|| {
+                    let e = self.expr.replace(' ', "").replace(['÷', ':'], "/");
                     if self.expr.is_empty() {
                         "0".into()
+                    } else if e.trim_end_matches('/').ends_with("/0") {
+                        "Division par zéro".into()
                     } else {
                         "…".into()
                     }
@@ -136,8 +141,21 @@ impl Tool for Calc {
                     t.accent,
                 );
                 let (resp, _) = hot(ui, vr, "resultat");
+                let now = ui.input(|i| i.time);
                 if resp.clicked() {
-                    ui.ctx().copy_text(v.replace('\u{202f}', ""))
+                    ui.ctx().copy_text(v.replace('\u{202f}', ""));
+                    self.copied = Some(now)
+                }
+                if self.copied.is_some_and(|t| now - t < 1.5) {
+                    text(
+                        ui.painter(),
+                        pos2(er.left() + 16.0, er.bottom() - 26.0),
+                        Align2::LEFT_CENTER,
+                        "Copié",
+                        semi(13.0),
+                        t.dim,
+                    );
+                    ui.ctx().request_repaint_after_secs(0.2)
                 }
                 resp.on_hover_text("Copier");
                 let kw = (full.width() - 3.0 * gap) / 4.0;

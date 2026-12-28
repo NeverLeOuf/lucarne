@@ -17,6 +17,17 @@ pub(super) struct Clip {
     found: Option<(Asked, Arc<Vec<ClipEntry>>)>,
 }
 impl Clip {
+    /// Retire des copies, le temps de changer d'avis.
+    fn drop(&mut self, cx: &Cx, keep: impl Fn(&ClipEntry) -> bool, say: &str) {
+        let old = {
+            let mut d = cx.s.get();
+            let old = d.clips.clone();
+            d.clips.retain(keep);
+            old
+        };
+        self.found = None;
+        cx.s.offer(say, crate::state::Back::Clips(old.into()))
+    }
     /// Copies qui contiennent `q`, déjà replié.
     pub fn copies(&mut self, q: &str, s: &S) -> Arc<Vec<ClipEntry>> {
         let d = s.get();
@@ -157,8 +168,7 @@ impl Panel for Clip {
             && pressed(ui, Key::Delete)
             && let Some(dead) = all.get(self.pick.sel as usize).cloned()
         {
-            cx.s.get().clips.retain(|c| *c != dead);
-            self.found = None;
+            self.drop(cx, |c| *c != dead, "Copie retirée");
             return;
         }
         let list = Rect::from_min_size(
@@ -484,8 +494,7 @@ impl Panel for Clip {
             return;
         }
         if let Some(dead) = remove {
-            cx.s.get().clips.retain(|c| *c != dead);
-            self.found = None;
+            self.drop(cx, |c| *c != dead, "Copie retirée");
             return;
         }
         if let Some(s) = kept {
@@ -505,7 +514,7 @@ impl Panel for Clip {
             fy,
             &[
                 ("Entrée", "Copier"),
-                ("Maj Entrée", "Brut"),
+                ("Maj Entrée", "Sans mise en forme"),
                 ("Ctrl N", "Note"),
             ],
             &t,
@@ -515,7 +524,7 @@ impl Panel for Clip {
             ui.painter(),
             pos2(x, fy),
             Align2::LEFT_CENTER,
-            "Oublié à l'arrêt",
+            "S'efface quand tu éteins",
             regular(12.0),
             t.dim,
             (r.right() - 96.0 - x).max(40.0),
@@ -533,8 +542,7 @@ impl Panel for Clip {
                 t.text,
             );
             if resp.clicked() {
-                cx.s.get().clips.clear();
-                self.found = None;
+                self.drop(cx, |_| false, "Presse-papiers vidé");
             }
         }
         if let Some(entry) = go.and_then(|i| all.get(i)) {

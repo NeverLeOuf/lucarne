@@ -41,7 +41,7 @@ impl MailProvider {
             MailProvider::Gmail => "Gmail",
             MailProvider::Outlook => "Outlook",
             MailProvider::ICloud => "iCloud",
-            MailProvider::Imap => "IMAP",
+            MailProvider::Imap => "Autre",
         }
     }
     pub fn host(self) -> &'static str {
@@ -95,7 +95,7 @@ impl MailProvider {
                 "Sur la page Apple : Connexion et sécurité → Mots de passe pour applications. L'identification à deux facteurs doit être active."
             }
             MailProvider::Imap => {
-                "Indique ton serveur IMAP sécurisé (TLS, port 993), ton adresse et ton mot de passe."
+                "Écris ton adresse, ton mot de passe et le serveur de réception (IMAP) indiqué dans l'aide de ta messagerie."
             }
         }
     }

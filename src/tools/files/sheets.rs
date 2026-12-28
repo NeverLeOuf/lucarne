@@ -76,11 +76,7 @@ fn read_bin() -> Result<Vec<Item>, String> {
             let (dir, size) = match &m {
                 Some(s) => match s.size() {
                     Some(n) => (false, human(n)),
-                    None => (
-                        true,
-                        s.entries()
-                            .map_or(String::new(), |n| format!("{n} élément(s)")),
-                    ),
+                    None => (true, s.entries().map_or(String::new(), elems)),
                 },
                 None => (false, String::new()),
             };
@@ -573,7 +569,8 @@ impl Pane {
             return;
         }
         self.job(
-            format!("Restauration de {} élément(s)", v.len()),
+            format!("Restauration de {}", elems(v.len())),
+            format!("{} remis à leur place", elems(v.len())),
             move |g| {
                 let (mut back, mut errs) = (vec![], vec![]);
                 // Un par un : une place reprise entre-temps n'empêche pas les autres de revenir.
@@ -630,7 +627,7 @@ impl Pane {
         let s = if b.items.is_none() {
             "Lecture…".into()
         } else if b.sel.is_empty() {
-            format!("{} élément(s)", items.len())
+            elems(items.len())
         } else {
             format!("{} sélectionné(s)", b.sel.len())
         };
@@ -821,7 +818,12 @@ impl Pane {
         if m.inner.1 {
             let v = std::mem::take(v);
             self.job(
-                format!("Suppression de {} élément(s)", v.len()),
+                format!("Suppression de {}", elems(v.len())),
+                format!(
+                    "{} {} pour de bon",
+                    elems(v.len()),
+                    past("supprimé", v.len())
+                ),
                 move |g| {
                     (
                         None,

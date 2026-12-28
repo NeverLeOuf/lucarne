@@ -344,7 +344,8 @@ impl Phone {
             }
         } else if let Some(m) = &j.text {
             if button(&mut u, "", "Copier", false, &t).clicked() {
-                cx.s.act(Action::Copy(m.clone()))
+                cx.s.act(Action::Copy(m.clone()));
+                cx.s.toast("Copié, prêt à coller")
             }
         } else if let Some(f) = one {
             let (label, a) = if j.count > 1 {
@@ -812,9 +813,15 @@ impl Panel for Phone {
                 t.dim,
                 (btn_r.left() - hint.left() - 20.0).max(40.0),
             );
-            if cx.chip(ui, btn_r, "Ouvrir Fichiers", "tel-fichiers") {
-                cx.s.act(Action::Tool(vec!["files".into()]));
-                cx.go(Open::None);
+            if cx.chip(ui, btn_r, "Choisir…", "tel-fichiers") {
+                let s = cx.s.clone();
+                spawn("choisir", move || {
+                    match crate::sys::pick_file("Choisir un fichier à envoyer") {
+                        Ok(Some(f)) => s.order(Cmd::Send(vec![f])),
+                        Ok(None) => {}
+                        Err(e) => s.toast(e),
+                    }
+                });
             }
             y += 44.0;
         }
@@ -851,9 +858,9 @@ impl Panel for Phone {
                 w - 150.0,
             );
             let via = if d.way == Way::Kde {
-                "Par KDE Connect"
+                "Relié à ce PC"
             } else {
-                "Par LocalSend"
+                "Sur ton réseau"
             };
             text(
                 &p,

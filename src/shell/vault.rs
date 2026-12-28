@@ -48,6 +48,7 @@ pub(super) struct Codes {
     // Champs de l'assistant e-mail (Gmail, Outlook, iCloud, IMAP)
     mail_provider: MailProvider,
     mail_email: String,
+    leaving: bool, // le bouton demande confirmation
     mail_pass: String,
     mail_host: String,
 }
@@ -69,6 +70,7 @@ impl Default for Codes {
             scan: Arc::new(Mutex::new(ScanSlot::default())),
             mail_provider: MailProvider::Gmail,
             mail_email: String::new(),
+            leaving: false,
             mail_pass: String::new(),
             mail_host: String::new(),
         }
@@ -603,7 +605,7 @@ impl Codes {
             if scanning {
                 "Encadre le QR code…"
             } else {
-                "Scanner un QR code 2FA sur mon écran"
+                "Lire le QR code affiché à l'écran"
             },
             true,
             "form-scan-qr",
@@ -679,7 +681,7 @@ impl Codes {
             1,
             &mut self.key,
             "Clé",
-            "Colle ici la clé, ou un lien otpauth://",
+            "Colle ici la clé donnée par le site",
             true,
         );
         if std::mem::take(&mut self.focus) {
@@ -873,7 +875,7 @@ impl Codes {
             // La fenêtre du bureau doit pouvoir passer devant : le panneau lui laisse la place, et le résultat vient dans l'encoche.
             let s = cx.s.clone();
             spawn("import-2fa", move || {
-                let r = crate::sys::pick_file("Importer des comptes 2FA").and_then(|p| match p {
+                let r = crate::sys::pick_file("Importer des comptes").and_then(|p| match p {
                     Some(p) => import::file(&p).and_then(|h| import::keep(&s, h)).map(Some),
                     None => Ok(None),
                 });
@@ -890,7 +892,7 @@ impl Codes {
         let y = say(
             ui,
             y + 4.0,
-            "Fichiers acceptés, sans mot de passe : 2FAS, Aegis, Bitwarden, Proton Pass (.json), ou une liste de liens otpauth:// (.txt).",
+            "Accepte l'export sans mot de passe de 2FAS, Aegis, Bitwarden ou Proton Pass.",
             t.dim,
         );
         say(
@@ -1036,7 +1038,7 @@ impl Codes {
             field(
                 2,
                 &mut self.mail_host,
-                "Serveur IMAP (TLS 993)",
+                "Serveur de réception, donné par ta messagerie",
                 "imap.exemple.fr",
                 false,
             );
@@ -1062,7 +1064,7 @@ impl Codes {
             )
         } else {
             (
-                "Lecture seule sécurisée (TLS). Le secret reste dans le trousseau du PC.",
+                "Lucarne lit seulement les codes. Le mot de passe reste dans le trousseau du PC.",
                 t.dim,
             )
         };
@@ -1102,9 +1104,19 @@ impl Codes {
                 pos2(back_r.right() + 8.0, fy),
                 vec2((r.right() - 16.0 - (back_r.right() + 8.0)).max(96.0), 32.0),
             );
-            if cx.chip(ui, disc_r, "Déconnecter", "mail-deconnecter") {
-                mail::disconnect(cx.s);
-                self.mail_pass.clear();
+            let say = if self.leaving {
+                "Oui, déconnecter"
+            } else {
+                "Déconnecter"
+            };
+            if cx.chip(ui, disc_r, say, "mail-deconnecter") {
+                if std::mem::replace(&mut self.leaving, true) {
+                    self.leaving = false;
+                    mail::disconnect(cx.s);
+                    self.mail_pass.clear();
+                }
+            } else if self.leaving && ui.input(|i| i.pointer.any_pressed()) {
+                self.leaving = false
             }
         }
     }

@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use std::{
     collections::HashSet,
     path::{Path, PathBuf},
+    sync::{Arc, Mutex},
     time::{Instant, SystemTime},
 };
 
@@ -103,6 +104,10 @@ pub struct Notes {
     ask: Option<(bool, String)>,
     msg: Option<(String, bool, Instant)>,
     find: Option<String>,
+    sure: Option<(u64, usize)>, // la note qu'on a déjà voulu fermer
+    shut: Vec<Doc>,             // fermées, à rouvrir
+    #[allow(clippy::type_complexity)]
+    picked: Arc<Mutex<Option<(bool, u64, Result<Option<PathBuf>, String>)>>>,
     last_find: usize,
     closed: HashSet<u64>,
     seen: Option<SystemTime>,
@@ -113,11 +118,11 @@ fn stamp(p: &Path) -> Option<SystemTime> {
     std::fs::metadata(p).ok()?.modified().ok()
 }
 fn load(p: &Path) -> Result<Doc, String> {
-    if std::fs::metadata(p).map_err(|e| e.to_string())?.len() > 20 << 20 {
+    if std::fs::metadata(p).map_err(|e| super::plain(&e))?.len() > 20 << 20 {
         return Err("Fichier trop gros pour Notes (20 Mo au plus)".into());
     }
-    let t = String::from_utf8(std::fs::read(p).map_err(|e| e.to_string())?)
-        .map_err(|_| "Ce fichier n'est pas du texte UTF-8")?;
+    let t = String::from_utf8(std::fs::read(p).map_err(|e| super::plain(&e))?)
+        .map_err(|_| "Ce fichier n'est pas du texte")?;
     let crlf = t.contains("\r\n");
     Ok(Doc {
         path: Some(p.into()),
@@ -148,6 +153,9 @@ impl Notes {
             ask: None,
             msg: None,
             find: None,
+            sure: None,
+            shut: vec![],
+            picked: Default::default(),
             last_find: 0,
         };
         if n.st.size < 8.0 {
@@ -226,7 +234,67 @@ impl Notes {
                 d.touched = true;
                 self.pending = true
             }
-            Err(e) => self.msg = Some((e.to_string(), true, Instant::now())),
+            Err(e) => {
+                let e = format!("Pas enregistré : {}", super::plain(&e));
+                self.msg = Some((e, true, Instant::now()))
+            }
+        }
+    }
+    /// Enregistre ; une note sans fichier demande d'abord où.
+    fn keep(&mut self, c: &Context) {
+        if self.st.docs[self.st.cur].path.is_some() {
+            self.write(None)
+        } else {
+            self.choose(true, c)
+        }
+    }
+    /// La fenêtre du bureau fait choisir le fichier. S'il n'en a pas, un champ prend le chemin.
+    fn choose(&mut self, save: bool, c: &Context) {
+        if cfg!(test) {
+            return self.type_path(save);
+        }
+        let first = self.st.docs[self.st.cur].text.lines().next();
+        let name: String = first
+            .unwrap_or_default()
+            .chars()
+            .filter(|c| c.is_alphanumeric() || " -_".contains(*c))
+            .take(40)
+            .collect();
+        let name = match name.trim() {
+            "" => "note.txt".into(),
+            n => format!("{n}.txt"),
+        };
+        let (slot, c) = (self.picked.clone(), c.clone());
+        let uid = self.st.docs[self.st.cur].uid;
+        crate::services::spawn("choisir", move || {
+            let r = if save {
+                crate::sys::pick_save("Enregistrer la note", &name)
+            } else {
+                crate::sys::pick_file("Ouvrir un fichier texte")
+            };
+            *slot.lock().unwrap_or_else(|e| e.into_inner()) = Some((save, uid, r));
+            c.request_repaint()
+        });
+    }
+    fn type_path(&mut self, save: bool) {
+        let d = dirs::document_dir().unwrap_or_default();
+        let p = d.join(if save { "note.txt" } else { "" });
+        self.ask = Some((save, p.display().to_string()))
+    }
+    /// Ce que la fenêtre du bureau a répondu.
+    fn chosen(&mut self) {
+        let got = self.picked.lock().unwrap_or_else(|e| e.into_inner()).take();
+        match got {
+            Some((true, uid, Ok(Some(p)))) => {
+                // Un autre onglet a pu passer devant entre-temps.
+                if let Some(i) = self.st.docs.iter().position(|d| d.uid == uid) {
+                    self.st.cur = i;
+                    self.write(Some(p))
+                }
+            }
+            Some((false, _, Ok(Some(p)))) => self.open(&p),
+            Some((save, _, Err(_))) => self.type_path(save),
+            _ => {}
         }
     }
     fn session(&mut self) {
@@ -274,16 +342,31 @@ impl Notes {
     fn close_tab(&mut self, i: usize) {
         let d = &self.st.docs[i];
         if d.dirty && !d.text.trim().is_empty() {
-            self.st.cur = i;
+            // Un second geste ferme sans garder.
+            let sure = (d.uid, d.text.len());
+            if self.sure.replace(sure) != Some(sure) {
+                self.st.cur = i;
+                self.msg = Some((
+                    "Pas enregistré. Ferme encore une fois pour jeter cette note".into(),
+                    true,
+                    Instant::now(),
+                ));
+                return;
+            }
             self.msg = Some((
-                "Enregistre (Ctrl+S) ou vide la note avant de fermer l'onglet".into(),
-                true,
+                "Note fermée. Ctrl+Maj+T la rouvre".into(),
+                false,
                 Instant::now(),
-            ));
-            return;
+            ))
         }
         self.closed.insert(d.uid);
-        self.st.docs.remove(i);
+        let gone = self.st.docs.remove(i);
+        if gone.path.is_some() || !gone.text.trim().is_empty() {
+            self.shut.push(gone);
+            if self.shut.len() > 10 {
+                self.shut.remove(0);
+            }
+        }
         if self.st.docs.is_empty() {
             self.st.docs.push(blank())
         }
@@ -337,7 +420,22 @@ impl Tool for Notes {
         let c = ui.ctx().clone();
         let cmd = |k| c.input_mut(|i| i.consume_key(Modifiers::COMMAND, k));
         if cmd(Key::S) {
-            self.write(None)
+            self.keep(&c)
+        }
+        self.chosen();
+        let back = Modifiers::COMMAND | Modifiers::SHIFT;
+        if c.input_mut(|i| i.consume_key(back, Key::T))
+            && let Some(mut d) = self.shut.pop()
+        {
+            // Un nouvel onglet : l'ancien est noté comme fermé dans les autres fenêtres.
+            (d.uid, d.touched, d.synced) = (uid(), true, false);
+            self.st.docs.push(d);
+            self.st.cur = self.st.docs.len() - 1;
+            self.sure = None;
+            self.pending = true
+        }
+        if c.input_mut(|i| i.consume_key(back, Key::S)) {
+            self.choose(true, &c)
         }
         if cmd(Key::N) || cmd(Key::T) {
             self.st.docs.push(blank());
@@ -347,17 +445,10 @@ impl Tool for Notes {
             self.close_tab(self.st.cur)
         }
         if cmd(Key::O) {
-            self.ask = Some((
-                false,
-                dirs::document_dir()
-                    .unwrap_or_default()
-                    .display()
-                    .to_string()
-                    + std::path::MAIN_SEPARATOR_STR,
-            ))
+            self.choose(false, &c)
         }
         if cmd(Key::F) {
-            self.find = Some(String::new())
+            (self.find, self.last_find) = (Some(String::new()), 0)
         }
         if cmd(Key::Tab) {
             self.st.cur = (self.st.cur + 1) % self.st.docs.len()
@@ -449,7 +540,7 @@ impl Tool for Notes {
                     .on_hover_text("Enregistrer (Ctrl+S)")
                     .clicked()
                     {
-                        self.write(None)
+                        self.keep(&c)
                     }
                     if icon_btn(
                         ui,
@@ -462,14 +553,7 @@ impl Tool for Notes {
                     .on_hover_text("Ouvrir (Ctrl+O)")
                     .clicked()
                     {
-                        self.ask = Some((
-                            false,
-                            dirs::document_dir()
-                                .unwrap_or_default()
-                                .display()
-                                .to_string()
-                                + std::path::MAIN_SEPARATOR_STR,
-                        ))
+                        self.choose(false, &c)
                     }
                     if icon_btn(ui, pos2(r.right() - 84.0, y), 17.0, ic::TEXT_AA, &t, "mono")
                         .on_hover_text("Chasse fixe")
@@ -524,7 +608,20 @@ impl Tool for Notes {
                             .margin(Margin::symmetric(12, 8))
                             .hint_text("Chercher, Entrée pour le suivant"),
                     );
-                    if ui.input(|i| i.key_pressed(Key::Enter)) && !q.is_empty() {
+                    // La touche est prise ici : laissée à la note, elle remplacerait le mot trouvé par un retour à la ligne.
+                    // Après un clic dans la note, Entrée redevient un retour à la ligne.
+                    let there = self.last_find > 0
+                        && TextEdit::load_state(ui.ctx(), area_id)
+                            .and_then(|s| s.cursor.char_range())
+                            .is_some_and(|r| {
+                                let r = r.as_sorted_char_range();
+                                usize::from(r.start) + 1 == self.last_find && !r.is_empty()
+                            });
+                    let mine = e.has_focus() || e.lost_focus() || there;
+                    if mine
+                        && !q.is_empty()
+                        && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Enter))
+                    {
                         // Recherche caractère par caractère : les positions egui sont en caractères.
                         let low = |s: &str| {
                             s.chars()
@@ -640,7 +737,8 @@ impl Tool for Notes {
             }
         });
         if z != 0.0 {
-            self.st.size = (self.st.size + z * 0.02).clamp(9.0, 40.0)
+            self.st.size = (self.st.size + z * 0.02).clamp(9.0, 40.0);
+            self.pending = true
         }
         // On revient à la fenêtre : une note gardée entre-temps depuis la barre y est déjà.
         let back = c.input(|i| {
@@ -739,6 +837,62 @@ mod tests {
         a.session();
         assert_eq!(textes(&a), ["copié\nailleurs", "déjà là"]);
         assert_eq!(a.st.docs[a.st.cur].text, "déjà là");
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+    /// Chercher un mot puis « Entrée » plusieurs fois ne touche pas au texte ; fermer deux fois jette, et se rattrape.
+    #[test]
+    fn chercher_sans_abimer() {
+        let d = std::env::temp_dir().join(format!("lucarne-notes5-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let (c, s) = (Context::default(), Shared::demo());
+        let mut n = Notes::with(&c, &s, "", d.join("s.json"));
+        note(&mut n, "pain, lait, pain");
+        let image = |n: &mut Notes, ev: Vec<egui::Event>| {
+            let raw = RawInput {
+                events: ev,
+                focused: true,
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(700.0, 500.0))),
+                ..Default::default()
+            };
+            c.run_ui(raw, |ui| n.ui(ui)).textures_delta.clear();
+        };
+        let enter = || egui::Event::Key {
+            key: Key::Enter,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Default::default(),
+        };
+        image(&mut n, vec![]);
+        n.find = Some(String::new());
+        image(&mut n, vec![]);
+        image(&mut n, vec![egui::Event::Text("pain".into())]);
+        for at in [1, 13, 1] {
+            image(&mut n, vec![enter()]);
+            image(&mut n, vec![]);
+            assert_eq!(n.last_find, at);
+        }
+        assert_eq!(n.st.docs[n.st.cur].text, "pain, lait, pain");
+        // Chercher autre chose : la frappe va au champ, pas sur le mot trouvé.
+        let mut find = enter();
+        if let egui::Event::Key { key, modifiers, .. } = &mut find {
+            (*key, *modifiers) = (Key::F, Modifiers::COMMAND)
+        }
+        image(&mut n, vec![find]);
+        image(&mut n, vec![]);
+        image(&mut n, vec![egui::Event::Text("lait".into())]);
+        assert_eq!(n.st.docs[n.st.cur].text, "pain, lait, pain");
+        image(&mut n, vec![enter()]);
+        assert_eq!(n.last_find, 7);
+        // Recherche fermée, la touche écrit de nouveau dans la note.
+        n.find = None;
+        image(&mut n, vec![enter()]);
+        assert_eq!(n.st.docs[n.st.cur].text, "pain, \n, pain");
+        let (i, all) = (n.st.cur, n.st.docs.len());
+        n.close_tab(i);
+        assert_eq!(n.st.docs.len(), all, "la première fois, il prévient");
+        n.close_tab(i);
+        assert_eq!(n.shut.len(), 1);
         std::fs::remove_dir_all(&d).unwrap();
     }
     #[test]

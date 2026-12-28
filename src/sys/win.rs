@@ -1295,6 +1295,32 @@ pub fn pick_file(title: &str) -> Result<Option<PathBuf>, String> {
         let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
         let d: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_ALL)
             .map_err(|e| e.message().to_string())?;
+        shown(&d, title)
+    }
+}
+/// Fait choisir un dossier.
+pub fn pick_dir(title: &str) -> Result<Option<PathBuf>, String> {
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        let d: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_ALL)
+            .map_err(|e| e.message().to_string())?;
+        d.SetOptions(FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM)
+            .map_err(|e| e.message().to_string())?;
+        shown(&d, title)
+    }
+}
+/// Fait choisir où enregistrer ; Windows demande lui-même avant de remplacer un fichier.
+pub fn pick_save(title: &str, name: &str) -> Result<Option<PathBuf>, String> {
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        let d: IFileSaveDialog = CoCreateInstance(&FileSaveDialog, None, CLSCTX_ALL)
+            .map_err(|e| e.message().to_string())?;
+        let _ = d.SetFileName(&HSTRING::from(name));
+        shown(&d, title)
+    }
+}
+fn shown(d: &IFileDialog, title: &str) -> Result<Option<PathBuf>, String> {
+    unsafe {
         let _ = d.SetTitle(&HSTRING::from(title));
         // Fermée sans choix, elle rend une erreur : ce n'en est pas une.
         if d.Show(None).is_err() {

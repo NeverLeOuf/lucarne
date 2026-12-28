@@ -91,16 +91,24 @@ fn new_claude() -> bool {
     if cfg!(test) {
         return true;
     }
+    commands("claude").into_iter().any(|mut c| {
+        c.arg("--version")
+            .output()
+            .is_ok_and(|o| recent(&String::from_utf8_lossy(&o.stdout)))
+    })
+}
+/// Un outil en ligne de commande, là où il peut être : la session n'a pas toujours `~/.local/bin` dans son chemin.
+fn commands(id: &str) -> [std::process::Command; 2] {
     let local = dirs::home_dir()
         .unwrap_or_default()
-        .join(".local/bin/claude");
-    [PathBuf::from("claude"), local].into_iter().any(|p| {
+        .join(".local/bin")
+        .join(id);
+    [PathBuf::from(id), local].map(|p| {
         let mut c = std::process::Command::new(p);
-        c.arg("--version").stdin(std::process::Stdio::null());
+        c.stdin(std::process::Stdio::null());
         #[cfg(windows)]
         std::os::windows::process::CommandExt::creation_flags(&mut c, 0x0800_0000); // sans console
-        c.output()
-            .is_ok_and(|o| recent(&String::from_utf8_lossy(&o.stdout)))
+        c
     })
 }
 fn recent(v: &str) -> bool {
@@ -338,6 +346,52 @@ pub fn set_line(k: Kind, on: bool) -> Result<(), String> {
     Ok(())
 }
 
+// ---------- outils de Lucarne ----------
+/// Donne à cet assistant les outils de Lucarne. Claude Code s'en charge lui-même ; Antigravity lit un fichier.
+pub fn tools(k: Kind) -> Result<(), String> {
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let exe = exe.to_string_lossy();
+    match k {
+        Kind::Agy => {
+            let p = dirs::home_dir()
+                .unwrap_or_default()
+                .join(".gemini/config/mcp_config.json");
+            let mut m = read(&p)?;
+            serve(&mut m, &exe)?;
+            write(&p, &m)
+        }
+        _ => {
+            let args = [
+                "mcp", "add", "--scope", "user", "lucarne", "--", &exe, "mcp",
+            ];
+            let r = commands(k.id())
+                .into_iter()
+                .find_map(|mut c| c.args(args).output().ok())
+                .ok_or_else(|| format!("{} ne se lance pas", k.name()))?;
+            if r.status.success() {
+                Ok(())
+            } else {
+                Err(format!("{} a refusé", k.name()))
+            }
+        }
+    }
+}
+/// Cet outil connaît-il déjà Lucarne ? Son nom ailleurs dans le fichier, un dossier de projet par exemple, ne compte pas.
+pub fn served(p: &Path) -> bool {
+    read(p).is_ok_and(|m| knows(&m))
+}
+fn knows(m: &Fields) -> bool {
+    m.get("mcpServers").and_then(|x| x.get("lucarne")).is_some()
+}
+fn serve(m: &mut Fields, exe: &str) -> Result<(), String> {
+    m.entry("mcpServers")
+        .or_insert_with(|| json!({}))
+        .as_object_mut()
+        .ok_or("Son fichier est écrit d'une façon que Lucarne ne connaît pas")?
+        .insert("lucarne".into(), json!({"command": exe, "args": ["mcp"]}));
+    Ok(())
+}
+
 // ---------- fichiers des autres ----------
 fn read(p: &Path) -> Result<Fields, String> {
     let bad = || format!("{} est illisible : rien n'a été changé", p.display());
@@ -382,6 +436,19 @@ mod tests {
         v.as_object().unwrap().clone()
     }
     /// Branché puis débranché, le fichier revient mot pour mot, dans le même ordre.
+    #[test]
+    fn outils_sans_toucher_aux_autres() {
+        let mut m: Fields =
+            serde_json::from_str(r#"{"a":1,"mcpServers":{"autre":{"command":"x"}}}"#).unwrap();
+        let far = json!({"projects": {"/home/x/lucarne": {}}});
+        assert!(!knows(far.as_object().unwrap()) && !knows(&m));
+        serve(&mut m, "/bin/lucarne").unwrap();
+        assert!(knows(&m));
+        assert!(m["a"] == 1 && m["mcpServers"]["autre"]["command"] == "x");
+        assert_eq!(m["mcpServers"]["lucarne"]["args"][0], "mcp");
+        let mut odd: Fields = serde_json::from_str(r#"{"mcpServers":3}"#).unwrap();
+        assert!(serve(&mut odd, "x").is_err());
+    }
     #[test]
     fn aller_retour() {
         let exe = Path::new("/home/moi/mes applis/lucarne");

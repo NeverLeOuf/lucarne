@@ -58,7 +58,7 @@ pub use tray::{replace_panel, tray_icon};
 #[cfg(target_os = "linux")]
 pub mod portal;
 #[cfg(target_os = "linux")]
-pub use portal::pick_file;
+pub use portal::{pick_dir, pick_file, pick_save};
 #[cfg(windows)]
 mod ask_win;
 #[cfg(windows)]

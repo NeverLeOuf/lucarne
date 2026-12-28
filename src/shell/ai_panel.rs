@@ -1,5 +1,6 @@
 //! Mini-panneau ✨ IA : deux onglets simples (Agents & Quotas locaux sans clé API, et Assistant Texte guidé).
 use super::*;
+use crate::agents::link::{self as hook, Kind};
 use crate::ai::{self, Ai, Who};
 use std::sync::{Arc, Mutex};
 
@@ -14,7 +15,7 @@ struct LocalAgent {
 struct LocalProbe {
     ready: bool,
     agents: Vec<LocalAgent>,
-    ollama_models: usize,
+    ollama_models: Vec<String>,
     ollama_up: bool,
 }
 
@@ -37,6 +38,25 @@ impl Default for AiPanel {
     }
 }
 
+const LINKED: &str = "Relié";
+/// Ollama devient l'assistant, avec un modèle qu'il a déjà : sans modèle, il ne répondrait pas.
+fn ollama(s: &S, probe: &LocalProbe) -> bool {
+    let Some(model) = probe.ollama_models.first() else {
+        s.act(Action::Url("https://ollama.com/library".into()));
+        s.toast("Ollama n'a pas encore de modèle : choisis-en un sur son site");
+        return false;
+    };
+    ai::set(
+        s,
+        Ai {
+            who: Who::Ollama,
+            model: model.clone(),
+            ..Default::default()
+        },
+    );
+    s.toast(format!("Ollama répond maintenant, avec {model}"));
+    true
+}
 fn has_bin(cmd: &str) -> bool {
     std::env::var_os("PATH").is_some_and(|p| {
         std::env::split_paths(&p).any(|d| {
@@ -44,11 +64,6 @@ fn has_bin(cmd: &str) -> bool {
             f.is_file() || d.join(format!("{cmd}.exe")).is_file()
         })
     })
-}
-fn file_mentions_lucarne(path: &std::path::Path) -> bool {
-    std::fs::read_to_string(path)
-        .ok()
-        .is_some_and(|t| t.to_ascii_lowercase().contains("lucarne"))
 }
 fn detect_local() -> LocalProbe {
     let home = dirs::home_dir().unwrap_or_default();
@@ -58,11 +73,11 @@ fn detect_local() -> LocalProbe {
     let claude_dir = home.join(".claude");
     let claude_cfg = home.join(".claude.json");
     let claude_ok = has_bin("claude") || claude_dir.is_dir();
-    let claude_mcp = file_mentions_lucarne(&claude_cfg);
+    let claude_mcp = crate::agents::link::served(&claude_cfg);
     agents.push(LocalAgent {
         name: "Claude Code",
         status: if claude_mcp {
-            "Connecté".into()
+            LINKED.into()
         } else if claude_ok {
             "Détecté".into()
         } else {
@@ -71,7 +86,7 @@ fn detect_local() -> LocalProbe {
         detail: if claude_mcp {
             "Relié à Lucarne · aucune clé requise".into()
         } else if claude_ok {
-            "Installé · branche-le en 1 clic ci-dessous".into()
+            "Installé · un clic pour le relier à Lucarne".into()
         } else {
             "Outil Claude Code sur ton PC (sans clé API)".into()
         },
@@ -80,13 +95,13 @@ fn detect_local() -> LocalProbe {
 
     // 2. Antigravity / Gemini CLI
     let gemini_dir = home.join(".gemini");
-    let agy_mcp = file_mentions_lucarne(&gemini_dir.join("config/mcp_config.json"))
-        || file_mentions_lucarne(&gemini_dir.join("antigravity-cli/mcp_config.json"));
+    let agy_mcp = crate::agents::link::served(&gemini_dir.join("config/mcp_config.json"))
+        || crate::agents::link::served(&gemini_dir.join("antigravity-cli/mcp_config.json"));
     let agy_ok = gemini_dir.is_dir() || has_bin("agy") || has_bin("gemini");
     agents.push(LocalAgent {
         name: "Antigravity",
         status: if agy_mcp {
-            "Connecté".into()
+            LINKED.into()
         } else if agy_ok {
             "Détecté".into()
         } else {
@@ -95,7 +110,7 @@ fn detect_local() -> LocalProbe {
         detail: if agy_mcp {
             "Relié à Lucarne · prêt à répondre".into()
         } else if agy_ok {
-            "Présent sur ce PC · prêt à relier".into()
+            "Installé · un clic pour le relier à Lucarne".into()
         } else {
             "Pas encore installé sur ce PC".into()
         },
@@ -111,11 +126,14 @@ fn detect_local() -> LocalProbe {
         .call()
         .ok()
         .and_then(|mut r| r.body_mut().read_json::<serde_json::Value>().ok())
-        .and_then(|v| v["models"].as_array().map(Vec::len));
-    let (ollama_up, ollama_count) = match ollama_models {
-        Some(n) => (true, n),
-        None => (false, 0),
-    };
+        .and_then(|v| {
+            let all = v["models"].as_array()?;
+            let name = |m: &serde_json::Value| m["name"].as_str().map(String::from);
+            Some(all.iter().filter_map(name).collect::<Vec<_>>())
+        });
+    let ollama_up = ollama_models.is_some();
+    let ollama_models = ollama_models.unwrap_or_default();
+    let ollama_count = ollama_models.len();
     agents.push(LocalAgent {
         name: "Ollama (local)",
         status: if ollama_up {
@@ -139,7 +157,7 @@ fn detect_local() -> LocalProbe {
     LocalProbe {
         ready: true,
         agents,
-        ollama_models: ollama_count,
+        ollama_models,
         ollama_up,
     }
 }
@@ -243,6 +261,40 @@ pub(super) fn detect_web_ai(windows: &[Win]) -> Vec<WebAi> {
     found
 }
 
+impl AiPanel {
+    /// Cherche ce qui est installé, sans faire attendre l'interface.
+    fn look(&mut self, cx: &Cx) {
+        let slot = Arc::new(Mutex::new(LocalProbe::default()));
+        self.probe = slot.clone();
+        let s = cx.s.clone();
+        spawn("agents-locaux", move || {
+            let res = detect_local();
+            *slot.lock().unwrap_or_else(|e| e.into_inner()) = res;
+            s.wake();
+        });
+    }
+    /// Relie un assistant à Lucarne pour de bon ; s'il refuse, la commande est prête à coller.
+    fn join(&self, k: Kind, cx: &Cx) {
+        let (s, slot) = (cx.s.clone(), self.probe.clone());
+        cx.s.toast(format!("Connexion à {}…", k.name()));
+        spawn("relier-ia", move || match hook::tools(k) {
+            Ok(()) => {
+                s.set(|c| c.mcp = true);
+                let res = detect_local();
+                *slot.lock().unwrap_or_else(|e| e.into_inner()) = res;
+                s.toast(format!(
+                    "{} est relié : ouvre une nouvelle conversation",
+                    k.name()
+                ))
+            }
+            Err(e) if k == Kind::Claude => {
+                s.act(Action::Copy(crate::mcp::claude_command()));
+                s.toast(format!("{e}. Commande copiée : colle-la dans ton terminal"))
+            }
+            Err(e) => s.toast(e),
+        });
+    }
+}
 impl Panel for AiPanel {
     fn size(&self, cx: &Look) -> Vec2 {
         let extra = if self.tab == 0 {
@@ -272,14 +324,7 @@ impl Panel for AiPanel {
     fn open(&mut self, cx: &mut Cx) {
         self.key_input.clear();
         self.key_for = None;
-        let slot = Arc::new(Mutex::new(LocalProbe::default()));
-        self.probe = slot.clone();
-        let s = cx.s.clone();
-        spawn("agents-locaux", move || {
-            let res = detect_local();
-            *slot.lock().unwrap_or_else(|e| e.into_inner()) = res;
-            s.wake();
-        });
+        self.look(cx)
     }
     fn draw(&mut self, ui: &mut Ui, r: Rect, cx: &mut Cx) {
         let t = cx.t;
@@ -526,8 +571,9 @@ impl AiPanel {
                         );
                         let action_lbl = if h > 0.35 {
                             match idx {
-                                0 => "Copier commande",
-                                1 => "Copier config",
+                                0 | 1 if ag.status == LINKED => LINKED,
+                                0 | 1 if ag.active => "Relier",
+                                0 | 1 => "Installer",
                                 _ if probe.ollama_up => "Utiliser",
                                 _ => "Installer",
                             }
@@ -567,26 +613,26 @@ impl AiPanel {
                         );
                         if resp.clicked() {
                             match idx {
-                                0 => {
+                                0 | 1 if ag.status == LINKED => {
                                     cx.s.set(|c| c.mcp = true);
-                                    cx.s.act(Action::Copy(crate::mcp::claude_command()));
-                                    cx.s.toast("Commande Claude Code copiée · partage activé");
+                                    cx.s.toast(format!("{} est déjà relié à Lucarne", ag.name))
                                 }
-                                1 => {
-                                    cx.s.set(|c| c.mcp = true);
-                                    cx.s.act(Action::Copy(crate::mcp::json_config()));
-                                    cx.s.toast("Bloc MCP Antigravity copié · partage activé");
+                                0 | 1 if !ag.active => {
+                                    cx.s.act(Action::Url(
+                                        [
+                                            "https://claude.com/claude-code",
+                                            "https://antigravity.google",
+                                        ][idx]
+                                            .into(),
+                                    ));
+                                    cx.go(Open::None)
                                 }
+                                0 => self.join(Kind::Claude, cx),
+                                1 => self.join(Kind::Agy, cx),
                                 _ if probe.ollama_up => {
-                                    ai::set(
-                                        cx.s,
-                                        Ai {
-                                            who: Who::Ollama,
-                                            ..Default::default()
-                                        },
-                                    );
-                                    cx.s.toast("Ollama activé comme assistant texte local");
-                                    go_tab = Some(1);
+                                    if ollama(cx.s, probe) {
+                                        go_tab = Some(1)
+                                    }
                                 }
                                 _ => {
                                     cx.s.act(Action::Url("https://ollama.com".into()));
@@ -721,8 +767,12 @@ impl AiPanel {
                 if probe.ollama_up {
                     format!(
                         "Prêt sur ce PC · {} modèle{}",
-                        probe.ollama_models,
-                        if probe.ollama_models > 1 { "s" } else { "" }
+                        probe.ollama_models.len(),
+                        if probe.ollama_models.len() > 1 {
+                            "s"
+                        } else {
+                            ""
+                        }
                     )
                 } else {
                     "Sans clé API · tourne 100 % sur ton ordinateur".into()
@@ -809,13 +859,20 @@ impl AiPanel {
                 );
             }
             if resp.clicked() && !on {
-                ai::set(
-                    cx.s,
-                    Ai {
-                        who,
-                        ..Default::default()
-                    },
-                );
+                if who == Who::Ollama && probe.ollama_up {
+                    ollama(cx.s, probe);
+                } else if who == Who::Ollama {
+                    cx.s.act(Action::Url("https://ollama.com/download".into()));
+                    cx.s.toast("Installe Ollama et lance-le, puis reviens ici")
+                } else {
+                    ai::set(
+                        cx.s,
+                        Ai {
+                            who,
+                            ..Default::default()
+                        },
+                    )
+                }
                 self.key_input.clear();
                 self.key_for = who.keyed().then_some(who);
             }
@@ -842,7 +899,11 @@ impl AiPanel {
             let save_r = Rect::from_min_size(pos2(field_r.right() + 8.0, y), vec2(84.0, 32.0));
             let save = cx.chip(ui, save_r, "Valider", "ia-save-key")
                 || (e.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)));
-            if save && !self.key_input.trim().is_empty() {
+            if save && self.key_input.trim().is_empty() {
+                e.request_focus();
+                cx.typing = true;
+                cx.s.toast("Colle d'abord ta clé dans le champ")
+            } else if save {
                 let mut next = ai_cfg.clone();
                 next.key = self.key_input.trim().to_owned();
                 ai::set(cx.s, next);
@@ -854,7 +915,7 @@ impl AiPanel {
 
         let fy = bottom - 32.0;
         let cw = (w - 8.0) / 2.0;
-        if let Some(url) = ai_cfg.who.keys() {
+        if let Some(url) = ai_cfg.who.keys().filter(|_| ai_cfg.key.is_empty()) {
             if cx.chip(
                 ui,
                 Rect::from_min_size(pos2(l, fy), vec2(cw, 32.0)),

@@ -227,9 +227,30 @@ pub fn run(name: &str, arg: &str) -> Result<(), String> {
     .map_err(|e| e.to_string())
 }
 
+/// Une erreur du disque, dite pour qu'on sache quoi faire.
+pub fn plain(e: &std::io::Error) -> String {
+    use std::io::ErrorKind as K;
+    match e.kind() {
+        K::PermissionDenied => "accès refusé, tu n'as pas les droits ici",
+        K::NotFound => "introuvable, déplacé ou supprimé entre-temps",
+        K::StorageFull => "le disque est plein, libère de la place",
+        K::ReadOnlyFilesystem => "ce disque est en lecture seule",
+        K::AlreadyExists => "ce nom est déjà pris",
+        K::ResourceBusy => "encore utilisé par une autre application",
+        _ => return e.to_string(),
+    }
+    .into()
+}
+/// « 1 élément », « 3 éléments ».
+pub fn elems(n: usize) -> String {
+    format!("{n} élément{}", if n > 1 { "s" } else { "" })
+}
+
 /// Une tâche longue (copie, déplacement…) suivie par l'interface.
 pub struct Job {
     pub label: String,
+    pub said: String, // à dire une fois fini
+    pub back: bool,   // cela s'annule
     pub done: bool,
     pub error: Option<String>,
     pub prog: Arc<ops::Prog>,
@@ -239,6 +260,8 @@ impl Default for Job {
     fn default() -> Self {
         Job {
             label: String::new(),
+            said: String::new(),
+            back: false,
             done: false,
             error: None,
             prog: Default::default(),

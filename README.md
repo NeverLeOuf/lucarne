@@ -144,6 +144,16 @@ Dès que la souris arrive, l'encoche s'étire et s'éclaire, puis s'ouvre.
 **Journée** : en haut, une phrase dit la suite (« Libre jusqu'à 16:00 »), avec la météo à droite. S'il y a un rendez-vous ce jour-là, une fine ligne d'heures
 le montre : la souris y lit chaque heure, un clic sur une heure à venir la retient, il reste à écrire quoi, puis Entrée (↑ et ↓ décalent d'un quart
 d'heure). Un jour vide n'a pas de ligne, juste « Planifier ». Dessous, sept jours avec leur météo, les rendez-vous et les choses à faire.
+
+**Un seul champ** : « Dentiste demain 16h-17h », « Acheter du pain », « minuteur 10 min ». Au bout du champ, une pastille dit ce qui a été compris (« demain, 16:00 – 17:00 »,
+« À faire ») avant même d'appuyer sur Entrée ; la ligne ajoutée s'allume dans sa liste. Sans heure, c'est une chose à faire. Il comprend aussi « de 14h à 16h », « pendant 2h »,
+« midi », « lundi prochain », « 12 janvier » et « dans 20 min ». Clique sur un rendez-vous pour le reprendre dans ce champ et changer son nom, son jour ou ses heures ; Échap renonce.
+Une journée entière change de jour sans qu'on lui donne d'heure. « Réviser 2h » dure deux heures et reste une chose à faire ; pour un rendez-vous si tôt, écris « à 2h ».
+
+**Annuler** : supprimer ou changer un rendez-vous, cocher une tâche, vider le presse-papiers, la réserve ou les notifications, refaire la barre dans Widget Studio… un message le dit au
+bord du panneau ouvert, ou dans l'encoche, avec « Annuler » pendant sept secondes. Ctrl+Z fait pareil, sauf au milieu d'une phrase, où il corrige la frappe. Une suppression ou un changement ne part vers iCloud
+ou Google qu'à la fin de ce délai ; un ajout part tout de suite, et y est repris si tu l'annules.
+
 En bas du panneau, un minuteur se lance d'un clic (5, 10, 30 minutes ou 25 de concentration) ; quand de la musique est chargée, elle s'y
 pilote aussi. Souris sur l'encoche, un clic : c'est parti.
 
@@ -277,7 +287,7 @@ Il reste affiché à côté du site d'Apple ou de Google, et prend tout seul ce 
 | **Lien** (`webcal://`, `.ics` : Outlook, Nextcloud, école, club…) | oui | non |
 | **Fichier `.ics`, ou `.zip` d'export** | une copie, sans mise à jour | non |
 
-- **Relier iCloud** : écris l'adresse de ton compte, « Ouvrir la page d'Apple », puis « Connexion et sécurité », « Mots de passe pour applications », **+**. Copie le mot de passe
+- **Relier iCloud** : écris l'adresse de ton compte, « Ouvrir la page d'Apple », puis « Connexion et sécurité », « Mots de passe pour applications » (pas « Mot de passe », qui est le vrai), **+**. Copie le mot de passe
   affiché : Lucarne se connecte, montre tes calendriers, et te laisse choisir où vont les nouveaux rendez-vous. Il faut la validation en deux étapes d'Apple. Ton vrai mot de passe
   n'est jamais demandé, et Lucarne refuse d'envoyer ce qui n'a pas la forme d'un mot de passe pour application.
 - **Voir Google Agenda** : à gauche, passe la souris sur ton agenda, ⋮, « Paramètres et partage », et tout en bas copie l'« Adresse secrète au format iCal ». L'adresse de la page ou
@@ -288,7 +298,8 @@ Il reste affiché à côté du site d'Apple ou de Google, et prend tout seul ce 
   même agenda remplace l'ancien.
 
 Écris « Dentiste 16h » dans la Journée ou le calendrier : le rendez-vous part dans l'agenda choisi, d'une heure par défaut. Sans connexion il reste marqué « En attente » et part plus
-tard, même après un redémarrage. La corbeille, au bout de la ligne, demande avant de supprimer là-bas ; pour une série, « Celui-ci » ou « Toute la série ». Un cadenas marque ce
+tard, même après un redémarrage. La corbeille, au bout de la ligne, supprime aussi là-bas, et s'annule ; pour une série, elle demande « Celui-ci » ou « Toute la série », et prévient
+quand il y a des invités. Un clic sur la ligne la modifie, dans Lucarne comme dans l'agenda d'où elle vient. Un cadenas marque ce
 qui se lit seulement : un clic dit pourquoi, et ouvre le site où le modifier.
 
 Plusieurs agendas se fusionnent, chacun avec sa couleur et son nom ; chacun se masque ou se retire. « Déconnecter » oublie le mot de passe sans rien supprimer chez Apple. Les
@@ -320,7 +331,7 @@ Le coffre calcule les codes à 6 chiffres de la connexion en deux étapes, à la
   « Exporter », puis montre le QR code à la webcam (Linux, avec ffmpeg), ou donne une capture. Les fichiers `.json` et `.txt` de 2FAS, Aegis, Bitwarden,
   Proton Pass et les listes de liens `otpauth://` marchent aussi, s'ils ne sont pas chiffrés. Les comptes déjà présents ne sont pas doublés.
 - **Scanner un QR** : encadre le QR code affiché à l'écran, le compte s'ajoute tout seul. Sous Linux, il faut Spectacle ou grim. L'image est effacée aussitôt.
-- **Codes par e-mail** : relie une boîte Gmail, iCloud ou IMAP avec un mot de passe d'application, gardé dans le trousseau. Lucarne lit les cinq
+- **Codes par e-mail** : relie une boîte Gmail, iCloud ou autre avec un mot de passe d'application, gardé dans le trousseau. Lucarne lit les cinq
   derniers messages à l'ouverture du coffre, sans rien marquer comme lu. Outlook ne l'accepte plus depuis septembre 2024 : fais suivre ses messages vers une autre boîte.
 - **Lien `otpauth://` copié** : l'encoche propose « Ajouter au coffre », un clic suffit ; le presse-papiers de Lucarne aussi (Ctrl+D). Ce lien n'entre jamais
   dans l'historique et Lucarne l'oublie après deux minutes. Il faut que l'historique du presse-papiers soit allumé : sinon Lucarne ne lit pas les copies.
@@ -338,7 +349,7 @@ Claude Code, Antigravity ou un autre assistant de ton PC peuvent demander à Luc
 **Coupé d'origine.** Réglages, Avancé, Données, « Assistants IA » :
 
 1. Allume « Ouvrir Lucarne aux assistants » et coche ce qu'ils peuvent demander.
-2. « Copier la commande », puis colle-la dans un terminal, une seule fois. Pour un autre assistant, « Copier le bloc » donne le JSON de son fichier de
+2. Dans le panneau IA, un clic sur « Claude Code » ou « Antigravity » les relie (l'original de leur fichier est gardé à côté). Dans les Réglages : « Copier la commande », puis colle-la dans un terminal, une seule fois. Pour un autre assistant, « Copier le bloc » donne le JSON de son fichier de
    serveurs MCP (Antigravity : `~/.gemini/config/mcp_config.json`).
 
 | Case | Outils | D'origine |
@@ -532,7 +543,7 @@ lucarne agent link claude                    # brancher sans passer par les rég
 
 **Fichiers** : onglets retrouvés à la réouverture, deux volets (Ctrl+D, F6 pour passer de l'un à l'autre),
 aperçu (Espace), taille des dossiers, glisser-déposer entre dossiers, volets, onglets et lieux (Ctrl pour copier),
-renommage en lot (F2), ZIP, copies avec progression et arrêt, Ctrl+Z pour revenir en arrière. F1 montre tout ce qui existe.
+renommage en lot (F2), ZIP, copies avec progression et arrêt. Chaque opération dit ce qu'elle a fait, avec « Annuler » (ou Ctrl+Z). F1 montre tout ce qui existe.
 - Copier, couper et coller marchent avec Dolphin et les autres applications. Une capture d'écran copiée se colle en fichier.
 - Un nom est déjà pris ? Lucarne demande : garder les deux, remplacer (l'ancien part à la corbeille), fusionner deux dossiers ou ignorer.
 - « Ouvrir avec… », favoris, duplication, propriétés et corbeille à parcourir, restaurer ou vider : au clic droit ou dans la barre latérale.
@@ -562,7 +573,7 @@ application se partagent n'est comptée qu'une fois.
 
 **Notes** : brouillons gardés tout seuls. Une copie devient une note depuis le presse-papiers (au survol, ou Ctrl+N). Deux fenêtres ouvertes en même temps réunissent leurs onglets au lieu de
 s'écraser ; si le même onglet est modifié des deux côtés, la dernière version enregistrée l'emporte. Une session
-illisible est gardée à côté, en `notes.json.bak`.
+illisible est gardée à côté, en `notes.json.bak`. Fermer une note pas enregistrée prévient, un second geste la jette, Ctrl+Maj+T la rouvre.
 
 ## Mémoire
 
@@ -612,10 +623,16 @@ ou un jeton gardé en clair dans `~/.config/lucarne/github.json`, lisible par to
 
 ## Limites connues
 
-- Agendas dans les deux sens (0.22.0) : ajout, suppression et retrait d'une fois dans une série essayés contre un vrai serveur d'agenda local (Radicale), **jamais encore avec un vrai
-  compte iCloud ni Google**. Un rendez-vous ne se modifie pas : supprime-le et recrée-le. Google : le mot de passe pour application n'a été essayé avec aucun compte et peut être
+- Agendas dans les deux sens (0.22.0) : ajout, suppression et retrait d'une fois dans une série essayés contre un vrai serveur d'agenda local (Radicale), pas encore confirmés avec
+  un vrai compte. La connexion à un vrai compte iCloud marche ; aucun compte Google n'a été essayé en écriture. Google : le mot de passe pour application n'a été essayé avec aucun compte et peut être
   refusé, ou cesser de marcher un jour ; l'autorisation par le navigateur n'est pas activée dans les versions publiées ; seul l'agenda principal peut apparaître.
-  Supprimer un rendez-vous où tu as invité du monde peut prévenir les invités. L'heure de fin ne se choisit pas encore.
+  Supprimer un rendez-vous où tu as invité du monde peut prévenir les invités.
+- Champ unique, modification et annulation (0.23.0) : vérifiés par des tests, des rendus hors écran et un vrai serveur d'agenda local (Radicale), pas encore avec un compte iCloud ou
+  Google. Un rendez-vous qui se répète ne se modifie pas d'ici : change-le dans l'agenda d'où il vient. Seule la dernière action s'annule. Passé les sept secondes, ce qui est
+  effacé l'est vraiment. Modifié ailleurs au même moment, le rendez-vous
+  garde ces autres changements ; son nom et ses heures sont ceux choisis dans Lucarne.
+- Choisir un fichier, un dossier ou un nom d'enregistrement passe par la fenêtre du bureau (0.23.0) : jamais essayé sous Windows. « Relier » Claude Code ou Antigravity en un clic
+  n'a été essayé que par un test sur le contenu du fichier.
 - Import de fichiers (0.22.0) : essayé avec des exports fabriqués ; 40 agendas par archive, 32 Mo chacun. Un `.zip` protégé par un mot de passe est ignoré.
 - Discrétion pendant un partage (0.21.0) : sous Linux, seuls les partages qui passent par PipeWire sont vus (tous ceux de Wayland : KDE, OBS, navigateurs, Discord). Une capture X11,
   une carte d'acquisition ou un téléphone qui filme l'écran ne le sont pas. Essayé avec un vrai PipeWire et un faux partage, pas encore avec une vraie réunion. Le masque arrive un

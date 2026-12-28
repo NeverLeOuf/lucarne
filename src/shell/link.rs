@@ -547,8 +547,8 @@ impl Link {
             };
             let steps: &[&str] = if apple {
                 &[
-                    "Ouvre « Connexion et sécurité », puis « Mots de passe pour applications »",
-                    "Touche +, écris Lucarne, puis Créer",
+                    "Dans « Connexion et sécurité », ouvre « Mots de passe pour applications ». Pas « Mot de passe » : celui-là est le vrai, on n'y touche pas",
+                    "Touche + ou « Générer un mot de passe », écris Lucarne, puis Créer",
                     copy,
                 ]
             } else {
