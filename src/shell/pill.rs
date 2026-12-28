@@ -363,7 +363,7 @@ impl Pill {
         {
             self.finish(t.focus);
             cx.s.get().store.timer = None;
-            cx.s.save_store();
+            cx.s.save_soon();
             crate::haptic::play(crate::haptic::Cue::Done);
             p.ctx().request_repaint();
         }

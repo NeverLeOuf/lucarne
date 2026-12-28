@@ -181,8 +181,28 @@ pub struct Edit {
     pub title: String,
     pub at: DateTime<Local>,
     pub end: Option<DateTime<Local>>,
+    #[serde(default)]
+    pub all_day: bool,
     #[serde(skip, default = "Instant::now")]
     pub hold: Instant,
+}
+/// Ce que devient un rendez-vous.
+#[derive(Clone, Debug, PartialEq)]
+pub struct New {
+    pub title: String,
+    pub at: DateTime<Local>,
+    pub end: Option<DateTime<Local>>,
+    pub all_day: bool,
+}
+impl New {
+    /// Quand il tombe, comme on le dit.
+    pub fn when(&self, now: DateTime<Local>) -> String {
+        if self.all_day {
+            format!("{}, journée", the_day(self.at, now))
+        } else {
+            when(self.at, self.end, now)
+        }
+    }
 }
 impl Edit {
     fn of(&self, feed: u64, e: &Event) -> bool {
@@ -194,7 +214,7 @@ impl Edit {
             title: self.title.clone(),
             at: self.at,
             end: self.end,
-            all_day: e.all_day && self.at == e.at,
+            all_day: self.all_day,
             ..e.clone()
         }
     }
@@ -203,8 +223,8 @@ impl Edit {
 #[derive(Clone)]
 pub enum Back {
     Added(Event),
-    Erased(Box<Event>, Option<Gone>),
-    Swapped(Box<(Event, Event)>), // avant, après : il n'est que dans Lucarne
+    Erased(Vec<Event>, Option<Gone>), // toutes les fois d'une série
+    Swapped(Box<(Event, Event)>),     // avant, après : il n'est que dans Lucarne
     Edited(u64, String),
 }
 impl Gone {
@@ -558,7 +578,7 @@ pub fn hand(s: &S, e: &Event) {
     {
         x.handed = true
     }
-    s.save_store();
+    s.save_soon();
     s.act(Action::Url(filled(e)))
 }
 /// Supprime un rendez-vous, là où il est. `all` : toute la série.
@@ -567,33 +587,12 @@ pub fn erase(s: &S, e: &Event, all: bool) {
         return;
     }
     if e.href.is_empty() {
-        let sent = {
-            let mut d = s.get();
-            let twin = |o: &Event| (o.at, &o.title, &o.send) == (e.at, &e.title, &e.send);
-            if let Some(i) = d.store.events.iter().position(twin) {
-                d.store.events.remove(i);
-            }
-            // Peut-être déjà arrivé là-bas, si la réponse s'est perdue : il y est repris aussi.
-            let g = e.send.as_ref().and_then(|x| {
-                let f = d.feeds.iter().find(|f| f.key() == x.to)?;
-                Some(Gone {
-                    feed: x.to,
-                    href: crate::caldav::place(&f.url, &x.uid),
-                    title: e.title.clone(),
-                    once: None,
-                    quiet: true,
-                    hold: Instant::now() + REGRET,
-                })
-            });
-            d.store.gone.extend(g.clone());
-            d.feeds_out += g.is_some() as u64;
-            g
-        };
-        s.save_store();
+        let sent = take_back(s, e, Instant::now() + REGRET);
+        s.save_soon();
         if sent.is_some() {
             s.poke()
         }
-        let b = Back::Erased(Box::new(e.clone()), sent);
+        let b = Back::Erased(vec![e.clone()], sent);
         return s.offer(
             format!("« {} » supprimé", e.title),
             crate::state::Back::Agenda(b),
@@ -607,31 +606,66 @@ pub fn erase(s: &S, e: &Event, all: bool) {
         quiet: false,
         hold: Instant::now() + REGRET,
     };
-    let back = Back::Erased(Box::new(e.clone()), Some(g.clone()));
+    let mut off = vec![];
     s.update(|d| {
         // Il s'efface aussitôt ; il reviendrait si le serveur refusait.
+        let keep;
+        (off, keep) = d.agenda.iter().cloned().partition(|x| g.hits(x.feed, x));
+        d.agenda = Arc::new(keep);
+        d.store.gone.push(g.clone());
+        d.feeds_out += 1;
+        true
+    });
+    s.save_soon();
+    s.poke();
+    s.offer(
+        format!("« {} » supprimé", e.title),
+        crate::state::Back::Agenda(Back::Erased(off, Some(g))),
+    )
+}
+/// Retire un rendez-vous écrit ici. Peut-être déjà arrivé là-bas, si la réponse s'est perdue : il y est repris aussi, après `hold`.
+fn take_back(s: &S, e: &Event, hold: Instant) -> Option<Gone> {
+    let mut d = s.get();
+    let twin = |o: &Event| (o.at, &o.title, &o.send) == (e.at, &e.title, &e.send);
+    if let Some(i) = d.store.events.iter().position(twin) {
+        d.store.events.remove(i);
+    }
+    let g = e.send.as_ref().and_then(|x| {
+        let f = d.feeds.iter().find(|f| f.key() == x.to)?;
+        Some(Gone {
+            feed: x.to,
+            href: crate::caldav::place(&f.url, &x.uid),
+            title: e.title.clone(),
+            once: None,
+            quiet: true,
+            hold,
+        })
+    });
+    if let Some(g) = &g {
+        // Tout juste arrivé : il se voyait déjà comme venant de là-bas.
         d.agenda = Arc::new(
             d.agenda
                 .iter()
                 .filter(|x| !g.hits(x.feed, x))
                 .cloned()
                 .collect(),
-        );
-        d.store.gone.push(g);
-        d.feeds_out += 1;
-        true
-    });
-    s.save_store();
-    s.poke();
-    s.offer(
-        format!("« {} » supprimé", e.title),
-        crate::state::Back::Agenda(back),
-    )
+        )
+    }
+    d.store.gone.extend(g.clone());
+    d.feeds_out += g.is_some() as u64;
+    g
 }
 /// Change un rendez-vous, là où il est. Sans fin dite, il garde sa durée.
-pub fn edit(s: &S, e: &Event, title: &str, at: DateTime<Local>, end: Option<DateTime<Local>>) {
+pub fn edit(s: &S, e: &Event, new: New) {
+    let said = new.when(Local::now());
+    let New {
+        title,
+        at,
+        end,
+        all_day,
+    } = new;
     let kept = e.end.filter(|_| !e.all_day).map(|x| at + (x - e.at));
-    let same = at == e.at && end.is_none_or(|x| Some(x) == e.end);
+    let same = at == e.at && all_day == e.all_day && end.is_none_or(|x| Some(x) == e.end);
     let end = if same { e.end } else { end.or(kept) };
     if e.locked || same && title == e.title {
         return;
@@ -639,16 +673,17 @@ pub fn edit(s: &S, e: &Event, title: &str, at: DateTime<Local>, end: Option<Date
     let say = if same {
         format!("Renommé « {title} »")
     } else {
-        format!("« {title} » {}", when(at, end, Local::now()))
+        format!("« {title} » {said}")
     };
     let back = if !e.href.is_empty() {
         let x = Edit {
             feed: e.feed,
             href: e.href.clone(),
             was: e.clone(),
-            title: title.into(),
+            title,
             at,
             end,
+            all_day,
             hold: Instant::now() + REGRET,
         };
         s.update(|d| {
@@ -671,15 +706,15 @@ pub fn edit(s: &S, e: &Event, title: &str, at: DateTime<Local>, end: Option<Date
         Back::Edited(e.feed, e.href.clone())
     } else if e.send.is_some() {
         // Il est peut-être déjà parti : l'ancien est repris, un nouveau le remplace.
-        erase(s, e, false);
-        let (_, new) = book(&mut s.get(), title, at, end);
+        take_back(s, e, Instant::now());
+        let (_, new) = book(&mut s.get(), &title, at, end);
         Back::Swapped(Box::new((e.clone(), new)))
     } else {
         let new = Event {
-            title: title.into(),
+            title,
             at,
             end,
-            all_day: e.all_day && same,
+            all_day,
             ..e.clone()
         };
         let mut d = s.get();
@@ -689,32 +724,32 @@ pub fn edit(s: &S, e: &Event, title: &str, at: DateTime<Local>, end: Option<Date
         d.store.events.sort_by_key(|e| e.at);
         Back::Swapped(Box::new((e.clone(), new)))
     };
-    s.save_store();
+    s.save_soon();
     s.poke();
     s.offer(say, crate::state::Back::Agenda(back))
 }
 /// Revient sur un ajout, une suppression ou un changement.
 pub fn undo(s: &S, b: Back) {
     match b {
-        Back::Added(e) => erase(s, &e, false),
-        Back::Erased(e, g) => {
+        Back::Added(e) => {
+            take_back(s, &e, Instant::now());
+        }
+        Back::Erased(off, g) => {
             let mut d = s.get();
             d.store.gone.retain(|x| Some(x) != g.as_ref());
-            if e.href.is_empty() {
-                d.store.events.push(*e);
-                d.store.events.sort_by_key(|e| e.at)
-            } else {
-                let mut v = d.agenda.to_vec();
-                v.push(*e);
-                v.sort_by_key(|e| e.at);
-                d.agenda = Arc::new(v)
-            }
+            let (here, there): (Vec<_>, Vec<_>) = off.into_iter().partition(|e| e.href.is_empty());
+            d.store.events.extend(here);
+            d.store.events.sort_by_key(|e| e.at);
+            let mut v = d.agenda.to_vec();
+            v.extend(there);
+            v.sort_by_key(|e| e.at);
+            d.agenda = Arc::new(v);
             d.feeds_out += 1
         }
         Back::Swapped(x) => {
             let (old, new) = *x;
             if new.send.is_some() {
-                erase(s, &new, false);
+                take_back(s, &new, Instant::now());
                 book(&mut s.get(), &old.title, old.at, old.end);
             } else if let Some(x) = s.get().store.events.iter_mut().find(|x| **x == new) {
                 *x = old
@@ -744,9 +779,13 @@ pub fn undo(s: &S, b: Back) {
 }
 /// « demain, 16:00 – 17:00 », « mar. 29, 16:00 », « 12 janvier, 9:00 ».
 pub fn when(at: DateTime<Local>, end: Option<DateTime<Local>>, now: DateTime<Local>) -> String {
+    let to = end.map_or(String::new(), |e| format!(" – {}", e.format("%H:%M")));
+    format!("{}, {}{to}", the_day(at, now), at.format("%H:%M"))
+}
+fn the_day(at: DateTime<Local>, now: DateTime<Local>) -> String {
     use chrono::Datelike;
     let (d, today) = (at.date_naive(), now.date_naive());
-    let day = match (d - today).num_days() {
+    match (d - today).num_days() {
         0 => "aujourd'hui".into(),
         1 => "demain".into(),
         2..7 => format!("{} {}", crate::services::day_short(d.weekday()), d.day()),
@@ -755,9 +794,7 @@ pub fn when(at: DateTime<Local>, end: Option<DateTime<Local>>, now: DateTime<Loc
             d.day(),
             crate::services::MONTHS[d.month0() as usize]
         ),
-    };
-    let to = end.map_or(String::new(), |e| format!(" – {}", e.format("%H:%M")));
-    format!("{day}, {}{to}", at.format("%H:%M"))
+    }
 }
 /// Retire un agenda de Lucarne. Rien ne change chez Apple ou Google.
 pub fn remove(s: &S, url: &str) {
@@ -1486,6 +1523,11 @@ impl Outbox {
                 .edits
                 .iter()
                 .filter(|e| !held(e.hold))
+                // Supprimé depuis : le changement attend de savoir si la suppression tient.
+                .filter(|e| {
+                    let off = |g: &Gone| g.feed == e.feed && g.href == e.href;
+                    !d.store.gone.iter().any(off)
+                })
                 .cloned()
                 .collect();
             (w, gone, edits)
@@ -1610,7 +1652,14 @@ impl Outbox {
                 }
                 l.soon()
             }
-            s.get().store.gone.retain(|x| x != g);
+            {
+                let mut d = s.get();
+                d.store.gone.retain(|x| x != g);
+                if r.is_ok() && g.once.is_none() {
+                    let off = |x: &Edit| x.feed == g.feed && x.href == g.href;
+                    d.store.edits.retain(|x| !off(x))
+                }
+            }
             s.save_store();
             if let Err(m) = r {
                 s.toast(format!("« {} » n'est pas supprimé : {m}", g.title))
@@ -1622,9 +1671,14 @@ impl Outbox {
             let r = match feed.and_then(|f| f.account.as_ref()) {
                 Some(a) => match self.door(a) {
                     Ok(c) => {
-                        let same = x.at == x.was.at && x.end == x.was.end;
-                        let end = x.end.unwrap_or(x.at + chrono::Duration::minutes(LONG));
-                        c.change(&x.href, &x.title, (!same).then_some((x.at, end)))
+                        let same = (x.at, x.end, x.all_day) == (x.was.at, x.was.end, x.was.all_day);
+                        let long = if x.all_day { 24 * 60 } else { LONG };
+                        let when = ics::When {
+                            from: x.at,
+                            to: x.end.unwrap_or(x.at + chrono::Duration::minutes(long)),
+                            all_day: x.all_day,
+                        };
+                        c.change(&x.href, &x.title, (!same).then_some(when))
                             .map_err(|f| {
                                 if f == Fault::Password {
                                     self.doors.remove(a);
@@ -2066,6 +2120,14 @@ mod tests {
         }
         std::fs::remove_dir_all(&dir).unwrap();
     }
+    fn hour_of(e: &Event) -> New {
+        New {
+            title: e.title.clone(),
+            at: e.at,
+            end: e.end,
+            all_day: e.all_day,
+        }
+    }
     fn live(key: u64) -> Live {
         Live::new(key, 1, true, false)
     }
@@ -2135,7 +2197,13 @@ mod tests {
             ..Default::default()
         };
         s.get().store.events = vec![e.clone()];
-        edit(&s, &e, "Sport", at + h(3), None);
+        let new = |title: &str, at, end| New {
+            title: title.into(),
+            at,
+            end,
+            all_day: false,
+        };
+        edit(&s, &e, new("Sport", at + h(3), None));
         let x = s.get().store.events[0].clone();
         assert!(x.at == at + h(3) && x.end == Some(at + h(5)));
         assert!(s.undo() && s.get().store.events == [e.clone()]);
@@ -2143,6 +2211,24 @@ mod tests {
         assert!(s.get().store.events.is_empty());
         assert!(s.undo() && s.get().store.events == [e]);
         assert!(!s.undo(), "une seule fois");
+        // Toute une série revient d'un coup.
+        let one = |d| Event {
+            title: "Point".into(),
+            at: at + chrono::Duration::weeks(d),
+            href: "https://exemple.org/s.ics".into(),
+            series: true,
+            ..Default::default()
+        };
+        s.get().agenda = Arc::new((0..4).map(one).collect());
+        erase(&s, &one(1), true);
+        assert!(s.get().agenda.is_empty());
+        assert!(s.undo() && s.get().agenda.len() == 4 && s.get().store.gone.is_empty());
+        erase(&s, &one(1), false);
+        assert!(
+            s.get().agenda.len() == 3
+                && s.undo()
+                && *s.get().agenda == (0..4).map(one).collect::<Vec<_>>()
+        );
     }
     /// Google en lecture seule : la page s'ouvre remplie, et la copie d'ici s'efface quand le rendez-vous revient.
     #[test]
@@ -2339,6 +2425,9 @@ mod tests {
         let Ok(door) = std::env::var("LUCARNE_AGENDA") else {
             return;
         };
+        let _seul = crate::caldav::ESSAI
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         let s = Shared::demo();
         s.get().store.events.clear();
         let a = Account {
@@ -2378,10 +2467,16 @@ mod tests {
             at + chrono::Duration::hours(1),
             at + chrono::Duration::hours(3),
         );
-        edit(&s, &e, "Natation", to, Some(end));
+        let new = New {
+            title: "Natation".into(),
+            at: to,
+            end: Some(end),
+            all_day: false,
+        };
+        edit(&s, &e, new.clone());
         assert!(s.get().agenda[0].title == "Natation" && s.undo());
         assert!(s.get().agenda[0] == e && s.get().store.edits.is_empty());
-        edit(&s, &e, "Natation", to, Some(end));
+        edit(&s, &e, new.clone());
         o.run(&s, &feeds, 2, &mut l);
         assert!(
             o.held.is_some() && !s.get().store.edits.is_empty(),
@@ -2394,13 +2489,70 @@ mod tests {
         publish(&s, &l);
         let e = s.get().agenda[0].clone();
         assert!(e.title == "Natation" && e.end.unwrap() - e.at == chrono::Duration::hours(2));
+        // En journée entière, puis de nouveau à une heure.
+        let hour = hour_of(&e);
+        let day = (e.at.date_naive() + chrono::Days::new(1))
+            .and_time(chrono::NaiveTime::MIN)
+            .and_local_timezone(Local)
+            .unwrap();
+        let whole = New {
+            title: e.title.clone(),
+            at: day,
+            end: None,
+            all_day: true,
+        };
+        let mut e = e;
+        for (turn, x) in [(4, whole), (5, hour)] {
+            edit(&s, &e, x.clone());
+            s.get().store.edits[0].hold = Instant::now();
+            o.run(&s, &feeds, turn, &mut l);
+            pull(&o.doors[&a].1, &a, &url, &mut l[0]).unwrap();
+            publish(&s, &l);
+            e = s.get().agenda[0].clone();
+            assert!(e.all_day == x.all_day && e.at == x.at, "{e:?}");
+        }
+        // Ajouté, arrivé, puis annulé : il disparaît tout de suite, ici et là-bas.
+        s.get().store.gone.clear();
+        let (_, add) = book(&mut s.get(), "Yoga", at, None);
+        s.offer("", crate::state::Back::Agenda(Back::Added(add)));
+        o.run(&s, &feeds, 6, &mut l);
+        publish(&s, &l);
+        assert!(s.get().agenda.len() == 2 && s.undo() && s.get().agenda.len() == 1);
+        o.run(&s, &feeds, 7, &mut l);
+        assert!(s.get().store.gone.is_empty());
+        pull(&o.doors[&a].1, &a, &url, &mut l[0]).unwrap();
+        assert_eq!(l[0].events.len(), 1);
+        // Changé puis aussitôt supprimé : le changement attend, et s'efface avec lui.
+        edit(
+            &s,
+            &e,
+            New {
+                title: "Plongée".into(),
+                ..hour_of(&e)
+            },
+        );
+        s.get().store.edits[0].hold = Instant::now();
+        let e2 = s.get().agenda[0].clone();
+        erase(&s, &e2, false);
+        o.run(&s, &feeds, 8, &mut l);
+        assert!(
+            !s.get().store.edits.is_empty(),
+            "rien ne part avant de savoir"
+        );
+        assert!(s.undo() && s.get().store.gone.is_empty());
+        o.run(&s, &feeds, 9, &mut l);
+        assert!(s.get().store.edits.is_empty());
+        pull(&o.doors[&a].1, &a, &url, &mut l[0]).unwrap();
+        publish(&s, &l);
+        let e = s.get().agenda[0].clone();
+        assert_eq!(e.title, "Plongée");
         // Supprimé, annulé, supprimé.
         erase(&s, &e, false);
         assert!(s.get().agenda.is_empty(), "il disparaît tout de suite");
         assert!(s.undo() && s.get().agenda.len() == 1 && s.get().store.gone.is_empty());
         erase(&s, &e, false);
         s.get().store.gone[0].hold = Instant::now();
-        o.run(&s, &feeds, 4, &mut l);
+        o.run(&s, &feeds, 10, &mut l);
         assert!(s.get().store.gone.is_empty());
         pull(&o.doors[&a].1, &a, &url, &mut l[0]).unwrap();
         assert!(l[0].events.is_empty(), "et vraiment, là-bas aussi");
@@ -2408,7 +2560,7 @@ mod tests {
         o.doors
             .insert(a.clone(), (Instant::now(), Arc::new(Client::essai("faux"))));
         book(&mut s.get(), "Cinéma", at, None);
-        o.run(&s, &feeds, 5, &mut l);
+        o.run(&s, &feeds, 11, &mut l);
         assert!(o.waits && s.get().store.events[0].send.is_some());
         assert!(s.get().toast.as_ref().unwrap().0.contains("Cinéma"));
     }

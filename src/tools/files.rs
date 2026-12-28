@@ -2686,6 +2686,7 @@ impl Pane {
                         false,
                     );
                     if !d.is_empty() {
+                        self.regret = true;
                         self.sh
                             .undo
                             .lock()

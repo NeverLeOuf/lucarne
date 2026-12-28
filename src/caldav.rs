@@ -368,15 +368,7 @@ impl Client {
         }
     }
     /// Change le nom d'un rendez-vous, et ses heures si `when` en donne. Modifié ailleurs entre-temps, il est relu avant.
-    pub fn change(
-        &self,
-        href: &str,
-        title: &str,
-        when: Option<(
-            chrono::DateTime<chrono::Local>,
-            chrono::DateTime<chrono::Local>,
-        )>,
-    ) -> Res<()> {
+    pub fn change(&self, href: &str, title: &str, when: Option<ics::When>) -> Res<()> {
         let mut last = Fault::Changed;
         for _ in 0..3 {
             let r = self.send("GET", href, &[], "")?;
@@ -570,6 +562,9 @@ fn base64(b: &[u8]) -> String {
     o
 }
 
+/// Un seul essai à la fois sur le serveur jetable.
+#[cfg(test)]
+pub static ESSAI: std::sync::Mutex<()> = std::sync::Mutex::new(());
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -641,6 +636,7 @@ mod tests {
         let Ok(door) = std::env::var("LUCARNE_AGENDA") else {
             return;
         };
+        let _seul = ESSAI.lock().unwrap_or_else(|e| e.into_inner());
         let c = Client::essai("secret");
         let bad = Client::essai("faux");
         assert!(matches!(
@@ -685,10 +681,29 @@ mod tests {
             at + chrono::Duration::hours(3),
             at + chrono::Duration::hours(5),
         );
-        c.change(&href, "Dentiste déplacé", Some((a, b))).unwrap();
+        c.change(
+            &href,
+            "Dentiste déplacé",
+            Some(ics::When {
+                from: a,
+                to: b,
+                all_day: false,
+            }),
+        )
+        .unwrap();
         let v = all();
         assert!(v.len() == 1 && v[0].1.at == a && v[0].1.end == Some(b));
         assert_eq!(v[0].1.title, "Dentiste déplacé");
+        // En journée entière, et retour.
+        let day = |d| Local.with_ymd_and_hms(year, 6, d, 0, 0, 0).unwrap();
+        let whole = ics::When {
+            from: day(4),
+            to: day(6),
+            all_day: true,
+        };
+        c.change(&href, "Pont", Some(whole)).unwrap();
+        let v = all();
+        assert!(v[0].1.all_day && v[0].1.at == day(4) && v[0].1.end == Some(day(6)));
         c.delete(&href, None).unwrap();
         assert!(all().is_empty());
         assert_eq!(c.delete(&href, None), Ok(()), "déjà supprimé ailleurs");

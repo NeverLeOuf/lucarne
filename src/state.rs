@@ -872,7 +872,7 @@ impl Shared {
             Back::Bar(old) => self.set(|c| *c = *old),
             Back::Agenda(b) => crate::agendas::undo(self, b),
         }
-        self.save_store();
+        self.save_soon();
         self.toast("C'est annulé");
         true
     }
@@ -921,6 +921,12 @@ impl Shared {
     }
     /// Avant de quitter : ce qui attendait d'être écrit l'est.
     pub fn flush(&self) {
+        let turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
+        let late = LATE.swap(false, std::sync::atomic::Ordering::SeqCst);
+        drop(turn);
+        if late {
+            self.save_store()
+        }
         if let Some(x) = &self.file {
             x.last();
         }
@@ -930,10 +936,24 @@ impl Shared {
         if self.file.is_none() {
             return;
         }
+        // Chacun son tour, et la copie se prend à son tour : une vieille n'écrase jamais une plus récente.
+        let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
+        LATE.store(false, std::sync::atomic::Ordering::SeqCst);
         let s = self.get().store.clone();
         save(&store_path(), &s);
     }
+    /// La même chose, sans que l'écran attende le disque.
+    pub fn save_soon(self: &Arc<Self>) {
+        // Déjà demandée : elle emportera aussi ce changement-ci.
+        if self.file.is_none() || LATE.swap(true, std::sync::atomic::Ordering::SeqCst) {
+            return;
+        }
+        let s = self.clone();
+        crate::services::spawn("garder", move || s.save_store())
+    }
 }
+static TURN: Mutex<()> = Mutex::new(());
+static LATE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 fn store_path() -> PathBuf {
     dirs::data_dir()

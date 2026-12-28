@@ -296,6 +296,13 @@ impl Drop for Shell {
         self.s.meter.look(self.id, false)
     }
 }
+/// Au milieu d'une phrase, dans n'importe quel champ : il y a du texte derrière le curseur.
+fn midway(ctx: &Context) -> bool {
+    ctx.memory(|m| m.focused())
+        .and_then(|id| TextEdit::load_state(ctx, id))
+        .and_then(|s| s.cursor.char_range())
+        .is_some_and(|r| r.primary.index.max(r.secondary.index) > text::CCursor::default().index)
+}
 /// Recopie seulement ce qui a changé : une image au repos n'alloue rien.
 fn follow<T: Clone + PartialEq>(to: &mut T, from: &T) {
     if to != from {
@@ -1235,7 +1242,7 @@ impl Shell {
         }
         if saved != self.pieces.pill.stash_n {
             if self.pieces.pill.stash_n != usize::MAX {
-                self.s.save_store()
+                self.s.save_soon()
             }
             self.pieces.pill.stash_n = saved;
         }
@@ -1424,7 +1431,7 @@ impl Shell {
         }
         // Ctrl+Z revient sur ce que le message vient de dire, sauf au milieu d'une phrase : là, il corrige la frappe.
         if self.v.undo
-            && !(self.pieces.hub.writing() || self.pieces.calendar.writing())
+            && !midway(&ctx)
             && self.s.get().undoable()
             && ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::Z))
         {
@@ -2345,8 +2352,11 @@ impl Shell {
     fn panel(&mut self, u: &mut Ui, what: Open, mut full: Rect, brim: f32, clip: Rect) {
         self.brim = brim;
         let foot = self.tip_h(what);
+        let mut above = false;
+        if what == self.open || self.open == Open::None {
+            self.lid = 0.0
+        }
         if what == self.open {
-            self.lid = 0.0;
             let i = what.slot().unwrap_or(Slot::Pill);
             // Barre en bas : le message vient au-dessus, et rien ne bouge sous la souris.
             if self.tips.lifts(foot > 0.0, self.now) && self.low(i) && self.body[i].set {
@@ -2354,6 +2364,7 @@ impl Shell {
                 self.lid = brim - h - full.top();
                 full = Rect::from_min_size(pos2(full.left(), brim - h), vec2(full.width(), h));
                 if foot > 0.0 {
+                    above = true;
                     let q = Rect::from_min_size(
                         full.min - vec2(0.0, tips::TIP),
                         vec2(full.width(), tips::TIP),
@@ -2378,7 +2389,7 @@ impl Shell {
             }
             full.min.y += BACK;
         }
-        if foot > 0.0 && self.lid == 0.0 {
+        if foot > 0.0 && !above {
             full.max.y -= tips::TIP;
             self.brim -= tips::TIP;
             let q =
@@ -4345,6 +4356,38 @@ mod essais {
         b.shell.set_open(Open::None);
         b.shell.set_open(Open::Music);
         assert!(b.shell.has_back(Open::Music));
+    }
+    /// Ctrl+Z revient sur ce qui vient d'être noté, mais au milieu d'une phrase il ne touche qu'à la frappe.
+    #[test]
+    fn annuler_au_clavier() {
+        let mut b = Banc::new();
+        let key = |k, modifiers| egui::Event::Key {
+            key: k,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers,
+        };
+        let undo = || key(Key::Z, Modifiers::COMMAND);
+        b.s.get().store.todos.clear();
+        b.shell.set_open(Open::Calendar);
+        b.images(60, vec![]);
+        let field = Id::unique("à noter");
+        let n = |b: &Banc| b.s.get().store.todos.len();
+        for turn in 0..2 {
+            b.ctx.memory_mut(|m| m.request_focus(field));
+            b.images(3, vec![]);
+            b.images(3, vec![egui::Event::Text("Pain".into())]);
+            b.images(5, vec![key(Key::Enter, Modifiers::NONE)]);
+            assert_eq!(n(&b), 1);
+            if turn == 0 {
+                b.images(5, vec![undo()]);
+                assert_eq!(n(&b), 0, "noté puis annulé");
+            }
+        }
+        b.images(3, vec![egui::Event::Text("Lait".into())]);
+        b.images(5, vec![undo()]);
+        assert_eq!(n(&b), 1, "une phrase est commencée");
     }
     /// On lit, on essaie, on revient au même endroit, sans repasser par les menus.
     #[test]

@@ -448,7 +448,7 @@ impl Tool for Notes {
             self.choose(false, &c)
         }
         if cmd(Key::F) {
-            self.find = Some(String::new())
+            (self.find, self.last_find) = (Some(String::new()), 0)
         }
         if cmd(Key::Tab) {
             self.st.cur = (self.st.cur + 1) % self.st.docs.len()
@@ -873,10 +873,21 @@ mod tests {
             assert_eq!(n.last_find, at);
         }
         assert_eq!(n.st.docs[n.st.cur].text, "pain, lait, pain");
+        // Chercher autre chose : la frappe va au champ, pas sur le mot trouvé.
+        let mut find = enter();
+        if let egui::Event::Key { key, modifiers, .. } = &mut find {
+            (*key, *modifiers) = (Key::F, Modifiers::COMMAND)
+        }
+        image(&mut n, vec![find]);
+        image(&mut n, vec![]);
+        image(&mut n, vec![egui::Event::Text("lait".into())]);
+        assert_eq!(n.st.docs[n.st.cur].text, "pain, lait, pain");
+        image(&mut n, vec![enter()]);
+        assert_eq!(n.last_find, 7);
         // Recherche fermée, la touche écrit de nouveau dans la note.
         n.find = None;
         image(&mut n, vec![enter()]);
-        assert_eq!(n.st.docs[n.st.cur].text, "\n, lait, pain");
+        assert_eq!(n.st.docs[n.st.cur].text, "pain, \n, pain");
         let (i, all) = (n.st.cur, n.st.docs.len());
         n.close_tab(i);
         assert_eq!(n.st.docs.len(), all, "la première fois, il prévient");

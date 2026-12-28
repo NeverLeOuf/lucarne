@@ -65,11 +65,6 @@ fn has_bin(cmd: &str) -> bool {
         })
     })
 }
-fn file_mentions_lucarne(path: &std::path::Path) -> bool {
-    std::fs::read_to_string(path)
-        .ok()
-        .is_some_and(|t| t.to_ascii_lowercase().contains("lucarne"))
-}
 fn detect_local() -> LocalProbe {
     let home = dirs::home_dir().unwrap_or_default();
     let mut agents = vec![];
@@ -78,7 +73,7 @@ fn detect_local() -> LocalProbe {
     let claude_dir = home.join(".claude");
     let claude_cfg = home.join(".claude.json");
     let claude_ok = has_bin("claude") || claude_dir.is_dir();
-    let claude_mcp = file_mentions_lucarne(&claude_cfg);
+    let claude_mcp = crate::agents::link::served(&claude_cfg);
     agents.push(LocalAgent {
         name: "Claude Code",
         status: if claude_mcp {
@@ -100,8 +95,8 @@ fn detect_local() -> LocalProbe {
 
     // 2. Antigravity / Gemini CLI
     let gemini_dir = home.join(".gemini");
-    let agy_mcp = file_mentions_lucarne(&gemini_dir.join("config/mcp_config.json"))
-        || file_mentions_lucarne(&gemini_dir.join("antigravity-cli/mcp_config.json"));
+    let agy_mcp = crate::agents::link::served(&gemini_dir.join("config/mcp_config.json"))
+        || crate::agents::link::served(&gemini_dir.join("antigravity-cli/mcp_config.json"));
     let agy_ok = gemini_dir.is_dir() || has_bin("agy") || has_bin("gemini");
     agents.push(LocalAgent {
         name: "Antigravity",

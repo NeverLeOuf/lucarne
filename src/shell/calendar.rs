@@ -19,21 +19,10 @@ pub(super) struct Calendar {
 }
 /// Un rendez-vous écrit comme on le dit. Sans date, il va au jour sélectionné.
 pub(super) fn written(s: &str, sel: NaiveDate, now: DateTime<Local>) -> Option<Intent> {
-    let s = s.trim();
-    let plain = query::parse(s, now);
-    let dated = s.contains('/')
-        || sel == now.date_naive()
-        || matches!(&plain, Some(Intent::Event { title, .. }) if title.split_whitespace().count() + 1 < s.split_whitespace().count());
-    if dated {
-        plain
-    } else {
-        query::parse(&format!("{s} {}", sel.format("%d/%m/%Y")), now)
-    }
-    .filter(|i| matches!(i, Intent::Event { .. }))
-}
-impl Calendar {
-    pub fn writing(&self) -> bool {
-        self.note.writing()
+    // Un calcul ou un minuteur n'est pas un rendez-vous.
+    match query::parse(s, now) {
+        None | Some(Intent::Event { .. }) => query::said(s.trim(), now)?.place(now, sel, false),
+        _ => None,
     }
 }
 impl Panel for Calendar {

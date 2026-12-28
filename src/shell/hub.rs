@@ -288,7 +288,7 @@ impl Hub {
                 x.done = true
             }
         }
-        cx.s.save_store();
+        cx.s.save_soon();
         cx.s.offer(format!("« {what} » : fait"), Back::Todo(what))
     }
     pub fn turn(&mut self, i: usize, cx: &mut Cx) {
@@ -1145,7 +1145,7 @@ impl Hub {
             }
             if cx.chip(ui, cell(3), "Arrêter", "arret") {
                 cx.s.get().store.timer = None;
-                cx.s.save_store()
+                cx.s.save_soon()
             }
             // Molette sur le cadran : une minute par cran.
             let over = ui.input(|i| i.pointer.hover_pos().is_some_and(|x| x.distance(m) < 50.0));
@@ -1207,7 +1207,7 @@ impl Hub {
             );
             if rc.clicked() {
                 let old = std::mem::take(&mut cx.s.get().store.stash);
-                cx.s.save_store();
+                cx.s.save_soon();
                 cx.s.offer("Réserve vidée", Back::Stash(old))
             }
         }
@@ -1321,7 +1321,7 @@ impl Hub {
                     // Retire seulement de la réserve : le fichier n'est pas touché.
                     if rx.clicked() {
                         cx.s.get().store.stash.retain(|s| s != f);
-                        cx.s.save_store();
+                        cx.s.save_soon();
                     } else if ra.clicked() {
                         crate::shelf::put(cx.s, &mut cx.s.get(), vec![f.clone()], None);
                         cx.ask(Ask::Open(Open::Shelf))
@@ -1908,7 +1908,7 @@ fn timer_strip(ui: &mut Ui, r: Rect, cx: &mut Cx) {
         }
         if cx.chip(ui, cell(3), "Arrêter", "arret") {
             cx.s.get().store.timer = None;
-            cx.s.save_store()
+            cx.s.save_soon()
         }
     } else {
         text(
@@ -1956,5 +1956,5 @@ fn add_time(m: i64, cx: &Look) {
             x.total = x.total.saturating_add_signed(m * 60).max(60)
         }
     }
-    cx.s.save_store();
+    cx.s.save_soon();
 }

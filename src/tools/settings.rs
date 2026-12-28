@@ -840,7 +840,10 @@ impl Settings {
                 (self.msg, self.msg_at) = (None, None)
             }
             (Some((m, _)), Some((x, _))) if m == x => ui.ctx().request_repaint_after_secs(1.0),
-            (Some((m, _)), _) => self.msg_at = Some((m.clone(), now)),
+            (Some((m, _)), _) => {
+                self.msg_at = Some((m.clone(), now));
+                ui.ctx().request_repaint_after_secs(1.0)
+            }
             _ => self.msg_at = None,
         }
         if let Some((m, bad)) = &self.msg {
@@ -2312,7 +2315,7 @@ impl Settings {
                 });
             }
             ui.horizontal(|ui| {
-                ui.add(
+                let e = ui.add(
                     TextEdit::singleline(&mut self.root)
                         .desired_width(field_w(ui))
                         .margin(Margin::symmetric(8, 8))
@@ -2334,7 +2337,9 @@ impl Settings {
                 if let Some(p) = &chosen {
                     self.root = p.display().to_string()
                 }
-                let enter = ui.input(|i| i.key_pressed(Key::Enter)) && !self.root.is_empty();
+                let enter = (e.has_focus() || e.lost_focus())
+                    && ui.input(|i| i.key_pressed(Key::Enter))
+                    && !self.root.is_empty();
                 if enter || chosen.is_some() {
                     let p = std::path::PathBuf::from(self.root.trim());
                     if p.is_dir() && p.is_absolute() {

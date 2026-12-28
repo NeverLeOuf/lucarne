@@ -62,6 +62,14 @@ fn param<'a>(p: &'a str, k: &str) -> Option<&'a str> {
         .find_map(|x| x.split_once('=').filter(|(n, _)| n.eq_ignore_ascii_case(k)))
         .map(|(_, v)| v.trim_matches('"'))
 }
+/// Un paramètre, entre guillemets si sa ponctuation couperait la ligne.
+fn quoted(v: &str) -> String {
+    if v.contains([':', ';', ',']) {
+        format!("\"{v}\"")
+    } else {
+        v.into()
+    }
+}
 fn clean(s: &str) -> String {
     let (mut o, mut it) = (String::new(), s.chars());
     while let Some(c) = it.next() {
@@ -685,13 +693,16 @@ fn rows(text: &str) -> (Vec<Row<'_>>, usize) {
     }
     (rows, n)
 }
+/// Du début à la fin. Une journée entière finit au matin du lendemain.
+#[derive(Clone, Copy)]
+pub struct When {
+    pub from: DateTime<Local>,
+    pub to: DateTime<Local>,
+    pub all_day: bool,
+}
 /// Le même rendez-vous, avec un autre nom, et d'autres heures si `when` en donne. Le reste (lieu, rappels, invités) ne bouge pas.
 /// Une erreur pour ce qui se répète : en changer une partie se fait sur le site.
-pub fn rewrite(
-    text: &str,
-    title: &str,
-    when: Option<(DateTime<Local>, DateTime<Local>)>,
-) -> Result<String, ()> {
+pub fn rewrite(text: &str, title: &str, when: Option<When>) -> Result<String, ()> {
     let (rows, n) = rows(text);
     let has = |k: &str| {
         rows.iter()
@@ -710,9 +721,12 @@ pub fn rewrite(
     let start = time(par, v).ok_or(())?;
     // Le fuseau d'origine reste, quand on le connaît.
     let name = param(par, "TZID").filter(|_| start.zone.is_some());
+    let whole = when.is_some_and(|w| w.all_day);
     let stamp = |k: &str, d: DateTime<Local>| match (name, start.zone) {
+        _ if whole => format!("{k};VALUE=DATE:{}", d.format("%Y%m%d")),
         (Some(z), Some(tz)) => format!(
-            "{k};TZID={z}:{}",
+            "{k};TZID={}:{}",
+            quoted(z),
             d.with_timezone(&tz).format("%Y%m%dT%H%M%S")
         ),
         _ => format!("{k}:{}", d.with_timezone(&Utc).format(STAMP)),
@@ -727,8 +741,8 @@ pub fn rewrite(
         format!("LAST-MODIFIED:{now}"),
         format!("SEQUENCE:{}", turn.saturating_add(1)),
     ];
-    if let Some((a, b)) = when {
-        new.extend([stamp("DTSTART", a), stamp("DTEND", b)])
+    if let Some(w) = when {
+        new.extend([stamp("DTSTART", w.from), stamp("DTEND", w.to)])
     }
     let mut old = vec!["SUMMARY", "DTSTAMP", "LAST-MODIFIED", "SEQUENCE"];
     if when.is_some() {
@@ -794,12 +808,7 @@ pub fn without(text: &str, at: DateTime<Local>) -> Result<Option<String>, ()> {
                 if start.zone.is_none() {
                     return Err(());
                 }
-                let q = if z.contains([':', ';', ',']) {
-                    "\""
-                } else {
-                    ""
-                };
-                format!("EXDATE;TZID={q}{z}{q}:{}", seen.format("%Y%m%dT%H%M%S"))
+                format!("EXDATE;TZID={}:{}", quoted(z), seen.format("%Y%m%dT%H%M%S"))
             } else {
                 format!("EXDATE:{}", seen.format("%Y%m%dT%H%M%S"))
             },
@@ -893,7 +902,16 @@ mod tests {
                 .unwrap()
                 .with_timezone(&Local)
         };
-        let t = rewrite(one, "Point, équipe", Some((at(12), at(14)))).unwrap();
+        let t = rewrite(
+            one,
+            "Point, équipe",
+            Some(When {
+                from: at(12),
+                to: at(14),
+                all_day: false,
+            }),
+        )
+        .unwrap();
         for x in [
             "DTSTART;TZID=Europe/Paris:20260602T140000",
             "DTEND;TZID=Europe/Paris:20260602T160000",
@@ -905,6 +923,29 @@ mod tests {
             assert!(t.contains(x), "{x} dans {t}")
         }
         assert!(!t.contains("DURATION") && t.matches("DTSTART").count() == 1);
+        // Une journée entière s'écrit sans heure ni fuseau, et le redevient.
+        let day = |d| Local.with_ymd_and_hms(2026, 6, d, 0, 0, 0).unwrap();
+        let whole = When {
+            from: day(4),
+            to: day(6),
+            all_day: true,
+        };
+        let t = rewrite(one, "Pont", Some(whole)).unwrap();
+        assert!(
+            t.contains("DTSTART;VALUE=DATE:20260604") && t.contains("DTEND;VALUE=DATE:20260606")
+        );
+        let odd = one.replace("TZID=Europe/Paris", "TZID=\"/x:1/Europe/Paris\"");
+        let t = rewrite(
+            &odd,
+            "Point",
+            Some(When {
+                from: at(12),
+                to: at(14),
+                all_day: false,
+            }),
+        )
+        .unwrap();
+        assert!(!t.contains("TZID=/x:1"), "{t}");
         // Seulement le nom : les heures ne bougent pas d'un signe.
         let t = rewrite(one, "Autre", None).unwrap();
         assert!(

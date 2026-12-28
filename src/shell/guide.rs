@@ -456,7 +456,7 @@ impl Shell {
             // Dans le guide, un essai doit pouvoir se défaire.
             'K' if self.open == Open::Guide && self.v.timer.is_some() => {
                 self.s.get().store.timer = None;
-                self.s.save_store();
+                self.s.save_soon();
                 self.s.toast("Minuteur arrêté")
             }
             'K' => {

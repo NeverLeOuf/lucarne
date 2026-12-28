@@ -148,9 +148,11 @@ d'heure). Un jour vide n'a pas de ligne, juste « Planifier ». Dessous, sept jo
 **Un seul champ** : « Dentiste demain 16h-17h », « Acheter du pain », « minuteur 10 min ». Au bout du champ, une pastille dit ce qui a été compris (« demain, 16:00 – 17:00 »,
 « À faire ») avant même d'appuyer sur Entrée ; la ligne ajoutée s'allume dans sa liste. Sans heure, c'est une chose à faire. Il comprend aussi « de 14h à 16h », « pendant 2h »,
 « midi », « lundi prochain », « 12 janvier » et « dans 20 min ». Clique sur un rendez-vous pour le reprendre dans ce champ et changer son nom, son jour ou ses heures ; Échap renonce.
+Une journée entière change de jour sans qu'on lui donne d'heure. « Réviser 2h » dure deux heures et reste une chose à faire ; pour un rendez-vous si tôt, écris « à 2h ».
 
 **Annuler** : supprimer ou changer un rendez-vous, cocher une tâche, vider le presse-papiers, la réserve ou les notifications, refaire la barre dans Widget Studio… un message le dit au
-bord du panneau ouvert, ou dans l'encoche, avec « Annuler » pendant sept secondes (Ctrl+Z fait pareil). Rien ne part vers iCloud ou Google avant la fin de ce délai.
+bord du panneau ouvert, ou dans l'encoche, avec « Annuler » pendant sept secondes. Ctrl+Z fait pareil, sauf au milieu d'une phrase, où il corrige la frappe. Une suppression ou un changement ne part vers iCloud
+ou Google qu'à la fin de ce délai ; un ajout part tout de suite, et y est repris si tu l'annules.
 
 En bas du panneau, un minuteur se lance d'un clic (5, 10, 30 minutes ou 25 de concentration) ; quand de la musique est chargée, elle s'y
 pilote aussi. Souris sur l'encoche, un clic : c'est parti.

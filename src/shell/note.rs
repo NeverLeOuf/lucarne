@@ -60,26 +60,46 @@ fn spelled(e: &Event, now: DateTime<Local>) -> String {
     format!("{} {day} {}{to}", e.title, hour(e.at))
 }
 /// Ce que devient `e` d'après la phrase. Rien : elle n'a plus de sens.
-#[allow(clippy::type_complexity)]
-fn changed(
-    e: &Event,
-    s: &str,
-    now: DateTime<Local>,
-) -> Option<(String, DateTime<Local>, Option<DateTime<Local>>)> {
+fn changed(e: &Event, s: &str, now: DateTime<Local>) -> Option<agendas::New> {
     let s = s.trim();
     // Rien n'a bougé après le nom : seul le nom change.
     let tail = spelled(e, now).strip_prefix(&e.title)?.to_owned();
     if let Some(name) = s.strip_suffix(&tail) {
         let name = name.trim();
-        return (!name.is_empty()).then(|| (name.into(), e.at, e.end));
+        return (!name.is_empty()).then(|| agendas::New {
+            title: name.into(),
+            at: e.at,
+            end: e.end,
+            all_day: e.all_day,
+        });
     }
-    // Le nom n'a pas bougé : une heure écrite dedans n'est pas la sienne.
-    let (name, rest) = match s.strip_prefix(&e.title) {
-        Some(rest) => (Some(e.title.clone()), format!("x{rest}")),
-        None => (None, s.to_owned()),
-    };
-    match calendar::written(&rest, e.at.date_naive(), now)? {
-        Intent::Event { title, at, end } => Some((name.unwrap_or(title), at, end)),
+    // Une heure écrite dans son nom n'est pas la sienne : le nom d'avant passe pour un seul mot, ce qui le suit s'y ajoute.
+    let kept = s.strip_prefix(&e.title).map(|rest| format!("x{rest}"));
+    let mut x = crate::query::said(kept.as_deref().unwrap_or(s), now)?;
+    if let Some(more) = kept.and_then(|_| x.title.strip_prefix('x')) {
+        x.title = format!("{}{more}", e.title)
+    }
+    // Une journée entière change de jour sans qu'on lui donne d'heure.
+    if e.all_day
+        && x.timeless()
+        && let Some(d) = x.day
+    {
+        let day = |d: NaiveDate| hours::at(d, 0.0);
+        let gap = d - e.at.date_naive();
+        return Some(agendas::New {
+            title: x.title,
+            at: day(d),
+            end: e.end.map(|x| day(x.date_naive() + gap)),
+            all_day: true,
+        });
+    }
+    match x.place(now, e.at.date_naive(), true)? {
+        Intent::Event { title, at, end } => Some(agendas::New {
+            title,
+            at,
+            end,
+            all_day: false,
+        }),
         _ => None,
     }
 }
@@ -137,8 +157,15 @@ impl Note {
         };
         // Ce qui a été compris, et le bouton pour le faire.
         let (glyph, say) = match (&edit, &what) {
-            (Some(Some((_, at, end))), _) => (ic::PENCIL_SIMPLE, agendas::when(*at, *end, now)),
-            (Some(None), _) => (ic::INFO, "Il manque l'heure".into()),
+            (Some(Some(x)), _) => (ic::PENCIL_SIMPLE, x.when(now)),
+            (Some(None), _) => (
+                ic::INFO,
+                if self.edit.as_ref().is_some_and(|e| e.all_day) {
+                    "Il manque le jour".into()
+                } else {
+                    "Il manque l'heure".into()
+                },
+            ),
             (None, Some(Intent::Event { at, end, .. })) => {
                 (ic::CALENDAR_PLUS, agendas::when(*at, *end, now))
             }
@@ -233,10 +260,15 @@ impl Note {
                 .clicked()
         }
         let mut noted = None;
+        if go && self.edit.is_none() == what.is_some() && !matches!(edit, Some(None)) {
+            // Le champ se vide : Ctrl+Z parle de ce qui vient d'être noté, plus de la frappe.
+            TextEdit::store_state(ui.ctx(), id, Default::default())
+        }
         if go {
             if let Some(e) = &self.edit {
-                if let Some(Some((title, at, end))) = edit {
-                    agendas::edit(cx.s, e, &title, at, end);
+                if let Some(Some(x)) = edit {
+                    let agendas::New { title, at, end, .. } = x.clone();
+                    agendas::edit(cx.s, e, x);
                     *self = Note {
                         fresh: Some((title.clone(), cx.now)),
                         ..Default::default()
@@ -274,7 +306,7 @@ pub(super) fn apply(s: &S, i: Intent) {
                 total: secs,
                 focus,
             });
-            return s.save_store();
+            return s.save_soon();
         }
         Intent::Event { title, at, end } => {
             let (say, e) = agendas::book(&mut s.get(), &title, at, end);
@@ -291,7 +323,7 @@ pub(super) fn apply(s: &S, i: Intent) {
             (format!("« {text} » à faire"), Back::Added(text))
         }
     };
-    s.save_store();
+    s.save_soon();
     s.poke();
     s.offer(say, back)
 }
@@ -315,6 +347,17 @@ mod tests {
         ));
         assert!(matches!(m("minuteur 10 min"), Some(Intent::Timer { .. })));
         assert_eq!(m("  "), None);
+        for x in [
+            "Acheter 3 pommes",
+            "Lire 1984",
+            "Finir le rapport 2026",
+            "Appeler le 06 12 34 56 78",
+            "Changer 2 pneus",
+            "Payer 45 €",
+            "Relire la page 12",
+        ] {
+            assert_eq!(m(x), Some(Intent::Todo(x.into())));
+        }
         let at = now + chrono::Duration::hours(3);
         assert!(
             matches!(meaning("Sport", today, Some(at), now), Some(Intent::Event { at: a, .. }) if a == at)
@@ -331,7 +374,8 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(spelled(&e, now), "Vol 8h Lyon 24/12 16h-17h");
-        let c = |s: &str| changed(&e, s, now);
+        let of = |e: &Event, s: &str, now| changed(e, s, now).map(|x| (x.title, x.at, x.end));
+        let c = |s: &str| of(&e, s, now);
         assert_eq!(c(&spelled(&e, now)), Some((e.title.clone(), e.at, e.end)));
         assert_eq!(
             c("Train 24/12 16h-17h"),
@@ -344,6 +388,62 @@ mod tests {
         );
         assert_eq!(c("Vol 8h Lyon demain 16h-18h").unwrap().1, now + h(30));
         assert_eq!(c("Vol 8h Lyon"), None);
+        // Déjà commencé : prolonger ne le déplace pas.
+        let late = now + h(6) + chrono::Duration::minutes(30);
+        assert_eq!(
+            of(&e, "Vol 8h Lyon 24/12 16h-19h", late),
+            Some((e.title.clone(), e.at, Some(now + h(9))))
+        );
+        assert_eq!(
+            of(&e, "Vol 8h Lyon 24/12/2026 15h-16h", now + h(24 * 3)),
+            Some((e.title.clone(), now + h(5), Some(now + h(6))))
+        );
         assert_eq!(c("24/12 16h-17h"), None);
+        // Le nom et l'heure à la fois : rien de ce qui est écrit ne se perd.
+        assert_eq!(
+            c("Vol 8h Lyon Bron 24/12 18h"),
+            Some(("Vol 8h Lyon Bron".into(), now + h(8), None))
+        );
+        assert_eq!(c("Vol 8h Lyon à 18h").unwrap().1, now + h(8));
+        // Passé, il se reporte depuis aujourd'hui.
+        let day = |s: &str, now| of(&e, s, now).unwrap().1.format("%d/%m %H").to_string();
+        assert_eq!(day("Vol 8h Lyon demain 14h", now + h(24 * 3)), "28/12 14");
+        assert_eq!(day("Vol 8h Lyon aujourd'hui 14h", late), "24/12 14");
+        assert_eq!(day("Vol 8h Lyon lundi 14h", late), "28/12 14");
+        // Une journée entière reste entière, et garde sa longueur.
+        let at = |d| Local.with_ymd_and_hms(2027, 1, d, 0, 0, 0).unwrap();
+        let e = Event {
+            title: "Vacances".into(),
+            at: at(15),
+            end: Some(at(18)),
+            all_day: true,
+            ..Default::default()
+        };
+        let x = changed(&e, "Vacances 20/01", now).unwrap();
+        assert_eq!((x.at, x.end, x.all_day), (at(20), Some(at(23)), true));
+        assert_eq!(x.when(now), "20 janvier, journée");
+        assert!(!changed(&e, "Vacances 20/01 14h", now).unwrap().all_day);
+        assert!(changed(&e, "Vacances", now).is_none());
+    }
+    /// Sans date, une phrase va au jour choisi, quelle que soit sa tournure.
+    #[test]
+    fn au_jour_choisi() {
+        let now = Local.with_ymd_and_hms(2026, 12, 24, 10, 0, 0).unwrap();
+        let sel = NaiveDate::from_ymd_opt(2027, 1, 15).unwrap();
+        for s in [
+            "Dentiste 14h",
+            "Dentiste à 14h",
+            "Dentiste 14h à 16h",
+            "Dentiste à 14h pendant 2h",
+            "Rendre le livre à Paul à 14h",
+        ] {
+            assert!(
+                matches!(calendar::written(s, sel, now), Some(Intent::Event { at, .. }) if at.format("%d/%m %H").to_string() == "15/01 14"),
+                "{s}"
+            )
+        }
+        assert!(
+            matches!(calendar::written("Dentiste demain à 14h", sel, now), Some(Intent::Event { at, .. }) if at.date_naive() == now.date_naive() + chrono::Duration::days(1))
+        );
     }
 }
