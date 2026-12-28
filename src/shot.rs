@@ -67,6 +67,7 @@ pub fn demo(s: &S, dark: bool) {
         ("rustc".into(), 4.1, 820_000_000),
         ("kwin_wayland".into(), 1.3, 310_000_000),
     ];
+    d.stats.effort = Some([5, 7]);
     d.weather = Some(Weather {
         place: "Exemple".into(),
         temp: 9.0,

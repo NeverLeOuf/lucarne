@@ -17,7 +17,7 @@ pub(crate) struct Anim {
 }
 
 /// De combien, au plus, les voisines s'écartent de l'icône survolée.
-const SPREAD: f32 = 5.0;
+const SPREAD: f32 = 4.0;
 /// L'application demande qu'on la regarde.
 fn calls(it: &DockItem, cx: &Look) -> bool {
     it.wins.iter().any(|w| w.urgent && !w.active) || cx.v.badge(it).is_some_and(|b| b.urgent)
@@ -327,7 +327,10 @@ impl Dock {
         if let Some(q) = self.glide
             && k > 0.0
         {
-            let cell = Rect::from_x_y_ranges(r.left() + q.min..=r.left() + q.max, r.y_range());
+            // Elle suit son icône, écartée par la voisine qu'on survole.
+            let by = act.map_or(0.0, |i| place[i].6);
+            let cell = Rect::from_x_y_ranges(r.left() + q.min..=r.left() + q.max, r.y_range())
+                .translate(vec2(by, 0.0));
             // Le dock laisse ses icônes nues : le trait dessous suffit à dire laquelle est devant.
             if !mac {
                 rr(
@@ -398,7 +401,7 @@ impl Dock {
                 for j in 0..m {
                     p.circle_filled(
                         pos2(
-                            c.x + (j as f32 - (m - 1) as f32 / 2.0) * 5.0,
+                            c.x + push + (j as f32 - (m - 1) as f32 / 2.0) * 5.0,
                             r.bottom() - 4.0,
                         ),
                         if calls { 2.2 } else { 1.7 },
@@ -408,7 +411,7 @@ impl Dock {
             }
             let b = cx.v.badge(it).cloned().unwrap_or_default();
             if b.show_progress {
-                let q = Rect::from_center_size(pos2(c.x, r.bottom() - 4.0), vec2(24.0, 3.0));
+                let q = Rect::from_center_size(pos2(c.x + push, r.bottom() - 4.0), vec2(24.0, 3.0));
                 rr(p, q, FULL, t.bg);
                 // Une application peut envoyer NaN, que `clamp` laisserait passer.
                 let prog = if b.progress.is_nan() {

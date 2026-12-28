@@ -5224,6 +5224,48 @@ mod essais {
             b.images(30, vec![egui::Event::PointerMoved(pos2(800.0, 450.0))]);
         }
     }
+    /// Îlots flottants : décollés du bord, séparés, vivants sous la souris, et parfaitement immobiles ensuite.
+    #[test]
+    fn ilots_flottants() {
+        let mut b = Banc::au_calme();
+        {
+            let mut d = b.s.get();
+            d.cfg.wear(Style::Pro);
+            d.stats.effort = Some([4, 6]);
+        }
+        b.images(120, vec![]);
+        let at = [Slot::Dock, Slot::Pill, Slot::Status].map(|i| b.shell.seen(i));
+        assert!(
+            at.iter()
+                .all(|r| r.bottom() < b.shell.high - 6.0 && r.left() > 6.0)
+        );
+        assert!(at[0].right() + 12.0 < at[1].left() && at[1].right() + 12.0 < at[2].left());
+        assert!(b.shell.strips().is_empty());
+        assert!(b.shell.pieces.status.x_of("effort").is_some());
+        let m = b.icone("a");
+        let zoom = |b: &Banc| {
+            b.shell
+                .pieces
+                .dock
+                .anim
+                .values()
+                .map(|a| a.zoom.x)
+                .fold(0.0, f32::max)
+        };
+        let mut top = 0.0f32;
+        b.image(vec![egui::Event::PointerMoved(m)]);
+        for _ in 0..60 {
+            b.image(vec![]);
+            top = top.max(zoom(&b));
+        }
+        // Elle dépasse à peine sa taille, puis s'y pose.
+        assert!((101.0..125.0).contains(&top), "{top}");
+        assert!((zoom(&b) - 100.0).abs() < 3.0, "{}", zoom(&b));
+        assert!(b.shell.body[Slot::Dock].breath.x > 0.9);
+        b.images(120, vec![egui::Event::PointerGone]);
+        assert!(zoom(&b) == 0.0 && b.shell.body[Slot::Dock].breath.x == 0.0);
+        assert!(b.next > 0.5, "la barre se rendort");
+    }
     /// En deux barres, l'aperçu d'un bouton du haut sort du haut, et s'efface seul quand la souris s'en va.
     #[test]
     fn apercu_du_bon_bord() {
