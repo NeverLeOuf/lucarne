@@ -45,5 +45,15 @@ Barre, recherche et outils de bureau en un seul binaire Rust, pour Linux (KDE Pl
   - Windows (vérification depuis Linux) : `cargo check --target x86_64-pc-windows-gnu`. Le binaire qui en sort plante sur un vrai Windows : celui distribué est compilé par GitHub en `x86_64-pc-windows-msvc`.
   - Publication : incrémenter `version` dans `Cargo.toml` ; la fusion dans `main` fabrique et publie l'AppImage et le setup (`.github/workflows/version.yml`).
 
+## 6. Orchestration des agents
+- **Claude est l'orchestrateur principal du dépôt** : il décide, écrit le code, valide et publie.
+- **Délégation à Antigravity** : dès que Claude a besoin d'une de ces sous-tâches, il la confie à Antigravity au lieu de la faire lui-même :
+  - recherche web ;
+  - analyse de la concurrence ;
+  - relecture de son code.
+- **Comment** : `delegate_task` vers le fournisseur `antigravity` dans T3 Code ; ailleurs, `agy -p "<consigne>"` en ligne de commande. Donner une consigne autonome (contexte, fichiers ou diff, réponse attendue) et demander un compte rendu sans modification de fichiers.
+- **Au retour** : vérifier les points importants, synthétiser, puis agir. Si Antigravity est indisponible, le dire à l'utilisateur.
+- **Antigravity, ou tout agent qui reçoit une sous-tâche** : la faire soi-même et rendre le résultat, sans la déléguer à nouveau.
+
 ## État de test
 Linux essayé pour de vrai ; Windows : ouverture et setup essayés par GitHub (`packaging/essai-setup.ps1`), jamais sur un vrai PC. Le cloud n'a ni KDE ni carte graphique : y vérifier compilation et tests, puis laisser les essais visuels et la mesure de consommation au PC.
