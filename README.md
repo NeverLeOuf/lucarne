@@ -233,7 +233,10 @@ Réglages, « Style de barre », pour ne rien régler soi-même. Chaque style es
 - **Lucarne** (d'origine) : grandes icônes en bas, l'heure et ta journée dans l'encoche, qui s'écarte devant une fenêtre. Verre liquide, animations vives. Si tu avais l'ancien style d'origine (« Signature Smooth »), ta barre ne bouge pas.
 - **Productivité Pro** : un bouton titré par fenêtre à gauche ; en haut, mesures du PC, puis fichiers, outils, raccourcis (« ? »), réseau, Bluetooth, son et batterie. Compacte, animations brèves.
 - **Façon Mac** : nom et menus de l'application en haut à gauche, encoche au centre, boutons à droite, dock en bas.
-- **Minimaliste** : rien à l'écran, chaque bord fait venir sa barre.
+- **Minimaliste** : presque rien, et tout s'écarte devant une fenêtre.
+
+Chaque style apporte aussi sa règle de visibilité : des modules posés en haut y restent toujours visibles, un style épuré s'efface. Choisir de nouveau
+le style en place remet la sienne.
 
 Ce que tu changes ensuite est affaire de goût et te suit de l'un à l'autre : densité, boutons, titres, place des applications, fond, forme de l'encoche,
 matière, animations. Les réglages disent lesquels (« Avec tes choix : densité, boutons ») et « Remettre d'origine » les oublie. Si le bord de l'écran
@@ -249,16 +252,16 @@ Fond en îlots séparés, ou en barre pleine d'un bord à l'autre. Choisir une d
 barre du système ; revenir en haut la remet. **Meta+Ctrl+B** cache tout, jusqu'au prochain Meta+Ctrl+B ; le bord
 rappelle alors les barres un instant.
 
-## Google Agenda et autres agendas
+## Google Agenda, iCloud et autres agendas
 
-Réglages, Avancé, Données, « Agendas en ligne », ou le bouton du calendrier quand rien n'est branché :
+Le calendrier vide, ou Réglages, Avancé, Données, « Agendas en ligne », guident en deux lignes, avec un bouton qui ouvre la bonne page :
 
-1. « Ouvrir la page » mène aux paramètres de Google Agenda. Choisis ton agenda dans la colonne de gauche, puis « Intégrer l'agenda ».
-2. Copie l'« Adresse secrète au format iCal ».
-3. Colle-la dans Lucarne, « Ajouter ».
+- **Google Calendar** : Paramètres, ton agenda, « Adresse secrète au format iCal ».
+- **Apple iCloud** : bouton à droite du calendrier, « Calendrier public », « Copier le lien ». Qui a ce lien peut lire ce calendrier.
 
-iCloud, Outlook, Nextcloud et les autres : pareil avec leur lien iCal (`webcal://` ou `.ics`). Chaque agenda a sa couleur, se masque
-ou se retire. Les rendez-vous apparaissent dans le calendrier, l'encoche et la pilule une demi-heure avant, même sans connexion.
+Colle l'adresse dans Lucarne, « Ajouter ». Plusieurs agendas se fusionnent, chacun avec sa couleur et le nom que tu lui donnes.
+
+Outlook, Nextcloud et les autres : pareil avec leur lien iCal (`webcal://` ou `.ics`). Chaque agenda se masque ou se retire. Les rendez-vous apparaissent dans le calendrier, l'encoche et la pilule une demi-heure avant, même sans connexion.
 Sans agenda, rien ne tourne ; avec, une lecture tous les quarts d'heure, sans travail si rien n'a changé.
 
 ## Codes de connexion
@@ -267,9 +270,12 @@ Le coffre calcule les codes à 6 chiffres de la connexion en deux étapes, à la
 
 - **Ajouter un compte** : sur le site, devant le QR code, choisis « Saisir la clé à la main » et colle-la avec le nom du site. Un lien `otpauth://` marche
   aussi et remplit tout seul. Le site demande ensuite un code : il est déjà affiché.
+- **Importer tous ses comptes d'un coup** : « Importer depuis Google Authenticator / Authy ». Sur le téléphone : menu ≡, « Transférer des comptes »,
+  « Exporter », puis montre le QR code à la webcam (Linux, avec ffmpeg), ou donne une capture. Les fichiers `.json` et `.txt` de 2FAS, Aegis, Bitwarden,
+  Proton Pass et les listes de liens `otpauth://` marchent aussi, s'ils ne sont pas chiffrés. Les comptes déjà présents ne sont pas doublés.
 - **Scanner un QR** : encadre le QR code affiché à l'écran, le compte s'ajoute tout seul. Sous Linux, il faut Spectacle ou grim. L'image est effacée aussitôt.
-- **Codes par e-mail** : relie une boîte Gmail, Outlook, iCloud ou IMAP avec un mot de passe d'application, gardé dans le trousseau. Lucarne lit les cinq
-  derniers messages à l'ouverture du coffre, sans rien marquer comme lu.
+- **Codes par e-mail** : relie une boîte Gmail, iCloud ou IMAP avec un mot de passe d'application, gardé dans le trousseau. Lucarne lit les cinq
+  derniers messages à l'ouverture du coffre, sans rien marquer comme lu. Outlook ne l'accepte plus depuis septembre 2024 : fais suivre ses messages vers une autre boîte.
 - **Lien `otpauth://` copié** : l'encoche propose « Ajouter au coffre », un clic suffit ; le presse-papiers de Lucarne aussi (Ctrl+D). Ce lien n'entre jamais
   dans l'historique et Lucarne l'oublie après deux minutes. Il faut que l'historique du presse-papiers soit allumé : sinon Lucarne ne lit pas les copies.
 - **À la connexion** : quand le titre de la fenêtre parle de connexion et nomme un de tes sites, l'encoche montre le code deux minutes au plus. Un clic
@@ -316,7 +322,7 @@ Trois comportements devant une application :
 - Devant un navigateur, dont les onglets touchent le bord, seul le milieu du bord appelle la barre, en poussant
   environ une demi-seconde. Aucun clic n'est pris aux onglets. Les alertes s'affichent plus bas. Réglage : « Bord de l'écran ».
 - **Cachée** : seulement au bord de l'écran.
-- **Toujours** : toujours visible, les fenêtres s'arrêtent dessous.
+- **Toujours** : toujours visible, en bas comme en haut ; les fenêtres s'arrêtent à son bord. Passer de l'un à l'autre redimensionne aussitôt les fenêtres agrandies.
 
 Les réglages vivent dans `~/.config/lucarne/config.json` (`%APPDATA%\lucarne` sous Windows), modifiable à la main pendant que la barre
 tourne. Une valeur que Lucarne ne comprend pas ne fait perdre que ce réglage-là. La barre et les outils peuvent y écrire en même temps :
@@ -368,6 +374,18 @@ Réglages, Avancé, Apparence, « Jour et nuit, sur tout le bureau » : chacun s
 « Tout suivre le soleil » règle les trois d'un coup. C'est Plasma qui fait le travail, avec ses propres horaires : rien ne tourne
 dans Lucarne, et tout se retrouve dans les réglages de KDE. « Remettre comme avant » rend le thème, les couleurs et le fond
 d'origine, notés dans `~/.local/share/lucarne/jour-nuit.json` avant le premier changement.
+
+### Police
+
+Réglages, Avancé, Apparence, « Police », ou Alt+Espace puis `/police` : Inter, celle du système, Geist, Plus Jakarta Sans, IBM Plex Sans, et toutes celles
+installées sur le PC. Chacune s'écrit avec ses propres lettres. La survoler, ou s'y arrêter aux flèches, habille toute la barre ; un clic ou Entrée la garde, partir
+sans choisir rend la tienne. Quelle que soit la police, les chiffres gardent tous la même largeur et les lignes la même hauteur : rien ne saute.
+
+### Sons
+
+Les sons sont calculés en mémoire, sans fichier ni lecteur : un cran feutré de 12 ms sous les curseurs, muet quand de la musique joue, et des notes graves
+pour les notifications, les codes et la fin du minuteur. Réglages, Avancé, Apparence, « Sons » : **Soie** (rond), **Tactile** (boisé) ou **Silencieux**, et leur volume.
+La sortie audio s'ouvre au premier son et se referme une seconde et demie après le dernier.
 
 ### Animations
 
@@ -543,6 +561,14 @@ ou un jeton gardé en clair dans `~/.config/lucarne/github.json`, lisible par to
 
 ## Limites connues
 
+- Polices (0.20.0) : essayées par tests et captures sous Linux, y compris avec des polices du PC ; Windows compilé seulement. Une police sans certains signes les
+  emprunte à Inter.
+- Sons (0.20.0) : mesurés sur une vraie sortie PipeWire (sans clic au départ ni à la fin), pas encore jugés à l'oreille. Windows (WASAPI) : compilé, jamais entendu.
+- Import des codes (0.20.0) : essayé avec des exports fabriqués, jamais avec un vrai téléphone. Authy n'a pas d'export : ses comptes se refont un par un. La webcam
+  demande Linux et ffmpeg, et n'a été essayée qu'avec une image fixe. Un export chiffré est refusé avec le mode d'emploi, et le zip de Proton est à décompresser. Un QR code très
+  dense photographié flou peut ne pas se lire : exporte moins de comptes à la fois.
+- Agendas et téléphone guidés (0.20.0) : vérifiés par tests et captures, sans vrai compte ni vrai téléphone. Les SMS d'un iPhone n'arrivent pas : iOS ne les transmet à personne.
+- Visibilité et place réservée (0.20.0) : les passages entre Toujours, Auto et Cachée sont mesurés dans un vrai KWin sans écran ; Windows compilé seulement.
 - Lanceur (0.18.0) : vérifié par tests et rendus hors écran, pas encore installé ni essayé sur un vrai KDE ou un vrai Windows. L'échange de la touche Meta avec
   Plasma est essayé avec le vrai service de raccourcis de KDE (version 5) et un faux Plasma, sans presser la touche ; sous Windows, compilé seulement. Les applications récentes sont celles ouvertes depuis Lucarne. Les fichiers viennent de la liste partagée du bureau : une application qui n'y écrit pas n'y
   paraît pas. Redémarrer et Éteindre demandent Plasma sous Linux.
@@ -727,4 +753,4 @@ Plusieurs idées (barre qui sort depuis la souris, îlots qui se penchent vers e
 
 L'idée du menu des applications dans la barre vient de [Lickintosh](https://github.com/kelian-4/lickintosh), sans code repris.
 
-Polices : Inter (OFL, modifiée : ses chiffres de largeur fixe servent d'office) et Phosphor (MIT). Noms des émojis : Emojibase (MIT), licences dans `assets/`.
+Polices : Inter (OFL, modifiée : ses chiffres de largeur fixe servent d'office), Geist, Plus Jakarta Sans et IBM Plex Sans (OFL) et Phosphor (MIT). Noms des émojis : Emojibase (MIT), licences dans `assets/`.

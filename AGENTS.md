@@ -16,7 +16,7 @@ Barre, recherche et outils de bureau en un seul binaire Rust, pour Linux (KDE Pl
 - **Linux (KDE Plasma 6 Wayland)** : support obligatoire du scaling fractionnaire (125 %, 150 %) via `wp-fractional-scale-v1` / `wp-viewporter`.
 - **Windows 11** : transparence DWM en Premultiplied Alpha sans halo noir autour des arrondis, et événements Win32/WinRT sans polling agressif.
 - **Ergonomie bureau** :
-  - La barre ne réserve pas le haut de l'écran et ne gêne pas les onglets des navigateurs.
+  - La barre ne réserve le haut de l'écran qu'en « Toujours visible » ; sinon elle ne gêne pas les onglets des navigateurs.
   - Clavier AZERTY : `Meta+1` est en fait `Meta+&`.
   - Bureaux virtuels : garder simple.
 
