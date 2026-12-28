@@ -242,6 +242,17 @@ pub fn demo(what: &str) -> Share {
             ]
         }
     }
+    if what == "recu" {
+        let f = std::env::temp_dir().join("Plage.jpg");
+        x.jobs = vec![job(
+            1,
+            false,
+            &f.to_string_lossy(),
+            3_200_000,
+            3_200_000,
+            Stage::Done,
+        )]
+    }
     if matches!(what, "envoi" | "transfert") {
         x.jobs = vec![
             job(

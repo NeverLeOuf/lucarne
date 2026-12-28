@@ -4,6 +4,7 @@ use crate::share::{self, Job, Kind, Net, Offer, Share, Stage, Way};
 
 const HEAD: f32 = 48.0;
 const ROW: f32 = 48.0;
+const PHOTO: f32 = 152.0; // la photo qui vient d'arriver, et l'espace sous elle
 const TITLE: f32 = 32.0;
 /// Ouvert tout seul, il s'en va de même, un moment après la fin.
 const STAY: f64 = 8.0;
@@ -243,12 +244,17 @@ impl Phone {
             }
         }
     }
-    fn job(&self, ui: &mut Ui, r: Rect, j: &Job, cx: &mut Cx) {
+    fn job(&self, ui: &mut Ui, r: Rect, j: &Job, big: bool, cx: &mut Cx) {
         let t = cx.t;
         let p = ui.painter().clone();
         // Un fichier arrivé se tire tel quel vers une conversation, un dossier, un montage.
         if !j.out && j.stage == Stage::Done && !j.files.is_empty() {
-            let grip = r.with_max_x(r.right() - 96.0);
+            // Au-dessus de la ligne, la photo se prend tout entière ; sur la ligne, les boutons restent libres.
+            let grip = if big {
+                r.with_max_y(r.top() + PHOTO)
+            } else {
+                r.with_max_x(r.right() - 176.0)
+            };
             let resp = ui.interact(grip, ui.scope_id().with(("tirer", j.id)), Sense::click());
             rr(
                 &p,
@@ -261,11 +267,24 @@ impl Phone {
             resp.on_hover_cursor(CursorIcon::Grab)
                 .on_hover_text("Glisse-le vers une autre application");
         }
-        let c = pos2(r.left() + 24.0, r.center().y);
         let one = j.files.first().filter(|_| !j.out && j.stage == Stage::Done);
-        let thumb = one
-            .filter(|f| picture(f))
-            .and_then(|f| cx.img.get(&format!("grand:{}", f.display()), 96));
+        let mut thumb = one.filter(|f| picture(f) && !cx.v.veil).and_then(|f| {
+            cx.img.get(
+                &format!("grand:{}", f.display()),
+                if big { 640 } else { 96 },
+            )
+        });
+        let mut r = r;
+        if big {
+            let q = Rect::from_min_max(r.min, pos2(r.right(), r.top() + PHOTO - 8.0))
+                .shrink2(vec2(8.0, 0.0));
+            rr(&p, q, R_CARD, t.raised);
+            if let Some(x) = thumb.take() {
+                cover(&p, q, R_CARD, &x, ui.opacity())
+            }
+            r.min.y += PHOTO
+        }
+        let c = pos2(r.left() + 24.0, r.center().y);
         if let Some(x) = &thumb {
             cover(
                 &p,
@@ -335,6 +354,14 @@ impl Phone {
             };
             if button(&mut u, "", label, false, &t).clicked() {
                 cx.s.act(a)
+            }
+            if button(&mut u, "", "Copier", false, &t).clicked() {
+                cx.s.act(if j.files.len() == 1 && picture(f) {
+                    Action::CopyImage(f.clone())
+                } else {
+                    Action::CopyFiles(j.files.clone())
+                });
+                cx.s.toast("Copié, prêt à coller")
             }
         }
         let (x, w) = (r.left() + 52.0, u.min_rect().left() - r.left() - 64.0);
@@ -588,6 +615,13 @@ impl Phone {
         }
     }
 }
+/// La photo à montrer en grand : la dernière reçue, seule, et jamais pendant un partage d'écran.
+fn shown(x: &Share, cx: &Look) -> Option<u64> {
+    let j = Phone::jobs(x)
+        .iter()
+        .find(|j| !j.out && j.stage == Stage::Done)?;
+    (!cx.v.veil && x.offer.is_none() && matches!(&j.files[..], [f] if picture(f))).then_some(j.id)
+}
 impl Panel for Phone {
     fn size(&self, cx: &Look) -> Vec2 {
         let x = &cx.v.share;
@@ -596,6 +630,9 @@ impl Panel for Phone {
             h += Self::offer_h(o)
         }
         h += Self::jobs(x).len() as f32 * ROW;
+        if shown(x, cx).is_some() {
+            h += PHOTO
+        }
         if x.offer.is_none() {
             h += if x.peers.is_empty() {
                 268.0
@@ -691,8 +728,10 @@ impl Panel for Phone {
             y += h
         }
         for j in Self::jobs(&x) {
-            self.job(ui, Rect::from_min_size(pos2(l, y), vec2(w, ROW)), j, cx);
-            y += ROW
+            let big = shown(&x, cx) == Some(j.id);
+            let h = if big { ROW + PHOTO } else { ROW };
+            self.job(ui, Rect::from_min_size(pos2(l, y), vec2(w, h)), j, big, cx);
+            y += h
         }
         if x.offer.is_some() {
             return;

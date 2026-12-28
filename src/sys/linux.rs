@@ -2508,6 +2508,14 @@ pub fn refresh_autostart() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// À lancer contre un faux NetworkManager, jamais contre le vrai : il lit une clé.
+    #[test]
+    #[ignore]
+    fn wifi_simule() {
+        let w = wifi().map(|w| (w.name.clone(), w.key.show().to_owned(), w.wep, w.hidden));
+        let want = ("Maison été".to_owned(), "clé;1234".to_owned(), false, true);
+        assert_eq!(w, Ok(want));
+    }
     #[test]
     fn fond_que_le_verre_peut_dessiner() {
         let w = |p: &str, i: &str, m: &str| [p, i, m].map(String::from);

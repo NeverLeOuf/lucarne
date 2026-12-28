@@ -68,7 +68,7 @@ impl Panel for Net {
             &p,
             pos2(l + 40.0, r.top() + 44.0),
             Align2::LEFT_CENTER,
-            &label,
+            label.strip_prefix("Wi-Fi : ").unwrap_or(&label),
             regular(12.0),
             t.dim,
             w - 48.0,

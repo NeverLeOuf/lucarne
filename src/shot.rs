@@ -379,7 +379,17 @@ pub fn run(args: &[String]) -> Result<(), String> {
     }
     // « --vu » : quelqu'un reçoit l'écran. « bluetooth:arret » : la puce sans son service.
     if args.iter().any(|a| a == "--vu") {
-        s.get().status.seen_by = vec!["obs".into()]
+        let mut d = s.get();
+        d.status.seen_by = vec!["obs".into()];
+        d.notifs = ["Banque", "Camille", "Livraison"]
+            .map(|n| state::Notif {
+                title: n.into(),
+                body: "Un contenu privé".into(),
+                at: chrono::Local::now(),
+                code: None,
+            })
+            .into();
+        d.notif_seq = 3
     }
     if name == "bluetooth" && arg == "arret" {
         let mut d = s.get();

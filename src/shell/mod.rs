@@ -462,7 +462,8 @@ impl Shell {
     #[cfg(target_os = "linux")]
     /// Zones qui reçoivent la souris ; plein écran quand un panneau attend un clic extérieur.
     pub fn regions(&self) -> Vec<Rect> {
-        if self.modal() {
+        // Un fichier qu'on emporte doit pouvoir se lâcher à côté du panneau, même épinglé.
+        if self.modal() && !self.v.drag.mine {
             return vec![Rect::from_min_size(Pos2::ZERO, vec2(16000.0, 16000.0))];
         }
         let mut v: Vec<Rect> = Slot::ALL
@@ -4764,6 +4765,17 @@ mod essais {
         assert!(b.s.get().drag.out.is_empty());
         b.images(3, vec![egui::Event::PointerMoved(at + vec2(0.0, 30.0))]);
         assert_eq!(b.s.get().drag.out, [std::path::PathBuf::from("/tmp/a.txt")]);
+        // Épinglé, le panneau retient tout l'écran ; pas pendant qu'on emporte un fichier ailleurs.
+        let bas = |b: &Banc| {
+            b.shell
+                .regions()
+                .iter()
+                .any(|r| r.contains(pos2(800.0, 700.0)))
+        };
+        assert!(bas(&b));
+        b.s.get().drag.mine = true;
+        b.images(2, vec![]);
+        assert!(!bas(&b));
     }
     /// Écran partagé : le masque tombe tout seul, « Montrer quand même » ne vaut que pour ceux qui regardaient.
     #[test]
