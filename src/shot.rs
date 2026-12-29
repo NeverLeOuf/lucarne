@@ -326,6 +326,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
                 code: None,
                 mail: None,
                 app: String::new(),
+                link: None,
             })
             .collect()
     }
@@ -420,6 +421,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
                     code: None,
                     mail: Some(crate::codes::Mail::App("thunderbird".into())),
                     app: String::new(),
+                    link: None,
                 },
             )
         }
@@ -466,6 +468,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
                 code: None,
                 mail: None,
                 app: String::new(),
+                link: None,
             })
             .into();
         d.notif_seq = 3
@@ -514,6 +517,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
             code: Some("482913".into()),
             mail: None,
             app: String::new(),
+            link: None,
         });
         d.notif_seq = 1
     }

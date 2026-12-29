@@ -68,7 +68,7 @@ fn sender<'a>(v: &'a View, app: &str) -> Option<&'a Win> {
 enum Goal {
     Agent(String),
     Mail(crate::codes::Mail),
-    Win(String),
+    Win(String, Option<Origin>),
 }
 impl Shell {
     fn awaits(&self) -> Option<(DateTime<Local>, Goal)> {
@@ -79,8 +79,16 @@ impl Shell {
             if let Some(m) = &n.mail {
                 return (n.at > self.way.last("mail")).then(|| (n.at, Goal::Mail(m.clone())));
             }
+            if n.link.as_ref().is_some_and(|l| l.done) {
+                return None;
+            }
             let w = sender(v, &n.app)?;
-            (!w.active && n.at > self.way.last(&w.app)).then(|| (n.at, Goal::Win(w.id.clone())))
+            // Le navigateur devant ne montre pas forcément le bon onglet : seul le trajet compte.
+            let news = match n.link.as_ref().filter(|l| !l.site.is_empty()) {
+                Some(_) => n.at > self.way.last("onglet"),
+                None => !w.active && n.at > self.way.last(&w.app),
+            };
+            news.then(|| (n.at, Goal::Win(w.id.clone(), n.link.clone())))
         });
         match (agent, note) {
             // Une question bloque quelqu'un : elle passe devant. Sinon, le plus récent.
@@ -110,14 +118,23 @@ impl Shell {
             if let Goal::Agent(id) = g {
                 return self.lend(|p, cx| p.pill.seen.go(&id, cx));
             }
-            self.way.leave(&front);
+            // D'un onglet à l'autre, on ne quitte pas sa fenêtre : la prochaine qui passe devant n'est pas l'arrivée.
+            if !matches!(&g, Goal::Win(id, _) if *id == front) {
+                self.way.leave(&front);
+            }
             match g {
                 Goal::Agent(_) => {}
                 Goal::Mail(m) => {
                     self.way.read.insert("mail".into(), Local::now());
                     crate::codes::open(&self.s, &m)
                 }
-                Goal::Win(id) => self.s.act(Action::Focus(id)),
+                Goal::Win(id, None) => self.s.act(Action::Focus(id)),
+                Goal::Win(id, Some(l)) => {
+                    if !l.site.is_empty() {
+                        self.way.read.insert("onglet".into(), Local::now());
+                    }
+                    self.s.act(Action::Visit(id, l))
+                }
             }
             self.pieces.pill.heard();
             return self.set_open(Open::None);

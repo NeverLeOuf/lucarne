@@ -79,6 +79,11 @@ calculs se font sur le PC ; seuls les cours des monnaies viennent d'Internet.
 la fenêtre que tu avais quittée, et refait le trajet tant que rien de neuf n'attend. Limites : pour un message, l'application s'ouvre, pas la conversation précise ; une application réduite à son icône
 n'a pas de fenêtre où aller.
 
+**Jusqu'au bon onglet** (KDE). Si le message vient d'une page Web, Meta+Entrée mène à son onglet, même quand le navigateur est déjà devant. Tant que la bulle est à l'écran, rien à installer : Lucarne la clique pour toi. Ensuite, le navigateur l'a oubliée : l'onglet se
+retrouve avec l'extension de KDE, [Plasma Integration](https://chromewebstore.google.com/detail/plasma-integration/cimiefiiaegbelhefglklhhakcgmhkai) (paquet `plasma-browser-integration`). Sans elle, Lucarne ramène le navigateur et nomme le site. Elle sert aussi à retrouver l'onglet de T3 Code.
+
+Limites : la même touche ne ramène pas à l'onglet d'avant dans la même fenêtre ; Firefox ne dit pas quel site a écrit, donc seule la bulle encore à l'écran y mène ; Windows ramène la fenêtre, pas l'onglet.
+
 **Le téléchargement dans la main.** Un fichier qui finit d'arriver dans Téléchargements reste dix secondes dans l'encoche, et tant que la souris est dessus. Glisse-le dans une conversation, ou clique :
 « Ouvrir », « Extraire » pour une archive (dans un dossier neuf à côté, sans rien remplacer), « Voir le dossier » pour un programme ou plusieurs fichiers. Devant un plein écran, il attend jusqu'à trois minutes.
 Limites : une archive protégée par un mot de passe ne s'extrait pas d'ici ; rien ne s'affiche si ton dossier Téléchargements est ton dossier personnel ; sous Windows, seuls les téléchargements des
@@ -182,7 +187,7 @@ Pour les versions publiées, ce sont deux secrets du dépôt GitHub, aux mêmes 
 
 L'encoche suit Claude Code, Codex et Antigravity quand ils travaillent sur le PC : elle prévient quand l'un d'eux t'attend ou a fini, et un clic mène à son terminal. Aucune clé,
 aucun compte. Dans [T3 Code](https://github.com/pingdotgg/t3code), l'annonce dit « Livrable prêt dans T3 Code » ou « En attente de validation », avec un son, même barre cachée ; un clic ramène la fenêtre
-où il est déjà ouvert, sans jamais en ouvrir une autre. Si son onglet est derrière un autre, Lucarne ramène le navigateur et te le dit : elle ne change pas d'onglet à ta place. Rien n'est lu de tes conversations. Sous Linux, un agent que Lucarne ne connaît pas y est suivi aussi, sans détail : « À toi dans T3 Code ».
+où il est déjà ouvert, sans jamais en ouvrir une autre. Si son onglet est derrière un autre, Lucarne ramène le navigateur et te le dit : sans l'extension de KDE, elle ne change pas d'onglet à ta place. Rien n'est lu de tes conversations. Sous Linux, un agent que Lucarne ne connaît pas y est suivi aussi, sans détail : « À toi dans T3 Code ».
 Quand Claude Code demande un accord dans T3 Code, clique sur l'annonce : tu lis la commande entière, puis « Autoriser » ou « Refuser ». T3 Code garde sa propre demande, et la première réponse vaut.
 Une demande trop longue pour être lue en entier se règle dans T3 Code. Un fil réglé sur l'accès complet ne demande jamais rien.
 À allumer dans les réglages, « Agents IA » : quelques lignes s'ajoutent aux réglages de l'agent, et repartent quand tu coupes.
@@ -218,6 +223,8 @@ L'encoche garde ce qui se passe maintenant et ses trois onglets.
 - La liste des noms de fichiers, sans leur contenu, est gardée dans `~/.cache/lucarne`.
 
 ## Limites connues
+
+**0.31.0** (Meta+Entrée mène au bon onglet) : pas encore publiée. Essayée avec un vrai Helium, un vrai KWin et l'extension de KDE (`packaging/essai-onglet.sh`), dans une session à part ; jamais avec Firefox. Windows : compilé seulement.
 
 **0.30.2** (les liens vers une image deviennent l'image) : pas encore publiée. Essayée sur de vrais sites ; Windows : compilé seulement.
 

@@ -540,6 +540,16 @@ pub struct Notif {
     pub code: Option<String>,
     pub app: String,                      // qui l'envoie
     pub mail: Option<crate::codes::Mail>, // elle annonce un code sans le montrer : où le lire
+    pub link: Option<Origin>,
+}
+/// Ce que le bureau sait d'une notification affichée : de quoi la cliquer à la place de la personne.
+#[derive(PartialEq, Clone, Debug, Default)]
+pub struct Origin {
+    pub call: u64,    // l'appel qui l'a posée : son numéro arrive ensuite
+    pub id: u32,      // 0 : le bureau ne l'a pas encore numérotée, ou l'application l'a oubliée
+    pub click: bool,  // un clic mène quelque part
+    pub site: String, // celui de l'onglet qui l'envoie, si c'est un navigateur
+    pub done: bool,   // déjà cliquée ou refermée
 }
 #[derive(Clone, Debug, PartialEq)]
 pub struct App {
@@ -695,6 +705,7 @@ pub enum Action {
     Bluetooth(bool),
     Brightness(f32),
     Focus(String),
+    Visit(String, Origin), // la fenêtre, et ce qui y mène au bon endroit
     CloseWin(String),
     Minimize(String),
     StreamVolume(Vec<String>, f32),

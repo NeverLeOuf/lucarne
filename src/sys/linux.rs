@@ -1287,18 +1287,55 @@ fn media_loop(s: &S) {
 // ---------- notifications (lecture seule, sur ce PC) ----------
 fn notif_loop(s: &S) -> zbus::Result<()> {
     let c = Connection::session()?;
-    let rule = "type='method_call',interface='org.freedesktop.Notifications',member='Notify'";
+    // L'appel ne porte pas de numéro : il est dans la réponse. Les signaux disent ce qui s'est refermé.
+    let rules = [
+        "type='method_call',interface='org.freedesktop.Notifications',member='Notify'",
+        "type='method_return',sender='org.freedesktop.Notifications'",
+        "type='signal',interface='org.freedesktop.Notifications'",
+    ];
     c.call_method(
         Some("org.freedesktop.DBus"),
         "/org/freedesktop/DBus",
         Some("org.freedesktop.DBus.Monitoring"),
         "BecomeMonitor",
-        &(&[rule][..], 0u32),
+        &(&rules[..], 0u32),
     )?;
+    let mut calls = 0;
+    // Qui attend son numéro : l'appelant, son message, notre compte.
+    let mut asked: std::collections::VecDeque<(String, u32, u64)> = Default::default();
     for m in MessageIterator::from(c) {
         let Ok(m) = m else { continue };
-        if m.header().member().is_none_or(|x| x.as_str() != "Notify") {
+        let h = m.header();
+        if let Some(to) = h.reply_serial() {
+            let who = h.destination().map(|d| d.to_string()).unwrap_or_default();
+            if let Some(i) = asked.iter().position(|a| a.1 == to.get() && a.0 == who)
+                && let Some((_, _, call)) = asked.remove(i)
+                && let Ok(id) = m.body().deserialize::<u32>()
+            {
+                linked(s, |l| l.call == call, |l| l.id = id)
+            }
             continue;
+        }
+        match h.member().map(|x| x.as_str()) {
+            Some("Notify") => {}
+            Some("ActionInvoked") => {
+                if let Ok((id, _)) = m.body().deserialize::<(u32, String)>() {
+                    linked(s, |l| l.id == id, |l| l.done = true)
+                }
+                continue;
+            }
+            Some("NotificationClosed") => {
+                // 1 : la bulle s'en est allée toute seule. Sinon la personne ou l'application l'a refermée : c'est vu.
+                if let Ok((id, why)) = m.body().deserialize::<(u32, u32)>() {
+                    linked(
+                        s,
+                        |l| l.id == id,
+                        |l| (l.id, l.done) = (0, l.done || why != 1),
+                    )
+                }
+                continue;
+            }
+            _ => continue,
         }
         type N = (
             String,
@@ -1310,8 +1347,25 @@ fn notif_loop(s: &S) -> zbus::Result<()> {
             HashMap<String, OwnedValue>,
             i32,
         );
-        let Ok((app, _, _, title, body, _, hints, _)) = m.body().deserialize::<N>() else {
+        let Ok((app, old, _, title, body, acts, hints, _)) = m.body().deserialize::<N>() else {
             continue;
+        };
+        calls += 1;
+        // Remplacée : son numéro passe à la nouvelle.
+        if old != 0 {
+            linked(s, |l| l.id == old, |l| (l.id, l.done) = (0, true))
+        }
+        asked.push_back((
+            h.sender().map(|x| x.to_string()).unwrap_or_default(),
+            m.primary_header().serial_num().get(),
+            calls,
+        ));
+        asked.truncate(asked.len().min(32));
+        let link = Origin {
+            call: calls,
+            click: acts.iter().step_by(2).any(|a| a == "default"),
+            site: site(&body),
+            ..Default::default()
         };
         let (title, body) = (strip_tags(&title), strip_tags(&body));
         let title = if title.is_empty() && body.is_empty() {
@@ -1324,9 +1378,128 @@ fn notif_loop(s: &S) -> zbus::Result<()> {
             .and_then(|v| <&str>::try_from(v).ok())
             .filter(|x| !x.is_empty())
             .unwrap_or(&app);
-        super::notified(s, &app, id, title, body);
+        super::notified(s, &app, id, title, body, Some(link));
     }
     Ok(())
+}
+fn linked(s: &S, which: impl Fn(&Origin) -> bool, f: impl Fn(&mut Origin)) {
+    s.update(|d| {
+        let mut l = d.notifs.iter_mut().filter_map(|n| n.link.as_mut());
+        l.find(|l| which(l)).map(f).is_some()
+    })
+}
+/// Le site d'où vient la notification d'un navigateur : Chromium et ses cousins commencent par un lien vers lui.
+fn site(body: &str) -> String {
+    body.trim_start()
+        .strip_prefix("<a href=\"")
+        .and_then(|b| b.split('"').next()?.split_once("://"))
+        .map(|(_, r)| r.split('/').next().unwrap_or_default().to_owned())
+        .unwrap_or_default()
+}
+/// Clique la notification à la place de la personne : l'application ouvre elle-même le bon onglet, la bonne conversation.
+fn click(id: u32) -> bool {
+    session().is_some_and(|c| {
+        c.call_method(
+            Some("org.freedesktop.Notifications"),
+            "/org/freedesktop/Notifications",
+            Some("org.kde.NotificationManager"),
+            "InvokeAction",
+            &(id, "default"),
+        )
+        .is_ok()
+    })
+}
+/// Montre l'onglet d'un navigateur, par l'extension « Plasma Integration » si elle y est. `what` : son site ou son titre ;
+/// `hint` : de quoi choisir entre deux onglets du même site.
+pub fn tab(what: &str, hint: &str) -> bool {
+    type Found = Vec<(
+        String,
+        String,
+        String,
+        i32,
+        f64,
+        HashMap<String, OwnedValue>,
+    )>;
+    let (Some(c), false) = (session(), what.is_empty()) else {
+        return false;
+    };
+    let Ok(names) = c.call_method(
+        Some("org.freedesktop.DBus"),
+        "/org/freedesktop/DBus",
+        Some("org.freedesktop.DBus"),
+        "ListNames",
+        &(),
+    ) else {
+        return false;
+    };
+    let names: Vec<String> = names.body().deserialize().unwrap_or_default();
+    // Un service par navigateur ouvert.
+    names
+        .iter()
+        .filter(|n| n.starts_with("org.kde.plasma.browser_integration"))
+        .any(|n| {
+            let ask = |m: &str, a: &[&str]| {
+                let on = Some("org.kde.krunner1");
+                match a {
+                    [a] => c.call_method(Some(n.as_str()), "/TabsRunner", on, m, &(a,)),
+                    _ => c.call_method(Some(n.as_str()), "/TabsRunner", on, m, &(a[0], a[1])),
+                }
+            };
+            // L'extension cherche le nom du site : le port se vérifie ensuite dans l'adresse.
+            let name = what.split(':').next().unwrap_or(what);
+            let found: Found = ask("Match", &[name])
+                .ok()
+                .and_then(|r| r.body().deserialize().ok())
+                .unwrap_or_default();
+            // Celui qui nomme l'auteur du message, sinon celui qui compte des messages non lus : « (2) Discord ».
+            let rank = |title: &str| {
+                (!hint.is_empty() && title.contains(hint)) as u8 * 2 + title.starts_with('(') as u8
+            };
+            found
+                .iter()
+                .filter(|x| {
+                    let at = x.5.get("subtext").and_then(|v| <&str>::try_from(v).ok());
+                    let host = at.and_then(|u| u.split_once("://")?.1.split('/').next());
+                    host == Some(what) || x.1.contains(what)
+                })
+                .rev()
+                .max_by(|a, b| rank(&a.1).cmp(&rank(&b.1)).then(a.4.total_cmp(&b.4)))
+                .is_some_and(|x| ask("Run", &[&x.0, ""]).is_ok())
+        })
+}
+/// Va à ce qui a prévenu : la conversation si l'application s'en souvient, son onglet si on le trouve, sinon sa fenêtre.
+fn visit(s: &S, win: String, l: Origin) {
+    let look = || -> Vec<(String, String)> {
+        let d = s.get();
+        let app = d.windows.iter().find(|w| w.id == win).map(|w| &w.app);
+        d.windows
+            .iter()
+            .filter(|w| Some(&w.app) == app)
+            .map(|w| (w.id.clone(), w.title.clone()))
+            .collect()
+    };
+    let was = look();
+    let who = s
+        .get()
+        .notifs
+        .iter()
+        .find(|n| n.link.as_ref().is_some_and(|x| x.call == l.call))
+        .map(|n| n.title.clone())
+        .unwrap_or_default();
+    let hit = l.id != 0 && l.click && click(l.id) || tab(&l.site, &who);
+    // L'onglet peut être dans une autre fenêtre du même programme : celle dont le titre vient de changer.
+    let mut to = None;
+    for _ in 0..if hit && was.len() > 1 { 12 } else { 0 } {
+        std::thread::sleep(Duration::from_millis(50));
+        to = look().into_iter().find(|w| !was.contains(w)).map(|w| w.0);
+        if to.is_some() {
+            break;
+        }
+    }
+    let _ = super::kwin::order(json!(["focus", to.unwrap_or(win)]));
+    if !hit && !l.site.is_empty() {
+        s.toast(format!("Le message vient de l'onglet {}", l.site))
+    }
 }
 pub(super) fn strip_tags(s: &str) -> String {
     let mut o = String::new();
@@ -1561,6 +1734,11 @@ pub fn act(s: &S, a: Action) -> Result<(), String> {
             .map_err(z)
         }
         Action::Focus(id) => super::kwin::order(json!(["focus", id])),
+        Action::Visit(id, l) => {
+            let s = s.clone();
+            spawn("onglet", move || visit(&s, id, l));
+            Ok(())
+        }
         Action::CloseWin(id) => super::kwin::order(json!(["close", id])),
         Action::Minimize(id) => super::kwin::order(json!(["minimize", id])),
         Action::StreamVolume(v, x) => super::sound::stream_volume(&v, x),
@@ -2860,5 +3038,200 @@ mod tests {
         assert!(at.elapsed() > Duration::from_millis(300), "partie trop tôt");
         assert!(!send("quit"), "plus personne ne répond");
         drop(t.join())
+    }
+    #[derive(Default)]
+    struct Bulles(u32);
+    #[zbus::interface(name = "org.freedesktop.Notifications")]
+    impl Bulles {
+        #[allow(clippy::too_many_arguments)]
+        fn notify(
+            &mut self,
+            _app: String,
+            old: u32,
+            _icon: String,
+            _title: String,
+            _body: String,
+            _acts: Vec<String>,
+            _hints: HashMap<String, OwnedValue>,
+            _t: i32,
+        ) -> u32 {
+            if old != 0 {
+                return old;
+            }
+            self.0 += 1;
+            self.0
+        }
+    }
+    type Told = std::sync::Arc<std::sync::Mutex<Vec<String>>>;
+    struct Clics(Told);
+    #[zbus::interface(name = "org.kde.NotificationManager")]
+    impl Clics {
+        fn invoke_action(&self, id: u32, key: String) {
+            self.0.lock().unwrap().push(format!("clic {id} {key}"))
+        }
+    }
+    type Row = (
+        String,
+        String,
+        String,
+        i32,
+        f64,
+        HashMap<String, OwnedValue>,
+    );
+    struct Onglets(Told);
+    #[zbus::interface(name = "org.kde.krunner1")]
+    impl Onglets {
+        #[zbus(name = "Match")]
+        fn find(&self, q: String) -> Vec<Row> {
+            let row = |id: &str, title: &str, url: &str| {
+                let url = OwnedValue::try_from(zbus::zvariant::Value::from(url)).unwrap();
+                let more = HashMap::from([("subtext".into(), url)]);
+                (id.into(), title.into(), String::new(), 70, 0.8, more)
+            };
+            // Comme la vraie : elle ne connaît que les noms de site et les titres, jamais un port.
+            match &*q {
+                "discord.com" => vec![
+                    row("5", "Aide", "https://support.discord.com/"),
+                    row("6", "Discord", "https://discord.com/a"),
+                    row("9", "(1) Discord", "https://discord.com/b"),
+                    row("7", "Discord", "https://discord.com/c"),
+                ],
+                "localhost" => vec![
+                    row("1", "Un", "http://localhost:3000/"),
+                    row("2", "Deux", "http://localhost:4000/"),
+                ],
+                "T3 Code" => vec![row("8", "projet - T3 Code", "http://localhost:3773/")],
+                _ => vec![],
+            }
+        }
+        #[zbus(name = "Run")]
+        fn run(&self, id: String, act: String) {
+            self.0.lock().unwrap().push(format!("onglet {id}{act}"))
+        }
+    }
+    /// La touche clique la notification tant qu'elle vit, puis cherche son onglet, et le dit si elle n'y arrive pas.
+    #[test]
+    fn jusqu_a_l_onglet() {
+        if super::super::essai::ailleurs("sys::linux::tests::jusqu_a_l_onglet") {
+            return;
+        }
+        let told = Told::default();
+        const N: &str = "org.freedesktop.Notifications";
+        const AT: &str = "/org/freedesktop/Notifications";
+        let desk = connection::Builder::session()
+            .and_then(|b| b.name(N))
+            .and_then(|b| b.serve_at(AT, Bulles::default()))
+            .and_then(|b| b.serve_at(AT, Clics(told.clone())))
+            .and_then(|b| b.build())
+            .unwrap();
+        let s = Shared::demo();
+        s.get().cfg.notifications = true;
+        s.get().notifs.clear();
+        let s2 = s.clone();
+        std::thread::spawn(move || notif_loop(&s2).unwrap());
+        std::thread::sleep(Duration::from_millis(400));
+        let web = Connection::session().unwrap();
+        let send = |title: &str, body: &str, old: u32| -> u32 {
+            web.call_method(
+                Some(N),
+                AT,
+                Some(N),
+                "Notify",
+                &(
+                    "Helium",
+                    old,
+                    "",
+                    title,
+                    body,
+                    &["default", "Ouvrir"][..],
+                    HashMap::<String, OwnedValue>::new(),
+                    -1i32,
+                ),
+            )
+            .unwrap()
+            .body()
+            .deserialize()
+            .unwrap()
+        };
+        let wait = |f: &dyn Fn() -> bool, what: &str| {
+            assert!(
+                (0..60).any(|_| {
+                    std::thread::sleep(Duration::from_millis(50));
+                    f()
+                }),
+                "{what} : {:?} {:?}",
+                s.get().notifs,
+                told.lock().unwrap()
+            )
+        };
+        let link = |title: &str| {
+            s.get()
+                .notifs
+                .iter()
+                .find(|n| n.title == title)
+                .and_then(|n| n.link.clone())
+                .unwrap_or_default()
+        };
+        let say = |id: u32, why: u32| {
+            desk.emit_signal(None::<&str>, AT, N, "NotificationClosed", &(id, why))
+                .unwrap()
+        };
+        let body = "<a href=\"https://discord.com/\">discord.com</a>\n\nTu viens ?";
+        let id = send("Maman", body, 0);
+        wait(&|| link("Maman").id == id, "numéro connu");
+        let l = link("Maman");
+        assert!(l.click && !l.done && l.site == "discord.com", "{l:?}");
+        visit(&s, "w".into(), l);
+        wait(
+            &|| {
+                told.lock()
+                    .unwrap()
+                    .last()
+                    .is_some_and(|x| *x == format!("clic {id} default"))
+            },
+            "clic",
+        );
+
+        // La bulle partie toute seule : le navigateur ne la connaît plus, mais rien n'a été lu.
+        say(id, 1);
+        wait(&|| link("Maman").id == 0, "oubliée");
+        assert!(!link("Maman").done);
+        s.get().toast = None;
+        visit(&s, "w".into(), link("Maman"));
+        assert!(s.get().toast.is_some(), "sans extension, le site est nommé");
+        let _browser = connection::Builder::session()
+            .and_then(|b| b.name("org.kde.plasma.browser_integration"))
+            .and_then(|b| b.serve_at("/TabsRunner", Onglets(told.clone())))
+            .and_then(|b| b.build())
+            .unwrap();
+        s.get().toast = None;
+        visit(&s, "w".into(), link("Maman"));
+        assert_eq!(told.lock().unwrap().last().unwrap(), "onglet 9");
+        assert!(s.get().toast.is_none());
+        assert!(!tab("inconnu.fr", "") && !tab("", ""));
+        for (what, id) in [
+            ("localhost:4000", "2"),
+            ("localhost:3000", "1"),
+            ("T3 Code", "8"),
+        ] {
+            assert!(tab(what, ""));
+            assert_eq!(
+                told.lock().unwrap().last().unwrap(),
+                &format!("onglet {id}")
+            );
+        }
+        assert!(!tab("localhost:5000", ""), "jamais un autre site");
+
+        // Remplacée, puis refermée à la main : elle n'attend plus.
+        let id = send("Paul", "Un", 0);
+        wait(&|| link("Paul").id == id, "Paul");
+        assert_eq!(link("Paul").site, "");
+        assert_eq!(send("Paul bis", "Deux", id), id);
+        wait(
+            &|| link("Paul bis").id == id && link("Paul").done,
+            "remplacée",
+        );
+        say(id, 2);
+        wait(&|| link("Paul bis").done, "refermée");
     }
 }

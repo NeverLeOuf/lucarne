@@ -1009,7 +1009,11 @@ impl Shell {
         (v.lyrics, v.lyric_state) = (d.lyrics.clone(), d.lyric_state);
         v.lyric = (i > 0).then(|| d.lyrics[i - 1].1.clone());
         v.veil = d.veiled();
-        if v.notif_seq != d.notif_seq || v.notifs.len() != d.notifs.len() {
+        let same = |a: &Notif, b: &Notif| a.link == b.link;
+        if v.notif_seq != d.notif_seq
+            || v.notifs.len() != d.notifs.len()
+            || !v.notifs.iter().zip(&d.notifs).all(|(a, b)| same(a, b))
+        {
             v.notifs = d.notifs.clone()
         }
         v.notif_seq = d.notif_seq;
@@ -4937,6 +4941,7 @@ mod essais {
                     code: None,
                     mail: None,
                     app: String::new(),
+                    link: None,
                 },
             );
         }
@@ -5109,6 +5114,7 @@ mod essais {
                 code: None,
                 mail: None,
                 app: "b".into(),
+                link: None,
             },
         );
         b.images(3, vec![]);
@@ -5137,6 +5143,69 @@ mod essais {
         b.s.get().windows.retain(|w| w.id == "b");
         b.images(3, vec![]);
         assert_eq!(touche(&mut b), None);
+    }
+    /// Dans le navigateur, un message venu d'un autre onglet attend quand même : la touche y mène, une fois.
+    #[test]
+    fn message_d_un_autre_onglet() {
+        let mut b = Banc::au_calme();
+        let (tx, rx) = std::sync::mpsc::channel();
+        *b.s.tx.lock().unwrap() = Some(tx);
+        for w in &mut b.s.get().windows {
+            w.active = w.id == "b"
+        }
+        b.images(3, vec![]);
+        let link = |site: &str| Origin {
+            id: 4,
+            click: true,
+            site: site.into(),
+            ..Default::default()
+        };
+        let touche = |b: &mut Banc| {
+            b.s.order(Cmd::Go);
+            b.images(3, vec![]);
+            rx.try_iter()
+                .find(|a| matches!(a, Action::Visit(..) | Action::Focus(_)))
+        };
+        b.s.get().notifs.insert(
+            0,
+            Notif {
+                title: "Maman".into(),
+                body: String::new(),
+                at: Local::now(),
+                code: None,
+                mail: None,
+                app: "b".into(),
+                link: Some(link("")),
+            },
+        );
+        b.images(3, vec![]);
+        assert!(touche(&mut b).is_none(), "une application devant est lue");
+        b.s.get().notifs[0].link = Some(link("discord.com"));
+        b.images(3, vec![]);
+        assert!(matches!(touche(&mut b), Some(Action::Visit(w, l)) if w == "b" && l.id == 4));
+        assert!(touche(&mut b).is_none(), "une seule fois");
+        // Lue dans la page : elle n'appelle plus.
+        b.s.get().notifs[0].at = Local::now();
+        b.s.get().notifs[0].link.as_mut().unwrap().done = true;
+        b.images(3, vec![]);
+        assert!(touche(&mut b).is_none(), "déjà vue");
+        // Un onglet visité, puis une autre application, puis un message : la touche y mène, sans faire demi-tour.
+        let neuf = |b: &mut Banc| {
+            let mut d = b.s.get();
+            let mut n = d.notifs[0].clone();
+            (n.at, n.link) = (Local::now(), Some(link("discord.com")));
+            d.notifs.insert(0, n);
+            d.notif_seq += 1;
+        };
+        neuf(&mut b);
+        b.images(3, vec![]);
+        assert!(matches!(touche(&mut b), Some(Action::Visit(..))));
+        neuf(&mut b);
+        for w in &mut b.s.get().windows {
+            w.active = w.id == "a"
+        }
+        b.images(3, vec![]);
+        assert!(matches!(touche(&mut b), Some(Action::Visit(w, _)) if w == "b"));
     }
     /// Un accord demandé s'ouvre d'un clic ; ses boutons ne prennent pas un clic arrivé trop tôt.
     #[test]
@@ -5253,6 +5322,7 @@ mod essais {
                     code: None,
                     mail: None,
                     app: String::new(),
+                    link: None,
                 },
             );
         };

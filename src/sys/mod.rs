@@ -112,7 +112,14 @@ pub use win::*;
 // ---------- notifications ----------
 /// Une notification vient d'arriver sur cet ordinateur.
 /// `from` : le nom qu'elle se donne ; `app` : de quoi retrouver sa fenêtre.
-fn notified(s: &crate::state::S, from: &str, app: &str, title: String, body: String) {
+fn notified(
+    s: &crate::state::S,
+    from: &str,
+    app: &str,
+    title: String,
+    body: String,
+    link: Option<crate::state::Origin>,
+) {
     s.update(|d| {
         // Sans titre, le texte en tient lieu : rien ne se perd en silence.
         let (title, body) = if title.trim().is_empty() {
@@ -153,6 +160,7 @@ fn notified(s: &crate::state::S, from: &str, app: &str, title: String, body: Str
                 code,
                 mail,
                 app: app.to_owned(),
+                link,
             },
         );
         d.notifs.truncate(30);
