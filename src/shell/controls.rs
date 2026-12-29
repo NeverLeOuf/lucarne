@@ -548,7 +548,8 @@ pub(super) fn draw(ui: &mut Ui, b: Rect, cx: &mut Cx) {
         phone::pair(cx)
     }
     ui.set_opacity(base);
-    y += TILE + 8.0;
+    // Le pied tient au bas du panneau, quelle que soit sa taille.
+    y = (y + TILE + 8.0).max(b.bottom() - CHIP - 4.0);
     hrule(ui.painter(), b.x_range(), y - 4.0, &t);
     let q = Rect::from_min_size(pos2(b.left(), y + 4.0), vec2(112.0, CHIP));
     if foot(ui, q, ic::GEAR_SIX, "Réglages", false, &t) {

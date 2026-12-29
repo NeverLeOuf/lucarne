@@ -217,7 +217,7 @@ L'encoche garde ce qui se passe maintenant et ses trois onglets.
 
 ## Limites connues
 
-**0.30.1** (animations sans traîne) : pas encore publiée ni installée. Mesurée dans un bureau à part.
+**0.30.1** (animations sans traîne, onglets de même taille) : pas encore publiée. Installée sur un PC KDE. Une note quittée rend le clavier, et un panneau du coin ramène toujours au coin.
 
 **0.30.0** (chaque état s'ouvre chez lui) : installée sur un PC KDE. Windows : compilé seulement.
 
