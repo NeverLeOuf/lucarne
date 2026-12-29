@@ -224,6 +224,16 @@ impl View {
             .filter(|e| (-300..=1800).contains(&e.1))
             .min_by_key(|e| e.1.abs())
     }
+    /// Sous le titre d'un direct : qui parle, ou ce qui retient la reprise.
+    pub fn live_line<'a>(&self, artist: &'a str) -> &'a str {
+        if self.stuck {
+            "Rouvre son onglet pour reprendre"
+        } else if self.waking {
+            "Reprise du direct…"
+        } else {
+            artist
+        }
+    }
     /// Peut-on revenir en arrière, passer au suivant ? Jamais dans un direct.
     pub fn skips(&self) -> (bool, bool) {
         let Some(m) = &self.heard else {

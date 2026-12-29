@@ -1272,7 +1272,11 @@ fn music_strip(ui: &mut Ui, r: Rect, cx: &mut Cx) {
             hue,
         );
     }
-    let up = if m.artist.is_empty() { 0.0 } else { 9.0 };
+    let up = if m.artist.is_empty() && !(live && (cx.v.stuck || cx.v.waking)) {
+        0.0
+    } else {
+        9.0
+    };
     text_clip(
         &p,
         pos2(tx, y - up),
@@ -1286,8 +1290,8 @@ fn music_strip(ui: &mut Ui, r: Rect, cx: &mut Cx) {
         &p,
         pos2(tx, y + 9.0),
         Align2::LEFT_CENTER,
-        if live && cx.v.waking {
-            "Reprise du direct…"
+        if live {
+            cx.v.live_line(&m.artist)
         } else {
             &m.artist
         },

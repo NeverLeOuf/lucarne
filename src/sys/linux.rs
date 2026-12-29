@@ -1565,6 +1565,15 @@ pub fn act(s: &S, a: Action) -> Result<(), String> {
         Action::MicMute => super::sound::mic_mute(),
         Action::Media(m) => {
             let c = session().ok_or("Le bureau ne répond pas")?;
+            if m == "PlayPause" && s.get().stuck() {
+                let who = s.get().media.clone().unwrap_or_default();
+                // Demandé quand même : c'est ce qui le fera repartir seul une fois l'onglet revenu.
+                let _ = order(c, &who.player, "Play");
+                if !tab("www.twitch.tv", &who.artist) {
+                    s.toast(STUCK)
+                }
+                return Ok(());
+            }
             let (p, m) = if m == "PlayPause" {
                 let p = s.get().press(Instant::now());
                 s.poke();

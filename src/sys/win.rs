@@ -1770,6 +1770,11 @@ pub fn act(s: &S, a: Action) -> Result<(), String> {
         Action::Volume(v) => super::sound_win::volume(v),
         Action::Mute | Action::MicMute => super::sound_win::mute(matches!(a, Action::MicMute)),
         Action::Media(m) => {
+            if m == "PlayPause" && s.get().stuck() {
+                let _ = order("Play");
+                s.toast(STUCK);
+                return Ok(());
+            }
             let m = if m == "PlayPause" {
                 let p = s.get().press(Instant::now());
                 s.poke();

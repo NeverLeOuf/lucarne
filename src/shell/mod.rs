@@ -178,6 +178,7 @@ pub(crate) struct View {
     live: bool,           // un vrai direct, jugé avant d'en tirer un titre lisible
     media: Option<Media>,
     waking: bool, // la reprise demandée se fait attendre
+    stuck: bool,  // elle attend que l'onglet du direct revienne
     media_pos: (f64, Option<Instant>),
     lyric: Option<String>,
     lyrics: Arc<Vec<(f64, String)>>,
@@ -1006,7 +1007,7 @@ impl Shell {
             }
         }
         d.air();
-        (v.live, v.waking) = (d.live(), d.waking);
+        (v.live, v.waking, v.stuck) = (d.live(), d.waking, d.stuck());
         v.media_pos = d.media_pos;
         let pos = d.media_pos.0 + d.media_pos.1.map_or(0.0, |t| t.elapsed().as_secs_f64());
         let i = d.lyrics.partition_point(|l| l.0 <= pos);
@@ -5137,6 +5138,21 @@ mod essais {
         b.s.get().windows = tab("Recettes - Helium");
         b.images(5, vec![]);
         assert!(b.shell.v.live, "l'onglet est derrière, le direct continue");
+        assert!(!b.shell.v.stuck, "il se joue");
+        // En pause derrière un autre onglet, Twitch ne repart pas : la barre le dit au lieu de le promettre.
+        let pause = |b: &Banc, on| {
+            if let Some(m) = &mut b.s.get().media {
+                m.playing = on
+            }
+        };
+        pause(&b, false);
+        b.images(5, vec![]);
+        assert!(b.shell.v.stuck);
+        b.s.get().windows = tab("Sardoche - Twitch - Helium");
+        b.images(5, vec![]);
+        assert!(!b.shell.v.stuck, "son onglet est revenu");
+        b.s.get().windows = tab("Recettes - Helium");
+        pause(&b, true);
         // La chaîne change le titre de son direct.
         b.s.get().media = Some(song("On passe à autre chose", "Sardoche", 0.0));
         b.images(5, vec![]);

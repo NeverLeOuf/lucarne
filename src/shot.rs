@@ -303,6 +303,13 @@ pub fn run(args: &[String]) -> Result<(), String> {
         if let Some(m) = &mut d.media {
             m.playing = !args.iter().any(|a| a == "--pause")
         }
+        // « --derriere » : en pause, son onglet caché.
+        if args.iter().any(|a| a == "--derriere") {
+            if let Some(m) = &mut d.media {
+                (m.playing, m.player) = (false, "chromium".into())
+            }
+            (d.aired, d.twitch) = (d.media.clone(), true)
+        }
         if args.iter().any(|a| a == "--reprise") {
             let now = Instant::now();
             if let Some(m) = &mut d.media {

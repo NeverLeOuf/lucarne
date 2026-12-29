@@ -123,11 +123,7 @@ impl Panel for Music {
                 &p,
                 c - vec2(0.0, 44.0),
                 Align2::CENTER_CENTER,
-                if cx.v.waking {
-                    "Reprise du direct…"
-                } else {
-                    &m.artist
-                },
+                cx.v.live_line(&m.artist),
                 regular(13.0),
                 t.dim,
                 room,

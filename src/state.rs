@@ -354,19 +354,18 @@ impl Media {
                 })
     }
 
-    /// Une fenêtre du navigateur nomme ce direct : elle sera bientôt sur un autre onglet, autant s'en souvenir.
-    pub fn named_live(&self, windows: &[Win]) -> bool {
-        let says = |t: &str| {
-            [&self.artist, &self.title]
-                .iter()
-                .any(|x| !x.trim().is_empty() && t.contains(&x.to_lowercase()))
-        };
-        self.on_air(windows)
-            && (self.is_live()
-                || windows.iter().any(|w| {
-                    let t = w.title.to_lowercase();
-                    gecko(&w.app).is_some() && t.contains(" - twitch") && says(&t)
-                }))
+    /// Une fenêtre du navigateur montre ce direct sur Twitch : elle sera bientôt sur un autre onglet, autant s'en souvenir.
+    pub fn on_twitch(&self, windows: &[Win]) -> bool {
+        let k = gecko(&self.player);
+        self.valid_len().is_none()
+            && k.is_some()
+            && windows.iter().filter(|w| gecko(&w.app) == k).any(|w| {
+                let t = w.title.to_lowercase();
+                t.contains(" - twitch")
+                    && [&self.artist, &self.title]
+                        .iter()
+                        .any(|x| !x.trim().is_empty() && t.contains(&x.to_lowercase()))
+            })
     }
     /// Toujours le même direct, même si son titre vient de changer.
     pub fn same_live(&self, was: &Media) -> bool {
@@ -381,6 +380,7 @@ impl Media {
             .then_some(self.len)
     }
 }
+pub const STUCK: &str = "Rouvre l'onglet Twitch : le direct repartira tout seul";
 /// Lecture ou pause, telle que demandée d'un clic. Un direct qui reprend dit « lecture », retombe en pause le temps de se
 /// reconnecter, puis repart : montrer ces à-coups ferait cliquer une seconde fois, et l'arrêterait pour de bon.
 #[derive(Clone, Debug)]
@@ -821,6 +821,7 @@ pub struct Data {
     pub ask_menu: Option<String>,         // icône sans action directe : ouvrir son menu
     pub media: Option<Media>,
     pub aired: Option<Media>, // le dernier direct reconnu
+    pub twitch: bool,         // et c'est Twitch, dans un navigateur
     pub wish: Option<Wish>,
     pub waking: bool, // la lecture demandée se fait attendre
     pub media_pos: (f64, Option<Instant>),
@@ -936,18 +937,36 @@ impl Data {
             return;
         };
         self.waking &= (self.wish.as_ref()).is_some_and(|w| w.of.player == m.player);
-        if m.named_live(&self.windows) {
+        let same = self.aired.as_ref().is_some_and(|a| m.same_live(a));
+        let twitch = m.on_twitch(&self.windows);
+        if twitch || m.is_live() {
+            self.twitch = twitch || same && self.twitch;
             if self.aired.as_ref() != Some(m) {
                 self.aired = Some(m.clone())
             }
-        } else if self.aired.as_ref().is_some_and(|a| !m.same_live(a)) {
-            self.aired = None
+        } else if !same {
+            (self.aired, self.twitch) = (None, false)
         }
     }
     pub fn live(&self) -> bool {
         self.media.as_ref().is_some_and(|m| {
             m.on_air(&self.windows) || self.aired.as_ref().is_some_and(|a| m.same_live(a))
         })
+    }
+    /// Twitch se remet lui-même en pause tant que son onglet est derrière un autre : aucun ordre ne le relance, mais il
+    /// repart seul dès qu'on le revoit.
+    pub fn stuck(&self) -> bool {
+        self.twitch
+            && self.live()
+            && self.media.as_ref().is_some_and(|m| {
+                let k = gecko(&m.player);
+                !m.playing
+                    && k.is_some()
+                    && !self
+                        .windows
+                        .iter()
+                        .any(|w| gecko(&w.app) == k && w.title.to_lowercase().contains(" - twitch"))
+            })
     }
     /// Le morceau dont chercher les paroles : elles sont voulues, et ce n'est pas un direct.
     pub fn sung(&self) -> Option<&Media> {
