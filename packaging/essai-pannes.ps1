@@ -8,7 +8,8 @@ $pannes = @(
                 let c =', 'touche_win_jamais_coincee', 'touche Win coincée'),
     @('src/sys/win.rs', '!WIN.swap(true, Relaxed) || fresh', '!WIN.swap(true, Relaxed) || (fresh && false)', 'touche_win_jamais_coincee', 'premier appui muet'),
     @('src/sys/win.rs', 'b.1.take().filter(', 'b.1.filter(', 'bulle_de_volume_sans_toucher_alt_tab', 'bulle retouchée'),
-    @('src/sys/win.rs', '(r.right - r.left) * 3 > GetSystemMetrics(SM_CXSCREEN)', 'false', 'bulle_de_volume_sans_toucher_alt_tab', 'Alt+Tab masqué'),
+    @('src/sys/win.rs', '(r.right - r.left) * 3 > GetSystemMetrics(SM_CXSCREEN)', 'false', 'bulle_de_volume_sans_toucher_alt_tab', 'Alt+Tab masqué, en largeur'),
+    @('src/sys/win.rs', '(r.bottom - r.top) * 6 > GetSystemMetrics(SM_CYSCREEN)', 'false', 'bulle_de_volume_sans_toucher_alt_tab', 'Alt+Tab masqué, en hauteur'),
     @('src/sys/sheet_win.rs', 'super::win::polite(win);', '', 'envoi_a_windows', 'notifications coupées')
 )
 $bad = 0

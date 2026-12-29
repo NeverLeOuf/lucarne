@@ -2585,7 +2585,9 @@ mod essais {
             });
         }
         let (sw, sh) = unsafe { (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)) };
-        let (small, big) = (plain(class, sw / 6, sh / 12), plain(class, sw / 2, sh / 2));
+        let small = plain(class, sw / 6, sh / 12);
+        // Trop large, ou trop haute : chacune suffit à reconnaître Alt+Tab.
+        let others = [plain(class, sw / 2, sh / 12), plain(class, sw / 6, sh / 2)];
         let show = |h| unsafe {
             let _ = ShowWindow(h, SW_SHOWNA);
         };
@@ -2611,17 +2613,20 @@ mod essais {
         rest(300);
         assert!(seen(small), "une bulle déjà effacée ne se retouche pas");
 
-        show(big);
-        BUBBLE.shown(big);
-        BUBBLE.volume();
-        rest(300);
-        assert!(seen(big), "Alt+Tab reste");
+        for h in others {
+            show(h);
+            BUBBLE.shown(h);
+            BUBBLE.volume();
+            rest(300);
+            assert!(seen(h), "Alt+Tab reste");
+        }
 
         s.get().cfg.hide_taskbar = false;
         taskbar(false);
         unsafe {
-            let _ = DestroyWindow(small);
-            let _ = DestroyWindow(big);
+            for h in [small, others[0], others[1]] {
+                let _ = DestroyWindow(h);
+            }
         }
     }
     /// Écoute ce qui sort du PC. Un ordinateur sans carte son le dit, sans tomber.
