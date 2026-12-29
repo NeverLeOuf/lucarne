@@ -277,6 +277,8 @@ pub struct Shell {
     width: f32,
     want: (u8, bool),
     pub panes: Vec<(Rect, f32)>, // verres de cette image : le compositeur floute derrière
+    from_side: Option<&'static str>, // l'état cliqué d'où sortira la page demandée
+    carried: Open,               // ce qu'on a ouvert depuis elle, et qui reste à sa place
     by_key: bool,                // panneau central ouvert au clavier : il attend la souris ou Échap
     beat: pill::Beat,            // les barres de musique, à la hauteur où on les voit
     heard: bool,                 // elles se montrent : le son est écouté
@@ -356,6 +358,8 @@ impl Shell {
             width: 1280.0,
             want: (0, false),
             panes: vec![],
+            from_side: None,
+            carried: Open::None,
             by_key: false,
             beat: Default::default(),
             heard: false,
@@ -465,6 +469,9 @@ impl Shell {
     }
     /// Îlot d'où sort la bulle d'un panneau ; la pilule quand le coin de droite est vide.
     fn anchor(&self, o: Open) -> Slot {
+        if self.aside(o) {
+            return Slot::Status;
+        }
         let from = self
             .pieces
             .panel(o)
@@ -508,6 +515,14 @@ impl Shell {
     /// D'où sort la bulle d'un panneau.
     fn pop_x(&self, o: Open) -> f32 {
         match o {
+            _ if self.aside(o) => {
+                let x = self
+                    .pieces
+                    .hub
+                    .side
+                    .and_then(|k| self.pieces.status.x_of(k));
+                x.unwrap_or_else(|| self.body[Slot::Status].rect.rect().center().x)
+            }
             Open::App if self.pieces.app.top => {
                 self.pieces.meters.x_of(None).unwrap_or(M) + self.panel_size(o).x / 2.0
             }
@@ -624,6 +639,24 @@ impl Shell {
             let home = o != Open::Hub
                 && (self.open == Open::Hub || o == Open::Music || deep(o) && self.within);
             self.back = if home { o } else { Open::None };
+            // Ouvert depuis une page sortie du coin : la suite reste là, sous la souris.
+            let side = self.open == Open::Hub && self.aside(Open::Hub)
+                || self.open != Open::None && self.carried == self.open && deep(o) && self.within;
+            let stays = matches!(
+                o,
+                Open::Net
+                    | Open::Bluetooth
+                    | Open::Sound
+                    | Open::Clip
+                    | Open::Link
+                    | Open::Music
+                    | Open::Codes
+                    | Open::Phone
+            );
+            self.carried = if side && stays { o } else { Open::None };
+            if o == Open::Hub {
+                self.pieces.hub.side = self.from_side.take()
+            }
         }
         self.open = o;
         if o != Open::None {
@@ -668,6 +701,9 @@ impl Shell {
     }
     /// Ouvre le panneau central sur un onglet, sans attendre la souris ; un second appel le referme.
     fn hub_at(&mut self, tab: usize) {
+        if self.open == Open::Hub && self.aside(Open::Hub) {
+            self.set_open(Open::None)
+        }
         if self.open == Open::Hub && self.pieces.hub.tab != tab {
             return self.set_tab(tab);
         }
@@ -675,8 +711,36 @@ impl Shell {
         self.toggle(Open::Hub);
         self.by_key = self.open == Open::Hub;
     }
+    /// Une page de l'encoche, seule, sortie de l'état cliqué. D'un état à l'autre, le panneau glisse sans se refermer.
+    fn hub_aside(&mut self, from: &'static str, tab: usize) {
+        if self.open == Open::Hub && self.aside(Open::Hub) {
+            if self.pieces.hub.tab == tab {
+                return self.set_open(Open::None);
+            }
+            self.pieces.hub.side = Some(from);
+            return self.set_tab(tab);
+        }
+        if self.open == Open::Hub {
+            self.set_open(Open::None)
+        }
+        self.pieces.hub.tab = tab;
+        self.from_side = Some(from);
+        self.set_open(Open::Hub);
+        self.by_key = true
+    }
+    /// Ce panneau vit d'ordinaire dans l'encoche, mais sort ici de l'îlot de droite.
+    fn aside(&self, o: Open) -> bool {
+        match o {
+            Open::None => false,
+            Open::Hub => self.pieces.hub.side.is_some(),
+            _ => self.carried == o,
+        }
+    }
     /// Retour à l'encoche, sur l'onglet quitté.
     fn go_back(&mut self) {
+        if self.aside(self.open) {
+            self.from_side = self.pieces.hub.side
+        }
         let (day, month) = (self.pieces.hub.day, self.pieces.hub.month);
         self.set_open(Open::Hub);
         (self.by_key, self.pieces.hub.day, self.pieces.hub.month) = (true, day, month)
@@ -684,6 +748,7 @@ impl Shell {
     /// L'îlot qui porte un panneau.
     fn slot_of(&self, o: Open) -> Option<Slot> {
         match o {
+            _ if self.aside(o) => Some(Slot::Bubble),
             Open::Search if self.pieces.search.dock => Some(Slot::Bubble),
             Open::Net | Open::Bluetooth | Open::Sound if self.within => Some(Slot::Pill),
             _ => o.slot(),
@@ -784,7 +849,19 @@ impl Shell {
         match a {
             Ask::Open(o) => self.set_open(o),
             Ask::Toggle(o) => self.toggle(o),
-            Ask::Hub(tab) => self.hub_at(tab),
+            // Demandé depuis un petit panneau du coin : la page sort du même endroit.
+            Ask::Hub(tab) => match self.open {
+                Open::Net if !self.within => self.hub_aside("reseau", tab),
+                _ => self.hub_at(tab),
+            },
+            Ask::State(o) => {
+                let again = self.open == o && !self.within;
+                self.set_open(Open::None);
+                if !again {
+                    self.set_open(o)
+                }
+            }
+            Ask::Aside(from, tab) => self.hub_aside(from, tab),
             Ask::Apps => self.apps(),
             Ask::BarMenu(slot) => {
                 if self.open == Open::BarMenu && self.pieces.bar_menu.anchor == slot {
@@ -1763,7 +1840,8 @@ impl Shell {
             }
             // Un texte commencé retient le panneau ; un champ vide ou une lecture au survol garde une marge confortable.
             Open::Hub
-                if !over
+                if !self.aside(Open::Hub)
+                    && !over
                     && (!self.by_key || self.visited)
                     && !(self.typing && self.pieces.hub.writing())
                     && !ctx.input(|i| i.pointer.any_down()) =>
@@ -1997,7 +2075,7 @@ impl Shell {
                     }
                     self.img.guest = false;
                     (self.wave.0, self.typing) = (wave, typing);
-                    if old == Open::Hub && !self.v.cfg.clock_in_status() {
+                    if old == Open::Hub && i == Slot::Pill && !self.v.cfg.clock_in_status() {
                         self.draw_hinge(root, was, clip, 1.0, b * (1.0 - out))
                     }
                 } else {
@@ -2016,7 +2094,7 @@ impl Shell {
             let lit =
                 self.left.is_none() && self.pieces.pill.idle() && !self.v.cfg.clock_in_status();
             // Les onglets se découvrent derrière l'heure, à mesure qu'elle va vers son coin : rien ne se lit dessous.
-            self.veil = if what == Open::Hub && lit && k < 1.0 {
+            self.veil = if what == Open::Hub && i == Slot::Pill && lit && k < 1.0 {
                 let (at, size, _) = self.hinge_at(root.painter(), r, k);
                 at.x + size.x / 2.0 + 12.0
             } else {
@@ -2028,11 +2106,12 @@ impl Shell {
             }
             self.img.guest = false;
             // Partie de la pilule, l'heure reste allumée tout le long ; si l'heure vit déjà à droite, jamais de doublon.
-            if what == Open::Hub && !self.v.cfg.clock_in_status() {
+            if what == Open::Hub && i == Slot::Pill && !self.v.cfg.clock_in_status() {
                 self.draw_hinge(root, r, clip, k, if lit { 1.0 } else { b })
             }
         } else if k > 0.0
             && self.body[i].shown == Open::Hub
+            && i == Slot::Pill
             && self.pieces.pill.idle()
             && !self.v.cfg.clock_in_status()
         {
@@ -4069,6 +4148,105 @@ mod essais {
             b.s.get().cmds.push(cmd);
             b.images(5, vec![]);
             assert_eq!(b.shell.open, Open::None);
+        }
+    }
+    /// Un état cliqué à droite ouvre son panneau au-dessus de lui ; l'encoche ne bouge pas.
+    #[test]
+    fn chaque_etat_ouvre_sur_place() {
+        for style in [Style::Mac, Style::Pro] {
+            let mut b = Banc::new();
+            {
+                let mut d = b.s.get();
+                d.cfg.wear(style);
+                d.cfg.weather = true;
+                d.status.battery = Some((0.5, false));
+                d.weather = Some(Weather {
+                    place: "Exemple".into(),
+                    temp: 9.0,
+                    code: 2,
+                    day: true,
+                    days: vec![],
+                });
+            }
+            b.images(40, vec![]);
+            let clique = |b: &mut Banc, k: &str| {
+                let y = b.shell.seen(Slot::Status).center().y;
+                let x = b.shell.pieces.status.x_of(k).unwrap();
+                b.clic(pos2(x, y));
+                b.images(60, vec![]);
+                x
+            };
+            let day = if style == Style::Mac {
+                "heure"
+            } else {
+                "temps"
+            };
+            let idle = b.shell.seen(Slot::Pill);
+            for (k, tab) in [
+                (day, hub::DAY),
+                ("notifs", hub::NOTIFS),
+                ("batterie", hub::CONTROLS),
+            ] {
+                let x = clique(&mut b, k);
+                assert!(
+                    b.shell.open == Open::Hub && b.shell.pieces.hub.tab == tab,
+                    "{k}"
+                );
+                assert_eq!(b.shell.opened(), Some(Slot::Bubble), "{k}");
+                let r = b.shell.seen(Slot::Bubble);
+                assert!(r.x_range().contains(x), "{k} : {r:?} loin de {x}");
+                assert!(r.left() >= 0.0 && r.right() <= 1600.0, "{k} : {r:?}");
+                assert_eq!(b.shell.body[Slot::Pill].prog, 0.0, "{k}");
+                assert!((b.shell.seen(Slot::Pill).height() - idle.height()).abs() < 1.0);
+                // La souris qui s'en va ne referme pas ce qu'on a ouvert d'un clic.
+                b.images(90, vec![egui::Event::PointerMoved(pos2(300.0, 450.0))]);
+                assert_eq!(b.shell.open, Open::Hub, "{k}");
+            }
+            // La suite d'un réglage reste sous la souris, et le retour aussi.
+            b.shell.obey(Ask::Open(Open::Sound));
+            b.images(40, vec![]);
+            assert_eq!(b.shell.opened(), Some(Slot::Bubble));
+            assert!(b.shell.has_back(Open::Sound));
+            b.shell.go_back();
+            b.images(40, vec![]);
+            assert_eq!(b.shell.opened(), Some(Slot::Bubble));
+            // Un second clic referme.
+            clique(&mut b, "batterie");
+            assert_eq!(b.shell.open, Open::None);
+            // L'encoche garde ses onglets, même appelée pendant que le coin est ouvert.
+            clique(&mut b, "notifs");
+            b.shell.hub_at(hub::NOTIFS);
+            b.images(40, vec![]);
+            assert_eq!(b.shell.opened(), Some(Slot::Pill));
+            assert!(b.shell.pieces.hub.side.is_none());
+            assert_eq!(b.shell.body[Slot::Bubble].prog, 0.0);
+            // Et dans l'autre sens.
+            clique(&mut b, "notifs");
+            assert_eq!(b.shell.opened(), Some(Slot::Bubble));
+            // Un autre état prend la suite chez lui, sans bouton de retour, même depuis l'encoche.
+            for tab in [Some(hub::NOTIFS), None] {
+                if let Some(tab) = tab {
+                    b.shell.hub_at(tab);
+                    b.images(40, vec![]);
+                }
+                clique(&mut b, "reseau");
+                assert_eq!(b.shell.open == Open::Net, tab.is_some(), "{tab:?}");
+                if tab.is_some() {
+                    assert_eq!(b.shell.opened(), Some(Slot::Bubble));
+                    assert!(!b.shell.has_back(Open::Net));
+                }
+            }
+            // « Tous les contrôles », depuis le réseau : du même endroit.
+            clique(&mut b, "reseau");
+            assert_eq!(b.shell.open, Open::Net);
+            b.shell.obey(Ask::Hub(hub::CONTROLS));
+            b.images(40, vec![]);
+            assert_eq!(b.shell.opened(), Some(Slot::Bubble));
+            // La musique lancée ailleurs retrouve l'encoche.
+            b.shell.set_open(Open::None);
+            b.images(60, vec![]);
+            b.shell.set_open(Open::Music);
+            assert_eq!(b.shell.opened(), Some(Slot::Pill));
         }
     }
     /// Le mois se déplie dans la Journée, sur le bon jour, et Échap le replie avant de fermer.

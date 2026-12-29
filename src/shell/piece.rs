@@ -106,18 +106,20 @@ pub(super) const HIDDEN: &str = "••• •••";
 pub(super) enum Ask {
     Open(Open),
     Toggle(Open),
-    Apps,                   // la grille des applications, depuis le dock
-    Hub(usize),             // l'encoche sur un onglet ; une seconde fois la referme
-    Day(NaiveDate),         // la Journée, son mois déplié sur ce jour
+    Apps,                       // la grille des applications, depuis le dock
+    Hub(usize),                 // l'encoche sur un onglet ; une seconde fois la referme
+    Aside(&'static str, usize), // une page de l'encoche seule, sortie de l'état cliqué ; une seconde fois la referme
+    State(Open), // le petit panneau d'un état cliqué : toujours chez lui, jamais la suite d'un autre
+    Day(NaiveDate), // la Journée, son mois déplié sur ce jour
     Settings(&'static str), // les réglages à une page
-    Link(link::Way),        // relier un agenda, par ce chemin
-    App(String),            // le menu d'une application de la barre
-    BarMenu(Slot),          // menu clic droit sur un îlot ou la pilule
-    Agent(String),          // là où travaille un agent, désormais vu
-    Front(Option<i32>),     // les menus de l'application au premier plan, ou l'un d'eux
-    Menu(String),           // celui d'une icône de notification
-    Fill(String),           // la recherche, déjà remplie
-    Key(char),              // ce que fait un raccourci
+    Link(link::Way), // relier un agenda, par ce chemin
+    App(String), // le menu d'une application de la barre
+    BarMenu(Slot), // menu clic droit sur un îlot ou la pilule
+    Agent(String), // là où travaille un agent, désormais vu
+    Front(Option<i32>), // les menus de l'application au premier plan, ou l'un d'eux
+    Menu(String), // celui d'une icône de notification
+    Fill(String), // la recherche, déjà remplie
+    Key(char),   // ce que fait un raccourci
     Learn(Tip),
     Welcomed,
     Hop,   // on part vers une autre fenêtre : de quoi en revenir
