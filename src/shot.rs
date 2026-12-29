@@ -621,6 +621,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
         if f == 2 && name == "depot" {
             let (files, text) = match arg {
                 "image" => (vec!["assets/essai-lecture.png".into()], None),
+                f if f.starts_with('/') => (vec![f.into()], None),
                 "2fa" | "2fa-fait" => (vec![crate::vault::import::sample()], None),
                 _ => (vec![], Some("Bonjour, on se retrouve pour déjeuner demain à 13 h 30 ? Paul apporte les plans du salon, et il faudra choisir la couleur des murs avant vendredi.".to_owned())),
             };
