@@ -222,7 +222,7 @@ fn desk(p: &Painter, s: Rect, t: &Theme, style: Style, edge: Edge) {
     let strip = match style {
         Style::Lucarne => 0.0,
         Style::Mac => 7.0 * k,
-        Style::Pro => 12.0 * k,
+        Style::Pro => 0.0,
     };
     let high = mac || edge == Edge::Top;
     if strip > 0.0 {
@@ -251,12 +251,12 @@ fn desk(p: &Painter, s: Rect, t: &Theme, style: Style, edge: Edge) {
         let on = strip > 0.0 && top == high;
         let (w, h) = match b {
             Bit::Notch if mac => (30.0, 7.0),
-            Bit::Notch if on => (30.0, 7.0),
+            Bit::Notch if style == Style::Pro => (34.0, 11.0),
             Bit::Notch => (34.0, 9.0),
             Bit::Apps if mac => (62.0, 14.0),
-            Bit::Apps if on => (46.0, 10.0),
             Bit::Apps => (50.0, 11.0),
             Bit::Menus => (40.0, 8.0),
+            Bit::Buttons if style == Style::Pro => (28.0, 11.0),
             Bit::Buttons => (24.0, 8.0),
         };
         let (w, h) = (w * k, h * k);
@@ -274,7 +274,7 @@ fn desk(p: &Painter, s: Rect, t: &Theme, style: Style, edge: Edge) {
                 s.bottom() - strip / 2.0
             }
         } else if top {
-            if matches!(b, Bit::Notch) {
+            if matches!(b, Bit::Notch) && style != Style::Pro {
                 s.top() + h / 2.0
             } else {
                 s.top() + 4.0 + h / 2.0
@@ -315,8 +315,8 @@ fn desk(p: &Painter, s: Rect, t: &Theme, style: Style, edge: Edge) {
             )
         };
         match b {
-            Bit::Notch if on && !mac => {
-                rr(p, r, FULL, ink.gamma_multiply(0.22));
+            Bit::Notch if style == Style::Pro => {
+                rr(p, r, FULL, glass);
                 line(cx, w * 0.45)
             }
             Bit::Notch => {
@@ -792,7 +792,7 @@ impl Settings {
                     ui,
                     t,
                     "Place",
-                    "La barre entière change de bord, ses panneaux avec elle.",
+                    "Les îlots changent de bord, leurs panneaux avec eux.",
                     |ui| {
                         let e = self.c.edge;
                         let of = [Edge::Bottom, Edge::Top];
@@ -802,9 +802,9 @@ impl Settings {
                         }
                     },
                 );
-                fixed(ui, &mut self.c.mode, "Barre toujours visible")
+                fixed(ui, &mut self.c.mode, "Îlots toujours visibles")
             } else {
-                let (low, top) = if self.c.fused() {
+                let (low, top) = if self.c.strip() {
                     ("Dock toujours visible", "Barre du haut toujours visible")
                 } else {
                     ("Barre du bas toujours visible", "Encoche toujours visible")
@@ -812,7 +812,7 @@ impl Settings {
                 fixed(ui, &mut self.c.mode, low);
                 fixed(ui, &mut self.c.pill_mode, top)
             }
-            if !self.c.fused() {
+            if self.c.style == Style::Lucarne {
                 line(
                     ui,
                     t,
@@ -826,7 +826,7 @@ impl Settings {
                     },
                 );
             }
-            if !self.c.fused() {
+            if self.c.style == Style::Lucarne {
                 line(
                     ui,
                     t,

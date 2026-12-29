@@ -67,6 +67,7 @@ pub fn demo(s: &S, dark: bool) {
         ("rustc".into(), 4.1, 820_000_000),
         ("kwin_wayland".into(), 1.3, 310_000_000),
     ];
+    d.stats.effort = Some([5, 7]);
     d.weather = Some(Weather {
         place: "Exemple".into(),
         temp: 9.0,
@@ -276,10 +277,20 @@ pub fn run(args: &[String]) -> Result<(), String> {
         d.media = Some(Media {
             player: "x".into(),
             track_id: String::new(),
-            title: "Clair de lune".into(),
+            url: String::new(),
+            title: if args.iter().any(|a| a == "--direct") {
+                "Clair de lune – LIVE".into()
+            } else {
+                "Clair de lune".into()
+            },
             artist: "Claude Debussy".into(),
             playing: true,
-            len: 300.0,
+            // « --sans-duree » : comme un film dont le lecteur tait la durée.
+            len: if args.iter().any(|a| a == "--direct" || a == "--sans-duree") {
+                0.0
+            } else {
+                300.0
+            },
             art: opt("--pochette=").map_or(String::new(), |p| format!("file://{p}")),
         });
         s.meter.put([0.95, 0.62, 0.78, 0.45, 0.3]);

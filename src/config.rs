@@ -59,7 +59,7 @@ pub enum Style {
     /// La barre des menus en haut, un dock détaché en bas.
     #[serde(rename = "mac")]
     Mac,
-    /// Tout sur une seule barre, en bas ou en haut.
+    /// Trois îlots de verre sur une seule rangée, en bas ou en haut.
     #[serde(rename = "pro")]
     Pro,
 }
@@ -82,12 +82,12 @@ impl Style {
         ),
         (
             Style::Pro,
-            "Barre unique",
-            "Une seule barre : tes applications à gauche, l'heure au centre, l'état du PC à droite.",
+            "Îlots flottants",
+            "Une seule rangée, détachée du bord : trois îlots de verre teintés par ton fond d'écran. Applications, heure, état du PC.",
         ),
     ];
 }
-/// Où se tient la barre unique.
+/// Où se tiennent les îlots flottants.
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum Edge {
     #[default]
@@ -224,8 +224,8 @@ impl<'de> Deserialize<'de> for Colors {
 #[serde(default)]
 pub struct Config {
     pub style: Style,
-    pub edge: Edge,      // de la barre unique
-    pub mode: Show,      // la barre du bas, ou la barre unique
+    pub edge: Edge,      // des îlots flottants
+    pub mode: Show,      // la barre du bas, ou les îlots flottants
     pub pill_mode: Show, // l'encoche, et ce qui l'entoure
     pub notch: bool,     // soudée au bord ; sinon, une pilule
     pub corner: bool,    // réseau, son, batterie et notifications en haut à droite
@@ -309,15 +309,15 @@ impl Config {
         };
         (self.mode, self.pill_mode) = (show, show);
     }
-    /// L'encoche vit sur une barre continue.
-    pub fn fused(&self) -> bool {
-        self.style != Style::Lucarne
+    /// Une bande pleine court d'un côté à l'autre de l'écran, l'encoche posée dessus.
+    pub fn strip(&self) -> bool {
+        self.style == Style::Mac
     }
     /// Un dock détaché du bord, aux grandes icônes nues.
     pub fn dock(&self) -> bool {
         self.style == Style::Mac
     }
-    /// Tout tient sur une barre.
+    /// Tout tient sur une rangée d'îlots, d'un seul côté de l'écran.
     pub fn single(&self) -> bool {
         self.style == Style::Pro
     }
@@ -329,9 +329,9 @@ impl Config {
             Style::Pro => false,
         }
     }
-    /// L'état du PC à droite : au choix avec l'encoche seule, toujours sur une barre continue.
+    /// L'état du PC à droite : au choix avec l'encoche seule, toujours ailleurs.
     pub fn corners(&self) -> bool {
-        self.corner || self.fused()
+        self.corner || self.style != Style::Lucarne
     }
     /// L'heure au bout de la barre des menus, là où un Mac la montre. Ailleurs, l'encoche la porte.
     pub fn clock_in_status(&self) -> bool {
@@ -341,7 +341,7 @@ impl Config {
     pub fn app_menu(&self) -> bool {
         self.style == Style::Mac
     }
-    /// Les applications et leurs panneaux vivent en bas, le reste en haut ; la barre unique met tout du même côté. Une bulle
+    /// Les applications et leurs panneaux vivent en bas, le reste en haut ; les îlots flottants mettent tout du même côté. Une bulle
     /// suit l'îlot qui l'appelle : à lui de répondre.
     pub fn low(&self, i: Slot) -> bool {
         if self.single() {
@@ -365,22 +365,18 @@ impl Config {
             (Style::Lucarne, false) => (6.0, 36.0),
             (Style::Mac, true) => (8.0, 60.0),
             (Style::Mac, false) => (0.0, 32.0),
-            (Style::Pro, _) => (0.0, 48.0),
+            (Style::Pro, _) => (8.0, 44.0),
         }
     }
-    /// L'encoche fermée, comptée de même : sur la barre unique, une capsule au milieu de sa hauteur.
+    /// L'encoche fermée, comptée de même.
     pub fn pill_row(&self) -> (f32, f32) {
-        if self.single() {
-            (6.0, 36.0)
-        } else {
-            self.row(false)
-        }
+        self.row(false)
     }
     /// Hauteur des applications.
     pub fn bar_h(&self) -> f32 {
         self.row(true).1
     }
-    /// Ce qu'un bord occupe, marges comprises ; rien au bord opposé à la barre unique.
+    /// Ce qu'un bord occupe, marges comprises ; rien au bord opposé aux îlots flottants.
     pub fn band(&self, low: bool) -> f32 {
         let (y, h) = self.row(low);
         if self.single() && low != self.low(Slot::Dock) {
@@ -813,7 +809,7 @@ mod tests {
             assert_eq!(Slot::FIXED.map(|n| c.low(n)), places);
             assert_eq!(c.app_menu(), style == Style::Mac);
             assert!(!c.corner && c.corners() == (style != Style::Lucarne));
-            // Un seul bord occupé par la barre unique, celui qu'on a choisi.
+            // Un seul bord occupé par les îlots flottants, celui qu'on a choisi.
             for (edge, low) in [(Edge::Bottom, true), (Edge::Top, false)] {
                 c.edge = edge;
                 let empty = c.band(!low) == 0.0;

@@ -140,7 +140,7 @@ impl Panel for Music {
                 regular(12.0),
                 t.dim,
             );
-        } else {
+        } else if cx.v.on_air() {
             live_badge(&p, pos2(mid, a.bottom() + 74.0), Align2::CENTER_CENTER, &t);
         }
         let y = a.bottom() + 116.0;

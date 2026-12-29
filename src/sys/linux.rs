@@ -1182,6 +1182,7 @@ fn media_loop(s: &S) {
                 title: g("xesam:title"),
                 artist: g("xesam:artist"),
                 art: g("mpris:artUrl"),
+                url: g("xesam:url"),
                 playing: state.as_deref() == Some("Playing"),
                 len: meta
                     .get("mpris:length")

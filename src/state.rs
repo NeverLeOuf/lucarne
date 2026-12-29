@@ -305,20 +305,131 @@ pub struct Media {
     pub playing: bool,
     pub len: f64,
     pub art: String, // URL ou chemin
+    pub url: String, // ce qui est joué, si le lecteur le dit
 }
 impl Media {
-    /// Au-delà de 24 h (ou durée absente/nulle/négative/infinie), on considère que c'est un direct (Live).
+    /// Plus de 24 h : un compteur qui déborde, pas une durée.
     pub const MAX_VOD_SECS: f64 = 86_400.0;
 
-    /// Vrai pour un flux en direct (YouTube Live, Twitch, radio) dont la durée est absente, nulle, négative ou aberrante (> 24 h).
+    /// Un vrai direct, et seulement s'il y a une raison de le croire. Bien des lecteurs ne disent pas la durée d'un film :
+    /// son absence ne prouve rien.
     pub fn is_live(&self) -> bool {
-        !self.len.is_finite() || self.len <= 0.0 || self.len > Self::MAX_VOD_SECS
+        if self.valid_len().is_some() {
+            return false;
+        }
+        let from = [&self.url, &self.player].map(|x| x.to_lowercase());
+        let title = self.title.to_lowercase();
+        const SITES: [&str; 6] = [
+            "twitch.tv/",
+            "kick.com/",
+            "youtube.com/live/",
+            "radio.garden",
+            "/icecast",
+            "shoutcast",
+        ];
+        const PLAYERS: [&str; 4] = ["twitch", "streamlink", "shortwave", "radio"];
+        SITES.iter().any(|x| from[0].contains(x))
+            || PLAYERS.iter().any(|x| from[1].contains(x))
+            || title.ends_with(" - twitch")
+            || live_word(&self.title)
+            // « Live » est aussi le nom d'un groupe.
+            || self.artist != "Live" && live_word(&self.artist)
+            // Dans un navigateur, « Radio Nova » est une radio ; dans un lecteur de films, « Radio Days » n'en est pas une.
+            || gecko(&self.player).is_some()
+                && [title, self.artist.to_lowercase()].iter().any(|s| {
+                    s.split(|c: char| !c.is_alphanumeric()).any(|w| w == "radio")
+                })
+    }
+    /// Le navigateur ne dit pas toujours ce qu'il joue : sa fenêtre, si. Twitch y écrit son nom.
+    pub fn on_air(&self, windows: &[Win]) -> bool {
+        self.is_live()
+            || self.valid_len().is_none()
+                && gecko(&self.player).is_some_and(|k| {
+                    windows.iter().any(|w| {
+                        gecko(&w.app) == Some(k) && w.title.to_lowercase().contains(" - twitch")
+                    })
+                })
     }
 
-    /// Durée exploitable en secondes pour une barre de progression, `None` pour un direct.
+    /// Durée exploitable en secondes pour une barre de progression, `None` quand le lecteur ne la dit pas.
     pub fn valid_len(&self) -> Option<f64> {
-        (!self.is_live()).then_some(self.len)
+        (self.len.is_finite() && self.len > 0.0 && self.len <= Self::MAX_VOD_SECS)
+            .then_some(self.len)
     }
+}
+/// « France 24 – LIVE » : « France 24 ». Un titre qui ne dit rien d'autre reste entier.
+pub fn without_live(title: &str) -> &str {
+    let says = |s: &str| {
+        let s = s
+            .trim_matches(|c: char| !c.is_alphanumeric())
+            .to_lowercase();
+        ["live", "direct", "en direct", "twitch"].contains(&s.as_str())
+    };
+    let mut t = title.trim();
+    for sep in [" - ", " – ", " — ", " | ", " : "] {
+        if let Some((a, b)) = t.rsplit_once(sep)
+            && says(b)
+            && !a.trim().is_empty()
+        {
+            t = a.trim()
+        }
+        if let Some((a, b)) = t.split_once(sep)
+            && says(a)
+            && !b.trim().is_empty()
+        {
+            t = b.trim()
+        }
+    }
+    t
+}
+/// Un navigateur ? Et de la famille de Firefox (vrai), ou de Chrome (faux) ?
+fn gecko(app: &str) -> Option<bool> {
+    let app = app.to_lowercase();
+    let has = |v: &[&str]| v.iter().any(|x| app.contains(x));
+    // Sous Windows, Firefox s'annonce par ce numéro.
+    if has(&["firefox", "librewolf", "floorp", "zen", "308046b0af4a39cb"]) {
+        Some(true)
+    } else {
+        has(&["chrom", "helium", "brave", "edge", "vivaldi", "opera"]).then_some(false)
+    }
+}
+/// « LIVE », « [Live] », « En direct : … » : le mot annonce un direct. « Live Free or Die Hard » ou « Contact direct » non.
+fn live_word(s: &str) -> bool {
+    let low = s.to_lowercase();
+    if s.contains('🔴')
+        || ["livestream", "live stream"]
+            .iter()
+            .any(|x| low.contains(x))
+    {
+        return true;
+    }
+    let shout = s.chars().any(char::is_lowercase);
+    let words: Vec<&str> = s.split_whitespace().collect();
+    let edge = |w: Option<&&str>| w.is_none_or(|w| !w.chars().any(char::is_alphanumeric));
+    words.iter().enumerate().any(|(i, w)| {
+        let bare = w.trim_matches(|c: char| !c.is_alphanumeric());
+        let b = bare.to_lowercase();
+        if b != "live" && b != "direct" {
+            return false;
+        }
+        // « En direct de Lyon », mais ni « En direction de Lyon » ni « Lien direct ».
+        if b == "direct"
+            && i.checked_sub(1)
+                .and_then(|i| words.get(i))
+                .is_some_and(|w| {
+                    w.trim_matches(|c: char| !c.is_alphanumeric())
+                        .to_lowercase()
+                        == "en"
+                })
+        {
+            return true;
+        }
+        // Mis à part par des crochets, une ponctuation, ou crié au milieu d'un titre écrit normalement.
+        let open = w.starts_with(|c: char| !c.is_alphanumeric())
+            || edge(i.checked_sub(1).and_then(|i| words.get(i)));
+        let shut = w.ends_with(|c: char| !c.is_alphanumeric()) || edge(words.get(i + 1));
+        open && shut || shout && bare == b.to_uppercase()
+    })
 }
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Status {
@@ -486,6 +597,7 @@ pub struct Stats {
     pub gpu: Option<f32>,
     pub temp: Option<f32>,
     pub top: Vec<(String, f32, u64)>,
+    pub effort: Option<[u8; 2]>, // processeur et mémoire en seizièmes : ne bouge que si cela se voit
     pub alert: Option<(&'static str, f32)>, // seulement quand il y a un vrai problème
     pub uptime: u64,
 }
@@ -1115,15 +1227,103 @@ mod tests {
             len,
             ..Default::default()
         };
-        assert!(with_len(0.0).is_live());
-        assert!(with_len(-10.0).is_live());
-        assert!(with_len(f64::NAN).is_live());
-        assert!(with_len(f64::INFINITY).is_live());
-        assert!(with_len(i64::MAX as f64 / 1e6).is_live());
-        assert!(with_len(86_401.0).is_live());
-        assert_eq!(with_len(0.0).valid_len(), None);
-        assert!(!with_len(215.0).is_live());
+        // Un film dont le lecteur tait la durée n'est pas un direct, et n'a pas de barre pour autant.
+        for len in [
+            0.0,
+            -10.0,
+            f64::NAN,
+            f64::INFINITY,
+            i64::MAX as f64 / 1e6,
+            86_401.0,
+        ] {
+            assert!(!with_len(len).is_live() && with_len(len).valid_len().is_none());
+        }
+        let said = |title: &str, player: &str, url: &str, len: f64| {
+            Media {
+                title: title.into(),
+                player: player.into(),
+                url: url.into(),
+                len,
+                ..Default::default()
+            }
+            .is_live()
+        };
+        for t in [
+            "🔴 Lofi",
+            "France 24 – LIVE",
+            "Match [Live]",
+            "Lancement Ariane - En direct",
+            "DIRECT : la cérémonie",
+            "lofi hip hop radio - beats",
+            "Live | Assemblée",
+            "En direct de Lyon",
+        ] {
+            assert!(said(t, "chromium", "", 0.0), "{t}");
+            assert!(
+                !said(t, "chromium", "", 300.0),
+                "{t} : une durée, donc pas un direct"
+            );
+        }
+        for t in [
+            "Live Free or Die Hard",
+            "Contact direct",
+            "Dune",
+            "They Live",
+            "Alive",
+            "Le Directeur",
+            "LIVE FREE OR DIE HARD",
+            "Radio Days",
+            "En direction de Paris",
+            "Lien direct",
+        ] {
+            assert!(!said(t, "nuvio", "", 0.0), "{t}")
+        }
+        assert!(said(
+            "Partie du soir",
+            "firefox",
+            "https://www.twitch.tv/quelquun",
+            0.0
+        ));
+        assert!(said(
+            "Partie du soir - Twitch",
+            "chromium",
+            "",
+            f64::INFINITY
+        ));
+        assert!(said(
+            "FIP",
+            "org.mpris.MediaPlayer2.de.haeckerfelix.Shortwave",
+            "",
+            0.0
+        ));
         assert_eq!(with_len(215.0).valid_len(), Some(215.0));
-        assert!(!with_len(86_400.0).is_live());
+        for (t, want) in [
+            ("France 24 – LIVE", "France 24"),
+            ("Partie du soir - Twitch", "Partie du soir"),
+            ("DIRECT : la cérémonie", "la cérémonie"),
+            ("🔴 LIVE - Lofi", "Lofi"),
+            ("LIVE", "LIVE"),
+            ("Orphée - Acte 2", "Orphée - Acte 2"),
+        ] {
+            assert_eq!(without_live(t), want)
+        }
+        let by = |artist: &str, player: &str| Media {
+            title: "Nocturne".into(),
+            artist: artist.into(),
+            player: player.into(),
+            ..Default::default()
+        };
+        assert!(!by("Live", "chromium").is_live() && !by("Radiohead", "chromium").is_live());
+        assert!(by("Radio Nova", "firefox").is_live());
+        // Seule la fenêtre dit Twitch, et seulement celle du navigateur qui joue.
+        let win = |app: &str, title: &str| Win {
+            app: app.into(),
+            title: title.into(),
+            ..Default::default()
+        };
+        let twitch = [win("firefox", "quelquun - Twitch — Mozilla Firefox")];
+        assert!(by("", "firefox").on_air(&twitch));
+        assert!(!by("", "nuvio").on_air(&twitch) && !by("", "chromium").on_air(&twitch));
+        assert!(!by("", "firefox").on_air(&[win("firefox", "Nuvio — Mozilla Firefox")]));
     }
 }
