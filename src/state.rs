@@ -304,8 +304,11 @@ pub struct Media {
     pub artist: String,
     pub playing: bool,
     pub len: f64,
-    pub art: String, // URL ou chemin
-    pub url: String, // ce qui est joué, si le lecteur le dit
+    pub art: String,   // URL ou chemin
+    pub url: String,   // ce qui est joué, si le lecteur le dit
+    pub no_prev: bool, // le lecteur le dit lui-même : rien avant, ou rien après
+    pub no_next: bool,
+    pub no_seek: bool, // ni choisir où l'on en est
 }
 impl Media {
     /// Plus de 24 h : un compteur qui déborde, pas une durée.
@@ -351,11 +354,59 @@ impl Media {
                 })
     }
 
+    /// Un navigateur (Chromium et ses cousins) annonce une durée sans fin : c'est un flux, donc un direct, même si aucune
+    /// fenêtre ne le nomme. Un lecteur de films bâti sur Chromium porte le même nom ; sa fenêtre, non.
+    pub fn endless(&self, windows: &[Win]) -> bool {
+        let pid = self.player.rsplit_once(".instance").map(|x| x.1);
+        self.len > 1e12
+            && pid.is_some_and(|p| {
+                windows
+                    .iter()
+                    .any(|w| gecko(&w.app) == Some(false) && w.pid.to_string() == p)
+            })
+    }
+    /// Une fenêtre du navigateur montre ce direct sur Twitch : elle sera bientôt sur un autre onglet, autant s'en souvenir.
+    pub fn on_twitch(&self, windows: &[Win]) -> bool {
+        let k = gecko(&self.player);
+        self.valid_len().is_none()
+            && k.is_some()
+            && windows.iter().filter(|w| gecko(&w.app) == k).any(|w| {
+                let t = w.title.to_lowercase();
+                t.contains(" - twitch")
+                    && [&self.artist, &self.title]
+                        .iter()
+                        .any(|x| !x.trim().is_empty() && t.contains(&x.to_lowercase()))
+            })
+    }
+    /// Toujours le même direct, même si son titre vient de changer.
+    pub fn same_live(&self, was: &Media) -> bool {
+        self.valid_len().is_none()
+            && self.player == was.player
+            && (self.title == was.title || !self.artist.is_empty() && self.artist == was.artist)
+    }
+
     /// Durée exploitable en secondes pour une barre de progression, `None` quand le lecteur ne la dit pas.
     pub fn valid_len(&self) -> Option<f64> {
         (self.len.is_finite() && self.len > 0.0 && self.len <= Self::MAX_VOD_SECS)
             .then_some(self.len)
     }
+}
+pub const STUCK: &str = "Rouvre l'onglet du direct : il repartira tout seul";
+/// Lecture ou pause, telle que demandée d'un clic. Un direct qui reprend dit « lecture », retombe en pause le temps de se
+/// reconnecter, puis repart : montrer ces à-coups ferait cliquer une seconde fois, et l'arrêterait pour de bon.
+#[derive(Clone, Debug)]
+pub struct Wish {
+    of: Media, // ce qui devait jouer : une autre vidéo n'hérite pas de la demande
+    pub play: bool,
+    pub at: Instant,
+    held: Option<Instant>, // depuis quand le lecteur obéit
+    again: bool,           // déjà redemandé
+}
+impl Wish {
+    const HELD: std::time::Duration = std::time::Duration::from_millis(1200);
+    const AGAIN: std::time::Duration = std::time::Duration::from_secs(4);
+    const GIVE_UP: std::time::Duration = std::time::Duration::from_secs(9);
+    pub const TICK: std::time::Duration = std::time::Duration::from_millis(300);
 }
 /// « France 24 – LIVE » : « France 24 ». Un titre qui ne dit rien d'autre reste entier.
 pub fn without_live(title: &str) -> &str {
@@ -780,6 +831,10 @@ pub struct Data {
     pub app_keys: HashMap<usize, String>, // raccourci réellement obtenu pour chaque icône
     pub ask_menu: Option<String>,         // icône sans action directe : ouvrir son menu
     pub media: Option<Media>,
+    pub aired: Option<Media>, // le dernier direct reconnu
+    pub twitch: bool,         // et c'est Twitch, dans un navigateur
+    pub wish: Option<Wish>,
+    pub waking: bool, // la lecture demandée se fait attendre
     pub media_pos: (f64, Option<Instant>),
     pub lyrics: Arc<Vec<(f64, String)>>,
     pub lyric_state: u8, // 1 recherche, 2 introuvables, 3 pas de réponse
@@ -832,6 +887,109 @@ pub struct Data {
 }
 
 impl Data {
+    /// Le bouton lecture : dit ce qu'il faut demander au lecteur, et le montre tout de suite.
+    pub fn press(&mut self, now: Instant) -> Option<(String, &'static str)> {
+        let m = self.media.as_mut()?;
+        m.playing = !m.playing;
+        self.wish = Some(Wish {
+            of: m.clone(),
+            play: m.playing,
+            at: now,
+            held: None,
+            again: false,
+        });
+        self.waking = false;
+        Some((m.player.clone(), if m.playing { "Play" } else { "Pause" }))
+    }
+    /// Ce que ce lecteur doit montrer tant que la demande n'a pas pris. Rend l'ordre à répéter, s'il s'est perdu.
+    pub fn wished(&mut self, m: &mut Media, now: Instant) -> Option<&'static str> {
+        let w = self.wish.as_mut().filter(|w| w.of.player == m.player)?;
+        let age = now.saturating_duration_since(w.at);
+        // Un direct change de titre, pas de chaîne. Tout le reste est une autre vidéo, ou une vieille histoire.
+        let same = w.of.title == m.title || !m.artist.is_empty() && w.of.artist == m.artist;
+        if !same || age > Wish::GIVE_UP * 2 {
+            (self.wish, self.waking) = (None, false);
+            return None;
+        }
+        if m.playing == w.play {
+            self.waking = false;
+            let held = *w.held.get_or_insert(now);
+            if now.saturating_duration_since(held) >= Wish::HELD {
+                self.wish = None
+            }
+            return None;
+        }
+        w.held = None;
+        if age >= Wish::GIVE_UP {
+            if w.play {
+                // Un direct qui retombe toujours en pause attend son onglet, comme Twitch : on s'en souvient.
+                let live = self.aired.as_ref().is_some_and(|a| m.same_live(a));
+                self.twitch |= live;
+                let say = if live {
+                    STUCK
+                } else {
+                    "La lecture n'a pas repris. Relance-la depuis sa fenêtre."
+                };
+                self.toast = Some((say.into(), now))
+            }
+            (self.wish, self.waking) = (None, false);
+            return None;
+        }
+        m.playing = w.play;
+        self.waking = w.play && age >= Wish::TICK;
+        let again = age >= Wish::AGAIN && !std::mem::replace(&mut w.again, age >= Wish::AGAIN);
+        again.then_some(if w.play { "Play" } else { "Pause" })
+    }
+    /// Une demande est en cours : le lecteur se relit plus souvent.
+    pub fn waiting(&self) -> bool {
+        self.wish
+            .as_ref()
+            .is_some_and(|w| w.at.elapsed() < Wish::GIVE_UP + Wish::HELD)
+    }
+    /// Un direct reconnu le reste quand son onglet passe derrière un autre.
+    pub fn air(&mut self) {
+        let Some(m) = &self.media else {
+            self.waking = false;
+            return;
+        };
+        self.waking &= (self.wish.as_ref()).is_some_and(|w| w.of.player == m.player);
+        let same = self.aired.as_ref().is_some_and(|a| m.same_live(a));
+        let twitch = m.on_twitch(&self.windows);
+        if twitch || m.is_live() || m.endless(&self.windows) {
+            self.twitch = twitch || same && self.twitch;
+            if self.aired.as_ref() != Some(m) {
+                self.aired = Some(m.clone())
+            }
+        } else if !same {
+            (self.aired, self.twitch) = (None, false)
+        }
+    }
+    pub fn live(&self) -> bool {
+        self.media.as_ref().is_some_and(|m| {
+            m.on_air(&self.windows) || self.aired.as_ref().is_some_and(|a| m.same_live(a))
+        })
+    }
+    /// Twitch se remet lui-même en pause tant que son onglet est derrière un autre : aucun ordre ne le relance, mais il
+    /// repart seul dès qu'on le revoit.
+    pub fn stuck(&self) -> bool {
+        self.twitch
+            && self.live()
+            && self.media.as_ref().is_some_and(|m| {
+                let k = gecko(&m.player);
+                !m.playing
+                    && k.is_some()
+                    && !self
+                        .windows
+                        .iter()
+                        .any(|w| gecko(&w.app) == k && w.title.to_lowercase().contains(" - twitch"))
+            })
+    }
+    /// Le morceau dont chercher les paroles : elles sont voulues, et ce n'est pas un direct.
+    pub fn sung(&self) -> Option<&Media> {
+        self.media
+            .as_ref()
+            .filter(|_| self.cfg.lyrics && !self.live())
+    }
     /// Une barre dit ce qu'elle montre ; on mesure pour la plus curieuse.
     pub fn look(&mut self, id: usize, f: impl FnOnce(&mut (u8, bool))) {
         f(self.looks.entry(id).or_default());

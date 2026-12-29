@@ -970,13 +970,9 @@ fn web(s: &S) {
             });
         }
         // La météo a pu prendre du temps : ce qui joue, et l'accord, se relisent maintenant.
-        let (lyr, media) = {
-            let d = s.get();
-            (d.cfg.lyrics, d.media.clone())
-        };
+        let media = s.get().sung().cloned();
         let key = media
             .as_ref()
-            .filter(|_| lyr)
             .map(|m| format!("{}\n{}", m.artist, m.title))
             .unwrap_or_default();
         let new = key != song;
@@ -990,7 +986,7 @@ fn web(s: &S) {
                 (d.lyrics, d.lyric_state) = (Default::default(), 0);
                 true
             });
-            if let Some(m) = media.filter(|m| lyr && !m.title.is_empty()) {
+            if let Some(m) = media.filter(|m| !m.title.is_empty()) {
                 s.update(|d| {
                     d.lyric_state = 1;
                     true
@@ -1002,10 +998,9 @@ fn web(s: &S) {
                 }
                 s.update(|d| {
                     // Un autre morceau, ou les paroles coupées entre-temps : celles-ci ne valent plus.
-                    let still = d.cfg.lyrics
-                        && d.media
-                            .as_ref()
-                            .is_some_and(|n| (&n.artist, &n.title) == (&m.artist, &m.title));
+                    let still = d
+                        .sung()
+                        .is_some_and(|n| (&n.artist, &n.title) == (&m.artist, &m.title));
                     if !still {
                         d.lyric_state = 0;
                         return true;
@@ -1027,9 +1022,7 @@ fn web(s: &S) {
         });
         s.pause(wait, |d| {
             let key = d
-                .media
-                .as_ref()
-                .filter(|_| d.cfg.lyrics)
+                .sung()
                 .map(|m| format!("{}\n{}", m.artist, m.title))
                 .unwrap_or_default();
             key != song

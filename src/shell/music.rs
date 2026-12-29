@@ -50,9 +50,10 @@ impl Panel for Music {
             .img
             .tint(&m.art)
             .map_or(t.fill, |c| pill::vivid(c, t.dark));
+        let (back, on) = cx.v.skips();
         let (mut prev, mut next, mut play) = (
-            pressed(ui, Key::ArrowLeft),
-            pressed(ui, Key::ArrowRight),
+            pressed(ui, Key::ArrowLeft) && back,
+            pressed(ui, Key::ArrowRight) && on,
             pressed(ui, Key::Space),
         );
         let dv =
@@ -62,8 +63,14 @@ impl Panel for Music {
             cx.s.get().status.vol = v;
             cx.s.act(Action::Volume(v))
         }
-        // À gauche : pochette, titre, commandes.
+        // À gauche : pochette, titre, commandes. Un direct n'a que sa pochette ici : le reste prend la place des paroles.
+        let live = cx.v.live;
         let a = Rect::from_min_size(r.min + vec2(16.0, 16.0), vec2(230.0, 230.0));
+        let a = if live {
+            a.translate(vec2(0.0, r.center().y - a.center().y))
+        } else {
+            a
+        };
         let art = Rect::from_center_size(a.center(), Vec2::splat(230.0));
         cx.aura(&p, art.center(), vec2(440.0, 330.0), &m.art);
         if let Some(x) = cx.img.get(&m.art, 256) {
@@ -93,6 +100,47 @@ impl Panel for Music {
                 },
             );
         }
+        if live {
+            let b = Rect::from_min_max(
+                pos2(a.right() + 16.0, r.top() + 16.0),
+                r.max - vec2(16.0, 16.0),
+            );
+            rr(&p, b, R_CARD, t.surface.lerp_to_gamma(hue, 0.10));
+            let at = b.right_top() + vec2(-16.0, 16.0);
+            live_badge(&p, at, Align2::RIGHT_TOP, &t, m.playing);
+            let c = b.center();
+            let room = b.width() - 48.0;
+            text_clip(
+                &p,
+                c - vec2(0.0, 68.0),
+                Align2::CENTER_CENTER,
+                &m.title,
+                semi(15.0),
+                t.text,
+                room,
+            );
+            text_clip(
+                &p,
+                c - vec2(0.0, 44.0),
+                Align2::CENTER_CENTER,
+                cx.v.live_line(&m.artist),
+                regular(13.0),
+                t.dim,
+                room,
+            );
+            if big_play(ui, c + vec2(0.0, 16.0), m.playing, hue) || play {
+                cx.s.act(Action::Media("PlayPause"))
+            }
+            text(
+                &p,
+                pos2(c.x, b.bottom() - 24.0),
+                Align2::CENTER_CENTER,
+                "Espace pause   ↑ ↓ son",
+                regular(12.0),
+                t.dim,
+            );
+            return;
+        }
         let mid = a.center().x;
         text_clip(
             &p,
@@ -120,7 +168,7 @@ impl Panel for Music {
         }
         if let Some(len) = m.valid_len() {
             let bar = Rect::from_min_size(pos2(a.left(), a.bottom() + 68.0), vec2(a.width(), 6.0));
-            let s = seek(ui, bar, pos, len, hue, &t, "position grande");
+            let s = seek(ui, bar, pos, len, hue, &t, "position grande", m.no_seek);
             if let Some(target) = s.commit {
                 cx.s.act(Action::Seek(target))
             }
@@ -140,53 +188,44 @@ impl Panel for Music {
                 regular(12.0),
                 t.dim,
             );
-        } else if cx.v.on_air() {
-            live_badge(&p, pos2(mid, a.bottom() + 74.0), Align2::CENTER_CENTER, &t);
         }
         let y = a.bottom() + 116.0;
-        prev |= icon_btn(
-            ui,
-            pos2(mid - 62.0, y),
-            24.0,
-            ic::SKIP_BACK,
-            &t,
-            "prec grand",
-        )
-        .clicked();
-        next |= icon_btn(
-            ui,
-            pos2(mid + 62.0, y),
-            24.0,
-            ic::SKIP_FORWARD,
-            &t,
-            "suiv grand",
-        )
-        .clicked();
-        let (resp, h) = hot(
-            ui,
-            Rect::from_center_size(pos2(mid, y), Vec2::splat(54.0)),
-            "lecture grand",
-        );
-        p.circle_filled(pos2(mid, y), 25.0 + h * 2.0, hue);
-        text(
-            &p,
-            pos2(mid, y),
-            Align2::CENTER_CENTER,
-            if m.playing { ic::PAUSE } else { ic::PLAY },
-            icon_fill(22.0),
-            over(hue),
-        );
-        play |= resp.clicked();
+        prev |= back
+            && icon_btn(
+                ui,
+                pos2(mid - 62.0, y),
+                24.0,
+                ic::SKIP_BACK,
+                &t,
+                "prec grand",
+            )
+            .clicked();
+        next |= on
+            && icon_btn(
+                ui,
+                pos2(mid + 62.0, y),
+                24.0,
+                ic::SKIP_FORWARD,
+                &t,
+                "suiv grand",
+            )
+            .clicked();
+        play |= big_play(ui, pos2(mid, y), m.playing, hue);
         text(
             &p,
             pos2(mid, r.bottom() - 18.0),
             Align2::CENTER_CENTER,
-            "Espace pause   ← → titre   ↑ ↓ son",
+            match (back, on) {
+                (true, true) => "Espace pause   ← → titre   ↑ ↓ son",
+                (true, false) => "Espace pause   ← titre   ↑ ↓ son",
+                (false, true) => "Espace pause   → titre   ↑ ↓ son",
+                (false, false) => "Espace pause   ↑ ↓ son",
+            },
             regular(12.0),
             t.dim,
         );
-        for (on, k) in [(prev, "Previous"), (next, "Next"), (play, "PlayPause")] {
-            if on {
+        for (hit, k) in [(prev, "Previous"), (next, "Next"), (play, "PlayPause")] {
+            if hit {
                 cx.s.act(Action::Media(k))
             }
         }
@@ -252,12 +291,28 @@ impl Panel for Music {
             b.size() * vec2(0.62, 0.7),
             &m.art,
         );
-        if let Some(to) = self.verse.draw(ui, b.shrink(8.0), &ly, pos, &t) {
+        if let Some(to) = self.verse.draw(ui, b.shrink(8.0), &ly, pos, &t, m.no_seek) {
             cx.s.act(Action::Seek(to));
             // La ligne choisie s'allume sous le doigt, sans attendre la réponse du lecteur.
             cx.s.get().media_pos = (to, m.playing.then(Instant::now));
         }
     }
+}
+
+fn big_play(ui: &mut Ui, at: Pos2, playing: bool, hue: Color32) -> bool {
+    let r = Rect::from_center_size(at, Vec2::splat(54.0));
+    let (resp, h) = hot(ui, r, "lecture grand");
+    let p = ui.painter();
+    p.circle_filled(at, 25.0 + h * 2.0, hue);
+    text(
+        p,
+        at,
+        Align2::CENTER_CENTER,
+        if playing { ic::PAUSE } else { ic::PLAY },
+        icon_fill(22.0),
+        over(hue),
+    );
+    resp.clicked()
 }
 
 /// Les paroles : la ligne chantée en grand, les autres en retrait, chacune portée par son propre ressort.
@@ -332,6 +387,7 @@ impl Verse {
         ly: &Arc<Vec<(f64, String)>>,
         pos: f64,
         t: &Theme,
+        fixed: bool,
     ) -> Option<f64> {
         let p = ui.painter().with_clip_rect(r.intersect(ui.clip_rect()));
         let (now, dt) = ui.input(|i| (i.time, i.stable_dt.min(0.05)));
@@ -432,7 +488,7 @@ impl Verse {
                 Rect::from_x_y_ranges(r.x_range(), q.expand2(vec2(0.0, GAP / 2.0)).y_range());
             let zone = zone.intersect(r);
             let mut over = 0.0;
-            if zone.is_positive() {
+            if zone.is_positive() && !fixed {
                 let (resp, h) = hot(ui, zone, ("ligne", n));
                 over = h;
                 rr(

@@ -771,11 +771,15 @@ impl Island for Pill {
             if cx.v.media.is_some() && d.x.abs() > d.y.abs() {
                 self.swipe += d.x;
                 if self.swipe.abs() > 70.0 {
-                    cx.s.act(Action::Media(if self.swipe < 0.0 {
-                        "Next"
+                    let (back, on) = cx.v.skips();
+                    let (can, what) = if self.swipe < 0.0 {
+                        (on, "Next")
                     } else {
-                        "Previous"
-                    }));
+                        (back, "Previous")
+                    };
+                    if can {
+                        cx.s.act(Action::Media(what))
+                    }
                     self.swipe = 0.0
                 }
             } else if d.x == 0.0 {
@@ -1443,12 +1447,14 @@ impl Pill {
                     let (art, valid_len, live) =
                         cx.v.media
                             .as_ref()
-                            .map(|m| (m.art.clone(), m.valid_len(), cx.v.on_air()))
+                            .map(|m| (m.art.clone(), m.valid_len(), cx.v.live))
                             .unwrap_or_default();
                     let pos = cx.v.media_at();
                     // Couleur tirée de la pochette.
                     let hue = cx.img.tint(&art).map_or(t.accent, |c| vivid(c, t.dark));
                     let lead = pos2(q.left() + 23.0, y);
+                    let tx = q.left() + 42.0;
+                    let badge = live && right - 30.0 - tx > 88.0;
                     // Trop petite pour deux couleurs, et elle s'arrête au filet : l'heure reste sur un fond neuf.
                     if let Some([h, _]) = cx.img.hues(&art) {
                         let h = vivid(h, t.dark);
@@ -1488,19 +1494,20 @@ impl Pill {
                             hue,
                             t.raised,
                         )
-                    } else if live {
+                    } else if live && !badge {
                         let dot = lead + vec2(8.0, -7.0);
                         p.circle_filled(dot, 4.5, t.surface);
-                        p.circle_filled(dot, 3.0, Color32::from_rgb(220, 38, 38));
+                        p.circle_filled(dot, 3.0, LIVE);
                     }
-                    cx.music_bars(&p, pos2(right - 9.0, y), 14.0, hue);
-                    let mut tx = q.left() + 42.0;
-                    let mut room = right - 18.0 - 12.0 - tx;
-                    if live && room > 88.0 {
-                        let br = live_badge(&p, pos2(tx, y), Align2::LEFT_CENTER, &t);
-                        tx = br.right() + 8.0;
-                        room = right - 18.0 - 12.0 - tx;
-                    }
+                    // Un direct finit par son badge, qui dit aussi s'il se joue ; un morceau, par ses barres.
+                    let end = if badge {
+                        let on = cx.v.media.as_ref().is_some_and(|m| m.playing);
+                        live_badge(&p, pos2(right, y), Align2::RIGHT_CENTER, &t, on).left()
+                    } else {
+                        cx.music_bars(&p, pos2(right - 9.0, y), 14.0, hue);
+                        right - 18.0
+                    };
+                    let room = end - 12.0 - tx;
                     if room > 20.0 {
                         if let Some(n) = cx.v.next_line(0.0) {
                             p.ctx().request_repaint_after_secs(n)

@@ -1248,7 +1248,10 @@ fn music_strip(ui: &mut Ui, r: Rect, cx: &mut Cx) {
     let y = r.center().y;
     let (tx, bx) = (r.left() + 60.0, r.right() - 122.0);
     // Durée inconnue : pas de barre, et le titre prend sa place.
-    let mid = if m.valid_len().is_some() || cx.v.on_air() {
+    let live = cx.v.live;
+    let mid = if live {
+        r.center().x - 32.0
+    } else if m.valid_len().is_some() {
         r.left() + r.width() * 0.44
     } else {
         bx
@@ -1269,7 +1272,11 @@ fn music_strip(ui: &mut Ui, r: Rect, cx: &mut Cx) {
             hue,
         );
     }
-    let up = if m.artist.is_empty() { 0.0 } else { 9.0 };
+    let up = if m.artist.is_empty() && !(live && (cx.v.stuck || cx.v.waking)) {
+        0.0
+    } else {
+        9.0
+    };
     text_clip(
         &p,
         pos2(tx, y - up),
@@ -1283,7 +1290,11 @@ fn music_strip(ui: &mut Ui, r: Rect, cx: &mut Cx) {
         &p,
         pos2(tx, y + 9.0),
         Align2::LEFT_CENTER,
-        &m.artist,
+        if live {
+            cx.v.live_line(&m.artist)
+        } else {
+            &m.artist
+        },
         regular(12.0),
         t.dim,
         mid - tx - 16.0,
@@ -1294,7 +1305,7 @@ fn music_strip(ui: &mut Ui, r: Rect, cx: &mut Cx) {
     if let Some(len) = m.valid_len() {
         let pos = cx.v.media_at().min(len);
         let bar = Rect::from_min_max(pos2(mid + 42.0, y - 2.0), pos2(bx - 50.0, y + 2.0));
-        let s = seek(ui, bar, pos, len, hue, &t, "position journee");
+        let s = seek(ui, bar, pos, len, hue, &t, "position journee", m.no_seek);
         if let Some(target) = s.commit {
             cx.s.act(Action::Seek(target))
         }
@@ -1317,10 +1328,18 @@ fn music_strip(ui: &mut Ui, r: Rect, cx: &mut Cx) {
         if m.playing {
             ui.ctx().request_repaint_after_secs(1.0)
         }
-    } else if cx.v.on_air() {
-        let mid_bar = (mid + bx) * 0.5;
-        live_badge(&p, pos2(mid_bar, y), Align2::CENTER_CENTER, &t);
+    } else if live {
+        // Rien à avancer ni à passer : la pause au milieu, « LIVE » au bout.
+        let at = pos2(r.right() - 12.0, y);
+        live_badge(&p, at, Align2::RIGHT_CENTER, &t, m.playing);
+        let g = if m.playing { ic::PAUSE } else { ic::PLAY };
+        if icon_btn(ui, pos2(r.center().x, y), 22.0, g, &t, "direct journee").clicked() {
+            cx.s.act(Action::Media("PlayPause"))
+        }
+        ui.set_opacity(base);
+        return;
     }
+    let (prev, next) = cx.v.skips();
     for (i, (g, id, act)) in [
         (ic::SKIP_BACK, "prec", "Previous"),
         (
@@ -1332,6 +1351,7 @@ fn music_strip(ui: &mut Ui, r: Rect, cx: &mut Cx) {
     ]
     .into_iter()
     .enumerate()
+    .filter(|(i, _)| [prev, true, next][*i])
     {
         if icon_btn(
             ui,

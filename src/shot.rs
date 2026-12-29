@@ -278,6 +278,10 @@ pub fn run(args: &[String]) -> Result<(), String> {
             player: "x".into(),
             track_id: String::new(),
             url: String::new(),
+            no_prev: false,
+            no_next: false,
+            // « --fige » : un lecteur qui ne laisse pas choisir sa position.
+            no_seek: args.iter().any(|a| a == "--fige"),
             title: if args.iter().any(|a| a == "--direct") {
                 "Clair de lune – LIVE".into()
             } else {
@@ -295,6 +299,25 @@ pub fn run(args: &[String]) -> Result<(), String> {
         });
         s.meter.put([0.95, 0.62, 0.78, 0.45, 0.3]);
         d.media_pos = (120.0, Some(Instant::now()));
+        // « --pause », « --reprise » : un direct arrêté, ou qui se reconnecte.
+        if let Some(m) = &mut d.media {
+            m.playing = !args.iter().any(|a| a == "--pause")
+        }
+        // « --derriere » : en pause, son onglet caché.
+        if args.iter().any(|a| a == "--derriere") {
+            if let Some(m) = &mut d.media {
+                (m.playing, m.player) = (false, "chromium".into())
+            }
+            (d.aired, d.twitch) = (d.media.clone(), true)
+        }
+        if args.iter().any(|a| a == "--reprise") {
+            let now = Instant::now();
+            if let Some(m) = &mut d.media {
+                m.playing = false
+            }
+            d.press(now);
+            d.waking = true
+        }
         if args.iter().any(|a| a == "--menus") {
             let v = ["Fichier", "Édition", "Affichage", "Aller", "Outils", "Aide"];
             d.titles = (1..).zip(v.map(String::from)).collect()

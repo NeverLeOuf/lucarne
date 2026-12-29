@@ -1141,7 +1141,9 @@ fn media_loop(s: &S) {
             let x = told.as_ref().ok_or(windows::core::Error::empty())?;
             let p = x.TryGetMediaPropertiesAsync()?.join()?;
             let t = x.GetTimelineProperties()?;
-            let playing = x.GetPlaybackInfo()?.PlaybackStatus()? == Playback::Playing;
+            let info = x.GetPlaybackInfo()?;
+            let playing = info.PlaybackStatus()? == Playback::Playing;
+            let can = info.Controls().ok();
             let (title, artist) = (p.Title()?.to_string_lossy(), p.Artist()?.to_string_lossy());
             let key = format!("{artist}\n{title}");
             if key != art.0 {
@@ -1197,14 +1199,28 @@ fn media_loop(s: &S) {
                     len,
                     art: art.1.clone(),
                     url: String::new(),
+                    no_prev: can
+                        .as_ref()
+                        .is_some_and(|c| c.IsPreviousEnabled().is_ok_and(|x| !x)),
+                    no_next: can
+                        .as_ref()
+                        .is_some_and(|c| c.IsNextEnabled().is_ok_and(|x| !x)),
+                    no_seek: can
+                        .as_ref()
+                        .is_some_and(|c| c.IsPlaybackPositionEnabled().is_ok_and(|x| !x)),
                 },
                 pos,
             ))
         })()
         .ok()
         .filter(|m| !m.0.title.is_empty());
+        let mut again = None;
         s.update(|d| {
-            let (m, pos) = r.map_or((None, 0.0), |(m, p)| (Some(m), p));
+            let waking = d.waking;
+            let (mut m, pos) = r.map_or((None, 0.0), |(m, p)| (Some(m), p));
+            if let Some(m) = &mut m {
+                again = d.wished(m, Instant::now())
+            }
             // Windows ne rafraîchit la position que par à-coups : on avance nous-mêmes entre deux.
             let same = m.as_ref().map(|m| &m.title) == d.media.as_ref().map(|m| &m.title)
                 && (pos - d.media_pos.0).abs() < 0.01
@@ -1216,11 +1232,19 @@ fn media_loop(s: &S) {
                     m.as_ref().filter(|m| m.playing).map(|_| Instant::now()),
                 )
             }
-            let c = m != d.media;
+            let c = m != d.media || waking != d.waking;
             d.media = m;
             c
         });
+        if let Some(what) = again {
+            let _ = order(what);
+        }
         let soon = one_at_a_time(s, &m, &mut turns);
+        let soon = if s.get().waiting() {
+            Some(soon.map_or(Wish::TICK, |x| x.min(Wish::TICK)))
+        } else {
+            soon
+        };
         MEDIA.wait(soon.map_or(NAP, |x| x.min(NAP)));
         std::thread::sleep(Duration::from_millis(60)); // titre, pochette et position arrivent ensemble
     }
@@ -1726,6 +1750,17 @@ fn gesture(n: &str) -> Result<(), String> {
         _ => Err("Ce geste n'existe pas sous Windows".into()),
     }
 }
+fn order(what: &str) -> windows::core::Result<()> {
+    let x = manager()?.GetCurrentSession()?;
+    match what {
+        "Next" => x.TrySkipNextAsync()?.join(),
+        "Previous" => x.TrySkipPreviousAsync()?.join(),
+        "Play" => x.TryPlayAsync()?.join(),
+        "Pause" => x.TryPauseAsync()?.join(),
+        _ => x.TryTogglePlayPauseAsync()?.join(),
+    }
+    .map(|_| ())
+}
 pub fn act(s: &S, a: Action) -> Result<(), String> {
     let e = |e: windows::core::Error| e.message().to_string();
     unsafe {
@@ -1734,15 +1769,27 @@ pub fn act(s: &S, a: Action) -> Result<(), String> {
     match a {
         Action::Volume(v) => super::sound_win::volume(v),
         Action::Mute | Action::MicMute => super::sound_win::mute(matches!(a, Action::MicMute)),
-        Action::Media(m) => manager()
-            .and_then(|x| x.GetCurrentSession())
-            .and_then(|x| match m {
-                "Next" => x.TrySkipNextAsync()?.join(),
-                "Previous" => x.TrySkipPreviousAsync()?.join(),
-                _ => x.TryTogglePlayPauseAsync()?.join(),
+        Action::Media(m) => {
+            if m == "PlayPause" && s.get().stuck() {
+                let _ = order("Play");
+                s.toast(STUCK);
+                return Ok(());
+            }
+            let m = if m == "PlayPause" {
+                let p = s.get().press(Instant::now());
+                s.poke();
+                s.wake();
+                MEDIA.ring();
+                p.map_or(m, |p| p.1)
+            } else {
+                m
+            };
+            order(m).map_err(|x| {
+                s.get().wish = None;
+                MEDIA.ring();
+                e(x)
             })
-            .map(|_| ())
-            .map_err(e),
+        }
         Action::Seek(x) => {
             let target = match s.get().media.as_ref().and_then(|m| m.valid_len()) {
                 Some(l) => x.clamp(0.0, l),

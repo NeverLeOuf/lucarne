@@ -175,7 +175,10 @@ pub(crate) struct View {
     outputs: Vec<(String, String, bool)>,
     headsets: Option<Arc<Vec<crate::headset::Headset>>>,
     heard: Option<Media>, // tel que reçu ; `media` en est la version lisible
+    live: bool,           // un vrai direct, jugé avant d'en tirer un titre lisible
     media: Option<Media>,
+    waking: bool, // la reprise demandée se fait attendre
+    stuck: bool,  // elle attend que l'onglet du direct revienne
     media_pos: (f64, Option<Instant>),
     lyric: Option<String>,
     lyrics: Arc<Vec<(f64, String)>>,
@@ -1003,6 +1006,8 @@ impl Shell {
                 }
             }
         }
+        d.air();
+        (v.live, v.waking, v.stuck) = (d.live(), d.waking, d.stuck());
         v.media_pos = d.media_pos;
         let pos = d.media_pos.0 + d.media_pos.1.map_or(0.0, |t| t.elapsed().as_secs_f64());
         let i = d.lyrics.partition_point(|l| l.0 <= pos);
@@ -5048,8 +5053,138 @@ mod essais {
                 ..Default::default()
             });
             b.images(5, vec![]);
-            assert_eq!(b.shell.v.on_air(), live, "{player}, {title}, {len}");
+            assert_eq!(b.shell.v.live, live, "{player}, {title}, {len}");
         }
+    }
+    /// Twitch reprend par à-coups : le bouton n'en montre rien, et un ordre perdu est redonné une fois.
+    #[test]
+    fn reprise_d_un_direct() {
+        let mut d = crate::state::Data {
+            media: Some(Media {
+                player: "x".into(),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let t = Instant::now();
+        let say = |d: &mut crate::state::Data, ms, playing| {
+            let mut m = Media {
+                player: "x".into(),
+                playing,
+                ..Default::default()
+            };
+            let again = d.wished(&mut m, t + Duration::from_millis(ms));
+            (m.playing, d.waking, again)
+        };
+        assert_eq!(d.press(t), Some(("x".into(), "Play")));
+        for (ms, raw, want) in [
+            (0, false, (true, false, None)),
+            (100, true, (true, false, None)),
+            (200, false, (true, false, None)),
+            (900, false, (true, true, None)),
+            (1700, true, (true, false, None)),
+            (3000, true, (true, false, None)),
+            // La demande est tenue : une pause faite dans l'onglet se voit aussitôt.
+            (3100, false, (false, false, None)),
+        ] {
+            assert_eq!(say(&mut d, ms, raw), want, "{ms}");
+        }
+        // Une autre vidéo du même navigateur, en pause : la demande ne la concerne pas.
+        assert_eq!(d.press(t), Some(("x".into(), "Pause")));
+        assert_eq!(d.press(t), Some(("x".into(), "Play")));
+        let mut other = Media {
+            player: "x".into(),
+            title: "Autre vidéo".into(),
+            ..Default::default()
+        };
+        assert_eq!(d.wished(&mut other, t + Duration::from_secs(5)), None);
+        assert!(!other.playing && d.wish.is_none());
+        // Un lecteur qui n'obéit pas : redemandé une fois, puis la vérité, et un mot.
+        if let Some(m) = &mut d.media {
+            m.playing = false
+        }
+        assert_eq!(d.press(t), Some(("x".into(), "Play")));
+        assert_eq!(say(&mut d, 4100, false), (true, true, Some("Play")));
+        assert_eq!(say(&mut d, 4400, false), (true, true, None));
+        assert!(d.toast.is_none());
+        assert_eq!(say(&mut d, 9100, false), (false, false, None));
+        assert!(d.toast.is_some());
+    }
+    /// Un direct reste un direct quand son onglet passe derrière, et ne propose ni avant ni après.
+    #[test]
+    fn direct_onglet_quitte() {
+        let tab = |title: &str| {
+            vec![Win {
+                id: "1".into(),
+                title: title.into(),
+                app: "chromium".into(),
+                ..Default::default()
+            }]
+        };
+        let song = |title: &str, artist: &str, len| Media {
+            title: title.into(),
+            artist: artist.into(),
+            player: "chromium.instance42".into(),
+            playing: true,
+            len,
+            ..Default::default()
+        };
+        let mut b = Banc::au_calme();
+        b.s.get().windows = tab("Sardoche - Twitch - Helium");
+        b.s.get().media = Some(song("Ranked du soir", "Sardoche", 9.2e12));
+        b.images(5, vec![]);
+        assert!(b.shell.v.live);
+        assert_eq!(b.shell.v.skips(), (false, false));
+        b.s.get().windows = tab("Recettes - Helium");
+        b.images(5, vec![]);
+        assert!(b.shell.v.live, "l'onglet est derrière, le direct continue");
+        assert!(!b.shell.v.stuck, "il se joue");
+        // En pause derrière un autre onglet, Twitch ne repart pas : la barre le dit au lieu de le promettre.
+        let pause = |b: &Banc, on| {
+            if let Some(m) = &mut b.s.get().media {
+                m.playing = on
+            }
+        };
+        pause(&b, false);
+        b.images(5, vec![]);
+        assert!(b.shell.v.stuck);
+        b.s.get().windows = tab("Sardoche - Twitch - Helium");
+        b.images(5, vec![]);
+        assert!(!b.shell.v.stuck, "son onglet est revenu");
+        b.s.get().windows = tab("Recettes - Helium");
+        pause(&b, true);
+        // La chaîne change le titre de son direct.
+        b.s.get().media = Some(song("On passe à autre chose", "Sardoche", 0.0));
+        b.images(5, vec![]);
+        assert!(b.shell.v.live);
+        // Lucarne relancée alors que l'onglet est déjà derrière : une durée sans fin, dans un vrai navigateur, suffit.
+        {
+            let mut d = b.s.get();
+            (d.aired, d.twitch) = (None, false);
+            d.media = Some(song("Ranked du soir", "Sardoche", i64::MAX as f64 / 1e6));
+            d.windows[0].pid = 41;
+        }
+        b.images(5, vec![]);
+        assert!(!b.shell.v.live, "un autre programme bâti sur Chromium");
+        b.s.get().windows[0].pid = 42;
+        b.images(5, vec![]);
+        assert!(b.shell.v.live);
+        // Un morceau ensuite : tout revient.
+        b.s.get().media = Some(song("Clair de lune", "Debussy", 300.0));
+        b.images(5, vec![]);
+        assert!(!b.shell.v.live);
+        assert_eq!(b.shell.v.skips(), (true, true));
+        // Une vidéo sans durée, elle, n'hérite de rien.
+        b.s.get().media = Some(song("Dune", "", 0.0));
+        b.images(5, vec![]);
+        assert!(!b.shell.v.live);
+        // Le lecteur dit lui-même qu'il n'y a rien après.
+        b.s.get().media = Some(Media {
+            no_next: true,
+            ..song("Dernier", "Debussy", 300.0)
+        });
+        b.images(5, vec![]);
+        assert_eq!(b.shell.v.skips(), (true, false));
     }
     /// Un fichier fini reste dix secondes, se prend à la souris, et disparaît une fois lâché.
     #[test]
@@ -5952,8 +6087,7 @@ mod essais {
             artist: "Debussy".into(),
             playing: true,
             len: 300.0,
-            art: String::new(),
-            url: String::new(),
+            ..Default::default()
         });
         b.images(60, vec![]);
         assert!(b.shell.body[Slot::Pill].rect.rect().width() > rest_w + 60.0);
