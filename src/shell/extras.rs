@@ -18,8 +18,56 @@ pub(super) struct Peek {
     /// Bord d'où sort l'aperçu.
     pub low: bool,
     tex: std::collections::HashMap<String, (u64, TextureHandle)>,
+    /// Un texte trop long pour sa place, survolé pendant cette image : il se lit en entier à côté.
+    pub tip: Option<Whole>,
+    told: Option<(Whole, f64, f32, Rect)>, // celui qu'on montre, depuis quand, son fondu, où
+}
+/// Un texte à lire en entier, et ce qui le porte.
+#[derive(Clone, PartialEq)]
+pub(super) struct Whole {
+    text: String,
+    by: Rect,
+    aside: bool,
+}
+impl Whole {
+    /// À côté de sa ligne, hors du panneau : les lignes voisines restent visibles.
+    pub fn aside(s: impl AsRef<str>, by: Rect) -> Whole {
+        Whole {
+            text: brief(s.as_ref()),
+            by,
+            aside: true,
+        }
+    }
+    pub fn under(s: impl AsRef<str>, by: Rect) -> Whole {
+        Whole {
+            text: brief(s.as_ref()),
+            by,
+            aside: false,
+        }
+    }
+}
+/// Le début d'un texte : assez pour le reconnaître, sans parcourir une copie d'un mégaoctet à chaque image.
+fn brief(s: &str) -> String {
+    const LINES: usize = 10;
+    const CHARS: usize = 480;
+    let s = s.trim_matches(['\n', '\r']).trim_end();
+    let end = s.char_indices().nth(CHARS).map_or(s.len(), |c| c.0);
+    let cut = &s[..end];
+    let to = cut
+        .match_indices('\n')
+        .nth(LINES - 1)
+        .map_or(cut.len(), |c| c.0);
+    let mut o = cut[..to].trim_end().replace('\t', "    ").replace('\r', "");
+    if to < s.len() {
+        o.push('…')
+    }
+    o
 }
 impl Peek {
+    /// Où le texte entier est peint.
+    pub fn told(&self) -> Option<Rect> {
+        self.told.as_ref().filter(|t| t.2 > 0.0).map(|t| t.3)
+    }
     pub fn on(&self) -> bool {
         self.cur.is_some()
     }
@@ -126,6 +174,59 @@ pub(super) fn window_card(ui: &Ui, q: Rect, w: &Win, icon_key: &str, name: &str,
 }
 
 impl Shell {
+    /// Le texte entier de ce qu'on survole. Il ne reçoit pas la souris : passer dessous vise toujours ce qu'on voit derrière.
+    pub(super) fn whole_ui(&mut self, root: &mut Ui) {
+        const WAIT: f64 = 0.35;
+        let ctx = root.ctx().clone();
+        let (t, dt) = ctx.input(|i| (i.time, i.stable_dt.min(0.05)));
+        let tip = self.peek.tip.take();
+        let mut told = match (self.peek.told.take(), tip.clone()) {
+            // D'une ligne à l'autre, le texte suit sans refaire attendre.
+            (Some(o), Some(n)) if o.0 != n && o.2 > 0.0 => (n, o.1, o.2, o.3),
+            (Some(o), Some(n)) if o.0 != n => (n, t, 0.0, Rect::NOTHING),
+            (Some(o), _) => o,
+            (None, Some(n)) => (n, t, 0.0, Rect::NOTHING),
+            (None, None) => return,
+        };
+        let on = tip.is_some() && t - told.1 > WAIT;
+        if tip.is_none() && told.2 <= 0.0 {
+            return;
+        }
+        told.2 = if pace().kind == Motion::Off {
+            on as u8 as f32
+        } else {
+            (told.2 + if on { dt / 0.12 } else { -dt / 0.10 }).clamp(0.0, 1.0)
+        };
+        if told.2 > 0.0 {
+            let skin = self.t;
+            let p = root.painter().clone();
+            let g = p.layout(told.0.text.clone(), regular(13.0), skin.text, 360.0);
+            let (size, by) = (g.size() + vec2(24.0, 20.0), told.0.by);
+            let screen = ctx.viewport_rect().shrink(8.0);
+            let at = if told.0.aside && by.right() + 24.0 + size.x <= screen.right() {
+                pos2(by.right() + 24.0, by.center().y - size.y / 2.0)
+            } else if told.0.aside && by.left() - 24.0 - size.x >= screen.left() {
+                pos2(by.left() - 24.0 - size.x, by.center().y - size.y / 2.0)
+            } else if by.bottom() + 8.0 + size.y <= screen.bottom() {
+                pos2(by.center().x - size.x / 2.0, by.bottom() + 8.0)
+            } else {
+                pos2(by.center().x - size.x / 2.0, by.top() - 8.0 - size.y)
+            };
+            let most = (screen.max - size).max(screen.min);
+            told.3 = Rect::from_min_size(at.clamp(screen.min, most), size);
+            let mut u = root.new_child(UiBuilder::new().max_rect(told.3).id_salt("en entier"));
+            u.set_opacity(told.2);
+            let p = u.painter().clone();
+            self.plate(&p, told.3, R_CARD, &skin, 0.4);
+            p.galley(told.3.min + vec2(12.0, 10.0), g, skin.text);
+        }
+        if on && told.2 < 1.0 || !on && told.2 > 0.0 {
+            ctx.request_repaint()
+        } else if !on {
+            ctx.request_repaint_after_secs((WAIT - (t - told.1)).max(0.02) as f32)
+        }
+        self.peek.told = Some(told)
+    }
     pub(super) fn peek_ui(&mut self, root: &mut Ui, dock: &[DockItem]) {
         let ctx = root.ctx().clone();
         let (t, dt) = ctx.input(|i| (i.time, i.stable_dt.min(0.05)));

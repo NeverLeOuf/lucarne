@@ -383,21 +383,55 @@ pub fn alt_space(_: bool) -> Result<(), String> {
 pub fn search_key() -> String {
     "Alt+Espace".into()
 }
-/// La fenêtre se voit à l'écran, mais aucun partage ni enregistrement ne la reçoit. Demande Windows 10 2004 ; avant, sans effet.
-pub fn shield(f: &eframe::Frame, on: bool) {
+/// Ce qui est à l'écran est privé.
+static SECRET: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// La fenêtre où Windows reçoit l'image finie (`sheet_win.rs`) : c'est elle qu'on voit, et qu'un partage filmerait.
+static HWND_SHEET: AtomicIsize = AtomicIsize::new(0);
+/// Les fenêtres se voient à l'écran, mais aucun partage ni enregistrement ne les reçoit. Demande Windows 10 2004 ; avant, sans
+/// effet. Vrai : le secret s'efface encore, à rappeler bientôt.
+pub fn shield(f: &eframe::Frame, on: bool) -> bool {
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-    static NOW: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-    if NOW.load(Relaxed) == on {
-        return;
+    // Un panneau refermé met un instant à disparaître : il reste protégé jusqu'au bout.
+    const FADE: Duration = Duration::from_millis(700);
+    static LAST: Mutex<Option<Instant>> = Mutex::new(None);
+    let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+    if on {
+        *last = Some(Instant::now())
+    } else if last.is_some_and(|t| t.elapsed() < FADE) {
+        return true;
     }
-    let Ok(RawWindowHandle::Win32(h)) = f.window_handle().map(|h| h.as_raw()) else {
-        return;
+    if secret(on)
+        && let Ok(RawWindowHandle::Win32(h)) = f.window_handle().map(|h| h.as_raw())
+    {
+        cover(hw(h.hwnd.get()));
+    }
+    false
+}
+/// Vrai si cela change quelque chose.
+pub(super) fn secret(on: bool) -> bool {
+    let new = SECRET.swap(on, Relaxed) != on;
+    let h = HWND_SHEET.load(Relaxed);
+    if new && h != 0 {
+        cover(hw(h));
+    }
+    new
+}
+fn cover(h: HWND) -> bool {
+    let how = if SECRET.load(Relaxed) {
+        WDA_EXCLUDEFROMCAPTURE
+    } else {
+        WDA_NONE
     };
-    let how = if on { WDA_EXCLUDEFROMCAPTURE } else { WDA_NONE };
-    unsafe {
-        let _ = SetWindowDisplayAffinity(hw(h.hwnd.get()), how);
+    unsafe { SetWindowDisplayAffinity(h, how) }
+        .inspect_err(|e| eprintln!("lucarne : fenêtre visible au partage ({e})"))
+        .is_ok()
+}
+/// Une fenêtre d'images neuve : protégée dès sa naissance si ce qui s'affiche est privé.
+pub(super) fn sheet_born(h: HWND) {
+    HWND_SHEET.store(h.0 as isize, Relaxed);
+    if SECRET.load(Relaxed) {
+        cover(h);
     }
-    NOW.store(on, Relaxed)
 }
 
 // ---------- fenêtre de la barre ----------
@@ -1301,6 +1335,8 @@ fn clip_loop(s: &S) {
             continue;
         }
         last = n;
+        // Copié entre la vérification et la lecture : ce serait un autre texte, peut-être un mot de passe. On recommence tout.
+        let moved = || unsafe { GetClipboardSequenceNumber() } != n;
         if !s.get().cfg.clipboard
             || ban
                 .iter()
@@ -1322,7 +1358,9 @@ fn clip_loop(s: &S) {
             } else {
                 None
             };
-            if let Some(entry) = entry {
+            if moved() {
+                CLIP.ring()
+            } else if let Some(entry) = entry {
                 s.copied(entry)
             }
         }

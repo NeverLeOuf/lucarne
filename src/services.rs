@@ -178,7 +178,14 @@ pub fn start(s: &S) {
     crate::guard::service("stats", move || stats(&s2));
     let s2 = s.clone();
     crate::guard::service("web", move || web(&s2));
-    spawn("vignettes", || trim_thumbs(100 << 20));
+    s.recover();
+    spawn("vignettes", || {
+        // Avant la 0.32, elles restaient sur le disque, où une image effacée laissait la sienne.
+        if let Some(c) = dirs::cache_dir() {
+            let _ = std::fs::remove_dir_all(c.join("lucarne/vignettes"));
+        }
+        trim_thumbs(THUMBS)
+    });
     let s2 = s.clone();
     crate::guard::service("look", move || look(&s2));
     let s2 = s.clone();
@@ -297,7 +304,12 @@ fn run(s: &S, a: Action) {
     }
 }
 
-/// Au-delà de 100 Mo, les plus anciennes s'en vont.
+/// Elles vivent en mémoire vive : au-delà, les plus anciennes s'en vont.
+const THUMBS: u64 = 12 << 20;
+/// Une image vient d'être effacée pour de bon : sa vignette aussi. Les autres se referont.
+pub fn forget_thumbs() {
+    let _ = std::fs::remove_dir_all(thumbs());
+}
 pub fn trim_thumbs(max: u64) {
     let mut v: Vec<(std::time::SystemTime, u64, PathBuf)> = std::fs::read_dir(thumbs())
         .into_iter()
@@ -1672,12 +1684,14 @@ pub fn to_color(i: image::DynamicImage, px: u32) -> egui::ColorImage {
     .into_rgba8();
     egui::ColorImage::from_rgba_unmultiplied([i.width() as usize, i.height() as usize], &i)
 }
-/// Vignettes déjà faites : rouvrir un dossier de photos ne les décode pas toutes de nouveau.
+/// Vignettes déjà faites : rouvrir les copies ne décode pas chaque capture de nouveau. Sous Linux, dans un dossier privé en
+/// mémoire vive, vidé à la fermeture de la session ; sous Windows, vidé à chaque lancement.
 pub fn thumbs() -> PathBuf {
     if cfg!(test) {
         return std::env::temp_dir().join(format!("lucarne-vignettes-{}", std::process::id()));
     }
-    dirs::cache_dir()
+    dirs::runtime_dir()
+        .or_else(dirs::cache_dir)
         .unwrap_or_else(std::env::temp_dir)
         .join("lucarne/vignettes")
 }
@@ -1722,6 +1736,7 @@ pub fn load_file(p: &Path, px: u32) -> Option<egui::ColorImage> {
     {
         let _ = std::fs::remove_file(&tmp);
     }
+    trim_thumbs(THUMBS);
     Some(i)
 }
 fn decode(p: &Path, px: u32) -> Option<egui::ColorImage> {
@@ -2127,6 +2142,10 @@ mod tests {
             load_file(&f, 192).unwrap() == a,
             "la vignette relue est la même"
         );
+        // L'image effacée pour de bon n'en laisse aucune trace.
+        forget_thumbs();
+        assert!(!thumbs().exists());
+        assert!(load_file(&f, 192).is_some());
         trim_thumbs(0);
         assert_eq!(std::fs::read_dir(thumbs()).unwrap().count(), 0);
         let _ = (

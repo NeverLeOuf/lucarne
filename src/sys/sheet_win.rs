@@ -277,6 +277,7 @@ impl Page {
                 }
             };
             super::win::polite(win);
+            super::win::sheet_born(win);
             let i = BITMAPINFO {
                 bmiHeader: BITMAPINFOHEADER {
                     biSize: size_of::<BITMAPINFOHEADER>() as u32,
@@ -401,6 +402,26 @@ mod tests {
         assert!(one.as_millis() < 16, "{one:?}");
         unsafe {
             let _ = DestroyWindow(p.leave());
+        }
+    }
+    /// Un code à l'écran : la fenêtre qui reçoit l'image sort des partages, même créée après lui.
+    #[test]
+    fn cachee_aux_partages() {
+        use windows::Win32::UI::WindowsAndMessaging::GetWindowDisplayAffinity;
+        let how = |h: HWND| {
+            let mut n = 0;
+            unsafe { GetWindowDisplayAffinity(h, &mut n) }.unwrap();
+            n
+        };
+        crate::sys::win::secret(true);
+        let mut p = Page::new(None, [400, 300]).unwrap();
+        p.show(None).unwrap();
+        let h = p.leave();
+        assert_eq!(how(h), 0x11, "WDA_EXCLUDEFROMCAPTURE");
+        crate::sys::win::secret(false);
+        assert_eq!(how(h), 0);
+        unsafe {
+            let _ = DestroyWindow(h);
         }
     }
     #[test]

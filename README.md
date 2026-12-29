@@ -60,7 +60,8 @@ déposé, « Garder en note » après une double copie, ou `Ctrl+N` sur une copi
 **Notifications.** Celles que tu as manquées. Un code reçu, en chiffres ou avec des lettres (« K7X-Q2P »), se copie d'un clic. Si un mail annonce un code sans le montrer,
 « Ouvrir le mail » mène à ta boîte.
 
-Une notification descend même quand la barre est cachée. Devant un plein écran, ou quand l'encoche est déjà ouverte, elle attend jusqu'à trois minutes. Un jeu laissé ouvert derrière une autre fenêtre ne la retient pas. Un clic la montre en entier.
+Une notification descend même quand la barre est cachée. Devant un plein écran, ou quand l'encoche est déjà ouverte, elle attend jusqu'à trois minutes. Un jeu laissé ouvert derrière une autre fenêtre ne la retient pas. Un clic mène à l'application qui l'envoie (ou l'ouvre), dans l'encoche comme dans la liste, où « Copier » apparaît au survol. Tant que la souris est dessus, elle reste, et un message trop long se lit en entier juste
+dessous. Un clic du milieu la range, sans toucher à la musique. Si elle vient d'un programme sans fenêtre, la liste copie le message et le dit.
 
 **Pendant ton absence.** Après une partie, un film ou une session verrouillée d'au moins une minute, une phrase résume : « 2 livrables prêts, 1 notification, rendez-vous dans
 40 min ». Un clic mène au plus pressé. S'il n'y a rien à dire, rien ne s'affiche.
@@ -220,9 +221,14 @@ L'encoche garde ce qui se passe maintenant et ses trois onglets.
 - Mots de passe pour application et clés 2FA : dans le trousseau du système. Adresses d'agenda : dans `~/.config/lucarne/agendas.json`, lisible par toi seul.
 - Tâches, notes et récents : `~/.local/share/lucarne/store.json`, en clair ; n'y garde pas de mot de passe. L'historique du presse-papiers reste en mémoire vive ; ce que les gestionnaires de mots de passe marquent n'y entre pas.
 - Pour coller à ta place, Lucarne demande à KDE le droit d'appuyer sur des touches. Elle n'envoie que Ctrl+V ou Ctrl+Maj+V, quand tu choisis une ligne.
+- Les vignettes des images copiées ou déposées restent en mémoire vive sous Linux, et partent avec la session ; « Supprimer l'image » efface aussi la sienne. Sous Windows, elles sont vidées à chaque lancement.
+- Sous Windows, un code ou une notification à l'écran sort des partages et des captures.
 - La liste des noms de fichiers, sans leur contenu, est gardée dans `~/.cache/lucarne`.
 
 ## Limites connues
+
+**0.32.0** (solidité) : pas encore publiée. Un fichier de notes illisible n'est plus jamais écrasé : Lucarne le dit, réessaie, et réunit les deux dès qu'il revient ; un disque plein aussi se dit. Devant un plein écran, ni panneau, ni son d'annonce ;
+le volume et la fin d'un minuteur restent. Windows : protection contre les partages vérifiée sur la fenêtre par un essai automatique, jamais avec un vrai partage.
 
 **0.31.1** (un direct le reste quand on change d'onglet, reprend d'un seul clic et ne propose plus que ce qui marche) : pas encore publiée. Comportement de Twitch relevé dans un vrai Helium : il refuse de reprendre tant que son onglet est caché, puis repart seul dès qu'on le revoit. Lucarne le dit, et ouvre l'onglet elle-même si l'extension « Plasma Integration » est installée (chemin non essayé). Windows : compilé seulement.
 

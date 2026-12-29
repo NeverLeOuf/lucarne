@@ -234,7 +234,7 @@ pub fn run(s: &S) {
             (a.list, a.asks, a.awake) = (list, asks, held == Some(true));
             told = a.seq != seq
         });
-        if told {
+        if told && !s.get().immersed() {
             crate::haptic::play(crate::haptic::Cue::Notice)
         }
         first = false;

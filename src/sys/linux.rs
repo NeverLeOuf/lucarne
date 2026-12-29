@@ -1519,7 +1519,11 @@ fn visit(s: &S, win: String, l: Origin) {
             break;
         }
     }
-    let _ = super::kwin::order(json!(["focus", to.unwrap_or(win)]));
+    let to = to.unwrap_or(win);
+    // Sans fenêtre connue, l'application cliquée ouvre elle-même la sienne.
+    if !to.is_empty() {
+        let _ = super::kwin::order(json!(["focus", to]));
+    }
     if !hit && !l.site.is_empty() {
         s.toast(format!("Le message vient de l'onglet {}", l.site))
     }

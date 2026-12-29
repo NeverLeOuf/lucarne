@@ -9,6 +9,8 @@ use crate::vault::{self, Hush, Wanted};
 const REMIND: Duration = Duration::from_secs(12);
 /// Ce que dure une notification à l'écran, et le temps qu'elle peut attendre qu'il se libère.
 const HOLD: f32 = 7.0;
+/// Quittée des yeux, une annonce reste au moins ce temps-là.
+const LEAVE: f32 = 1.5;
 const LATE: f32 = 180.0;
 /// Une annonce d'agent reste un peu plus : elle demande souvent un geste.
 const NEWS: f32 = 8.0;
@@ -125,6 +127,7 @@ pub(super) struct Pill {
     got_due: Option<Instant>,    // il attend son tour
     held: bool,                  // il est au bout de la souris
     dated: Option<Instant>,      // la proposition de rendez-vous déjà traitée
+    over: Option<Instant>,       // la dernière image où la souris était sur l'annonce
 }
 impl Default for Pill {
     fn default() -> Self {
@@ -164,6 +167,7 @@ impl Default for Pill {
             got_due: None,
             held: false,
             dated: None,
+            over: None,
         }
     }
 }
@@ -224,6 +228,13 @@ impl Pill {
     pub fn trip(&mut self) -> &mut away::Away {
         &mut self.trip
     }
+    /// L'annonce est là depuis `s` secondes.
+    #[cfg(test)]
+    pub fn age(&mut self, s: f32) {
+        if let Some(t) = &mut self.notif_at {
+            *t -= Duration::from_secs_f32(s)
+        }
+    }
     #[cfg(test)]
     pub fn hush(&mut self) {
         (self.notif_at, self.notif_due, self.flash, self.vol_at) = (None, None, None, None);
@@ -253,6 +264,18 @@ impl Pill {
         }: Around,
     ) {
         self.osd = cfg!(target_os = "linux") && v.cfg.hide_taskbar;
+        // Sous la souris, le temps d'une annonce ne passe pas : on finit de lire. Elle garde un instant une fois quittée.
+        if let Some(t) = self.over {
+            let (now, code) = (Instant::now(), v.notifs.first().is_some_and(|n| n.lasts()));
+            let life = if code { 30.0 } else { HOLD };
+            for (at, life) in [(&mut self.notif_at, life), (&mut self.news.1, NEWS)] {
+                if let Some(at) = at {
+                    let least = now.checked_sub(Duration::from_secs_f32(life - LEAVE));
+                    *at = (*at + t.elapsed()).max(least.unwrap_or(*at)).min(now)
+                }
+            }
+            self.over = Some(now)
+        }
         let fresh = |t: Option<Instant>, s: f32| t.filter(|t| t.elapsed().as_secs_f32() < s);
         if v.notif_seq != self.notif_seq {
             self.notif_seq = v.notif_seq;
@@ -354,7 +377,7 @@ impl Pill {
             }
         }
         // Un code demandé, ou le mail qui le porte, reste là le temps de s'en servir.
-        let code = (v.notifs.first()).is_some_and(|n| n.code.is_some() || n.mail.is_some());
+        let code = v.notifs.first().is_some_and(|n| n.lasts());
         let soon = v.events.iter().filter(|e| !e.all_day).any(|e| {
             let m = (e.at - now).num_seconds();
             (-300..=1800).contains(&m)
@@ -622,6 +645,18 @@ impl Island for Pill {
         if resp.hovered() {
             ui.ctx().set_cursor_icon(CursorIcon::PointingHand)
         }
+        let reads = resp.hovered() && matches!(self.mode, Mode::Notif | Mode::Agent(_));
+        self.over = reads.then(Instant::now);
+        // Coupée à la largeur de l'encoche : la suite se lit juste dessous.
+        if reads
+            && self.mode == Mode::Notif
+            && let Some(n) = cx.v.notifs.first().filter(|n| !cx.v.veil && !n.lasts())
+            && width(ui.painter(), &n.title, semi(13.0))
+                + width(ui.painter(), &n.body, regular(13.0))
+                > r.width() - 60.0
+        {
+            cx.peek.tip = Some(Whole::under(format!("{}\n{}", n.title, n.body), r))
+        }
         if let Mode::Got(g) = &self.mode {
             cx.carry(ui, &resp, &g.files);
             // Tant qu'on le regarde, il reste.
@@ -657,9 +692,10 @@ impl Island for Pill {
                         cx.s.toast("Code copié");
                     } else if let Some(m) = cx.v.notifs.first().and_then(|n| n.mail.clone()) {
                         crate::codes::open(cx.s, &m)
-                    } else {
-                        // Coupée à la largeur de l'encoche : un clic la montre en entier.
+                    } else if cx.v.veil {
                         cx.ask(Ask::Hub(hub::NOTIFS))
+                    } else if let Some(n) = cx.v.notifs.first() {
+                        cx.ask(Ask::Reply(Box::new(n.clone()), false))
                     }
                     self.notif_at = None;
                 }
@@ -786,8 +822,13 @@ impl Island for Pill {
                 self.swipe *= 0.9
             }
         }
-        if resp.middle_clicked() && cx.v.media.is_some() {
-            cx.s.act(Action::Media("PlayPause"))
+        // Sur une annonce, il la range ; la musique, elle, ne se touche que quand rien ne la couvre.
+        if resp.middle_clicked() {
+            if self.mode != Mode::Time {
+                self.dismiss(cx)
+            } else if cx.v.media.is_some() {
+                cx.s.act(Action::Media("PlayPause"))
+            }
         }
         if resp.secondary_clicked() {
             cx.ask(Ask::BarMenu(Slot::Pill))
@@ -795,6 +836,28 @@ impl Island for Pill {
     }
 }
 impl Pill {
+    /// Range ce qui se montre, sans y répondre. Une notification reste dans sa liste.
+    fn dismiss(&mut self, cx: &Look) {
+        match &self.mode {
+            Mode::Time => {}
+            Mode::Notif => self.notif_at = None,
+            Mode::Agent(_) => self.news.1 = None,
+            Mode::Toast(..) => cx.s.get().toast = None,
+            Mode::Back(_) => self.trip.done(),
+            Mode::Twice(_) => self.paired = cx.v.twice.as_ref().map(|t| t.1),
+            Mode::Got(_) => self.got.1 = None,
+            Mode::Plan(_) => self.dated = cx.v.plan.as_ref().map(|p| p.1),
+            Mode::Key(_) => cx.s.get().caught = None,
+            Mode::Remind(_) => self.later = None,
+            Mode::Code(_) => self.code_at = None,
+            Mode::Done(_) => self.done = None,
+            Mode::Volume => self.vol_at = None,
+            Mode::Light => self.light_at = None,
+            Mode::Flash(..) => self.flash = None,
+            Mode::Headset(..) => self.dev_at = None,
+        }
+        self.over = None
+    }
     fn show(&mut self, ui: &mut Ui, r: Rect, m: &Mode, cx: &mut Cx) {
         let t = cx.t;
         let p = ui.painter().clone();
