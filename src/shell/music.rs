@@ -63,8 +63,14 @@ impl Panel for Music {
             cx.s.get().status.vol = v;
             cx.s.act(Action::Volume(v))
         }
-        // À gauche : pochette, titre, commandes.
+        // À gauche : pochette, titre, commandes. Un direct n'a que sa pochette ici : le reste prend la place des paroles.
+        let live = cx.v.live;
         let a = Rect::from_min_size(r.min + vec2(16.0, 16.0), vec2(230.0, 230.0));
+        let a = if live {
+            a.translate(vec2(0.0, r.center().y - a.center().y))
+        } else {
+            a
+        };
         let art = Rect::from_center_size(a.center(), Vec2::splat(230.0));
         cx.aura(&p, art.center(), vec2(440.0, 330.0), &m.art);
         if let Some(x) = cx.img.get(&m.art, 256) {
@@ -93,6 +99,51 @@ impl Panel for Music {
                     hue.lerp_to_gamma(Color32::WHITE, 0.6)
                 },
             );
+        }
+        if live {
+            let b = Rect::from_min_max(
+                pos2(a.right() + 16.0, r.top() + 16.0),
+                r.max - vec2(16.0, 16.0),
+            );
+            rr(&p, b, R_CARD, t.surface.lerp_to_gamma(hue, 0.10));
+            let at = b.right_top() + vec2(-16.0, 16.0);
+            live_badge(&p, at, Align2::RIGHT_TOP, &t, m.playing);
+            let c = b.center();
+            let room = b.width() - 48.0;
+            text_clip(
+                &p,
+                c - vec2(0.0, 68.0),
+                Align2::CENTER_CENTER,
+                &m.title,
+                semi(15.0),
+                t.text,
+                room,
+            );
+            text_clip(
+                &p,
+                c - vec2(0.0, 44.0),
+                Align2::CENTER_CENTER,
+                if cx.v.waking {
+                    "Reprise du direct…"
+                } else {
+                    &m.artist
+                },
+                regular(13.0),
+                t.dim,
+                room,
+            );
+            if big_play(ui, c + vec2(0.0, 16.0), m.playing, hue) || play {
+                cx.s.act(Action::Media("PlayPause"))
+            }
+            text(
+                &p,
+                pos2(c.x, b.bottom() - 24.0),
+                Align2::CENTER_CENTER,
+                "Espace pause   ↑ ↓ son",
+                regular(12.0),
+                t.dim,
+            );
+            return;
         }
         let mid = a.center().x;
         text_clip(
@@ -141,8 +192,6 @@ impl Panel for Music {
                 regular(12.0),
                 t.dim,
             );
-        } else if cx.v.live {
-            live_badge(&p, pos2(mid, a.bottom() + 74.0), Align2::CENTER_CENTER, &t);
         }
         let y = a.bottom() + 116.0;
         prev |= back
@@ -165,21 +214,7 @@ impl Panel for Music {
                 "suiv grand",
             )
             .clicked();
-        let (resp, h) = hot(
-            ui,
-            Rect::from_center_size(pos2(mid, y), Vec2::splat(54.0)),
-            "lecture grand",
-        );
-        p.circle_filled(pos2(mid, y), 25.0 + h * 2.0, hue);
-        text(
-            &p,
-            pos2(mid, y),
-            Align2::CENTER_CENTER,
-            if m.playing { ic::PAUSE } else { ic::PLAY },
-            icon_fill(22.0),
-            over(hue),
-        );
-        play |= resp.clicked();
+        play |= big_play(ui, pos2(mid, y), m.playing, hue);
         text(
             &p,
             pos2(mid, r.bottom() - 18.0),
@@ -207,11 +242,7 @@ impl Panel for Music {
         rr(&p, b, R_CARD, t.surface.lerp_to_gamma(hue, 0.10));
         let ly = cx.v.lyrics.clone();
         if ly.is_empty() {
-            // Un direct n'a pas de paroles à chercher : ni question ni échec, juste ce qui se passe.
-            let live = cx.v.live;
-            let (one, two) = if live {
-                ("En direct", "Les paroles reviendront avec un morceau.")
-            } else if !cx.v.cfg.lyrics {
+            let (one, two) = if !cx.v.cfg.lyrics {
                 (
                     "Afficher les paroles ?",
                     "Le titre et l'artiste seront envoyés à LRCLIB.",
@@ -246,8 +277,7 @@ impl Panel for Music {
                 regular(12.0),
                 t.dim,
             );
-            if !live
-                && !cx.v.cfg.lyrics
+            if !cx.v.cfg.lyrics
                 && cx.chip(
                     ui,
                     Rect::from_center_size(b.center() + vec2(0.0, 38.0), vec2(150.0, 34.0)),
@@ -271,6 +301,22 @@ impl Panel for Music {
             cx.s.get().media_pos = (to, m.playing.then(Instant::now));
         }
     }
+}
+
+fn big_play(ui: &mut Ui, at: Pos2, playing: bool, hue: Color32) -> bool {
+    let r = Rect::from_center_size(at, Vec2::splat(54.0));
+    let (resp, h) = hot(ui, r, "lecture grand");
+    let p = ui.painter();
+    p.circle_filled(at, 25.0 + h * 2.0, hue);
+    text(
+        p,
+        at,
+        Align2::CENTER_CENTER,
+        if playing { ic::PAUSE } else { ic::PLAY },
+        icon_fill(22.0),
+        over(hue),
+    );
+    resp.clicked()
 }
 
 /// Les paroles : la ligne chantée en grand, les autres en retrait, chacune portée par son propre ressort.

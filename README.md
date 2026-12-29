@@ -224,7 +224,7 @@ L'encoche garde ce qui se passe maintenant et ses trois onglets.
 
 ## Limites connues
 
-**0.31.1** (un direct le reste quand on change d'onglet, et ne propose plus que ce qui marche) : pas encore publiée. Windows : compilé seulement.
+**0.31.1** (un direct le reste quand on change d'onglet, reprend d'un seul clic et ne propose plus que ce qui marche) : pas encore publiée. La reprise a été observée sur un vrai direct Twitch dans Helium. Windows : compilé seulement.
 
 **0.31.0** (Meta+Entrée mène au bon onglet) : pas encore publiée. Essayée avec un vrai Helium, un vrai KWin et l'extension de KDE (`packaging/essai-onglet.sh`), dans une session à part ; jamais avec Firefox. Windows : compilé seulement.
 

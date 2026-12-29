@@ -622,21 +622,27 @@ pub fn seek(
 }
 
 /// Badge « ● LIVE » rouge vif à contraste WCAG AA pour les flux en direct (YouTube Live, Twitch, radio).
-pub fn live_badge(p: &Painter, at: Pos2, align: Align2, _t: &Theme) -> Rect {
-    let red = Color32::from_rgb(220, 38, 38);
+pub const LIVE: Color32 = Color32::from_rgb(220, 38, 38);
+/// Rouge quand le direct se joue, éteint quand il est en pause : on ne regarde plus le direct.
+pub fn live_badge(p: &Painter, at: Pos2, align: Align2, t: &Theme, on: bool) -> Rect {
+    let (back, ink) = if on {
+        (LIVE, Color32::WHITE)
+    } else {
+        (t.raised, t.dim)
+    };
     let label = "LIVE";
     let w = width(p, label, semi(10.0)) + 24.0;
     let size = vec2(w, 20.0);
     let r = align.anchor_size(at, size);
-    rr(p, r, FULL, red);
-    p.circle_filled(pos2(r.left() + 9.0, r.center().y), 3.0, Color32::WHITE);
+    rr(p, r, FULL, back);
+    p.circle_filled(pos2(r.left() + 9.0, r.center().y), 3.0, ink);
     text(
         p,
         pos2(r.left() + 16.0, r.center().y),
         Align2::LEFT_CENTER,
         label,
         semi(10.0),
-        Color32::WHITE,
+        ink,
     );
     r
 }

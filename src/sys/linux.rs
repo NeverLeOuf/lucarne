@@ -1138,6 +1138,16 @@ fn players(c: &Connection) -> Vec<String> {
         })
         .unwrap_or_default()
 }
+fn order(c: &Connection, who: &str, what: &str) -> zbus::Result<()> {
+    c.call_method(
+        Some(who),
+        "/org/mpris/MediaPlayer2",
+        Some("org.mpris.MediaPlayer2.Player"),
+        what,
+        &(),
+    )
+    .map(|_| ())
+}
 fn media_loop(s: &S) {
     let Some(c) = session() else { return };
     // Les lecteurs annoncent leurs changements. Une relecture lente rattrape ceux qui se taisent.
@@ -1191,7 +1201,7 @@ fn media_loop(s: &S) {
                 .unwrap_or_default();
             let g = |k: &str| meta.get(k).and_then(|v| s_of(v)).unwrap_or_default();
             let state = a.get("PlaybackStatus").and_then(|v| s_of(v));
-            let m = Media {
+            let mut m = Media {
                 player: name.clone(),
                 track_id: g("mpris:trackid"),
                 title: g("xesam:title"),
@@ -1225,27 +1235,24 @@ fn media_loop(s: &S) {
                     over: !m.playing && (ended || state.as_deref() == Some("Stopped")),
                 })
             }
+            let again = s.get().wished(&mut m, Instant::now());
+            if let Some(what) = again {
+                let _ = order(c, name, what);
+            }
             if !m.title.is_empty() && best.as_ref().is_none_or(|b| m.playing && !b.0.playing) {
                 best = Some((m, pos))
             }
         }
         let on = best.as_ref().is_some_and(|b| b.0.playing);
         let call = !s.get().status.mic_by.is_empty();
-        let (order, soon) = turns.step(&all, call, Instant::now());
-        if let Some(o) = order {
+        let (todo, soon) = turns.step(&all, call, Instant::now());
+        if let Some(o) = todo {
             use crate::turns::Order;
             let (id, what) = match &o {
                 Order::Pause(id) => (id, "Pause"),
                 Order::Play(id) => (id, "Play"),
             };
-            let done = c.call_method(
-                Some(id.as_str()),
-                "/org/mpris/MediaPlayer2",
-                Some("org.mpris.MediaPlayer2.Player"),
-                what,
-                &(),
-            );
-            if done.is_ok() {
+            if order(c, id, what).is_ok() {
                 crate::turns::tell(s, &o)
             }
         }
@@ -1262,13 +1269,17 @@ fn media_loop(s: &S) {
             ch
         });
         s.poke();
-        let nap = Duration::from_secs(if on {
-            5
-        } else if names.is_empty() {
-            60
+        let nap = if s.get().waiting() {
+            Wish::TICK
         } else {
-            10
-        });
+            Duration::from_secs(if on {
+                5
+            } else if names.is_empty() {
+                60
+            } else {
+                10
+            })
+        };
         relist = match rx.recv_timeout(soon.map_or(nap, |x| x.min(nap))) {
             Ok(mut r) => {
                 std::thread::sleep(Duration::from_millis(80));
@@ -1544,23 +1555,20 @@ pub fn act(s: &S, a: Action) -> Result<(), String> {
         Action::Mute => super::sound::mute(),
         Action::MicMute => super::sound::mic_mute(),
         Action::Media(m) => {
-            let p = s
-                .get()
-                .media
-                .as_ref()
-                .map(|m| m.player.clone())
-                .ok_or("Aucun lecteur")?;
-            session()
-                .ok_or("Le bureau ne répond pas")?
-                .call_method(
-                    Some(p.as_str()),
-                    "/org/mpris/MediaPlayer2",
-                    Some("org.mpris.MediaPlayer2.Player"),
-                    m,
-                    &(),
-                )
-                .map(|_| ())
-                .map_err(z)
+            let c = session().ok_or("Le bureau ne répond pas")?;
+            let (p, m) = if m == "PlayPause" {
+                let p = s.get().press(Instant::now());
+                s.poke();
+                s.wake();
+                p
+            } else {
+                s.get().media.as_ref().map(|x| (x.player.clone(), m))
+            }
+            .ok_or("Aucun lecteur")?;
+            order(c, &p, m).map_err(|e| {
+                s.get().wish = None;
+                z(e)
+            })
         }
         Action::Seek(x) => {
             let (who, track_id, max_len) = {

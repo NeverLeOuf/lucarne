@@ -1248,7 +1248,10 @@ fn music_strip(ui: &mut Ui, r: Rect, cx: &mut Cx) {
     let y = r.center().y;
     let (tx, bx) = (r.left() + 60.0, r.right() - 122.0);
     // Durée inconnue : pas de barre, et le titre prend sa place.
-    let mid = if m.valid_len().is_some() || cx.v.live {
+    let live = cx.v.live;
+    let mid = if live {
+        r.center().x - 32.0
+    } else if m.valid_len().is_some() {
         r.left() + r.width() * 0.44
     } else {
         bx
@@ -1283,7 +1286,11 @@ fn music_strip(ui: &mut Ui, r: Rect, cx: &mut Cx) {
         &p,
         pos2(tx, y + 9.0),
         Align2::LEFT_CENTER,
-        &m.artist,
+        if live && cx.v.waking {
+            "Reprise du direct…"
+        } else {
+            &m.artist
+        },
         regular(12.0),
         t.dim,
         mid - tx - 16.0,
@@ -1317,11 +1324,17 @@ fn music_strip(ui: &mut Ui, r: Rect, cx: &mut Cx) {
         if m.playing {
             ui.ctx().request_repaint_after_secs(1.0)
         }
-    } else if cx.v.live {
-        let mid_bar = (mid + bx) * 0.5;
-        live_badge(&p, pos2(mid_bar, y), Align2::CENTER_CENTER, &t);
+    } else if live {
+        // Rien à avancer ni à passer : la pause au milieu, « LIVE » au bout.
+        let at = pos2(r.right() - 12.0, y);
+        live_badge(&p, at, Align2::RIGHT_CENTER, &t, m.playing);
+        let g = if m.playing { ic::PAUSE } else { ic::PLAY };
+        if icon_btn(ui, pos2(r.center().x, y), 22.0, g, &t, "direct journee").clicked() {
+            cx.s.act(Action::Media("PlayPause"))
+        }
+        ui.set_opacity(base);
+        return;
     }
-    // Seul, le bouton de lecture garde sa place : rien ne bouge d'un morceau à un direct.
     let (prev, next) = cx.v.skips();
     for (i, (g, id, act)) in [
         (ic::SKIP_BACK, "prec", "Previous"),

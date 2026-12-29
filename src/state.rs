@@ -381,6 +381,22 @@ impl Media {
             .then_some(self.len)
     }
 }
+/// Lecture ou pause, telle que demandée d'un clic. Un direct qui reprend dit « lecture », retombe en pause le temps de se
+/// reconnecter, puis repart : montrer ces à-coups ferait cliquer une seconde fois, et l'arrêterait pour de bon.
+#[derive(Clone, Debug)]
+pub struct Wish {
+    pub player: String,
+    pub play: bool,
+    pub at: Instant,
+    held: Option<Instant>, // depuis quand le lecteur obéit
+    again: bool,           // déjà redemandé
+}
+impl Wish {
+    const HELD: std::time::Duration = std::time::Duration::from_millis(1200);
+    const AGAIN: std::time::Duration = std::time::Duration::from_secs(4);
+    const GIVE_UP: std::time::Duration = std::time::Duration::from_secs(9);
+    pub const TICK: std::time::Duration = std::time::Duration::from_millis(300);
+}
 /// « France 24 – LIVE » : « France 24 ». Un titre qui ne dit rien d'autre reste entier.
 pub fn without_live(title: &str) -> &str {
     let says = |s: &str| {
@@ -805,6 +821,8 @@ pub struct Data {
     pub ask_menu: Option<String>,         // icône sans action directe : ouvrir son menu
     pub media: Option<Media>,
     pub aired: Option<Media>, // le dernier direct reconnu
+    pub wish: Option<Wish>,
+    pub waking: bool, // la lecture demandée se fait attendre
     pub media_pos: (f64, Option<Instant>),
     pub lyrics: Arc<Vec<(f64, String)>>,
     pub lyric_state: u8, // 1 recherche, 2 introuvables, 3 pas de réponse
@@ -857,9 +875,61 @@ pub struct Data {
 }
 
 impl Data {
+    /// Le bouton lecture : dit ce qu'il faut demander au lecteur, et le montre tout de suite.
+    pub fn press(&mut self, now: Instant) -> Option<(String, &'static str)> {
+        let m = self.media.as_mut()?;
+        m.playing = !m.playing;
+        self.wish = Some(Wish {
+            player: m.player.clone(),
+            play: m.playing,
+            at: now,
+            held: None,
+            again: false,
+        });
+        self.waking = false;
+        Some((m.player.clone(), if m.playing { "Play" } else { "Pause" }))
+    }
+    /// Ce que ce lecteur doit montrer tant que la demande n'a pas pris. Rend l'ordre à répéter, s'il s'est perdu.
+    pub fn wished(&mut self, m: &mut Media, now: Instant) -> Option<&'static str> {
+        let w = self.wish.as_mut().filter(|w| w.player == m.player)?;
+        let age = now.saturating_duration_since(w.at);
+        if m.playing == w.play {
+            self.waking = false;
+            let held = *w.held.get_or_insert(now);
+            if now.saturating_duration_since(held) >= Wish::HELD {
+                self.wish = None
+            }
+            return None;
+        }
+        w.held = None;
+        if age >= Wish::GIVE_UP {
+            if w.play {
+                self.toast = Some((
+                    "La lecture n'a pas repris. Relance-la depuis sa fenêtre.".into(),
+                    now,
+                ))
+            }
+            (self.wish, self.waking) = (None, false);
+            return None;
+        }
+        m.playing = w.play;
+        self.waking = w.play && age >= Wish::TICK;
+        let again = age >= Wish::AGAIN && !std::mem::replace(&mut w.again, age >= Wish::AGAIN);
+        again.then_some(if w.play { "Play" } else { "Pause" })
+    }
+    /// Une demande est en cours : le lecteur se relit plus souvent.
+    pub fn waiting(&self) -> bool {
+        self.wish
+            .as_ref()
+            .is_some_and(|w| w.at.elapsed() < Wish::GIVE_UP + Wish::HELD)
+    }
     /// Un direct reconnu le reste quand son onglet passe derrière un autre.
     pub fn air(&mut self) {
-        let Some(m) = &self.media else { return };
+        let Some(m) = &self.media else {
+            self.waking = false;
+            return;
+        };
+        self.waking &= self.wish.as_ref().is_some_and(|w| w.player == m.player);
         if m.named_live(&self.windows) {
             if self.aired.as_ref() != Some(m) {
                 self.aired = Some(m.clone())

@@ -299,6 +299,18 @@ pub fn run(args: &[String]) -> Result<(), String> {
         });
         s.meter.put([0.95, 0.62, 0.78, 0.45, 0.3]);
         d.media_pos = (120.0, Some(Instant::now()));
+        // « --pause », « --reprise » : un direct arrêté, ou qui se reconnecte.
+        if let Some(m) = &mut d.media {
+            m.playing = !args.iter().any(|a| a == "--pause")
+        }
+        if args.iter().any(|a| a == "--reprise") {
+            let now = Instant::now();
+            if let Some(m) = &mut d.media {
+                m.playing = false
+            }
+            d.press(now);
+            d.waking = true
+        }
         if args.iter().any(|a| a == "--menus") {
             let v = ["Fichier", "Édition", "Affichage", "Aller", "Outils", "Aide"];
             d.titles = (1..).zip(v.map(String::from)).collect()

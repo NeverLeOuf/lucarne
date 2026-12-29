@@ -177,6 +177,7 @@ pub(crate) struct View {
     heard: Option<Media>, // tel que reçu ; `media` en est la version lisible
     live: bool,           // un vrai direct, jugé avant d'en tirer un titre lisible
     media: Option<Media>,
+    waking: bool, // la reprise demandée se fait attendre
     media_pos: (f64, Option<Instant>),
     lyric: Option<String>,
     lyrics: Arc<Vec<(f64, String)>>,
@@ -1005,7 +1006,7 @@ impl Shell {
             }
         }
         d.air();
-        v.live = d.live();
+        (v.live, v.waking) = (d.live(), d.waking);
         v.media_pos = d.media_pos;
         let pos = d.media_pos.0 + d.media_pos.1.map_or(0.0, |t| t.elapsed().as_secs_f64());
         let i = d.lyrics.partition_point(|l| l.0 <= pos);
@@ -5053,6 +5054,50 @@ mod essais {
             b.images(5, vec![]);
             assert_eq!(b.shell.v.live, live, "{player}, {title}, {len}");
         }
+    }
+    /// Twitch reprend par à-coups : le bouton n'en montre rien, et un ordre perdu est redonné une fois.
+    #[test]
+    fn reprise_d_un_direct() {
+        let mut d = crate::state::Data {
+            media: Some(Media {
+                player: "x".into(),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let t = Instant::now();
+        let say = |d: &mut crate::state::Data, ms, playing| {
+            let mut m = Media {
+                player: "x".into(),
+                playing,
+                ..Default::default()
+            };
+            let again = d.wished(&mut m, t + Duration::from_millis(ms));
+            (m.playing, d.waking, again)
+        };
+        assert_eq!(d.press(t), Some(("x".into(), "Play")));
+        for (ms, raw, want) in [
+            (0, false, (true, false, None)),
+            (100, true, (true, false, None)),
+            (200, false, (true, false, None)),
+            (900, false, (true, true, None)),
+            (1700, true, (true, false, None)),
+            (3000, true, (true, false, None)),
+            // La demande est tenue : une pause faite dans l'onglet se voit aussitôt.
+            (3100, false, (false, false, None)),
+        ] {
+            assert_eq!(say(&mut d, ms, raw), want, "{ms}");
+        }
+        // Un lecteur qui n'obéit pas : redemandé une fois, puis la vérité, et un mot.
+        if let Some(m) = &mut d.media {
+            m.playing = false
+        }
+        assert_eq!(d.press(t), Some(("x".into(), "Play")));
+        assert_eq!(say(&mut d, 4100, false), (true, true, Some("Play")));
+        assert_eq!(say(&mut d, 4400, false), (true, true, None));
+        assert!(d.toast.is_none());
+        assert_eq!(say(&mut d, 9100, false), (false, false, None));
+        assert!(d.toast.is_some());
     }
     /// Un direct reste un direct quand son onglet passe derrière, et ne propose ni avant ni après.
     #[test]
