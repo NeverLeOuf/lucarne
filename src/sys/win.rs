@@ -1216,6 +1216,7 @@ fn media_loop(s: &S) {
         .filter(|m| !m.0.title.is_empty());
         let mut again = None;
         s.update(|d| {
+            let waking = d.waking;
             let (mut m, pos) = r.map_or((None, 0.0), |(m, p)| (Some(m), p));
             if let Some(m) = &mut m {
                 again = d.wished(m, Instant::now())
@@ -1231,7 +1232,7 @@ fn media_loop(s: &S) {
                     m.as_ref().filter(|m| m.playing).map(|_| Instant::now()),
                 )
             }
-            let c = m != d.media;
+            let c = m != d.media || waking != d.waking;
             d.media = m;
             c
         });
@@ -1773,12 +1774,14 @@ pub fn act(s: &S, a: Action) -> Result<(), String> {
                 let p = s.get().press(Instant::now());
                 s.poke();
                 s.wake();
+                MEDIA.ring();
                 p.map_or(m, |p| p.1)
             } else {
                 m
             };
             order(m).map_err(|x| {
                 s.get().wish = None;
+                MEDIA.ring();
                 e(x)
             })
         }

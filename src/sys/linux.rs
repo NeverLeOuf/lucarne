@@ -1148,10 +1148,18 @@ fn order(c: &Connection, who: &str, what: &str) -> zbus::Result<()> {
     )
     .map(|_| ())
 }
+/// Un ordre vient de partir : la boucle suit sa prise d'effet sans attendre sa prochaine lecture.
+static MEDIA: std::sync::OnceLock<std::sync::mpsc::Sender<bool>> = std::sync::OnceLock::new();
+fn media_look() {
+    if let Some(tx) = MEDIA.get() {
+        let _ = tx.send(false);
+    }
+}
 fn media_loop(s: &S) {
     let Some(c) = session() else { return };
     // Les lecteurs annoncent leurs changements. Une relecture lente rattrape ceux qui se taisent.
     let (tx, rx) = std::sync::mpsc::channel::<bool>();
+    let _ = MEDIA.set(tx.clone());
     for (who, rule) in [
         (false, "type='signal',path='/org/mpris/MediaPlayer2'"),
         (
@@ -1182,6 +1190,7 @@ fn media_loop(s: &S) {
         }
         let mut best: Option<(Media, f64)> = None;
         let mut all = vec![];
+        let waking = s.get().waking;
         for name in &names {
             let Some(p) = proxy(
                 c,
@@ -1264,7 +1273,7 @@ fn media_loop(s: &S) {
                 pos,
                 m.as_ref().filter(|m| m.playing).map(|_| Instant::now()),
             );
-            let ch = m != d.media || (seen - pos).abs() > 1.0;
+            let ch = m != d.media || waking != d.waking || (seen - pos).abs() > 1.0;
             d.media = m;
             ch
         });
@@ -1560,6 +1569,7 @@ pub fn act(s: &S, a: Action) -> Result<(), String> {
                 let p = s.get().press(Instant::now());
                 s.poke();
                 s.wake();
+                media_look();
                 p
             } else {
                 s.get().media.as_ref().map(|x| (x.player.clone(), m))
@@ -1567,6 +1577,7 @@ pub fn act(s: &S, a: Action) -> Result<(), String> {
             .ok_or("Aucun lecteur")?;
             order(c, &p, m).map_err(|e| {
                 s.get().wish = None;
+                media_look();
                 z(e)
             })
         }

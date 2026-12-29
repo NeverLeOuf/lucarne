@@ -5088,6 +5088,16 @@ mod essais {
         ] {
             assert_eq!(say(&mut d, ms, raw), want, "{ms}");
         }
+        // Une autre vidéo du même navigateur, en pause : la demande ne la concerne pas.
+        assert_eq!(d.press(t), Some(("x".into(), "Pause")));
+        assert_eq!(d.press(t), Some(("x".into(), "Play")));
+        let mut other = Media {
+            player: "x".into(),
+            title: "Autre vidéo".into(),
+            ..Default::default()
+        };
+        assert_eq!(d.wished(&mut other, t + Duration::from_secs(5)), None);
+        assert!(!other.playing && d.wish.is_none());
         // Un lecteur qui n'obéit pas : redemandé une fois, puis la vérité, et un mot.
         if let Some(m) = &mut d.media {
             m.playing = false

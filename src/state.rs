@@ -385,7 +385,7 @@ impl Media {
 /// reconnecter, puis repart : montrer ces à-coups ferait cliquer une seconde fois, et l'arrêterait pour de bon.
 #[derive(Clone, Debug)]
 pub struct Wish {
-    pub player: String,
+    of: Media, // ce qui devait jouer : une autre vidéo n'hérite pas de la demande
     pub play: bool,
     pub at: Instant,
     held: Option<Instant>, // depuis quand le lecteur obéit
@@ -880,7 +880,7 @@ impl Data {
         let m = self.media.as_mut()?;
         m.playing = !m.playing;
         self.wish = Some(Wish {
-            player: m.player.clone(),
+            of: m.clone(),
             play: m.playing,
             at: now,
             held: None,
@@ -891,8 +891,14 @@ impl Data {
     }
     /// Ce que ce lecteur doit montrer tant que la demande n'a pas pris. Rend l'ordre à répéter, s'il s'est perdu.
     pub fn wished(&mut self, m: &mut Media, now: Instant) -> Option<&'static str> {
-        let w = self.wish.as_mut().filter(|w| w.player == m.player)?;
+        let w = self.wish.as_mut().filter(|w| w.of.player == m.player)?;
         let age = now.saturating_duration_since(w.at);
+        // Un direct change de titre, pas de chaîne. Tout le reste est une autre vidéo, ou une vieille histoire.
+        let same = w.of.title == m.title || !m.artist.is_empty() && w.of.artist == m.artist;
+        if !same || age > Wish::GIVE_UP * 2 {
+            (self.wish, self.waking) = (None, false);
+            return None;
+        }
         if m.playing == w.play {
             self.waking = false;
             let held = *w.held.get_or_insert(now);
@@ -929,7 +935,7 @@ impl Data {
             self.waking = false;
             return;
         };
-        self.waking &= self.wish.as_ref().is_some_and(|w| w.player == m.player);
+        self.waking &= (self.wish.as_ref()).is_some_and(|w| w.of.player == m.player);
         if m.named_live(&self.windows) {
             if self.aired.as_ref() != Some(m) {
                 self.aired = Some(m.clone())
