@@ -118,7 +118,10 @@ impl Shell {
             if let Goal::Agent(id) = g {
                 return self.lend(|p, cx| p.pill.seen.go(&id, cx));
             }
-            self.way.leave(&front);
+            // D'un onglet à l'autre, on ne quitte pas sa fenêtre : la prochaine qui passe devant n'est pas l'arrivée.
+            if !matches!(&g, Goal::Win(id, _) if *id == front) {
+                self.way.leave(&front);
+            }
             match g {
                 Goal::Agent(_) => {}
                 Goal::Mail(m) => {

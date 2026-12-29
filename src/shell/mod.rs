@@ -5189,6 +5189,23 @@ mod essais {
         b.s.get().notifs[0].link.as_mut().unwrap().done = true;
         b.images(3, vec![]);
         assert!(touche(&mut b).is_none(), "déjà vue");
+        // Un onglet visité, puis une autre application, puis un message : la touche y mène, sans faire demi-tour.
+        let neuf = |b: &mut Banc| {
+            let mut d = b.s.get();
+            let mut n = d.notifs[0].clone();
+            (n.at, n.link) = (Local::now(), Some(link("discord.com")));
+            d.notifs.insert(0, n);
+            d.notif_seq += 1;
+        };
+        neuf(&mut b);
+        b.images(3, vec![]);
+        assert!(matches!(touche(&mut b), Some(Action::Visit(..))));
+        neuf(&mut b);
+        for w in &mut b.s.get().windows {
+            w.active = w.id == "a"
+        }
+        b.images(3, vec![]);
+        assert!(matches!(touche(&mut b), Some(Action::Visit(w, _)) if w == "b"));
     }
     /// Un accord demandé s'ouvre d'un clic ; ses boutons ne prennent pas un clic arrivé trop tôt.
     #[test]

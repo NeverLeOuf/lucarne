@@ -224,7 +224,7 @@ L'encoche garde ce qui se passe maintenant et ses trois onglets.
 
 ## Limites connues
 
-**0.31.0** (Meta+Entrée mène au bon onglet) : pas encore publiée. Essayée avec un faux navigateur et un faux Plasma ; le clic sur une notification, avec le vrai Plasma. Windows : compilé seulement.
+**0.31.0** (Meta+Entrée mène au bon onglet) : pas encore publiée. Essayée avec un vrai Helium, un vrai KWin et l'extension de KDE (`packaging/essai-onglet.sh`), dans une session à part ; jamais avec Firefox. Windows : compilé seulement.
 
 **0.30.2** (les liens vers une image deviennent l'image) : pas encore publiée. Essayée sur de vrais sites ; Windows : compilé seulement.
 

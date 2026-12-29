@@ -1409,8 +1409,9 @@ fn click(id: u32) -> bool {
         .is_ok()
     })
 }
-/// Montre l'onglet d'un navigateur, par l'extension « Plasma Integration » si elle y est. `what` : son site ou son titre.
-pub fn tab(what: &str) -> bool {
+/// Montre l'onglet d'un navigateur, par l'extension « Plasma Integration » si elle y est. `what` : son site ou son titre ;
+/// `hint` : de quoi choisir entre deux onglets du même site.
+pub fn tab(what: &str, hint: &str) -> bool {
     type Found = Vec<(
         String,
         String,
@@ -1444,13 +1445,25 @@ pub fn tab(what: &str) -> bool {
                     _ => c.call_method(Some(n.as_str()), "/TabsRunner", on, m, &(a[0], a[1])),
                 }
             };
-            let found: Found = ask("Match", &[what])
+            // L'extension cherche le nom du site : le port se vérifie ensuite dans l'adresse.
+            let name = what.split(':').next().unwrap_or(what);
+            let found: Found = ask("Match", &[name])
                 .ok()
                 .and_then(|r| r.body().deserialize().ok())
                 .unwrap_or_default();
+            // Celui qui nomme l'auteur du message, sinon celui qui compte des messages non lus : « (2) Discord ».
+            let rank = |title: &str| {
+                (!hint.is_empty() && title.contains(hint)) as u8 * 2 + title.starts_with('(') as u8
+            };
             found
                 .iter()
-                .max_by(|a, b| a.4.total_cmp(&b.4))
+                .filter(|x| {
+                    let at = x.5.get("subtext").and_then(|v| <&str>::try_from(v).ok());
+                    let host = at.and_then(|u| u.split_once("://")?.1.split('/').next());
+                    host == Some(what) || x.1.contains(what)
+                })
+                .rev()
+                .max_by(|a, b| rank(&a.1).cmp(&rank(&b.1)).then(a.4.total_cmp(&b.4)))
                 .is_some_and(|x| ask("Run", &[&x.0, ""]).is_ok())
         })
 }
@@ -1466,7 +1479,14 @@ fn visit(s: &S, win: String, l: Origin) {
             .collect()
     };
     let was = look();
-    let hit = l.id != 0 && l.click && click(l.id) || tab(&l.site);
+    let who = s
+        .get()
+        .notifs
+        .iter()
+        .find(|n| n.link.as_ref().is_some_and(|x| x.call == l.call))
+        .map(|n| n.title.clone())
+        .unwrap_or_default();
+    let hit = l.id != 0 && l.click && click(l.id) || tab(&l.site, &who);
     // L'onglet peut être dans une autre fenêtre du même programme : celle dont le titre vient de changer.
     let mut to = None;
     for _ in 0..if hit && was.len() > 1 { 12 } else { 0 } {
@@ -3063,20 +3083,25 @@ mod tests {
     impl Onglets {
         #[zbus(name = "Match")]
         fn find(&self, q: String) -> Vec<Row> {
-            let row = |id: &str, k| {
-                (
-                    id.into(),
-                    String::new(),
-                    String::new(),
-                    0,
-                    k,
-                    HashMap::new(),
-                )
+            let row = |id: &str, title: &str, url: &str| {
+                let url = OwnedValue::try_from(zbus::zvariant::Value::from(url)).unwrap();
+                let more = HashMap::from([("subtext".into(), url)]);
+                (id.into(), title.into(), String::new(), 70, 0.8, more)
             };
-            if q == "discord.com" || q == "T3 Code" {
-                vec![row("7", 0.4), row("9", 0.8)]
-            } else {
-                vec![]
+            // Comme la vraie : elle ne connaît que les noms de site et les titres, jamais un port.
+            match &*q {
+                "discord.com" => vec![
+                    row("5", "Aide", "https://support.discord.com/"),
+                    row("6", "Discord", "https://discord.com/a"),
+                    row("9", "(1) Discord", "https://discord.com/b"),
+                    row("7", "Discord", "https://discord.com/c"),
+                ],
+                "localhost" => vec![
+                    row("1", "Un", "http://localhost:3000/"),
+                    row("2", "Deux", "http://localhost:4000/"),
+                ],
+                "T3 Code" => vec![row("8", "projet - T3 Code", "http://localhost:3773/")],
+                _ => vec![],
             }
         }
         #[zbus(name = "Run")]
@@ -3183,7 +3208,19 @@ mod tests {
         visit(&s, "w".into(), link("Maman"));
         assert_eq!(told.lock().unwrap().last().unwrap(), "onglet 9");
         assert!(s.get().toast.is_none());
-        assert!(!tab("inconnu.fr") && !tab(""));
+        assert!(!tab("inconnu.fr", "") && !tab("", ""));
+        for (what, id) in [
+            ("localhost:4000", "2"),
+            ("localhost:3000", "1"),
+            ("T3 Code", "8"),
+        ] {
+            assert!(tab(what, ""));
+            assert_eq!(
+                told.lock().unwrap().last().unwrap(),
+                &format!("onglet {id}")
+            );
+        }
+        assert!(!tab("localhost:5000", ""), "jamais un autre site");
 
         // Remplacée, puis refermée à la main : elle n'attend plus.
         let id = send("Paul", "Un", 0);

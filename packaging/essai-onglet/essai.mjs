@@ -1,0 +1,46 @@
+// Un vrai navigateur, un vrai KWin sans écran et la vraie Lucarne : Meta+Entrée mène-t-elle à l'onglet qui a écrit ?
+import http from 'node:http'; import {spawn,execFileSync} from 'node:child_process'; import fs from 'node:fs';
+const D=process.env.D, L=process.env.LUC, H=process.env.HEL, ext=process.env.EXT;
+const w=ms=>new Promise(r=>setTimeout(r,ms));
+http.createServer((q,r)=>{r.setHeader('content-type','text/html;charset=utf-8');r.end(`<title>${q.url=='/a'?'Messagerie essai':'Autre page'}</title><h1>${q.url}</h1>`)}).listen(4477);
+const out=n=>fs.openSync(`${D}/${n}.log`,'a');
+const plasma=spawn('python3',[process.env.S+'/plasma.py'],{stdio:['ignore',out('plasma'),out('plasma')]}); await w(800);
+const lu=spawn(L,[],{stdio:['ignore',out('lucarne'),out('lucarne')]});
+const args=['--user-data-dir='+D+'/profil','--remote-debugging-port=9377','--no-first-run','--no-default-browser-check','--ozone-platform=wayland','--password-store=basic','--disable-gpu'];
+if(ext) args.push('--load-extension='+ext,'--disable-features=DisableLoadExtensionCommandLineSwitch');
+const he=spawn(H,[...args,'http://127.0.0.1:4477/a'],{stdio:['ignore',out('helium'),out('helium')]});
+let v; for(let i=0;i<60;i++){try{v=await(await fetch('http://127.0.0.1:9377/json/version')).json();break}catch{await w(250)}}
+const ws=new WebSocket(v.webSocketDebuggerUrl); await new Promise(r=>ws.onopen=r);
+let n=0;const p=new Map; ws.onmessage=e=>{const m=JSON.parse(e.data);if(m.id){p.get(m.id)(m);p.delete(m.id)}};
+const cdp=(method,params={},sessionId)=>new Promise(r=>{p.set(++n,r);ws.send(JSON.stringify({id:n,method,params,sessionId}))});
+await cdp('Browser.grantPermissions',{origin:'http://127.0.0.1:4477',permissions:['notifications']});
+await w(1500);
+const find=async t=>(await cdp('Target.getTargets')).result.targetInfos.find(x=>x.type=='page'&&x.url.endsWith(t));
+const A=(await find('/a')).targetId; const B=(await cdp('Target.createTarget',{url:'http://localhost:4477/b'})).result.targetId;
+const sess=async t=>(await cdp('Target.attachToTarget',{targetId:t,flatten:true})).result.sessionId;
+const a=await sess(A),b=await sess(B);
+const ev=async(s,x)=>(await cdp('Runtime.evaluate',{expression:x,awaitPromise:true,returnByValue:true},s)).result?.result?.value;
+const front=async()=>(await ev(a,'document.visibilityState'))=='visible'?'A':(await ev(b,'document.visibilityState'))=='visible'?'B':'?';
+const foc=async()=>(await ev(a,'document.hasFocus()'))||(await ev(b,'document.hasFocus()'));
+let k=0; const notif=()=>ev(a,`new Promise(r=>{const n=new Notification('Maman ${++k}',{body:'Tu viens ?'});n.onclick=()=>{window.focus();n.close()};n.onshow=()=>r('ok');n.onerror=()=>r('erreur');setTimeout(()=>r('delai '+Notification.permission),3000)})`);
+const go=()=>execFileSync(L,['go']); let bad=0;
+const say=(ok,t,x='')=>{console.log((ok?'OK   ':'RATE ')+t+' '+x);if(!ok)bad++};
+const until=async f=>{for(let i=0;i<40;i++){if(await f())return true;await w(75)}return false};
+const back=async()=>{await cdp('Target.activateTarget',{targetId:B});await w(700)};
+await w(1500); await back();
+if(ext)await w(1500);
+console.log('depart: onglet',await front(),'focus',await foc());
+let r=await notif(); await w(500); let t=Date.now(); go(); let ok=await until(async()=>await front()=='A');
+say(ok,'dans le navigateur, bulle a l ecran : va a l onglet',`(${r}, ${Date.now()-t} ms)`);
+await back(); go(); await w(1200); say(await front()=='B','plus rien n attend : ne bouge pas');
+const other=()=>spawn('kdialog',['--msgbox','Autre application'],{stdio:'ignore'});
+const o=other(); let lost=await until(async()=>!await foc()); console.log('autre application devant :',lost);
+await notif(); await w(500); go(); ok=await until(async()=>await front()=='A'&&await foc()); say(ok,'depuis une autre application : fenetre et onglet');
+await w(800); go(); ok=await until(async()=>!await foc()); say(ok,'la meme touche ramene a l autre application');
+o.kill(); await w(700); await back();
+await notif(); await w(6200); go();
+ok=await until(async()=>await front()=='A'); say(ext?ok:!ok,ext?'bulle partie, avec l extension : va a l onglet':'bulle partie, sans extension : reste, et le dit');
+await back(); await notif(); await w(300); await ev(a,'0'); 
+const o2=other(); await until(async()=>!await foc()); await w(6000); go(); ok=await until(async()=>await foc()&&(!ext||await front()=='A')); say(ok,'bulle partie, depuis une autre application : le navigateur revient',`(onglet ${await front()})`); o2.kill();
+console.log(bad?`${bad} rates`:'tout est bon');
+try{execFileSync(L,['quit'])}catch{}; await cdp('Browser.close').catch(()=>{}); await w(500); for(const x of[plasma,lu,he])x.kill(); process.exit(bad)
