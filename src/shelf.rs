@@ -786,7 +786,12 @@ pub fn keep_image(b: &[u8], name: &str) -> Option<PathBuf> {
         // Un dessin est du texte : une page qui en contient un n'en est pas un.
         _ => {
             let head = String::from_utf8_lossy(&b[..b.len().min(4096)]).to_ascii_lowercase();
-            (head.contains("<svg") && !head.contains("<html")).then_some("svg")?
+            let head = head.trim_start_matches(|c: char| c == '\u{feff}' || c.is_whitespace());
+            let starts = ["<svg", "<?xml", "<!--", "<!doctype svg"]
+                .iter()
+                .any(|s| head.starts_with(s));
+            let page = ["<html", "<!doctype html"].iter().any(|s| head.contains(s));
+            (starts && head.contains("<svg") && !page).then_some("svg")?
         }
     };
     let stem: String = Path::new(name)
@@ -822,20 +827,16 @@ pub fn page(
             .map(str::to_owned)
     };
     let words = text.as_deref().map(bare).unwrap_or_default();
-    if link.trim().is_empty()
-        && let Some(f) = local(words)
-    {
+    // Sous Windows, une adresse « file:// » arrive comme un lien.
+    let here = first(link).unwrap_or_else(|| words.into());
+    if let Some(f) = local(&here) {
         return (vec![f], None, None);
     }
     // Discord ne donne parfois que l'adresse, comme un simple texte.
     let alone = (!words.contains(char::is_whitespace)).then(|| web(words));
     let alone = alone.flatten().unwrap_or_default();
     let mut why = None;
-    if let Some(b) = inline(html) {
-        if let Some(f) = keep_image(&b, "") {
-            return (vec![f], None, None);
-        }
-    } else if let Some(u) = image_link(link, html).or_else(|| image_link(&alone, "")) {
+    if let Some(u) = image_link(link, html).or_else(|| image_link(&alone, "")) {
         if let Some(Got::Image(f)) = full(&u).as_deref().map(fetch) {
             return (vec![f], None, None);
         }
@@ -844,6 +845,8 @@ pub fn page(
             Got::Other => why = Some("Cette adresse ouvre une page, pas une image"),
             Got::Lost => why = Some("L'image n'est plus à cette adresse, ou la connexion manque"),
         }
+    } else if let Some(f) = inline(html).and_then(|b| keep_image(&b, "")) {
+        return (vec![f], None, None);
     } else if let Some(u) = first(link)
         .filter(|l| l.starts_with("http"))
         .or((!alone.is_empty()).then_some(alone))
@@ -879,11 +882,14 @@ fn web(t: &str) -> Option<String> {
         return Some(t.into());
     }
     let (host, _) = t.split_once('/')?;
-    let site = host.contains('.')
-        && !host.starts_with('.')
-        && host
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || ".-".contains(c));
+    // « lucarne-0.30.2/logo.png » est un dossier, pas un site : un site finit par des lettres.
+    let site = host.rsplit_once('.').is_some_and(|(name, end)| {
+        end.len() > 1
+            && end.chars().all(|c| c.is_ascii_alphabetic())
+            && name
+                .split('.')
+                .all(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_alphanumeric() || c == '-'))
+    });
     let u = format!("https://{t}");
     (site && shows_image(&u)).then_some(u)
 }
@@ -1008,7 +1014,8 @@ fn lone_link(html: &str) -> Option<String> {
         return None;
     }
     // Rien d'écrit autour du lien, sinon c'est la phrase qu'on a prise.
-    let (a, z) = (low.find("<a ")?, low.find("</a>")?);
+    let a = low.find("<a ")?;
+    let z = a + low[a..].find("</a>")?;
     if !strip(&html[..a]).trim().is_empty() || !strip(&html[z..]).trim().is_empty() {
         return None;
     }
@@ -1018,14 +1025,22 @@ fn lone_link(html: &str) -> Option<String> {
 fn inline(html: &str) -> Option<Vec<u8>> {
     let u = lone_image(html)?;
     let (kind, b) = u.strip_prefix("data:image/")?.split_once(',')?;
-    kind.ends_with(";base64")
-        .then(|| crate::caldav::unbase64(b))?
+    let b = kind
+        .ends_with(";base64")
+        .then(|| crate::caldav::unbase64(b))??;
+    // Un point transparent tient la place d'une image pas encore venue.
+    let (w, h) = image::ImageReader::new(std::io::Cursor::new(&b))
+        .with_guessed_format()
+        .ok()?
+        .into_dimensions()
+        .ok()?;
+    (w.min(h) >= 8).then_some(b)
 }
 /// La valeur d'un attribut de la première balise `tag`, quels que soient ses guillemets.
 fn attr(html: &str, tag: &str, name: &str) -> Option<String> {
     let low = html.to_ascii_lowercase();
     let at = low.find(tag)?;
-    let tag = &html[at..at + low[at..].find('>')?];
+    let tag = &html[at..at + end(&html[at..])?];
     let low = tag.to_ascii_lowercase();
     ['"', '\''].into_iter().find_map(|q| {
         let key = format!("{name}={q}");
@@ -1037,21 +1052,26 @@ fn attr(html: &str, tag: &str, name: &str) -> Option<String> {
         Some(tag[i + key.len()..].split(q).next()?.replace("&amp;", "&"))
     })
 }
+/// Où finit une balise : un « > » entre guillemets n'en est pas la fin.
+fn end(tag: &str) -> Option<usize> {
+    let mut inside = None;
+    tag.char_indices().find_map(|(i, c)| {
+        match (inside, c) {
+            (Some(q), _) if q == c => inside = None,
+            (None, '"' | '\'') => inside = Some(c),
+            (None, '>') => return Some(i),
+            _ => {}
+        }
+        None
+    })
+}
 fn strip(html: &str) -> String {
-    let mut on = true;
-    html.chars()
-        .filter(|c| {
-            match c {
-                '<' => on = false,
-                '>' => {
-                    on = true;
-                    return false;
-                }
-                _ => {}
-            }
-            on
-        })
-        .collect()
+    let (mut o, mut rest) = (String::new(), html);
+    while let Some(i) = rest.find('<') {
+        o.push_str(&rest[..i]);
+        rest = end(&rest[i..]).map_or("", |e| &rest[i + e + 1..])
+    }
+    o + rest
 }
 enum Got {
     Image(PathBuf),
@@ -1396,7 +1416,38 @@ mod tests {
             web("exemple.fr/a/x.png").as_deref(),
             Some("https://exemple.fr/a/x.png")
         );
-        assert_eq!(web("dossier/x.png"), None);
+        for t in [
+            "dossier/x.png",
+            "lucarne-0.30.2/x.png",
+            "v1.2/x.png",
+            "a../x.png",
+            "a./x.png",
+        ] {
+            assert_eq!(web(t), None, "{t}");
+        }
+        // Une image pas encore venue tient sa place avec un point transparent.
+        let dot = "<a href='https://a.fr/p.jpg'><img src=\"data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7\"></a>";
+        assert!(inline(dot).is_none());
+        assert_eq!(
+            image_link("https://a.fr/p.jpg", dot).as_deref(),
+            Some("https://a.fr/p.jpg")
+        );
+        for h in [
+            "</a><a href=\"https://a.fr/c.png\">Mon chat</a>",
+            "<img alt=\"A > B\" src=\"https://a.fr/c.png\">",
+        ] {
+            assert_eq!(
+                image_link("", h).as_deref(),
+                Some("https://a.fr/c.png"),
+                "{h}"
+            );
+        }
+        for b in [
+            "<!DOCTYPE html><head></head><body><svg></svg>",
+            "{\"icon\":\"<svg></svg>\"}",
+        ] {
+            assert!(keep_image(b.as_bytes(), "x.svg").is_none(), "{b}");
+        }
         assert_eq!(web("exemple.fr/article"), None);
         assert!(keep_image(b"<html><svg></svg>", "x.svg").is_none());
         assert!(image_link("https://pbs.twimg.com/media/Gx?format=jpg&name=small", "").is_some());
