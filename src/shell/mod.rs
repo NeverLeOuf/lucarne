@@ -188,6 +188,7 @@ pub(crate) struct View {
     got: Option<Arc<crate::grab::Got>>, // un téléchargement fini
     go_key: String,
     notif_no: bool,
+    can_paste: bool,
     locked: bool,
     left: Option<(DateTime<Local>, Option<DateTime<Local>>)>, // le dernier verrouillage : début, fin
     caught: Option<(String, Instant)>, // un lien pour le coffre vient d'être copié : son site, et quand
@@ -236,6 +237,7 @@ pub struct Shell {
     pub open: Open,
     body: Slots<Body>,
     first: bool,
+    landed: (u64, u64), // le dernier fichier déposé, le dernier téléchargement
     hover_since: Option<f64>,
     visited: bool, // la souris est venue dans le panneau : la voir repartir peut le fermer
     shut: bool, // panneau fermé sous la souris : elle doit s'éloigner avant de le rouvrir au survol
@@ -316,6 +318,7 @@ impl Shell {
             open: Open::None,
             body: Slots(std::array::from_fn(|_| Body::new())),
             first: true,
+            landed: (0, 0),
             hover_since: None,
             visited: false,
             shut: false,
@@ -911,7 +914,7 @@ impl Shell {
         follow(&mut v.twice, &d.twice);
         v.got = d.got.clone();
         follow(&mut v.go_key, &d.go_key);
-        v.notif_no = d.notif_no;
+        (v.notif_no, v.can_paste) = (d.notif_no, d.can_paste);
         (v.locked, v.left) = (d.locked, d.left);
         v.caught = d.caught.as_ref().map(|c| (c.site.clone(), c.at));
         follow(&mut v.weather, &d.weather);
@@ -1343,6 +1346,12 @@ impl Shell {
             if self.open.from() == Some(Anchor::Center) {
                 targets[i] = Rect::from_center_size(screen.center(), sz)
             }
+        }
+        let landed = (self.v.shelf.n, self.v.got.as_ref().map_or(0, |g| g.n));
+        let was = std::mem::replace(&mut self.landed, landed);
+        // Un fichier vient d'arriver dans l'encoche : elle le reçoit.
+        if !self.first && pace().kind == Motion::Lively && (landed.0 > was.0 || landed.1 > was.1) {
+            self.body[Slot::Pill].rect.land()
         }
         let mouse = ctx
             .input(|i| i.pointer.latest_pos())
@@ -2169,6 +2178,10 @@ impl Shell {
 }
 
 impl View {
+    /// Une fenêtre attend là où l'on était, et peut recevoir la copie.
+    fn pastes(&self) -> bool {
+        !self.desktop && crate::paste::target(self.can_paste, &self.front, &self.windows).is_some()
+    }
     /// Ce qui vient d'être dit, et si l'on peut revenir dessus.
     fn said(&self) -> Option<(&str, bool)> {
         let (s, at) = self.toast.as_ref()?;
@@ -4323,6 +4336,139 @@ mod essais {
             "la copie choisie"
         );
         assert_eq!(b.shell.open, Open::None);
+    }
+    /// Entrée colle dans la fenêtre d'où l'on vient, mais seulement une fois la touche relâchée. Ctrl+Entrée copie.
+    #[test]
+    fn entree_colle() {
+        let essai = |can: bool, modifiers: Modifiers| {
+            let mut b = Banc::new();
+            let (tx, rx) = std::sync::mpsc::channel();
+            *b.s.tx.lock().unwrap() = Some(tx);
+            {
+                let mut d = b.s.get();
+                (d.cfg.clipboard, d.can_paste) = (true, can);
+                d.clips = ["un", "deux"].map(ClipEntry::from).into();
+                d.windows[0].active = true;
+            }
+            b.images(5, vec![]);
+            b.shell.set_open(Open::Clip);
+            b.images(40, vec![]);
+            let key = |pressed| egui::Event::Key {
+                key: Key::Enter,
+                physical_key: None,
+                pressed,
+                repeat: false,
+                modifiers,
+            };
+            b.images(10, vec![key(true)]);
+            let tenue = rx
+                .try_iter()
+                .any(|a| matches!(a, Action::Paste(..) | Action::Copy(_)));
+            b.images(3, vec![key(false)]);
+            assert!(!tenue, "touche encore enfoncée");
+            assert_eq!(b.shell.open, Open::None);
+            rx.try_iter()
+                .find(|a| matches!(a, Action::Paste(..) | Action::Copy(_)))
+        };
+        assert!(
+            matches!(essai(true, Modifiers::NONE), Some(Action::Paste(ClipEntry::Text(t), w)) if t == "un" && w == "a")
+        );
+        assert!(matches!(essai(true, Modifiers::CTRL), Some(Action::Copy(t)) if t == "un"));
+        assert!(
+            matches!(essai(false, Modifiers::NONE), Some(Action::Copy(_))),
+            "sans autorisation, elle copie"
+        );
+    }
+    /// Échap pendant l'attente : rien n'est collé. Entrée gardée enfoncée : la copie suffit.
+    #[test]
+    fn coller_change_d_avis() {
+        let mut b = Banc::new();
+        let (tx, rx) = std::sync::mpsc::channel();
+        *b.s.tx.lock().unwrap() = Some(tx);
+        {
+            let mut d = b.s.get();
+            (d.cfg.clipboard, d.can_paste) = (true, true);
+            d.clips = ["un"].map(ClipEntry::from).into();
+            d.windows[0].active = true;
+        }
+        let entree = egui::Event::Key {
+            key: Key::Enter,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::NONE,
+        };
+        let sorties = |b: &mut Banc, annule: bool| {
+            b.images(5, vec![]);
+            b.shell.set_open(Open::Clip);
+            b.images(40, vec![]);
+            b.images(2, vec![entree.clone()]);
+            if annule {
+                b.shell.set_open(Open::None);
+            }
+            b.images(80, vec![]);
+            rx.try_iter()
+                .filter(|a| matches!(a, Action::Paste(..) | Action::Copy(_)))
+                .collect::<Vec<_>>()
+        };
+        assert!(sorties(&mut b, true).is_empty(), "annulé");
+        b.images(
+            2,
+            vec![egui::Event::Key {
+                key: Key::Enter,
+                physical_key: None,
+                pressed: false,
+                repeat: false,
+                modifiers: Modifiers::NONE,
+            }],
+        );
+        assert!(matches!(&sorties(&mut b, false)[..], [Action::Copy(_)]));
+    }
+    /// L'icône saute une fois quand on l'appelle, s'affaisse quand une fenêtre se ferme, puis tout se repose.
+    #[test]
+    fn gestes_des_icones() {
+        let mut b = Banc::au_calme();
+        let plus = |b: &mut Banc| {
+            let (mut haut, mut bas) = (0f32, 0f32);
+            for _ in 0..60 {
+                b.image(vec![]);
+                let a = b.shell.pieces.dock.anim.values();
+                haut = haut.max(a.clone().filter(|a| a.hop.is_some()).count() as f32);
+                bas = a.map(|a| a.dip.x).fold(bas, f32::max);
+            }
+            (haut, bas)
+        };
+        b.s.get().windows[1].urgent = true;
+        assert_eq!(plus(&mut b), (1.0, 0.0), "un seul saut");
+        assert_eq!(plus(&mut b), (0.0, 0.0), "et pas deux");
+        b.s.get().windows.remove(0);
+        // Sans autre fenêtre ni épingle, elle s'en va ; une seconde fenêtre fermée se sent.
+        let w = b.s.get().windows[0].clone();
+        b.s.get().windows.push(Win {
+            id: "c".into(),
+            ..w
+        });
+        plus(&mut b);
+        b.s.get().windows.pop();
+        let (_, bas) = plus(&mut b);
+        assert!((1.5..5.0).contains(&bas), "{bas}");
+        assert!(b.next > 0.5, "au repos : {}", b.next);
+    }
+    /// Un fichier arrive : l'encoche s'enfonce à peine, puis reprend sa taille.
+    #[test]
+    fn encoche_recoit() {
+        let mut b = Banc::au_calme();
+        let h = |b: &Banc| b.shell.body[Slot::Pill].rect.rect().height();
+        let repos = h(&b);
+        b.shell.landed.1 = 0;
+        b.shell.body[Slot::Pill].rect.land();
+        let mut min = repos;
+        for _ in 0..60 {
+            b.image(vec![]);
+            min = min.min(h(&b));
+        }
+        assert!((1.0..5.0).contains(&(repos - min)), "{}", repos - min);
+        assert_eq!(h(&b), repos);
     }
     /// Chaque panneau de la liste s'ouvre à sa taille, se dessine sans faute, puis rend la place.
     #[test]

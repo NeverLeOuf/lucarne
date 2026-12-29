@@ -133,11 +133,15 @@ pub fn start(s: &S) {
                 super::kwin::auto_desks(auto)
             }
             let on = c.get().cfg.hide_taskbar;
-            if !STOPPING.load(std::sync::atomic::Ordering::SeqCst)
-                && (on != was || (!on && saved_path().exists()))
-            {
-                if let Err(m) = replace_panel(on) {
+            if !STOPPING.load(std::sync::atomic::Ordering::SeqCst) && (on != was || on != away()) {
+                if let Err(m) = replace_panel(on)
+                    && on != was
+                {
                     c.toast(m)
+                }
+                // Rangée, même à moitié : quelqu'un doit pouvoir la rendre.
+                if on && away() {
+                    super::sentry::post()
                 }
                 was = on;
             }
@@ -683,6 +687,10 @@ struct Saved {
     shapes: Vec<(i64, String, String, i64, i64, i64)>,
     keys: Vec<(String, Vec<i32>)>,
 }
+/// La barre de KDE est rangée, par cette Lucarne ou par une autre.
+pub(super) fn away() -> bool {
+    saved_path().exists()
+}
 fn saved_path() -> PathBuf {
     data_dir().join("barre-kde.json")
 }
@@ -754,7 +762,20 @@ pub(super) fn restore_on_stop() {
 /// Range le panneau du bas (il reste joignable au bord de l'écran) et reprend ses touches. L'état d'origine
 /// est écrit avant tout changement : même après un arrêt brutal, le prochain lancement sait le rendre.
 pub fn replace_panel(on: bool) -> Result<(), String> {
+    replace_panel_if(on, || true)
+}
+/// La même, si `ok` est encore vrai une fois son tour venu : la sentinelle et une Lucarne relancée ne se croisent pas.
+pub(super) fn replace_panel_if(on: bool, ok: impl Fn() -> bool) -> Result<(), String> {
+    use std::os::fd::AsRawFd;
     let _guard = PANEL_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let _ = std::fs::create_dir_all(data_dir());
+    let turn = std::fs::File::create(data_dir().join("barre-kde.tour")).ok();
+    if let Some(f) = &turn {
+        unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_EX) };
+    }
+    if !ok() {
+        return Ok(());
+    }
     if on && STOPPING.load(std::sync::atomic::Ordering::SeqCst) {
         return Ok(());
     }

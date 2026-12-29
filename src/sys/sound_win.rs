@@ -25,6 +25,7 @@ fn heard() -> R<()> {
 }
 impl IAudioEndpointVolumeCallback_Impl for Ear_Impl {
     fn OnNotify(&self, _: *mut AUDIO_VOLUME_NOTIFICATION_DATA) -> R<()> {
+        super::win::BUBBLE.volume();
         heard()
     }
 }

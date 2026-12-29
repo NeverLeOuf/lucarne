@@ -602,6 +602,7 @@ pub enum Action {
     CopyImage(PathBuf),
     Secret(crate::vault::Hush), // copie qui ne laisse pas de trace
     CopyFiles(Vec<PathBuf>),
+    Paste(ClipEntry, String), // copie, puis colle dans cette fenêtre
     Lock,
     Suspend,
     Screenshot,
@@ -681,6 +682,7 @@ pub struct Data {
     pub twice: Option<(crate::twice::Twice, Instant)>, // copié deux fois de suite : ce que l'encoche en fait
     pub last_copy: Option<Instant>,
     pub got: Option<Arc<crate::grab::Got>>, // ce qui vient de finir de se télécharger
+    pub can_paste: bool,                    // le bureau laisse appuyer sur « coller »
     pub notif_no: bool,                     // Windows refuse de laisser lire les notifications
     pub go_key: String,                     // la touche obtenue pour aller à ce qui attend
     pub locked: bool,                       // la session est verrouillée

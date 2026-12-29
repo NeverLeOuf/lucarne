@@ -198,7 +198,7 @@ fn agents(kind: &str) -> crate::agents::Agents {
 
 /// `scene` : nom de panneau (search, hub…), « welcome:fait » (gestes accomplis), « welcome:1 » à « 3 » (étapes de la suite), « welcome:vrai » (toute l'entrée en scène), « search:texte », « media », « files », « tasks:demo »…
 /// Options : `--cfg={"split":true}` (réglages), `--mouse=x,y` (curseur posé dès la trentième image), `--film`,
-/// `--taille=largeur,hauteur`, `--scroll=pixels`, `--agendas` (deux agendas en ligne), `--foule` (120 notifications), `--zone` (icônes de notification), `--bureaux` (quatre bureaux), `--agents=travaille|attend|fini|t3|demande|tout` (agents IA), `--dit=plan|mail` (ce que propose l'encoche), `--flou` (imite le flou du compositeur), `--fenetre=x,y,largeur,hauteur` (une fenêtre derrière la barre).
+/// `--taille=largeur,hauteur`, `--scroll=pixels`, `--agendas` (deux agendas en ligne), `--foule` (120 notifications), `--appel` (une application demande l'attention), `--copie` (coller impossible), `--zone` (icônes de notification), `--bureaux` (quatre bureaux), `--agents=travaille|attend|fini|t3|demande|tout` (agents IA), `--dit=plan|mail` (ce que propose l'encoche), `--flou` (imite le flou du compositeur), `--fenetre=x,y,largeur,hauteur` (une fenêtre derrière la barre).
 pub fn run(args: &[String]) -> Result<(), String> {
     let scene = args.first().map_or("bar", |s| s.as_str());
     let out = args.get(1).cloned().unwrap_or("lucarne.png".into());
@@ -300,6 +300,12 @@ pub fn run(args: &[String]) -> Result<(), String> {
             );
         }
     }
+    s.get().can_paste = !args.iter().any(|a| a == "--copie");
+    if args.iter().any(|a| a == "--appel")
+        && let Some(w) = s.get().windows.iter_mut().rfind(|w| !w.active)
+    {
+        w.urgent = true
+    }
     if args.iter().any(|a| a == "--foule") {
         s.get().notifs = (0..120)
             .map(|i| state::Notif {
@@ -389,6 +395,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
         Some("agent") => {
             let mut d = s.get();
             d.go_key = "Meta+Entrée".into();
+            d.can_paste = true;
         }
         Some("mail") => {
             let mut d = s.get();

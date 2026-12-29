@@ -8,9 +8,16 @@ pub(crate) struct Anim {
     pub s: Spring,
     pub near: f32,
     pub jump: Option<f64>,
+    pub hop: Option<f64>,   // un seul saut : elle demande qu'on la regarde
+    pub dip: Spring,        // elle s'affaisse quand une de ses fenêtres se ferme
+    pub was: (usize, bool), // ses fenêtres, et si elle appelait
     pub seen: u64,
 }
 
+/// L'application demande qu'on la regarde.
+fn calls(it: &DockItem, cx: &Look) -> bool {
+    it.wins.iter().any(|w| w.urgent && !w.active) || cx.v.badge(it).is_some_and(|b| b.urgent)
+}
 /// Ces panneaux gardent le clavier : choisir une fenêtre dans la barre les referme.
 fn covers(o: Open) -> bool {
     matches!(o, Open::App | Open::Search)
@@ -175,6 +182,9 @@ impl Dock {
                 s: Spring::new(if cold { 100.0 } else { 0.0 }),
                 near: 0.0,
                 jump: None,
+                hop: None,
+                dip: Spring::new(0.0),
+                was: (it.wins.len(), calls(it, cx)),
                 seen: 0,
             });
             (a.x.to, a.w.to, a.s.to, a.seen) = (left, u, 100.0, self.gen_);
@@ -193,8 +203,30 @@ impl Dock {
             // Lancement : l'icône rebondit jusqu'à ce que la fenêtre arrive.
             let (mut dy, mut squash) = (0.0, 0.0);
             if pace().kind == Motion::Off {
-                a.jump = None
+                (a.jump, a.hop) = (None, None)
             }
+            let is = (it.wins.len(), calls(it, cx));
+            let was = std::mem::replace(&mut a.was, is);
+            if pace().kind == Motion::Lively {
+                if is.0 < was.0 {
+                    a.dip.v += 130.0
+                }
+                if is.1 && !was.1 && a.jump.is_none() {
+                    a.hop = Some(now)
+                }
+            }
+            a.dip.step(dt, 20.0, 0.7);
+            moving |= !a.dip.done();
+            if let Some(t0) = a.hop {
+                let f = (now - t0) as f32 * 1.8;
+                if f < 1.0 {
+                    dy = -(f * std::f32::consts::PI).sin() * 8.0;
+                    moving = true
+                } else {
+                    a.hop = None
+                }
+            }
+            dy += a.dip.x;
             if let Some(t0) = a.jump {
                 let k = (now - t0) as f32;
                 if (!it.wins.is_empty() && (k * 1.8).fract() < 0.1) || k > 5.0 {
@@ -326,6 +358,7 @@ impl Dock {
             );
             // Le coin de l'icône, où qu'elle soit montée.
             let corner = at + vec2(0.43, -0.43) * s;
+            let calls = calls(it, cx);
             // Un point par fenêtre, trois au plus.
             if !it.wins.is_empty() && !active {
                 let m = it.wins.len().min(3);
@@ -335,8 +368,8 @@ impl Dock {
                             c.x + (j as f32 - (m - 1) as f32 / 2.0) * 5.0,
                             r.bottom() - 4.0,
                         ),
-                        1.7,
-                        t.dim,
+                        if calls { 2.2 } else { 1.7 },
+                        if calls { t.call() } else { t.dim },
                     );
                 }
             }
@@ -403,9 +436,9 @@ impl Dock {
                     if muted { t.warn } else { t.accent },
                 );
             }
-            if !active && (b.urgent || it.wins.iter().any(|w| w.urgent)) {
+            if !active && calls {
                 p.circle_filled(c + vec2(-10.0, -9.0) * z, 5.0, t.bg);
-                p.circle_filled(c + vec2(-10.0, -9.0) * z, 3.5, t.warn);
+                p.circle_filled(c + vec2(-10.0, -9.0) * z, 3.5, t.call());
             }
             let d = ui.input(|i| i.smooth_scroll_delta().y);
             if resp.hovered() && d != 0.0 && !ids.is_empty() {

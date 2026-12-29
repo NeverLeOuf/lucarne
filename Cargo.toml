@@ -1,6 +1,6 @@
 [package]
 name = "lucarne"
-version = "0.27.0"
+version = "0.28.0"
 edition = "2024"
 description = "Un bureau vivant : barre, pilule, recherche instantanée et outils natifs, pour Windows et Linux."
 license = "MIT"
@@ -38,6 +38,7 @@ roxmltree = { version = "0.21.3", default-features = false, features = ["std"] }
 smithay-client-toolkit = { version = "0.21", features = ["system"] }
 khronos-egl = { version = "6", features = ["dynamic"] }
 wayland-egl = "0.32"
+xkbcommon = "0.8"
 wayland-protocols-plasma = { version = "0.3", features = ["client"] }
 wayland-protocols-wlr = { version = "0.3", features = ["client"] }
 wayland-protocols = { version = "0.32", features = ["client", "staging"] }

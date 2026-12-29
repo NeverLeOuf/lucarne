@@ -18,7 +18,7 @@ use zbus::{
     zvariant::{OwnedObjectPath, OwnedValue, Value},
 };
 
-const NAME: &str = "org.lucarne.Shell";
+pub(super) const NAME: &str = "org.lucarne.Shell";
 pub(super) type Props = HashMap<String, OwnedValue>;
 pub(super) type Objects = HashMap<OwnedObjectPath, HashMap<String, Props>>;
 

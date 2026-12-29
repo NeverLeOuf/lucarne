@@ -18,6 +18,7 @@ mod index;
 mod knobs;
 mod launch;
 mod mirror;
+mod paste;
 mod plan;
 mod qr;
 mod query;
@@ -62,6 +63,17 @@ fn main() {
         libc::mallopt(libc::M_TRIM_THRESHOLD, 2 << 20);
     }
     let a: Vec<String> = std::env::args().skip(1).collect();
+    // Avant tout le reste : la sentinelle ne pèse presque rien.
+    if let [how, pid, ..] = &a[..]
+        && let Ok(pid) = pid.parse()
+    {
+        match how.as_str() {
+            "garde" => return sys::sentry::watch(pid),
+            #[cfg(windows)]
+            "relais" => return sys::sentry::relay(pid),
+            _ => {}
+        }
+    }
     #[cfg(target_os = "linux")]
     sys::appimage::settle(&a);
     if let Err(e) = match a.first().map(String::as_str) {
