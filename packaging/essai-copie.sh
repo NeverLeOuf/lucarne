@@ -11,7 +11,13 @@ unset DISPLAY WAYLAND_DISPLAY
 export XDG_RUNTIME_DIR="$d"
 if command -v sway >/dev/null; then
   : > "$d/sway.conf"
-  WLR_BACKENDS=headless WLR_LIBINPUT_NO_DEVICES=1 WLR_RENDERER=pixman sway -c "$d/sway.conf" 2>"$d/log" &
+  # Sway refuse de tourner en administrateur, ce que l'on est dans le conteneur de GitHub.
+  sans=
+  if [ "$(id -u)" = 0 ]; then
+    chown -R 65534:65534 "$d"
+    sans="setpriv --reuid=65534 --regid=65534 --clear-groups"
+  fi
+  WLR_BACKENDS=headless WLR_LIBINPUT_NO_DEVICES=1 WLR_RENDERER=pixman $sans sway -c "$d/sway.conf" 2>"$d/log" &
 else
   XDG_CONFIG_HOME="$d" kwin_wayland --virtual --no-lockscreen --socket wayland-1 2>"$d/log" &
 fi
