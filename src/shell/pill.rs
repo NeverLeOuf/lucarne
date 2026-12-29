@@ -1228,7 +1228,7 @@ impl Pill {
                 ui.scope_id().with(("là", c)),
             );
             let new = !was.contains(&c);
-            let left = glide(ui.ctx(), at, x - r.center().x, if new { 0.0 } else { 0.24 });
+            let left = glide_px(ui.ctx(), at, x - r.center().x, if new { 0.0 } else { 0.24 });
             if new {
                 glide(ui.ctx(), seen, if was.is_empty() { 1.0 } else { 0.0 }, 0.0);
             }

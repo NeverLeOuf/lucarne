@@ -52,6 +52,15 @@ impl Spring {
     pub fn done(&self) -> bool {
         self.x == self.to && self.v == 0.0
     }
+    fn near(&self, gap: f32, speed: f32) -> bool {
+        (self.x - self.to).abs() < gap && self.v.abs() < speed
+    }
+    /// Pose ce qui est assez près et assez lent pour que l'œil n'y voie plus rien.
+    fn settle(&mut self, gap: f32, speed: f32) {
+        if self.near(gap, speed) {
+            (self.x, self.v) = (self.to, 0.0)
+        }
+    }
 }
 
 /// Allure des animations : vives, calmes (sans rebond ni détour) ou coupées.
@@ -93,12 +102,18 @@ pub fn glide(ctx: &Context, id: Id, to: f32, secs: f32) -> f32 {
     // Demandée deux fois dans la même image, elle n'avance qu'une fois. 4,7 : à 95 % du chemin au temps dit.
     if seen != n && !s.done() {
         s.step(dt, 4.7 / secs, 1.0);
+        // La fin d'un ressort ne se voit plus, mais redessinerait encore longtemps.
+        s.settle(0.3, 4.0)
     }
     if !s.done() {
         ctx.request_repaint()
     }
     ctx.data_mut(|d| d.insert_temp(id, (s, n)));
     s.x / 100.0
+}
+/// La même, pour une place en pixels : au tiers de pixel près, elle est arrivée.
+pub fn glide_px(ctx: &Context, id: Id, to: f32, secs: f32) -> f32 {
+    glide(ctx, id, to / 100.0, secs) * 100.0
 }
 /// L'entrée de tout ce qui arrive : part vite, se pose doucement. Au plus près de cubic-bezier(.22, .8, .2, 1).
 pub fn ease(k: f32) -> f32 {
@@ -128,13 +143,13 @@ pub fn slide(ctx: &Context, id: Id, to: Rangef) -> Rangef {
     });
     let (front, back) = (0.13, 0.26);
     Rangef::new(
-        glide(
+        glide_px(
             ctx,
             id.with("gauche"),
             to.min,
             if right { back } else { front },
         ),
-        glide(
+        glide_px(
             ctx,
             id.with("droite"),
             to.max,
@@ -170,6 +185,12 @@ impl SpringRect {
     pub fn step_with(&mut self, dt: f32, (k, z): (f32, f32)) {
         for s in &mut self.0 {
             s.step(dt, k, z);
+        }
+        // Les quatre à la fois : un bord posé seul ferait un accroc.
+        if self.0.iter().all(|s| s.near(0.25, 6.0)) {
+            for s in &mut self.0 {
+                (s.x, s.v) = (s.to, 0.0)
+            }
         }
     }
     /// Quelque chose vient de s'y poser : il s'enfonce à peine, s'élargit d'autant, et revient.
@@ -1123,6 +1144,43 @@ pub fn clean_cut(s: &str, max: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// Une sélection arrive vite, puis se tait : la fin invisible du ressort ne redessine plus la barre.
+    #[test]
+    fn arrivee_sans_traine() {
+        let ctx = Context::default();
+        let (mut last, mut still, mut jump) = (0.0f32, None, 0.0f32);
+        for n in 0..90 {
+            let to = if n < 5 { 0.0 } else { 220.0 };
+            let raw = RawInput {
+                time: Some(n as f64 / 60.0),
+                ..Default::default()
+            };
+            let mut x = 0.0;
+            let mut out = ctx.run_ui(raw, |ui| {
+                x = slide(ui.ctx(), Id::unique("essai"), Rangef::new(to, to + 100.0)).min
+            });
+            out.textures_delta.clear();
+            if x == 220.0 && still.is_none() {
+                (still, jump) = (Some(n - 5), x - last)
+            }
+            last = x
+        }
+        let n = still.expect("arrivée");
+        assert!((15..=36).contains(&n), "arrivée après {n} images");
+        assert!(jump < 0.5, "accroc de {jump} px");
+        let mut r = SpringRect::new(Rect::from_min_size(Pos2::ZERO, vec2(150.0, 40.0)));
+        r.to(Rect::from_min_size(Pos2::ZERO, vec2(680.0, 420.0)));
+        let mut n = 0;
+        while !r.done() {
+            let was = r.rect();
+            r.step(1.0 / 60.0);
+            n += 1;
+            if r.done() {
+                assert!((r.rect().width() - was.width()).abs() < 0.5)
+            }
+        }
+        assert!(n <= 36, "panneau posé après {n} images");
+    }
     #[test]
     fn ressort_converge_et_reste_stable() {
         for z in [0.7, 1.0] {

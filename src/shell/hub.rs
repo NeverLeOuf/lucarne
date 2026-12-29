@@ -81,36 +81,33 @@ impl Panel for Hub {
             let n = cx.v.notifs.len().clamp(3, 7) as f32;
             return vec2(LONE, head + n * 48.0 + 40.0 + 16.0);
         }
-        let body = match self.tab {
-            DAY => {
-                let day = self.day.unwrap_or(cx.clock.date_naive());
-                hours::tall(hours::busy(cx.v, day) as u8 as f32)
-                    + GAP
-                    + if self.month.is_some() {
-                        calendar::TALL + FIELD
-                    } else {
-                        230.0 + if self.memo { PAGE } else { 0.0 }
-                    }
-                    + QUICK
-                    + if cx.v.media.is_some() && !alone {
-                        STRIP
-                    } else {
-                        0.0
-                    }
-                    + if cx.v.stash.is_empty() || alone {
-                        0.0
-                    } else {
-                        KEPT
-                    }
+        let (music, kept) = self.strips(cx);
+        let day = self.day.unwrap_or(cx.clock.date_naive());
+        let day = hours::tall(hours::busy(cx.v, day) as u8 as f32)
+            + GAP
+            + if self.month.is_some() {
+                calendar::TALL + FIELD
+            } else {
+                230.0 + if self.memo { PAGE } else { 0.0 }
             }
+            + QUICK
+            + if music { STRIP } else { 0.0 }
+            + if kept { KEPT } else { 0.0 };
+        let body = match self.tab {
+            // Barre en bas, l'encoche grandit vers le haut et emporterait ses onglets : elle garde alors la même
+            // taille de l'un à l'autre. En haut, ils ne bougent pas, et chaque page prend la sienne.
+            _ if !alone && cx.low(Slot::Pill) => day.max(controls::tall(cx)),
+            DAY => day,
             CONTROLS => controls::tall(cx),
             _ => 230.0,
         };
-        vec2(680.0, head + body + 16.0)
+        // Sur un petit écran, les listes défilent au lieu de sortir par le haut.
+        let room = cx.high - 24.0 - if alone { cx.band } else { tips::TIP };
+        vec2(680.0, (head + body + 16.0).min(room))
     }
     fn open(&mut self, cx: &mut Cx) {
         (self.day, self.month, self.memo, self.seen) = (None, None, false, None);
-        self.page = 0;
+        (self.page, self.ink, self.pen) = (0, false, false);
         self.note.close();
         self.tick(true, cx);
         crate::agendas::look(cx.s);
@@ -325,6 +322,11 @@ impl Hub {
             )
         }
     }
+    /// La musique et les fichiers gardés : l'affaire de l'encoche. Un petit écran les cède au mois déplié.
+    fn strips(&self, cx: &Look) -> (bool, bool) {
+        let room = self.side.is_none() && (self.month.is_none() || cx.high >= 680.0);
+        (room && cx.v.media.is_some(), room && !cx.v.stash.is_empty())
+    }
     /// Quelque chose est commencé : on ne referme pas dessus.
     pub fn writing(&self) -> bool {
         self.note.writing() || self.ink
@@ -406,6 +408,8 @@ impl Hub {
             .filter(|p| *p > now)
     }
     fn day(&mut self, ui: &mut Ui, mut b: Rect, cx: &mut Cx) {
+        // Seule une note à l'écran peut garder le clavier.
+        self.ink = false;
         let now = cx.clock;
         let t = cx.t;
         let base = ui.opacity();
@@ -415,12 +419,11 @@ impl Hub {
             r
         };
         timer_strip(ui, strip(QUICK), cx);
-        // La musique et les fichiers gardés restent l'affaire de l'encoche.
-        let alone = self.side.is_some();
-        if cx.v.media.is_some() && !alone {
+        let (music, kept) = self.strips(cx);
+        if music {
             music_strip(ui, strip(STRIP), cx);
         }
-        if !cx.v.stash.is_empty() && !alone {
+        if kept {
             stash_strip(ui, strip(KEPT), cx)
         }
         let p0 = ui.painter().clone();

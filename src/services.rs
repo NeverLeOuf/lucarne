@@ -760,6 +760,8 @@ fn stats(s: &S) {
         level = want;
         let list = table.read(level == 2);
         if left {
+            // Rouvert plus tard, il ne doit pas nommer un programme d'alors.
+            s.get().stats.top.clear();
             tidy()
         }
         sy.refresh_cpu_usage();

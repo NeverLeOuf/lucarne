@@ -217,13 +217,15 @@ L'encoche garde ce qui se passe maintenant et ses trois onglets.
 
 ## Limites connues
 
-**0.30.0** (chaque état s'ouvre chez lui) : pas encore publiée ni installée. Essayée en images et par des tests, pas encore à la souris sur un vrai bureau. Windows : compilé seulement.
+**0.30.1** (animations sans traîne, onglets qui restent sous la souris) : pas encore publiée. Installée sur un PC KDE. Une note quittée rend le clavier, et un panneau du coin ramène toujours au coin.
 
-**0.29.1** : pas encore publiée ni installée. Cinq défauts corrigés : copier un mot-dièse accentué (« #métro ») ne ferme plus Lucarne, un rendez-vous supprimé ou modifié attend le nouveau mot de passe au lieu d'être oublié, un agent ouvert depuis l'encoche est bien marqué lu, la liste des programmes ne reste plus en mémoire, et le menu de l'AppImage ne propose plus d'outils disparus. Vérifiée par des tests ; Windows : compilé seulement.
+**0.30.0** (chaque état s'ouvre chez lui) : installée sur un PC KDE. Windows : compilé seulement.
 
-**0.29.0** (Îlots flottants) : pas encore publiée. Installée sur un PC KDE. Les îlots sont essayés en images (1000 à 1920 pixels de large) et mesurés au repos dans un KWin à part : 0,5 Mo de plus que le style Lucarne, processeur presque nul. Pas encore utilisés au quotidien. Windows : compilé seulement.
+**0.29.1** : publiée avec la 0.30.0. Cinq défauts corrigés : copier un mot-dièse accentué (« #métro ») ne ferme plus Lucarne, un rendez-vous supprimé ou modifié attend le nouveau mot de passe au lieu d'être oublié, un agent ouvert depuis l'encoche est bien marqué lu, la liste des programmes ne reste plus en mémoire, et le menu de l'AppImage ne propose plus d'outils disparus. Vérifiée par des tests ; Windows : compilé seulement.
 
-**0.28.0** : pas encore publiée. Barre rendue après un arrêt brutal : essayée pour de vrai. Collage : essayé dans un KWin à part (`scripts/essai-collage.sh`), en AZERTY et en Bépo. Windows : compilé seulement.
+**0.29.0** (Îlots flottants) : installée sur un PC KDE. Les îlots sont essayés en images (1000 à 1920 pixels de large) et mesurés au repos dans un KWin à part : 0,5 Mo de plus que le style Lucarne, processeur presque nul. Pas encore utilisés au quotidien. Windows : compilé seulement.
+
+**0.28.0** : Barre rendue après un arrêt brutal : essayée pour de vrai. Collage : essayé dans un KWin à part (`scripts/essai-collage.sh`), en AZERTY et en Bépo. Windows : compilé seulement.
 
 - Collage par Entrée : xterm et quelques vieux terminaux n'ont pas de raccourci sûr, Lucarne y copie seulement. Sous Windows, une fenêtre lancée en administrateur refuse ses touches.
 - La barre rendue après un arrêt brutal ne l'est pas si la sentinelle (« lucarne-garde ») est tuée aussi : `lucarne kde`, ou relancer Lucarne, la remet.
