@@ -2098,7 +2098,7 @@ fn start_menu(v: &mut Vec<App>, d: &Path) {
     }
 }
 /// Change quand une application est installée ou retirée.
-pub fn apps_stamp() -> Vec<Option<std::time::SystemTime>> {
+fn apps_stamp() -> Vec<Option<std::time::SystemTime>> {
     ["ProgramData", "APPDATA"]
         .iter()
         .map(|k| {
@@ -2111,6 +2111,19 @@ pub fn apps_stamp() -> Vec<Option<std::time::SystemTime>> {
             .ok()
         })
         .collect()
+}
+/// Prévient quand une application est installée ou retirée.
+pub struct AppsWatch(Vec<Option<std::time::SystemTime>>);
+impl AppsWatch {
+    pub fn new() -> AppsWatch {
+        AppsWatch(apps_stamp())
+    }
+    pub fn wait(self, max: Duration) {
+        let end = Instant::now() + max;
+        while Instant::now() < end && apps_stamp() == self.0 {
+            std::thread::sleep(Duration::from_secs(5))
+        }
+    }
 }
 pub fn apps() -> Vec<App> {
     unsafe {

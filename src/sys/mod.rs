@@ -1,6 +1,8 @@
 #[cfg(target_os = "linux")]
 pub mod appimage;
 #[cfg(target_os = "linux")]
+pub mod bus;
+#[cfg(target_os = "linux")]
 pub mod cast;
 #[cfg(target_os = "linux")]
 mod clip_wl;

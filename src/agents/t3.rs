@@ -141,15 +141,16 @@ fn set(s: &S, on: bool) {
 }
 #[cfg(target_os = "linux")]
 fn listen(s: &S) -> zbus::Result<()> {
-    use zbus::blocking::{MessageIterator, connection, fdo::DBusProxy};
+    use crate::sys::bus::{Heard, link};
+    use zbus::{blocking::fdo::DBusProxy, connection};
     const TO: &str = "org.freedesktop.login1";
     const AT: &str = "/org/freedesktop/login1";
     // Deux liaisons : ce qui change pendant une lecture attend son tour.
     let (c, ask) = (
-        connection::Builder::system()?.build()?,
-        connection::Builder::system()?.build()?,
+        link(connection::Builder::system()?)?,
+        link(connection::Builder::system()?)?,
     );
-    let news = MessageIterator::from(&c);
+    let news = Heard::all(&c);
     DBusProxy::new(&c)?.add_match_rule(
         "type='signal',sender='org.freedesktop.login1',path='/org/freedesktop/login1',\
          interface='org.freedesktop.DBus.Properties',member='PropertiesChanged'"

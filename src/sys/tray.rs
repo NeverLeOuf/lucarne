@@ -1,6 +1,6 @@
 //! Ce qu'il faut pour se passer de la barre de KDE : icônes de notification et leurs menus,
 //! pastilles des applications, bureaux virtuels, miniatures, et la mise en retrait réversible du panneau.
-use super::linux::*;
+use super::{bus::Heard, linux::*};
 use crate::{
     services::{load_file, spawn},
     state::*,
@@ -15,10 +15,7 @@ use std::{
 
 static PANEL_LOCK: Mutex<()> = Mutex::new(());
 static STOPPING: AtomicBool = AtomicBool::new(false);
-use zbus::{
-    blocking::MessageIterator,
-    zvariant::{Fd, OwnedValue, Value},
-};
+use zbus::zvariant::{Fd, OwnedValue, Value};
 
 const ITEM: &str = "org.kde.StatusNotifierItem";
 const WATCHER: &str = "org.kde.StatusNotifierWatcher";
@@ -37,9 +34,7 @@ pub fn start(s: &S) {
     ] {
         let tx = tx.clone();
         spawn("signaux", move || {
-            let Some(it) =
-                session().and_then(|c| MessageIterator::for_match_rule(rule, c, Some(64)).ok())
-            else {
+            let Some(it) = session().and_then(|c| Heard::rule(rule, c).ok()) else {
                 return;
             };
             for m in it {
@@ -515,10 +510,9 @@ pub fn tray_pick(id: &str, path: &str, n: i32) -> Result<(), String> {
 
 // ---------- pastilles (nombre de messages, progression) ----------
 fn badges(s: &S) -> Option<()> {
-    let it = MessageIterator::for_match_rule(
+    let it = Heard::rule(
         "type='signal',interface='com.canonical.Unity.LauncherEntry',member='Update'",
         session()?,
-        Some(64),
     )
     .ok()?;
     for m in it.flatten() {

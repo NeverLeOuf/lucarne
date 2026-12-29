@@ -1,5 +1,5 @@
 //! Couche système Linux : D-Bus (MPRIS, NetworkManager, BlueZ, KWin…), .desktop, icônes.
-use super::{AGAIN, again, next_try};
+use super::{AGAIN, again, bus::Heard, next_try};
 use crate::{
     services::{detach, spawn},
     state::*,
@@ -14,7 +14,7 @@ use std::{
     time::{Duration, Instant},
 };
 use zbus::{
-    blocking::{Connection, MessageIterator, Proxy, connection},
+    blocking::{Connection, Proxy},
     zvariant::{OwnedObjectPath, OwnedValue, Value},
 };
 
@@ -25,22 +25,16 @@ pub(super) type Objects = HashMap<OwnedObjectPath, HashMap<String, Props>>;
 pub(super) fn session() -> Option<&'static Connection> {
     static C: OnceLock<Option<Connection>> = OnceLock::new();
     C.get_or_init(|| {
-        connection::Builder::session()
-            .ok()?
-            .method_timeout(Duration::from_secs(3))
-            .build()
-            .ok()
+        let b = zbus::connection::Builder::session().ok()?;
+        super::bus::link(b.method_timeout(Duration::from_secs(3))).ok()
     })
     .as_ref()
 }
 pub(super) fn system() -> Option<&'static Connection> {
     static C: OnceLock<Option<Connection>> = OnceLock::new();
     C.get_or_init(|| {
-        connection::Builder::system()
-            .ok()?
-            .method_timeout(Duration::from_secs(3))
-            .build()
-            .ok()
+        let b = zbus::connection::Builder::system().ok()?;
+        super::bus::link(b.method_timeout(Duration::from_secs(3))).ok()
     })
     .as_ref()
 }
@@ -371,7 +365,7 @@ pub fn start(s: &S) {
 /// « Afficher le bureau » (Meta+D) cache les fenêtres sans les réduire : KWin le dit seulement ici.
 fn desktop_loop(s: &S) -> Option<()> {
     let p = proxy(session()?, "org.kde.KWin", "/KWin", "org.kde.KWin")?;
-    let sig = p.receive_signal("showingDesktopChanged").ok()?;
+    let sig = Heard::signal(&p, "showingDesktopChanged").ok()?;
     let set = |on: bool| {
         s.update(|d| {
             let c = d.desktop != on;
@@ -703,7 +697,7 @@ fn hotkeys(s: &S) -> Option<()> {
         path.as_str(),
         "org.kde.kglobalaccel.Component",
     )?;
-    for m in comp.receive_signal("globalShortcutPressed").ok()? {
+    for m in Heard::signal(&comp, "globalShortcutPressed").ok()? {
         if let Ok((_, action, _)) = m.body().deserialize::<(String, String, i64)>()
             && let Some(cmd) = Cmd::parse(&action)
         {
@@ -877,16 +871,83 @@ pub(super) fn bluez() -> Objects {
         .and_then(|p| p.call("GetManagedObjects", &()).ok())
         .unwrap_or_default()
 }
+/// Ce que le réseau ou la lumière de nuit vient de changer. Ils l'annoncent : inutile de leur demander sans cesse.
+struct News {
+    fresh: [std::sync::atomic::AtomicBool; 2], // réseau, lumière de nuit
+    ears: std::sync::atomic::AtomicUsize,      // combien d'écoutes tiennent
+}
+const NET: usize = 0;
+const NIGHT: usize = 1;
+static NEWS: News = News {
+    fresh: [const { std::sync::atomic::AtomicBool::new(false) }; 2],
+    ears: std::sync::atomic::AtomicUsize::new(0),
+};
+impl News {
+    fn listen(&'static self, s: &S) {
+        use std::sync::atomic::Ordering::SeqCst;
+        for (k, bus, rule) in [
+            (
+                NET,
+                system as fn() -> Option<&'static Connection>,
+                "type='signal',path='/org/freedesktop/NetworkManager',interface='org.freedesktop.DBus.Properties',member='PropertiesChanged'",
+            ),
+            (
+                NIGHT,
+                session,
+                "type='signal',path='/org/kde/KWin/NightLight',interface='org.freedesktop.DBus.Properties',member='PropertiesChanged'",
+            ),
+        ] {
+            let s = s.clone();
+            spawn("nouvelles", move || {
+                let Some(it) = bus().and_then(|c| Heard::rule(rule, c).ok()) else {
+                    return;
+                };
+                self.ears.fetch_add(1, SeqCst);
+                self.tell(&s, k); // ce qui a changé avant l'écoute
+                for _ in it.flatten() {
+                    self.tell(&s, k)
+                }
+                self.ears.fetch_sub(1, SeqCst);
+                self.tell(&s, k) // plus d'écoute : on retourne voir de temps en temps
+            });
+        }
+    }
+    fn tell(&self, s: &S, k: usize) {
+        self.fresh[k].store(true, std::sync::atomic::Ordering::SeqCst);
+        // Le verrou pris un instant : `pause` ne peut pas s'endormir entre la nouvelle et l'appel.
+        drop(s.get());
+        s.poke()
+    }
+    fn any(&self) -> bool {
+        (self.fresh.iter()).any(|f| f.load(std::sync::atomic::Ordering::SeqCst))
+    }
+    fn take(&self, k: usize) -> bool {
+        self.fresh[k].swap(false, std::sync::atomic::Ordering::SeqCst)
+    }
+}
+
 fn status_loop(s: &S) {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| NEWS.listen(s));
     let has_wifi = sysfs("net")
         .iter()
         .any(|p| p.join("wireless").exists() || p.join("phy80211").exists());
-    // Le réseau passe par D-Bus : lu souvent seulement si le panneau rapide est ouvert.
-    let (mut wifi, mut name, mut at) = (None, String::new(), None::<Instant>);
+    // Ce qui passe par D-Bus est lu quand il change, et souvent seulement si le panneau rapide est ouvert.
+    let (mut wifi, mut name, mut at) = (None, String::new(), [None::<Instant>; 2]);
     loop {
         let open = s.get().want_net;
-        if open || at.is_none_or(|t| t.elapsed() > Duration::from_secs(14)) {
-            at = Some(Instant::now());
+        // Sans écoute (autre bureau, bus relancé), un coup d'œil régulier. Avec, un de loin en loin, par prudence.
+        let deaf = NEWS.ears.load(std::sync::atomic::Ordering::SeqCst) < 2;
+        let rest = if deaf { 15 } else { 600 };
+        let mut due = |k: usize| {
+            let go = NEWS.take(k) | open | at[k].is_none_or(|t| t.elapsed().as_secs() + 1 >= rest);
+            if go {
+                at[k] = Some(Instant::now())
+            }
+            go
+        };
+        let (net, dusk) = (due(NET), due(NIGHT));
+        if net {
             (wifi, name) = (None, String::new());
             if let Some(p) = nm() {
                 if has_wifi {
@@ -921,13 +982,16 @@ fn status_loop(s: &S) {
                     read(p.join("status")).is_some_and(|s| s != "Discharging"),
                 ))
             });
-        let night = super::cycle::night();
+        let night = dusk.then(super::cycle::night);
         let br = backlight()
             .and_then(|(p, m)| Some(read(p.join("brightness"))?.parse::<f32>().ok()? / m));
         s.update(|d| {
             let mut n = d.status.clone();
-            (n.wifi, n.net_name, n.battery, n.brightness, n.night) =
-                (wifi, name.clone(), bat, br, night);
+            (n.wifi, n.net_name, n.battery, n.brightness) = (wifi, name.clone(), bat, br);
+            // Pas relue, elle garde ce qu'un clic vient d'y mettre : KWin confirmera.
+            if let Some(x) = night {
+                n.night = x
+            }
             let c = n != d.status;
             d.status = n;
             c
@@ -937,11 +1001,11 @@ fn status_loop(s: &S) {
             Duration::from_secs(if open {
                 2
             } else if slow {
-                15
+                rest
             } else {
                 4
             }),
-            |d| d.want_net != open,
+            |d| d.want_net != open || NEWS.any(),
         );
     }
 }
@@ -1105,10 +1169,9 @@ fn lock_loop(s: &S) {
     };
     loop {
         if let Some(c) = session()
-            && let Ok(it) = zbus::blocking::MessageIterator::for_match_rule(
+            && let Ok(it) = Heard::rule(
                 "type='signal',interface='org.freedesktop.ScreenSaver',member='ActiveChanged'",
                 c,
-                Some(8),
             )
         {
             if let Some(on) = proxy(c, NAME, "/ScreenSaver", NAME)
@@ -1169,9 +1232,7 @@ fn media_loop(s: &S) {
     ] {
         let tx = tx.clone();
         spawn("signaux", move || {
-            let Some(it) = session().and_then(|c| {
-                zbus::blocking::MessageIterator::for_match_rule(rule, c, Some(64)).ok()
-            }) else {
+            let Some(it) = session().and_then(|c| Heard::rule(rule, c).ok()) else {
                 return;
             };
             for m in it {
@@ -1309,7 +1370,7 @@ fn media_loop(s: &S) {
 
 // ---------- notifications (lecture seule, sur ce PC) ----------
 fn notif_loop(s: &S) -> zbus::Result<()> {
-    let c = Connection::session()?;
+    let c = super::bus::link(zbus::connection::Builder::session()?)?;
     // L'appel ne porte pas de numéro : il est dans la réponse. Les signaux disent ce qui s'est refermé.
     let rules = [
         "type='method_call',interface='org.freedesktop.Notifications',member='Notify'",
@@ -1326,7 +1387,7 @@ fn notif_loop(s: &S) -> zbus::Result<()> {
     let mut calls = 0;
     // Qui attend son numéro : l'appelant, son message, notre compte.
     let mut asked: std::collections::VecDeque<(String, u32, u64)> = Default::default();
-    for m in MessageIterator::from(c) {
+    for m in Heard::all(&c) {
         let Ok(m) = m else { continue };
         let h = m.header();
         if let Some(to) = h.reply_serial() {
@@ -2531,17 +2592,43 @@ pub(super) fn data_dirs() -> Vec<PathBuf> {
     v.extend(sys.split(':').map(PathBuf::from));
     v
 }
-/// Change quand une application est installée ou retirée.
-pub fn apps_stamp() -> Vec<Option<std::time::SystemTime>> {
-    data_dirs()
-        .iter()
-        .map(|d| {
-            std::fs::metadata(d.join("applications"))
-                .ok()?
-                .modified()
-                .ok()
-        })
-        .collect()
+/// Prévient quand une application est installée, changée ou retirée. À créer avant de lire leur liste : rien n'y échappe.
+pub struct AppsWatch(i32);
+impl AppsWatch {
+    pub fn new() -> AppsWatch {
+        AppsWatch::on(&data_dirs())
+    }
+    fn on(dirs: &[PathBuf]) -> AppsWatch {
+        use std::os::unix::ffi::OsStrExt;
+        let fd = unsafe { libc::inotify_init1(libc::IN_CLOEXEC | libc::IN_NONBLOCK) };
+        for d in dirs {
+            if let Ok(c) = std::ffi::CString::new(d.join("applications").as_os_str().as_bytes()) {
+                let what = libc::IN_CREATE | libc::IN_DELETE | libc::IN_MOVE | libc::IN_CLOSE_WRITE;
+                unsafe { libc::inotify_add_watch(fd, c.as_ptr(), what | libc::IN_ONLYDIR) };
+            }
+        }
+        AppsWatch(fd)
+    }
+    /// Dort jusqu'au prochain changement, ou au plus `max` : un sous-dossier ou un dossier né depuis n'est pas suivi.
+    pub fn wait(self, max: Duration) {
+        let mut p = libc::pollfd {
+            fd: self.0,
+            events: libc::POLLIN,
+            revents: 0,
+        };
+        // Sans suivi possible, `poll` ignore ce descripteur et dort simplement `max`.
+        if unsafe { libc::poll(&mut p, 1, max.as_millis() as i32) } > 0 {
+            // Une installation écrit plusieurs fichiers : la relire une fois, quand elle est finie.
+            std::thread::sleep(Duration::from_secs(1))
+        }
+    }
+}
+impl Drop for AppsWatch {
+    fn drop(&mut self) {
+        if self.0 >= 0 {
+            unsafe { libc::close(self.0) };
+        }
+    }
 }
 pub fn apps() -> Vec<App> {
     fn walk(d: &Path, base: &Path, f: &mut dyn FnMut(String, PathBuf)) {
@@ -2886,6 +2973,21 @@ pub fn refresh_autostart() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// Une application posée réveille l'attente ; sans rien, elle dort jusqu'au bout.
+    #[test]
+    fn application_installee() {
+        let d = std::env::temp_dir().join(format!("lucarne-apps-{}", std::process::id()));
+        std::fs::create_dir_all(d.join("applications")).unwrap();
+        let t = Instant::now();
+        AppsWatch::on(&[d.clone(), d.join("absent")]).wait(Duration::from_millis(150));
+        assert!(t.elapsed() >= Duration::from_millis(149));
+        let w = AppsWatch::on(std::slice::from_ref(&d));
+        std::fs::write(d.join("applications/a.desktop"), "x").unwrap();
+        let t = Instant::now();
+        w.wait(Duration::from_secs(30));
+        assert!(t.elapsed() < Duration::from_secs(5));
+        let _ = std::fs::remove_dir_all(d);
+    }
     /// Une application mise à part garde sa commande, son dossier et son environnement ; un programme absent reste tel quel.
     #[test]
     fn application_a_part() {
@@ -3153,7 +3255,7 @@ mod tests {
         let told = Told::default();
         const N: &str = "org.freedesktop.Notifications";
         const AT: &str = "/org/freedesktop/Notifications";
-        let desk = connection::Builder::session()
+        let desk = zbus::blocking::connection::Builder::session()
             .and_then(|b| b.name(N))
             .and_then(|b| b.serve_at(AT, Bulles::default()))
             .and_then(|b| b.serve_at(AT, Clics(told.clone())))
@@ -3234,7 +3336,7 @@ mod tests {
         s.get().toast = None;
         visit(&s, "w".into(), link("Maman"));
         assert!(s.get().toast.is_some(), "sans extension, le site est nommé");
-        let _browser = connection::Builder::session()
+        let _browser = zbus::blocking::connection::Builder::session()
             .and_then(|b| b.name("org.kde.plasma.browser_integration"))
             .and_then(|b| b.serve_at("/TabsRunner", Onglets(told.clone())))
             .and_then(|b| b.build())
