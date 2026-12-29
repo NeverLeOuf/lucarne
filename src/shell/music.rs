@@ -113,6 +113,11 @@ impl Panel for Music {
             236.0,
         );
         let pos = cx.v.media_at();
+        if m.playing {
+            // Le temps qui passe et la ligne qui vient, même dans un silence ou sans animations.
+            let next = cx.v.next_line(LEAD).map_or(1.0, |n| n.min(1.0));
+            ui.ctx().request_repaint_after_secs(next)
+        }
         if let Some(len) = m.valid_len() {
             let bar = Rect::from_min_size(pos2(a.left(), a.bottom() + 68.0), vec2(a.width(), 6.0));
             let s = seek(ui, bar, pos, len, hue, &t, "position grande");
@@ -208,7 +213,7 @@ impl Panel for Music {
                     ),
                     3 => (
                         "Paroles indisponibles",
-                        "Pas de réponse de LRCLIB. Nouvel essai au prochain titre.",
+                        "Pas de réponse de LRCLIB. Lucarne réessaie toute seule.",
                     ),
                     _ => ("Paroles", ""),
                 }
@@ -258,7 +263,8 @@ impl Panel for Music {
 /// Les paroles : la ligne chantée en grand, les autres en retrait, chacune portée par son propre ressort.
 #[derive(Default)]
 struct Verse {
-    song: usize, // les paroles suivies : d'autres repartent de zéro
+    song: usize,                 // les paroles suivies : d'autres repartent de zéro
+    cut: (usize, f32, Vec<f32>), // où couper chaque ligne : calculé une fois par chanson et par largeur
     at: Vec<Spring>,
     lit: Vec<Spring>,
     look: Option<(f32, f64)>, // décalage choisi à la molette, et jusqu'à quand
@@ -271,6 +277,52 @@ const GAP: f32 = 16.0;
 const LEAD: f64 = 0.25;
 /// Après un coup de molette, les paroles reprennent le fil d'elles-mêmes.
 const BROWSE: f64 = 3.0;
+/// En haut et en bas, les paroles fondent sur cette hauteur au lieu d'être tranchées au bord.
+const MELT: f32 = 40.0;
+/// Le texte par bandes fines, de plus en plus claires vers le bord. Loin des bords, il se dessine d'un seul tenant.
+fn melt(p: &Painter, r: Rect, q: Rect, s: egui::epaint::TextShape) {
+    const BANDS: usize = 8;
+    let inner = r.shrink2(vec2(0.0, MELT));
+    if inner.top() <= q.top() && q.bottom() <= inner.bottom() {
+        p.add(s);
+        return;
+    }
+    let band = |ys: Rangef, k: f32| {
+        if ys.intersects(q.y_range()) {
+            let mut s = s.clone();
+            s.opacity_factor *= k;
+            p.with_clip_rect(Rect::from_x_y_ranges(r.x_range(), ys).intersect(p.clip_rect()))
+                .add(s);
+        }
+    };
+    band(inner.y_range(), 1.0);
+    let h = MELT / BANDS as f32;
+    for i in 0..BANDS {
+        let k = (i as f32 + 0.5) / BANDS as f32;
+        let k = k * k * (3.0 - 2.0 * k);
+        let d = i as f32 * h;
+        band(Rangef::new(r.top() + d, r.top() + d + h), k);
+        band(Rangef::new(r.bottom() - d - h, r.bottom() - d), k);
+    }
+}
+/// Une ligne trop longue se partage en parts égales : jamais un mot tout seul à la fin.
+/// Rend la largeur où la couper.
+fn verse(p: &Painter, s: &str, wrap: f32) -> f32 {
+    let lay = |w: f32| p.layout(s.to_owned(), display(BIG), Color32::WHITE, w);
+    let g = lay(wrap);
+    let n = g.rows.len();
+    if n < 2 {
+        return wrap;
+    }
+    let whole: f32 = g.rows.iter().map(|r| r.rect().width()).sum();
+    // Le premier partage qui tient sur autant de lignes.
+    [1.04, 1.12, 1.22]
+        .iter()
+        .map(|k| whole / n as f32 * k)
+        .filter(|w| *w < wrap)
+        .find(|w| lay(*w).rows.len() <= n)
+        .unwrap_or(wrap)
+}
 impl Verse {
     /// Dessine, et rend l'instant de la ligne cliquée.
     fn draw(
@@ -286,11 +338,17 @@ impl Verse {
         let sung = ly.partition_point(|l| l.0 <= pos + LEAD).checked_sub(1);
         let i = sung.unwrap_or(0);
         let wrap = r.width() - 40.0;
+        let song = Arc::as_ptr(ly) as usize;
+        if (self.cut.0, self.cut.1, self.cut.2.len()) != (song, wrap, ly.len()) {
+            let cut = ly.iter().map(|l| verse(&p, l.1.trim(), wrap)).collect();
+            self.cut = (song, wrap, cut)
+        }
         let lines: Vec<_> = ly
             .iter()
-            .map(|(_, s)| {
-                let quiet = s.trim().is_empty();
-                (!quiet).then(|| p.layout(s.trim().to_owned(), display(BIG), t.text, wrap))
+            .zip(&self.cut.2)
+            .map(|((_, s), w)| {
+                let s = s.trim();
+                (!s.is_empty()).then(|| p.layout(s.to_owned(), display(BIG), t.text, *w))
             })
             .collect();
         // Le haut de chaque ligne, sur toute la chanson. En retrait, une ligne prend moins de place qu'en grand.
@@ -301,7 +359,6 @@ impl Verse {
             tops.push(y);
             y += high(n) * if n == i { 1.0 } else { SMALL } + GAP;
         }
-        let song = Arc::as_ptr(ly) as usize;
         let fresh = self.song != song || self.at.len() != ly.len();
         if fresh {
             self.song = song;
@@ -388,16 +445,14 @@ impl Verse {
                     hit = Some(ly[n].0)
                 }
             }
-            // Plus on s'éloigne de la ligne chantée, plus on s'efface ; et rien n'est tranché net au bord.
+            // Plus on s'éloigne de la ligne chantée, plus on s'efface.
             let far = (n as f32 - i as f32).abs();
             let back = if browse {
                 0.75
             } else {
                 (0.68 - 0.07 * (far - 1.0).max(0.0)).max(0.38)
             };
-            let edge =
-                (((q.top() - r.top()).min(r.bottom() - q.bottom()) + 24.0) / 32.0).clamp(0.0, 1.0);
-            let show = (back + (1.0 - back) * k.max(over)) * edge;
+            let show = back + (1.0 - back) * k.max(over);
             if let Some(g) = &lines[n] {
                 let mut s = egui::epaint::TextShape::new(q.min, g.clone(), t.text);
                 if size < 0.999 {
@@ -405,7 +460,7 @@ impl Verse {
                     s.transform(egui::emath::TSTransform::new(at * (1.0 - size), size))
                 }
                 s.opacity_factor *= show;
-                p.add(s);
+                melt(&p, r, q, s);
             } else {
                 // Un passage sans voix : trois points qui se remplissent jusqu'à la reprise.
                 let next = ly.get(n + 1).map_or(ly[n].0, |l| l.0);
@@ -416,10 +471,12 @@ impl Verse {
                     } else {
                         0.0
                     };
+                    let near = (q.center().y - r.top()).min(r.bottom() - q.center().y) / MELT;
                     p.circle_filled(
                         pos2(q.left() + 4.0 + d as f32 * 14.0, q.center().y),
                         3.0 + full,
-                        t.text.gamma_multiply(show * (0.4 + 0.6 * full)),
+                        t.text
+                            .gamma_multiply(show * near.clamp(0.0, 1.0) * (0.4 + 0.6 * full)),
                     );
                 }
             }

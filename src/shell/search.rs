@@ -47,6 +47,7 @@ enum Do {
     Try(&'static launch::Skill),
     StopTimer,
     PickColor,
+    Rates, // redemande les cours du jour
 }
 /// `key` désigne l'élément dans la mémoire des choix.
 #[derive(Clone)]
@@ -66,6 +67,14 @@ struct Item {
     on: Option<(Mode, bool)>,
 }
 impl Item {
+    /// A-t-il d'autres actions que la sienne ? L'aide, elle, n'a rien de plus à offrir.
+    fn more(&self) -> bool {
+        self.key.is_some()
+            || !matches!(
+                self.run,
+                Do::Fill(_) | Do::StopTimer | Do::Try(_) | Do::Rates
+            )
+    }
     fn new(
         glyph: &'static str,
         title: impl Into<String>,
@@ -207,7 +216,7 @@ impl Search {
         }
         let fix = HEAD + FILTERS + MAX as f32 * ROW + FOOT;
         let need = HEAD
-            + FILTERS
+            + self.filters()
             + self.items.len().min(self.rows()) as f32 * ROW
             + self.heads() as f32 * TITLE
             + FOOT;
@@ -225,8 +234,16 @@ impl Search {
     fn rest(&self) -> bool {
         !self.dock && self.blank()
     }
+    /// L'aide : ses lignes ne sont pas des fichiers, rien à y filtrer.
+    fn guide(&self) -> bool {
+        self.kind == Kind::All && self.pick.q.trim_start().starts_with('?')
+    }
     fn filters(&self) -> f32 {
-        if self.rest() { 0.0 } else { FILTERS }
+        if self.rest() || (self.guide() && self.sub.is_none()) {
+            0.0
+        } else {
+            FILTERS
+        }
     }
     /// Ce que la palette propose avant la première lettre : les dernières actions, puis ce qui se tape.
     fn start(store: &Store, cx: &Look) -> Vec<Item> {
@@ -272,7 +289,7 @@ impl Search {
                 (
                     ic::CALCULATOR,
                     "Calculer et convertir",
-                    "18% de 240, 5 km en miles, 50 € en USD",
+                    "18 % de 240, 5 km en miles, 50 € en USD",
                     "Essayer",
                     "18% de 240",
                 ),
@@ -431,7 +448,7 @@ impl Panel for Search {
             }
         }
         let sub = self.sub.as_ref().map(|s| s.title.clone());
-        if ui.is_enabled() && sub.is_none() {
+        if ui.is_enabled() && sub.is_none() && !self.guide() {
             let d = ui.input_mut(|i| {
                 i.count_and_consume_key(Modifiers::NONE, Key::Tab) as i32
                     - i.count_and_consume_key(Modifiers::SHIFT, Key::Tab) as i32
@@ -505,7 +522,7 @@ impl Panel for Search {
                 t.dim,
             );
         }
-        if sub.is_none() && !self.tune && !rest {
+        if sub.is_none() && !self.tune && !rest && !self.guide() {
             // La sélection passe d'un filtre à l'autre sous les mots, sans disparaître.
             let cells = KINDS.map(|(k, name)| {
                 let c = Rect::from_min_size(
@@ -596,7 +613,7 @@ impl Panel for Search {
             ui,
             list,
             n,
-            self.heads(),
+            self.rows(),
             |scroll, row| tops(&self.items, scroll, row),
             cx,
         ) {
@@ -776,7 +793,11 @@ impl Panel for Search {
                 ("Ctrl Entrée", "Épingler"),
                 ("Tab", "Filtrer"),
             ],
+            Some(i) if self.guide() && matches!(i.run, Do::Try(_)) => &[("Entrée", "Essayer")],
             Some(i) if matches!(i.run, Do::Try(_)) => &[("Entrée", "Essayer"), ("Tab", "Filtrer")],
+            // Un geste se lit : il n'y a rien à valider.
+            Some(i) if self.guide() && matches!(i.run, Do::Fill(_)) => &[],
+            _ if self.guide() => &[("Entrée", "Valider"), ("Alt 1 à 9", "Choisir")],
             _ if self.tune => &[("Entrée", "Valider")],
             _ if rest => &[("Entrée", "Valider"), ("Tab", "Fichiers")],
             _ if self.pick.q.is_empty() => &[("Entrée", "Valider"), ("Tab", "Filtrer")],
@@ -820,7 +841,11 @@ impl Panel for Search {
                 right = c.left() - 4.0;
                 resp.clicked()
             };
-            if link(ui, "Actions", "Ctrl K", "actions") {
+            let more = self
+                .items
+                .get(self.pick.sel as usize)
+                .is_some_and(Item::more);
+            if more && link(ui, "Actions", "Ctrl K", "actions") {
                 self.open_actions(self.pick.sel as usize, cx);
                 return;
             }
@@ -1207,25 +1232,45 @@ impl Search {
         } else if all && let Some(f) = q.strip_prefix('?') {
             // Le catalogue : les raccourcis, ce qui se tape, puis tout ce qui se lance.
             let f = f.trim();
-            v = keys::KEYS
-                .iter()
-                .map(|(c, what, g)| {
-                    // Windows ne laisse pas prendre ces touches : la ligne reste, elle fait la même chose.
-                    let how = if cfg!(windows) {
-                        "Entrée pour le faire".to_owned()
-                    } else {
-                        format!("Meta+Ctrl+{c}")
-                    };
-                    (*what, how, *g, Do::Key(*c))
-                })
-                .chain(
-                    keys::GESTURES
-                        .iter()
-                        .map(|(what, k, g)| (*what, (*k).to_owned(), *g, Do::Fill("?".into()))),
-                )
-                .filter(|(what, k, ..)| launch::command(what, k, f).is_some())
-                .map(|(what, k, g, run)| Item::new(g, what, k, "Raccourci", run, 0))
-                .collect();
+            // La touche vraiment obtenue ; aucune sous Windows, qui garde les siennes.
+            let nth = {
+                let d = cx.s.get();
+                match d.app_keys.get(&1).map(String::as_str) {
+                    None | Some("") => None,
+                    Some(_) if d.cfg.hide_taskbar => Some("Meta+1 à 9".to_owned()),
+                    Some(k) => Some(format!("{k} à 9")),
+                }
+            };
+            v = std::iter::once((
+                keys::GO.1,
+                match cx.v.go_key.as_str() {
+                    "" => "Entrée pour le faire".to_owned(),
+                    k => k.to_owned(),
+                },
+                keys::GO.2,
+                Do::Key(keys::GO.0),
+            ))
+            .chain(keys::KEYS.iter().map(|(c, what, g)| {
+                // Windows ne laisse pas prendre ces touches : la ligne reste, elle fait la même chose.
+                let how = if cfg!(windows) {
+                    "Entrée pour le faire".to_owned()
+                } else {
+                    format!("Meta+Ctrl+{c}")
+                };
+                (*what, how, *g, Do::Key(*c))
+            }))
+            .chain(
+                keys::GESTURES
+                    .iter()
+                    .map(|(what, k, g)| (*what, (*k).to_owned(), *g, Do::Fill("?".into()))),
+            )
+            .chain(nth.map(|k| {
+                let what = "Ouvrir l'icône n° 1 à 9";
+                (what, k, ic::APP_WINDOW, Do::Fill("?".into()))
+            }))
+            .filter(|(what, k, ..)| launch::command(what, k, f).is_some())
+            .map(|(what, k, g, run)| Item::new(g, what, k, "Raccourci", run, 0))
+            .collect();
             let learn = v.len();
             v.extend(
                 launch::skills()
@@ -1347,7 +1392,7 @@ impl Search {
                     "Cours indisponibles",
                     "Vérifie ta connexion, puis Entrée pour réessayer",
                     "",
-                    Do::Fill(q.into()),
+                    Do::Rates,
                     10_000,
                 ),
                 None => Item::new(
@@ -1417,7 +1462,7 @@ impl Search {
                 Do::Act(Action::Volume(n)),
                 12_000,
             )),
-            Some(launch::Ask::Light(n)) => v.push(Item::new(
+            Some(launch::Ask::Light(n)) if cx.v.st.brightness.is_some() => v.push(Item::new(
                 ic::SUN,
                 format!("Luminosité à {:.0} %", n * 100.0),
                 "",
@@ -1713,8 +1758,7 @@ impl Search {
             return;
         };
         self.pick.sel = i as i32;
-        // L'aide n'a rien de plus à offrir.
-        if matches!(it.run, Do::Fill(_) | Do::StopTimer | Do::Try(_)) && it.key.is_none() {
+        if !it.more() {
             return;
         }
         cx.learn(Tip::Search);
@@ -1748,6 +1792,7 @@ impl Search {
                 self.fill(q.clone());
                 return;
             }
+            Do::Rates => return crate::services::rates_again(&s),
             Do::Try(x) => {
                 self.fill(x.ask.into());
                 return;

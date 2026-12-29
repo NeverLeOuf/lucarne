@@ -39,12 +39,14 @@ Avec les sources : `./install.sh`, puis `lucarne`. `./install.sh --remove` défa
 | Toutes tes applications | Win | Meta, avec « Remplacer la barre de KDE » |
 | Palette : actions, calculs, réglages | Alt+Espace | Meta+Espace, ou Alt+Espace après `lucarne hotkey` |
 | Tes copies | Win+V | Meta+Ctrl+V |
+| Aller à ce qui t'attend, puis revenir | Win+Entrée | Meta+Entrée |
+| QR code d'un lien, résultat d'un calcul, ou note | copier deux fois | copier deux fois |
 | Ouvrir l'icône n° 1 à 9 | (celles de Windows) | Meta+1 à 9 s'il est libre, sinon Meta+Alt+1 à 9 |
 
 Sous KDE, huit lettres en plus, avec **Meta+Ctrl** : `J` ta journée, `V` tes copies, `P` les contrôles, `I` capturer une zone, `K` focus de 25 minutes, `Z` silence,
 `B` cacher les barres, `O` les réglages. Rien à retenir : `?` dans la recherche les montre tous, avec tout ce que Lucarne sait faire.
 
-Sur un autre bureau que KDE, associe un raccourci à `lucarne search` et un à `lucarne launcher`.
+Sur un autre bureau que KDE, associe un raccourci à `lucarne search`, un à `lucarne launcher` et un à `lucarne go` (l'aller-retour).
 
 ## L'encoche
 
@@ -53,17 +55,34 @@ Sur un autre bureau que KDE, associe un raccourci à `lucarne search` et un à `
 minuteur et les fichiers gardés n'apparaissent que s'il y en a.
 
 **Notes.** À côté des tâches : « + Nouvelle » en commence une, « Supprimer » la retire, avec sept secondes pour changer d'avis. Rien n'y entre tout seul : il faut cliquer « Noter » sur un texte
-déposé, ou `Ctrl+N` sur une copie, et chacun fait sa propre note.
+déposé, « Garder en note » après une double copie, ou `Ctrl+N` sur une copie, et chacun fait sa propre note.
 
 **Notifications.** Celles que tu as manquées. Un code reçu, en chiffres ou avec des lettres (« K7X-Q2P »), se copie d'un clic. Si un mail annonce un code sans le montrer,
 « Ouvrir le mail » mène à ta boîte.
 
-Une notification descend même quand la barre est cachée. Devant un plein écran, ou quand l'encoche est déjà ouverte, elle attend jusqu'à trois minutes. Un clic la montre en entier.
+Une notification descend même quand la barre est cachée. Devant un plein écran, ou quand l'encoche est déjà ouverte, elle attend jusqu'à trois minutes. Un jeu laissé ouvert derrière une autre fenêtre ne la retient pas. Un clic la montre en entier.
 
 **Pendant ton absence.** Après une partie, un film ou une session verrouillée d'au moins une minute, une phrase résume : « 2 livrables prêts, 1 notification, rendez-vous dans
 40 min ». Un clic mène au plus pressé. S'il n'y a rien à dire, rien ne s'affiche.
 
 **Copier, c'est planifier.** Copie « jeudi 15h chez le dentiste » : l'encoche propose « Ajouter à l'agenda » pendant dix secondes. Il faut un jour et une heure ; tout se lit sur le PC.
+
+**Copier deux fois, c'est agir.** `Ctrl+C` deux fois de suite, sur la même sélection :
+- un lien descend en QR code, à viser avec le téléphone. Il s'en va tout seul, ou en refaisant le geste ;
+- un calcul (« 12,50 € + 3,20 € »), une colonne de nombres, un prix dans une autre monnaie (« $49.99 ») ou une mesure (« 5 miles ») donne son résultat ; un clic le copie ;
+- un autre texte propose « Garder en note ». Rien n'est noté sans ce clic, et `Annuler` le retire.
+
+Les deux copies doivent se suivre en moins d'une demi-seconde. Il faut que « Presse-papiers » soit allumé dans les réglages. Les mots de passe signalés par ton gestionnaire sont ignorés. Le QR code et les
+calculs se font sur le PC ; seuls les cours des monnaies viennent d'Internet.
+
+**L'aller-retour.** Meta+Entrée (Win+Entrée sous Windows) mène à ce que l'encoche annonce : la question ou la réponse d'un agent, ou le dernier message reçu depuis moins d'un quart d'heure. La même touche ramène à
+la fenêtre que tu avais quittée, et refait le trajet tant que rien de neuf n'attend. Limites : pour un message, l'application s'ouvre, pas la conversation précise ; une application réduite à son icône
+n'a pas de fenêtre où aller.
+
+**Le téléchargement dans la main.** Un fichier qui finit d'arriver dans Téléchargements reste dix secondes dans l'encoche, et tant que la souris est dessus. Glisse-le dans une conversation, ou clique :
+« Ouvrir », « Extraire » pour une archive (dans un dossier neuf à côté, sans rien remplacer), « Voir le dossier » pour un programme ou plusieurs fichiers. Devant un plein écran, il attend jusqu'à trois minutes.
+Limites : une archive protégée par un mot de passe ne s'extrait pas d'ici ; rien ne s'affiche si ton dossier Téléchargements est ton dossier personnel ; sous Windows, seuls les téléchargements des
+navigateurs sont reconnus, et cette partie n'a jamais été essayée sur un vrai PC.
 
 **Une seule chose joue à la fois.** Une vidéo démarre, ta musique se met en pause, puis reprend une dizaine de secondes après la fin. Relancée à la main, elle n'est plus touchée. Une vidéo mise en
 pause au milieu ne relance rien, et la musique attend aussi si ton micro sert.
@@ -94,7 +113,7 @@ Tab filtre par sorte. Ctrl+K : tout ce qu'on peut faire d'un résultat. Alt+1 à
 
 ## La musique
 
-Un clic sur le morceau dans l'encoche ouvre la pochette et les paroles, si tu les as activées. La ligne chantée est grande et nette, les autres s'atténuent ; un clic sur une ligne y saute, la molette
+Un clic sur le morceau dans l'encoche ouvre la pochette et les paroles, si tu les as activées. Si le site des paroles ne répond pas, Lucarne réessaie toute seule. La ligne chantée est grande et nette, les autres s'atténuent ; un clic sur une ligne y saute, la molette
 relit, et le texte reprend sa place trois secondes après.
 
 ## Glisser vers l'encoche
@@ -160,8 +179,8 @@ Pour les versions publiées, ce sont deux secrets du dépôt GitHub, aux mêmes 
 ## Agents IA
 
 L'encoche suit Claude Code, Codex et Antigravity quand ils travaillent sur le PC : elle prévient quand l'un d'eux t'attend ou a fini, et un clic mène à son terminal. Aucune clé,
-aucun compte. Dans [T3 Code](https://github.com/pingdotgg/t3code), l'annonce dit « Livrable prêt dans T3 Code » ou « En attente de validation », avec un son, même barre cachée ; un clic ramène sa fenêtre,
-ou ouvre sa page si son onglet est derrière un autre. Rien n'est lu de tes conversations. Sous Linux, un agent que Lucarne ne connaît pas y est suivi aussi, sans détail : « À toi dans T3 Code ».
+aucun compte. Dans [T3 Code](https://github.com/pingdotgg/t3code), l'annonce dit « Livrable prêt dans T3 Code » ou « En attente de validation », avec un son, même barre cachée ; un clic ramène la fenêtre
+où il est déjà ouvert, sans jamais en ouvrir une autre. Si son onglet est derrière un autre, Lucarne ramène le navigateur et te le dit : elle ne change pas d'onglet à ta place. Rien n'est lu de tes conversations. Sous Linux, un agent que Lucarne ne connaît pas y est suivi aussi, sans détail : « À toi dans T3 Code ».
 Quand Claude Code demande un accord dans T3 Code, clique sur l'annonce : tu lis la commande entière, puis « Autoriser » ou « Refuser ». T3 Code garde sa propre demande, et la première réponse vaut.
 Une demande trop longue pour être lue en entier se règle dans T3 Code. Un fil réglé sur l'accès complet ne demande jamais rien.
 À allumer dans les réglages, « Agents IA » : quelques lignes s'ajoutent aux réglages de l'agent, et repartent quand tu coupes.

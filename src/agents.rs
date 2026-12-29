@@ -305,11 +305,14 @@ pub fn show(s: &S, a: &Agent, wins: &[Win]) -> bool {
         return true;
     }
     if a.t3 {
-        // Son onglet est derrière un autre, ou fermé : la page s'ouvre.
-        let s = s.clone();
-        crate::services::spawn("t3-ouvre", move || match t3::address() {
-            Some(u) => s.act(Action::Url(u)),
-            _ => s.toast("T3 Code n'est plus ouvert"),
+        // Son onglet est derrière un autre. On ne rouvre jamais rien : une seconde page ferait doublon.
+        let (s, wins) = (s.clone(), wins.to_vec());
+        crate::services::spawn("t3-devant", move || match t3::behind(&wins) {
+            Some(id) => {
+                s.act(Action::Focus(id));
+                s.toast("T3 Code est ici, dans un autre onglet")
+            }
+            None => s.toast("T3 Code n'est ouvert dans aucune fenêtre"),
         })
     }
     a.t3
@@ -334,6 +337,18 @@ impl Procs {
     }
     fn born(&mut self, pid: u32) -> Option<u64> {
         self.get(pid).map(|p| p.start_time())
+    }
+    /// Un programme, puis tout ce qui l'a lancé.
+    fn above(&mut self, pid: u32) -> Vec<u32> {
+        let mut v = vec![pid];
+        while let Some(p) = v.last().and_then(|p| self.get(*p)?.parent()) {
+            let p = p.as_u32();
+            if p <= 1 || v.contains(&p) || v.len() > 24 {
+                break;
+            }
+            v.push(p)
+        }
+        v
     }
     /// Nos parents, du plus proche au plus lointain : numéro, nom, heure de lancement.
     fn parents(&mut self) -> Vec<(u32, String, u64)> {

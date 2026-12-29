@@ -308,6 +308,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
                 at: chrono::Local::now(),
                 code: None,
                 mail: None,
+                app: String::new(),
             })
             .collect()
     }
@@ -372,6 +373,23 @@ pub fn run(args: &[String]) -> Result<(), String> {
     }
     match opt("--dit=") {
         Some("plan") => s.copied("Jeudi 15h chez le dentiste".into()),
+        Some("got") => {
+            s.get().got = Some(std::sync::Arc::new(crate::grab::Got::sample(
+                &opt("--quoi=")
+                    .unwrap_or("/d/rapport annuel 2026.pdf")
+                    .split('|')
+                    .collect::<Vec<_>>(),
+            )))
+        }
+        Some("deux") => {
+            let t = opt("--quoi=").unwrap_or("https://github.com/NeverLeOuf/lucarne");
+            s.get().rates.per = [("USD".to_owned(), 1.17)].into();
+            crate::twice::ask(&s, t.into(), false)
+        }
+        Some("agent") => {
+            let mut d = s.get();
+            d.go_key = "Meta+Entrée".into();
+        }
         Some("mail") => {
             let mut d = s.get();
             d.notif_seq += 1;
@@ -383,6 +401,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
                     at: chrono::Local::now(),
                     code: None,
                     mail: Some(crate::codes::Mail::App("thunderbird".into())),
+                    app: String::new(),
                 },
             )
         }
@@ -428,6 +447,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
                 at: chrono::Local::now(),
                 code: None,
                 mail: None,
+                app: String::new(),
             })
             .into();
         d.notif_seq = 3
@@ -475,6 +495,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
             at: chrono::Local::now(),
             code: Some("482913".into()),
             mail: None,
+            app: String::new(),
         });
         d.notif_seq = 1
     }

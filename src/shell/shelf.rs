@@ -161,13 +161,19 @@ fn magnet(ui: &mut Ui, r: Rect, cx: &mut Cx) -> Vec<(Rect, String)> {
                 t.accent.lerp_to_gamma(t.on_accent, k),
             );
             let room = w - 16.0;
-            let left = (q.center().x - width(&p, &x.name, semi(12.0)) / 2.0).max(q.left() + 8.0);
+            // Un nom un peu long se resserre avant de se couper.
+            let font = semi(if width(&p, &x.name, semi(12.0)) > room {
+                10.0
+            } else {
+                12.0
+            });
+            let left = (q.center().x - width(&p, &x.name, font.clone()) / 2.0).max(q.left() + 8.0);
             text_clip(
                 &p,
                 pos2(left, q.center().y + 13.0),
                 Align2::LEFT_CENTER,
                 &x.name,
-                semi(12.0),
+                font,
                 c,
                 room + 1.0,
             );

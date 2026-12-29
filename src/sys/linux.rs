@@ -502,11 +502,57 @@ pub fn stop() {
     }
 }
 
+/// Les programmes reliés à ce port de ce PC.
+pub fn peers(port: u16) -> Vec<u32> {
+    // Adresse distante : ce PC, écrit des trois façons possibles ; et liaison établie.
+    let to = [
+        "0100007F",
+        "00000000000000000000000001000000",
+        "0000000000000000FFFF00000100007F",
+    ]
+    .map(|a| format!("{a}:{port:04X}"));
+    let socks: HashSet<String> = ["/proc/net/tcp", "/proc/net/tcp6"]
+        .iter()
+        .filter_map(read)
+        .flat_map(|all| {
+            all.lines()
+                .filter_map(|l| {
+                    let v: Vec<&str> = l.split_whitespace().collect();
+                    let on =
+                        to.iter().any(|t| v.get(2) == Some(&t.as_str())) && v.get(3) == Some(&"01");
+                    v.get(9)
+                        .filter(|i| on && **i != "0")
+                        .map(|inode| format!("socket:[{inode}]"))
+                })
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    if socks.is_empty() {
+        return vec![];
+    }
+    std::fs::read_dir("/proc")
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| e.file_name().to_str()?.parse::<u32>().ok())
+        .filter(|p| {
+            // Les programmes des autres comptes ne se lisent pas : ils n'ont rien à faire ici.
+            std::fs::read_dir(format!("/proc/{p}/fd"))
+                .into_iter()
+                .flatten()
+                .flatten()
+                .filter_map(|f| std::fs::read_link(f.path()).ok())
+                .any(|l| l.to_str().is_some_and(|l| socks.contains(l)))
+        })
+        .collect()
+}
+
 // ---------- raccourcis globaux ----------
 const ALT: i32 = 0x0800_0000;
 const META: i32 = 0x1000_0000;
 const SHIFT: i32 = 0x0200_0000;
 const CTRL: i32 = 0x0400_0000;
+const ENTER: i32 = 0x0100_0004;
 const SPACE: i32 = 0x20;
 const V: i32 = 0x56;
 pub(super) const META_KEY: i32 = 16_777_250; // la touche Meta seule
@@ -561,6 +607,11 @@ fn hotkeys(s: &S) -> Option<()> {
         ),
     ];
     let row = digit_row();
+    all.push((
+        "go".into(),
+        crate::shell::keys::GO.1.into(),
+        vec![META | ENTER, META | CTRL | ENTER],
+    ));
     all.push((
         "guide".into(),
         "Aide et raccourcis".into(),
@@ -617,6 +668,14 @@ fn hotkeys(s: &S) -> Option<()> {
                 format!("Meta+Alt+{n}")
             };
             s.get().app_keys.insert(n, k);
+        }
+        if name == "go" {
+            // Changée dans les réglages du bureau, elle ne se devine pas : on ne dit que celles qu'on a choisies.
+            s.get().go_key = match free.first() {
+                Some(k) if *k == META | ENTER => "Meta+Entrée".into(),
+                Some(k) if *k == META | CTRL | ENTER => "Meta+Ctrl+Entrée".into(),
+                _ => String::new(),
+            }
         }
         if free.is_empty() {
             eprintln!("lucarne : aucun raccourci libre pour « {label} »")
@@ -1235,7 +1294,7 @@ fn notif_loop(s: &S) -> zbus::Result<()> {
             HashMap<String, OwnedValue>,
             i32,
         );
-        let Ok((app, _, _, title, body, ..)) = m.body().deserialize::<N>() else {
+        let Ok((app, _, _, title, body, _, hints, _)) = m.body().deserialize::<N>() else {
             continue;
         };
         let (title, body) = (strip_tags(&title), strip_tags(&body));
@@ -1244,7 +1303,12 @@ fn notif_loop(s: &S) -> zbus::Result<()> {
         } else {
             title
         };
-        super::notified(s, &app, title, body);
+        let id = hints
+            .get("desktop-entry")
+            .and_then(|v| <&str>::try_from(v).ok())
+            .filter(|x| !x.is_empty())
+            .unwrap_or(&app);
+        super::notified(s, &app, id, title, body);
     }
     Ok(())
 }

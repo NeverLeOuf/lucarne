@@ -3,6 +3,7 @@
 mod extras;
 mod piece;
 mod place;
+mod swing;
 mod tips;
 mod view;
 // Les îlots.
@@ -15,6 +16,7 @@ mod agents;
 mod app;
 mod away;
 mod bar_menu;
+mod beam;
 mod bluetooth;
 mod calendar;
 mod clip;
@@ -173,7 +175,7 @@ pub(crate) struct View {
     heard: Option<Media>, // tel que reçu ; `media` en est la version lisible
     media: Option<Media>,
     media_pos: (f64, Option<Instant>),
-    lyric: Option<(String, f64)>,
+    lyric: Option<String>,
     lyrics: Arc<Vec<(f64, String)>>,
     lyric_state: u8,
     notifs: Vec<Notif>,
@@ -182,6 +184,10 @@ pub(crate) struct View {
     wanted: crate::vault::Wanted, // le code que la fenêtre active demande
     asked: String,                // son titre, tel qu'il a été jugé
     plan: Option<(crate::plan::Plan, Instant)>, // un rendez-vous lu dans ce qui vient d'être copié
+    twice: Option<(crate::twice::Twice, Instant)>, // copié deux fois de suite
+    got: Option<Arc<crate::grab::Got>>, // un téléchargement fini
+    go_key: String,
+    notif_no: bool,
     locked: bool,
     left: Option<(DateTime<Local>, Option<DateTime<Local>>)>, // le dernier verrouillage : début, fin
     caught: Option<(String, Instant)>, // un lien pour le coffre vient d'être copié : son site, et quand
@@ -253,6 +259,7 @@ pub struct Shell {
     brim: f32, // bas du verre à cet instant : les pieds de panneau s'y tiennent
     veil: f32, // rien de la ligne d'onglets ne se montre à gauche d'ici
     left: Option<(Open, f64)>, // panneau quitté pour un autre, et quand
+    way: swing::Way,
     peek: extras::Peek,
     tips: tips::Tips,
     now: f64,
@@ -330,6 +337,7 @@ impl Shell {
             brim: 0.0,
             veil: f32::NEG_INFINITY,
             left: None,
+            way: Default::default(),
             peek: Default::default(),
             tips: Default::default(),
             now: 0.0,
@@ -527,23 +535,44 @@ impl Shell {
     }
     fn modal(&self) -> bool {
         let free = match self.open {
-            Open::None | Open::Hub | Open::Welcome | Open::Shelf | Open::Card | Open::Link => true,
+            Open::None
+            | Open::Hub
+            | Open::Welcome
+            | Open::Shelf
+            | Open::Card
+            | Open::Beam
+            | Open::Link => true,
             Open::Phone => self.pieces.phone.auto,
             _ => false,
         };
         !free || self.by_key
     }
     /// Une fenêtre plein écran (jeu ou vidéo) couvre cet écran : même en mode Toujours visible, la barre s'efface.
+    /// Laissée ouverte derrière la fenêtre où l'on est, elle ne compte plus. Une petite fenêtre posée dessus ne change rien.
     fn fullscreen_here(&self) -> bool {
-        !self.v.desktop && self.v.windows.iter().any(|w| self.here(w) && w.fullscreen)
+        let here = || self.v.windows.iter().filter(|w| self.here(w));
+        let Some(big) = here().find(|w| w.fullscreen) else {
+            return false;
+        };
+        // Sa surface, et non les bords qu'elle touche : réserver la place de la barre l'en écarte, et tout recommencerait.
+        let covers = |w: &Win| match (w.area, big.area) {
+            (Some(w), Some(b)) => {
+                let size = |a: [i32; 4]| a[2] as f32 * a[3] as f32;
+                size(w) >= size(b) * 0.4
+            }
+            _ => w.top || w.low,
+        };
+        !self.v.desktop && !here().any(|w| w.id == self.v.front && !w.fullscreen && covers(w))
     }
     /// Les bords où une barre toujours visible réserve sa place, les fenêtres s'arrêtent dessous : celui de la barre principale,
     /// puis le haut de l'écran quand il a la sienne. Cachée (plein écran, tout cacher), elle rend la place.
     /// Quelque chose de privé est à l'écran. Windows ne dit pas qui filme : la barre sort alors de toutes les captures.
     #[cfg(windows)]
     pub fn private(&self) -> bool {
-        matches!(self.open, Open::Codes | Open::Phone | Open::Net)
-            || self.open == Open::Hub && self.pieces.hub.tab == hub::NOTIFS
+        matches!(
+            self.open,
+            Open::Codes | Open::Phone | Open::Net | Open::Beam
+        ) || self.open == Open::Hub && self.pieces.hub.tab == hub::NOTIFS
             || self.pieces.pill.private()
     }
     pub fn reserves(&self) -> (bool, bool) {
@@ -773,6 +802,7 @@ impl Shell {
             Ask::Learn(t) => self.learn(t),
             Ask::Welcomed => self.welcome_end(),
             Ask::Setup => self.setup_again(),
+            Ask::Hop => self.way.leave(&self.v.front),
         }
     }
     fn snapshot(&mut self) {
@@ -808,7 +838,8 @@ impl Shell {
         v.desktop = d.desktop;
         v.blur = d.blur;
         if v.windows != d.windows {
-            v.windows = d.windows.clone()
+            v.windows = d.windows.clone();
+            crate::agents::t3::note(&v.windows)
         }
         // KDE prend toute écoute pour celle d'un micro. Quand c'est la nôtre, et que personne n'ouvre le micro, son icône mentirait.
         let ours = |t: &Tray| t.mic && d.status.mic_by.is_empty() && self.s.meter.busy();
@@ -852,12 +883,7 @@ impl Shell {
         let pos = d.media_pos.0 + d.media_pos.1.map_or(0.0, |t| t.elapsed().as_secs_f64());
         let i = d.lyrics.partition_point(|l| l.0 <= pos);
         (v.lyrics, v.lyric_state) = (d.lyrics.clone(), d.lyric_state);
-        v.lyric = (i > 0).then(|| {
-            (
-                d.lyrics[i - 1].1.clone(),
-                d.lyrics.get(i).map_or(5.0, |n| n.0 - pos),
-            )
-        });
+        v.lyric = (i > 0).then(|| d.lyrics[i - 1].1.clone());
         v.veil = d.veiled();
         if v.notif_seq != d.notif_seq || v.notifs.len() != d.notifs.len() {
             v.notifs = d.notifs.clone()
@@ -882,6 +908,10 @@ impl Shell {
             v.wanted = v.vault.wanted(title)
         }
         follow(&mut v.plan, &d.plan);
+        follow(&mut v.twice, &d.twice);
+        v.got = d.got.clone();
+        follow(&mut v.go_key, &d.go_key);
+        v.notif_no = d.notif_no;
         (v.locked, v.left) = (d.locked, d.left);
         v.caught = d.caught.as_ref().map(|c| (c.site.clone(), c.at));
         follow(&mut v.weather, &d.weather);
@@ -1030,6 +1060,7 @@ impl Shell {
             self.pieces.pill.stash_n = saved;
         }
         self.v.track_front();
+        self.way.look(&self.v);
         if let Some(id) = ask {
             self.open_menu(&id)
         }
@@ -1063,6 +1094,7 @@ impl Shell {
                 Cmd::Guide => self.obey(Ask::Fill("?".into())),
                 Cmd::Desks => self.toggle(Open::Desks),
                 Cmd::Agents => self.toggle(Open::Agents),
+                Cmd::Go => self.swing(),
                 Cmd::Stir => {}
                 Cmd::Codes => self.toggle(Open::Codes),
                 Cmd::Scanned => self.set_open(Open::Codes),
@@ -1224,6 +1256,7 @@ impl Shell {
         self.width = screen.width();
         self.high = screen.height();
         self.headset_tick(&ctx);
+        self.beam_tick(&ctx);
         let full = self.fullscreen_here();
         let around = pill::Around {
             busy: self.open != Open::None,
@@ -4390,6 +4423,7 @@ mod essais {
                     at: Local::now(),
                     code: None,
                     mail: None,
+                    app: String::new(),
                 },
             );
         }
@@ -4430,6 +4464,129 @@ mod essais {
         b.s.copied("une phrase sans date".into());
         assert!(b.s.get().plan.is_none());
     }
+    /// Copier deux fois : un texte se propose en note, un lien descend en QR code, et le même geste le remonte.
+    #[test]
+    fn copier_deux_fois() {
+        let mut b = Banc::au_calme();
+        b.images(30, vec![]);
+        b.s.get().toast = None;
+        b.shell.pieces.pill.hush();
+        let deux = |b: &mut Banc, t: &str| {
+            b.s.copied(t.into());
+            std::thread::sleep(Duration::from_millis(150));
+            b.s.copied(t.into());
+            b.images(40, vec![]);
+        };
+        b.s.copied("un texte".into());
+        assert!(b.s.get().twice.is_none(), "une seule fois ne demande rien");
+        std::thread::sleep(Duration::from_millis(500));
+        deux(&mut b, "un texte");
+        assert!(b.shell.pieces.pill.alert());
+        let notes = |b: &Banc| b.s.get().store.notes.clone().unwrap_or_default();
+        assert!(notes(&b).is_empty(), "rien sans un clic");
+        let m = b.shell.seen(Slot::Pill).center();
+        presse(&mut b, m);
+        assert_eq!(notes(&b), ["un texte"]);
+        assert!(b.s.undo() && notes(&b).is_empty());
+        std::thread::sleep(Duration::from_millis(500));
+        deux(&mut b, "https://example.org/a");
+        assert!(b.shell.open == Open::Beam && !b.shell.modal() && !b.shell.keyboard());
+        std::thread::sleep(Duration::from_millis(500));
+        deux(&mut b, "https://example.org/a");
+        assert_eq!(b.shell.open, Open::None);
+    }
+    /// Un fichier fini reste dix secondes, se prend à la souris, et disparaît une fois lâché.
+    #[test]
+    fn telechargement_dans_la_main() {
+        let mut b = Banc::au_calme();
+        b.images(30, vec![]);
+        b.s.get().toast = None;
+        b.shell.pieces.pill.hush();
+        b.s.get().got = Some(Arc::new(crate::grab::Got::sample(&["/tmp/a.pdf"])));
+        b.images(40, vec![]);
+        assert!(b.shell.pieces.pill.alert());
+        let m = b.shell.seen(Slot::Pill).center();
+        b.images(2, vec![egui::Event::PointerMoved(m)]);
+        b.image(vec![egui::Event::PointerButton {
+            pos: m,
+            button: PointerButton::Primary,
+            pressed: true,
+            modifiers: Modifiers::NONE,
+        }]);
+        b.images(3, vec![egui::Event::PointerMoved(m + vec2(0.0, 40.0))]);
+        assert_eq!(
+            std::mem::take(&mut b.s.get().drag.out),
+            [std::path::PathBuf::from("/tmp/a.pdf")]
+        );
+        b.s.get().drag.mine = true;
+        b.images(5, vec![]);
+        assert!(b.shell.pieces.pill.alert(), "encore au bout de la souris");
+        b.s.get().drag.mine = false;
+        b.images(5, vec![egui::Event::PointerGone]);
+        assert!(!b.shell.pieces.pill.alert(), "lâché");
+    }
+    /// La même touche mène au message, ramène, puis refait le trajet.
+    #[test]
+    fn aller_retour() {
+        let mut b = Banc::au_calme();
+        let (tx, rx) = std::sync::mpsc::channel();
+        *b.s.tx.lock().unwrap() = Some(tx);
+        let devant = |b: &mut Banc, id: &str| {
+            for w in &mut b.s.get().windows {
+                w.active = w.id == id
+            }
+            b.images(3, vec![]);
+        };
+        let touche = |b: &mut Banc| {
+            b.s.order(Cmd::Go);
+            b.images(3, vec![]);
+            rx.try_iter()
+                .filter_map(|a| match a {
+                    Action::Focus(id) => Some(id),
+                    _ => None,
+                })
+                .last()
+        };
+        devant(&mut b, "a");
+        assert_eq!(touche(&mut b), None, "rien n'attend");
+        b.s.get().notifs.insert(
+            0,
+            crate::state::Notif {
+                title: "Maman".into(),
+                body: String::new(),
+                at: Local::now(),
+                code: None,
+                mail: None,
+                app: "b".into(),
+            },
+        );
+        b.images(3, vec![]);
+        assert_eq!(touche(&mut b).as_deref(), Some("b"));
+        devant(&mut b, "b");
+        assert_eq!(touche(&mut b).as_deref(), Some("a"), "retour");
+        devant(&mut b, "a");
+        assert_eq!(touche(&mut b).as_deref(), Some("b"), "et de nouveau");
+        devant(&mut b, "b");
+        // Du neuf arrivé depuis passe avant le retour.
+        {
+            let mut d = b.s.get();
+            let mut c = d.windows[0].clone();
+            (c.id, c.app, c.active) = ("c".into(), "c".into(), false);
+            d.windows.push(c);
+            let mut n = d.notifs[0].clone();
+            (n.app, n.at) = ("c".into(), Local::now());
+            d.notifs.insert(0, n);
+        }
+        b.images(3, vec![]);
+        assert_eq!(touche(&mut b).as_deref(), Some("c"));
+        devant(&mut b, "c");
+        assert_eq!(touche(&mut b).as_deref(), Some("b"));
+        devant(&mut b, "b");
+        // La fenêtre d'origine a été fermée : rien à ramener.
+        b.s.get().windows.retain(|w| w.id == "b");
+        b.images(3, vec![]);
+        assert_eq!(touche(&mut b), None);
+    }
     /// Un accord demandé s'ouvre d'un clic ; ses boutons ne prennent pas un clic arrivé trop tôt.
     #[test]
     fn accord_depuis_l_encoche() {
@@ -4465,6 +4622,36 @@ mod essais {
         presse(&mut b, yes);
         assert_eq!(b.shell.open, Open::None, "répondu");
     }
+    /// Un jeu laissé en plein écran derrière le navigateur ne retient plus l'encoche ; une petite fenêtre par-dessus, si.
+    #[test]
+    fn jeu_laisse_derriere() {
+        let mut b = Banc::new();
+        b.s.get().windows[0].fullscreen = true;
+        let mut devant = |i: usize, top: bool| {
+            for (k, w) in b.s.get().windows.iter_mut().enumerate() {
+                w.active = k == i
+            }
+            b.s.get().windows[1].top = top;
+            b.s.get().windows[1].area = None;
+            b.images(3, vec![]);
+            b.shell.fullscreen_here()
+        };
+        assert!(devant(0, false), "en pleine partie");
+        assert!(devant(1, false), "une petite fenêtre par-dessus");
+        assert!(!devant(1, true), "le navigateur");
+        assert!(devant(0, true), "retour au jeu");
+        // Agrandi sous une barre qui réserve sa place, il ne touche plus aucun bord : elle ne doit pas clignoter.
+        for (area, loin) in [([0, 40, 1920, 1040], false), ([600, 300, 700, 400], true)] {
+            {
+                let mut d = b.s.get();
+                (d.windows[0].area, d.windows[1].area) = (Some([0, 0, 1920, 1080]), Some(area));
+                (d.windows[0].active, d.windows[1].active) = (false, true);
+                (d.windows[1].top, d.windows[1].low) = (false, false)
+            }
+            b.images(3, vec![]);
+            assert_eq!(b.shell.fullscreen_here(), loin, "{area:?}");
+        }
+    }
     /// Barre cachée par une fenêtre : une notification descend quand même, se lit, puis repart. Pas devant un jeu ni en silence.
     #[test]
     fn notification_barre_cachee() {
@@ -4479,6 +4666,7 @@ mod essais {
                     at: chrono::Local::now(),
                     code: None,
                     mail: None,
+                    app: String::new(),
                 },
             );
         };

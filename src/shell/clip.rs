@@ -252,9 +252,10 @@ impl Panel for Clip {
                 self.pick.q.clear();
             }
         }
+        let rows = ((list.height() / ROW).round() as usize).max(1);
         let mut go = self
             .pick
-            .list(ui, list, all.len(), 0, |_, row| row as f32 * ROW, cx);
+            .list(ui, list, all.len(), rows, |_, row| row as f32 * ROW, cx);
         if enter && ui.is_enabled() {
             go = Some(self.pick.sel as usize)
         }
@@ -513,15 +514,18 @@ impl Panel for Clip {
             &t,
         );
         let total = cx.s.get().clips.len();
-        text_clip(
-            ui.painter(),
-            pos2(x, fy),
-            Align2::LEFT_CENTER,
-            "S'efface quand tu éteins",
-            regular(12.0),
-            t.dim,
-            (r.right() - 96.0 - x).max(40.0),
-        );
+        // En entier ou pas du tout.
+        let note = "S'efface quand tu éteins";
+        if width(ui.painter(), note, regular(12.0)) <= r.right() - 96.0 - x {
+            text(
+                ui.painter(),
+                pos2(x, fy),
+                Align2::LEFT_CENTER,
+                note,
+                regular(12.0),
+                t.dim,
+            );
+        }
         if total > 0 {
             let c = Rect::from_center_size(pos2(r.right() - 50.0, fy), vec2(70.0, 26.0));
             let (resp, h) = hot(ui, c, "vider");

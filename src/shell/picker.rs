@@ -81,7 +81,7 @@ impl Picker {
         }
         ui.input(|i| i.key_pressed(Key::Enter))
     }
-    /// `heads` : titres montrés en même temps. `top` : haut d'une ligne, d'après le défilement.
+    /// `rows` : lignes montrées en même temps. `top` : haut d'une ligne, d'après le défilement.
     /// Surbrillance glissante, survol, clic et molette d'une liste. Renvoie l'élément cliqué.
     #[allow(clippy::too_many_arguments)]
     pub fn list(
@@ -89,14 +89,13 @@ impl Picker {
         ui: &mut Ui,
         r: Rect,
         n: usize,
-        heads: usize,
+        rows: usize,
         top: impl Fn(usize, usize) -> f32,
         cx: &Look,
     ) -> Option<usize> {
         if n == 0 {
             return None;
         }
-        let rows = (((r.height() - heads as f32 * search::TITLE) / ROW).round() as usize).max(1);
         let d = ui.input(|i| i.smooth_scroll_delta().y);
         let mouse = ui.input(|i| i.pointer.hover_pos()).unwrap_or(self.mouse);
         if r.contains(mouse) && d != 0.0 && n > rows {

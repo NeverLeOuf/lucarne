@@ -133,6 +133,7 @@ pub enum Back {
     Todo(String),        // cochée
     Added(String),       // une tâche notée
     Note(usize, String), // une note supprimée, et sa place
+    Noted(String),       // une note gardée
     Clips(Vec<ClipEntry>),
     Notifs(Vec<Notif>),
     Stash(Vec<PathBuf>),
@@ -426,6 +427,7 @@ pub struct Notif {
     pub body: String,
     pub at: DateTime<Local>,
     pub code: Option<String>,
+    pub app: String,                      // qui l'envoie
     pub mail: Option<crate::codes::Mail>, // elle annonce un code sans le montrer : où le lire
 }
 #[derive(Clone, Debug, PartialEq)]
@@ -509,13 +511,14 @@ pub enum Cmd {
     Link, // l'assistant qui relie un agenda
     Guide,
     Agents,
+    Go,                 // vers ce qui attend dans l'encoche, puis retour
     Stir,               // un agent IA a changé d'état : ne concerne que son service
     Send(Vec<PathBuf>), // le panneau Téléphone, avec ces fichiers
     Do(char),           // un raccourci, par sa lettre
     App(usize),         // n-ième icône de la barre
 }
 impl Cmd {
-    pub const ALL: [(&'static str, Cmd); 19] = [
+    pub const ALL: [(&'static str, Cmd); 20] = [
         ("search", Cmd::Search),
         ("launcher", Cmd::Launcher),
         ("clip", Cmd::Clip),
@@ -531,6 +534,7 @@ impl Cmd {
         ("guide", Cmd::Guide),
         ("desks", Cmd::Desks),
         ("agents", Cmd::Agents),
+        ("go", Cmd::Go),
         ("stir", Cmd::Stir),
         ("codes", Cmd::Codes),
         ("phone", Cmd::Phone),
@@ -674,7 +678,12 @@ pub struct Data {
     pub caught: Option<crate::vault::Caught>, // lien de double authentification copié, proposé au coffre
     pub share: Arc<crate::share::Share>,      // échanges avec le téléphone
     pub plan: Option<(crate::plan::Plan, Instant)>, // un rendez-vous lu dans ce qui vient d'être copié
-    pub locked: bool,                               // la session est verrouillée
+    pub twice: Option<(crate::twice::Twice, Instant)>, // copié deux fois de suite : ce que l'encoche en fait
+    pub last_copy: Option<Instant>,
+    pub got: Option<Arc<crate::grab::Got>>, // ce qui vient de finir de se télécharger
+    pub notif_no: bool,                     // Windows refuse de laisser lire les notifications
+    pub go_key: String,                     // la touche obtenue pour aller à ce qui attend
+    pub locked: bool,                       // la session est verrouillée
     pub left: Option<(DateTime<Local>, Option<DateTime<Local>>)>, // dernier verrouillage : début, fin
     pub mirror: Option<Option<String>>, // l'écran de l'iPhone : absent, éteint ou allumé
     pub unveil: bool,                   // « Montrer quand même », jusqu'à la fin de ce partage
@@ -796,6 +805,7 @@ impl Shared {
     }
     /// Une copie faite n'importe où entre dans l'historique, sauf une clé de connexion.
     pub fn copied(self: &Arc<Self>, c: ClipEntry) {
+        let mut twice = None;
         self.update(|d| {
             if let ClipEntry::Text(t) = &c
                 && (crate::vault::catch(self, d, t) || crate::agendas::catch(self, d, t))
@@ -812,11 +822,25 @@ impl Shared {
                     !all.any(|e| !e.all_day && e.at == p.at)
                 })
                 .map(|p| (p, Instant::now()));
+            // Ce que Lucarne vient de poser elle-même n'est pas une demande.
+            let ours = c
+                .as_text()
+                .is_some_and(|t| d.own_copy.as_deref() == Some(t));
+            if !ours && crate::twice::paired(d.clips.front(), d.last_copy, &c) {
+                twice = c.as_text().map(|t| (t.to_owned(), d.plan.is_some()));
+                // Une troisième copie ne redemande pas.
+                d.last_copy = None
+            } else {
+                d.last_copy = Some(Instant::now())
+            }
             d.clips.retain(|x| *x != c);
             d.clips.push_front(c);
             d.clips.truncate(60);
             true
-        })
+        });
+        if let Some((t, dated)) = twice {
+            crate::twice::ask(self, t, dated)
+        }
     }
     pub fn act(&self, a: Action) {
         if let Action::Volume(v) = a {
@@ -870,6 +894,11 @@ impl Shared {
                 let mut d = self.get();
                 let v = d.store.notes.get_or_insert_default();
                 v.insert(i.min(v.len()), t)
+            }
+            Back::Noted(t) => {
+                if let Some(v) = &mut self.get().store.notes {
+                    v.retain(|n| *n != t)
+                }
             }
             Back::Clips(v) => {
                 let mut d = self.get();

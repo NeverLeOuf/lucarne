@@ -268,6 +268,12 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                     && STATE.get().is_some_and(|s| s.get().cfg.clipboard)
                 {
                     Some(Cmd::Clip)
+                } else if WIN.load(Relaxed)
+                    && vk == VK_RETURN
+                    // Avec Ctrl, c'est le Narrateur.
+                    && unsafe { GetAsyncKeyState(VK_CONTROL.0 as i32) } >= 0
+                {
+                    Some(Cmd::Go)
                 } else {
                     None
                 };
@@ -318,6 +324,9 @@ fn keys() {
                 &windows::core::GUID::from_u128(0xa7ad8041_b45a_4cae_87a3_eecbb468a9e1),
                 DEVICE_NOTIFY_WINDOW_HANDLE,
             );
+        }
+        if let Some(s) = STATE.get() {
+            s.get().go_key = "Win+Entrée".into()
         }
         let h = SetWindowsHookExW(WH_KEYBOARD_LL, Some(hook), Some(m.into()), 0);
         // Filet de sécurité : si le hook est absent ou retiré par Windows, le raccourci officiel répond.
@@ -1242,6 +1251,107 @@ fn follow(root: &Path, tx: &std::sync::mpsc::Sender<Option<PathBuf>>) {
     }
 }
 
+/// Les programmes reliés à ce port de ce PC.
+pub fn peers(port: u16) -> Vec<u32> {
+    use windows::Win32::NetworkManagement::IpHelper::*;
+    // 2 : IPv4, 23 : IPv6. « localhost » peut mener à l'un comme à l'autre.
+    let table = |family: u32| unsafe {
+        let ask = |b: Option<*mut core::ffi::c_void>, n: &mut u32| {
+            GetExtendedTcpTable(b, n, false, family, TCP_TABLE_OWNER_PID_CONNECTIONS, 0)
+        };
+        let mut n = 0;
+        ask(None, &mut n);
+        n += 4096; // il peut s'en ouvrir entre les deux
+        let mut buf = vec![0u32; n as usize / 4 + 1];
+        if ask(Some(buf.as_mut_ptr().cast()), &mut n) != 0 {
+            return vec![0];
+        }
+        buf
+    };
+    let at = |p: u32| (p as u16).swap_bytes() == port;
+    let me = u32::from_ne_bytes([127, 0, 0, 1]);
+    // Un compte, puis six nombres par liaison : état, adresse et port d'ici, adresse et port de là-bas, programme.
+    let four = table(2);
+    let rows = four.first().copied().unwrap_or(0) as usize;
+    let mut v: Vec<u32> = four[1..]
+        .as_chunks::<6>()
+        .0
+        .iter()
+        .take(rows)
+        .filter(|r| r[0] == 5 && r[3] == me && at(r[4]))
+        .map(|r| r[5])
+        .collect();
+    // Quatorze en IPv6 : adresse (4), zone et port d'ici, les mêmes de là-bas, état, programme.
+    let six = table(23);
+    let rows = six.first().copied().unwrap_or(0) as usize;
+    let here = [[0, 0, 0, 1u32.to_be()], [0, 0, 0xFFFFu32.to_be(), me]];
+    v.extend(
+        six[1..]
+            .as_chunks::<14>()
+            .0
+            .iter()
+            .take(rows)
+            .filter(|r| r[12] == 5 && here.iter().any(|h| r[6..10] == *h) && at(r[11]))
+            .map(|r| r[13]),
+    );
+    v
+}
+/// Chaque changement de nom dans ce dossier : ce qui s'est passé (2 parti, 4 ancien nom, 5 nouveau nom), et le nom.
+pub fn names(dir: &Path, mut f: impl FnMut(Vec<(u32, String)>)) {
+    unsafe {
+        let Ok(h) = CreateFileW(
+            &HSTRING::from(dir),
+            FILE_LIST_DIRECTORY.0,
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+            None,
+            OPEN_EXISTING,
+            FILE_FLAG_BACKUP_SEMANTICS,
+            None,
+        ) else {
+            return;
+        };
+        let mut buf = vec![0u32; 4096];
+        loop {
+            let mut n = 0;
+            if ReadDirectoryChangesW(
+                h,
+                buf.as_mut_ptr().cast(),
+                (buf.len() * 4) as u32,
+                false,
+                FILE_NOTIFY_CHANGE_FILE_NAME,
+                Some(&mut n),
+                None,
+                None,
+            )
+            .is_err()
+            {
+                break;
+            }
+            let b = std::slice::from_raw_parts(buf.as_ptr().cast::<u8>(), n as usize);
+            let (mut at, mut v) = (0, vec![]);
+            while let Some(e) = b.get(at..at + 12) {
+                let int = |k: usize| u32::from_le_bytes([e[k], e[k + 1], e[k + 2], e[k + 3]]);
+                let end = (at + 12 + int(8) as usize).min(b.len());
+                let name: Vec<u16> = b[at + 12..end]
+                    .as_chunks::<2>()
+                    .0
+                    .iter()
+                    .map(|c| u16::from_le_bytes(*c))
+                    .collect();
+                v.push((int(4), String::from_utf16_lossy(&name)));
+                if int(0) == 0 {
+                    break;
+                }
+                at += int(0) as usize
+            }
+            if !v.is_empty() {
+                f(v)
+            }
+        }
+        let _ = CloseHandle(h);
+    }
+}
+
 /// Ce dont dépend l'allure de la barre : thème et fond de Windows, réglages de Lucarne. Dort jusqu'à ce que l'un change.
 pub struct Watch {
     keys: Vec<(HKEY, HANDLE)>,
@@ -1569,6 +1679,8 @@ pub fn act(s: &S, a: Action) -> Result<(), String> {
                 "wifi" => "ms-settings:network-status",
                 "bluetooth" => "ms-settings:bluetooth",
                 "sound" => "ms-settings:sound",
+                "night" => "ms-settings:nightlight",
+                "notifications" => "ms-settings:privacy-notifications",
                 _ => "ms-settings:",
             },
             None,

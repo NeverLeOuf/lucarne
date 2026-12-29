@@ -185,6 +185,8 @@ pub fn start(s: &S) {
     crate::guard::service("agendas", move || crate::agendas::run(&s2));
     let s2 = s.clone();
     crate::guard::service("agents", move || crate::agents::run(&s2));
+    let s2 = s.clone();
+    crate::guard::service("telechargements", move || crate::grab::run(&s2));
     if s.get().cfg.vault {
         crate::vault::open(s, false)
     }
@@ -865,10 +867,14 @@ fn agent() -> ureq::Agent {
         .into()
 }
 
+/// L'attente avant de redemander des paroles restées sans réponse ; elle double à chaque échec.
+const LYRICS: Duration = Duration::from_secs(15);
 /// Météo et paroles, désactivées par défaut. Les autres lectures en ligne : agendas (agendas.rs) et, sous Windows, `update`.
 fn web(s: &S) {
     let ag = agent();
     let (mut song, mut wkey, mut wat) = (String::new(), String::new(), None::<Instant>);
+    // Des paroles restées sans réponse : quand les redemander, et combien attendre la fois d'après.
+    let (mut again, mut gap) = (None::<Instant>, LYRICS);
     loop {
         let town = |d: &Data| {
             if d.cfg.weather {
@@ -885,18 +891,7 @@ fn web(s: &S) {
                 continue;
             }
         }
-        let (city, lyr, media) = {
-            let d = s.get();
-            (
-                if d.cfg.weather {
-                    d.cfg.city.clone()
-                } else {
-                    String::new()
-                },
-                d.cfg.lyrics,
-                d.media.clone(),
-            )
-        };
+        let city = town(&s.get());
         if city != wkey
             || (!city.is_empty() && wat.is_none_or(|t| t.elapsed() > Duration::from_secs(1800)))
         {
@@ -926,25 +921,47 @@ fn web(s: &S) {
                 true
             });
         }
+        // La météo a pu prendre du temps : ce qui joue, et l'accord, se relisent maintenant.
+        let (lyr, media) = {
+            let d = s.get();
+            (d.cfg.lyrics, d.media.clone())
+        };
         let key = media
             .as_ref()
             .filter(|_| lyr)
             .map(|m| format!("{}\n{}", m.artist, m.title))
             .unwrap_or_default();
-        if key != song {
+        let new = key != song;
+        if new || again.is_some_and(|t| t <= Instant::now()) {
             song = key;
-            {
-                let mut d = s.get();
-                d.lyrics = Default::default();
-                d.lyric_state = 0;
+            again = None;
+            if new {
+                gap = LYRICS
             }
+            s.update(|d| {
+                (d.lyrics, d.lyric_state) = (Default::default(), 0);
+                true
+            });
             if let Some(m) = media.filter(|m| lyr && !m.title.is_empty()) {
                 s.update(|d| {
                     d.lyric_state = 1;
                     true
                 });
                 let r = lyrics(&ag, &m);
+                if r.is_err() {
+                    again = Some(Instant::now() + gap);
+                    gap = (gap * 2).min(Duration::from_secs(600))
+                }
                 s.update(|d| {
+                    // Un autre morceau, ou les paroles coupées entre-temps : celles-ci ne valent plus.
+                    let still = d.cfg.lyrics
+                        && d.media
+                            .as_ref()
+                            .is_some_and(|n| (&n.artist, &n.title) == (&m.artist, &m.title));
+                    if !still {
+                        d.lyric_state = 0;
+                        return true;
+                    }
                     d.lyric_state = match &r {
                         Ok(l) if l.is_empty() => 2,
                         Ok(_) => 0,
@@ -956,7 +973,11 @@ fn web(s: &S) {
             }
         }
         // Rien à demander tant que ni le morceau ni la ville ne changent.
-        s.pause(Duration::from_secs(60), |d| {
+        let wait = again.map_or(Duration::from_secs(60), |t| {
+            t.saturating_duration_since(Instant::now())
+                .min(Duration::from_secs(60))
+        });
+        s.pause(wait, |d| {
             let key = d
                 .media
                 .as_ref()
@@ -985,6 +1006,15 @@ fn get(ag: &ureq::Agent, url: &str, q: &[(&str, &str)]) -> Result<serde_json::Va
 }
 /// Les cours du jour (Banque centrale européenne), demandés quand on convertit une somme. Seule la table entière est lue :
 /// ni la somme ni les monnaies ne partent.
+/// Redemande les cours tout de suite, et le montre.
+pub fn rates_again(s: &S) {
+    s.update(|d| {
+        (d.rates.bad, d.rates.asked) = (false, None);
+        d.rates.rev += 1;
+        true
+    });
+    rates(s)
+}
 pub fn rates(s: &S) {
     {
         let mut d = s.get();
@@ -1009,7 +1039,8 @@ pub fn rates(s: &S) {
                     (d.rates.day, d.rates.per) = (old.day, old.per);
                     d.rates.rev += 1;
                     true
-                })
+                });
+                s.poke()
             }
         }
         let new = get(&agent(), "https://api.frankfurter.dev/v1/latest", &[])
@@ -1037,6 +1068,7 @@ pub fn rates(s: &S) {
             d.rates.rev += 1;
             true
         });
+        s.poke()
     });
 }
 fn weather(ag: &ureq::Agent, city: &str) -> Result<Weather, String> {
