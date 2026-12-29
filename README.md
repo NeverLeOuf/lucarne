@@ -118,7 +118,9 @@ relit, et le texte reprend sa place trois secondes après.
 
 ## Glisser vers l'encoche
 
-Une image prise sur une page Web ou dans Discord est récupérée en entier, pas seulement son adresse. Si le site ne la donne pas, l'encoche le dit.
+Une image prise sur une page Web ou dans Discord est récupérée en entier, pas seulement son adresse. Un lien vers une image, son chemin sur ce PC, ou sa page GitHub ou Wikipédia marchent aussi. Si le site ne la donne pas, l'encoche le dit.
+
+Pour un lien seul dont le nom ne dit rien, Lucarne demande au site si c'est une image, sans ouvrir la page. Un site qui refuse la question laisse le lien en texte. Les images AVIF et HEIC restent des liens.
 
 ![L'encoche qui s'ouvre](docs/aimant.png)
 
@@ -217,7 +219,9 @@ L'encoche garde ce qui se passe maintenant et ses trois onglets.
 
 ## Limites connues
 
-**0.30.1** (animations sans traîne, onglets qui restent sous la souris) : pas encore publiée. Installée sur un PC KDE. Une note quittée rend le clavier, et un panneau du coin ramène toujours au coin.
+**0.30.2** (les liens vers une image deviennent l'image) : pas encore publiée. Essayée sur de vrais sites ; Windows : compilé seulement.
+
+**0.30.1** (animations sans traîne, onglets qui restent sous la souris) : installée sur un PC KDE. Une note quittée rend le clavier, et un panneau du coin ramène toujours au coin.
 
 **0.30.0** (chaque état s'ouvre chez lui) : installée sur un PC KDE. Windows : compilé seulement.
 

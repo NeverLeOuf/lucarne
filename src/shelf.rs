@@ -778,20 +778,16 @@ pub fn legible(i: &DynamicImage, max: u32) -> image::GrayImage {
 // ---------- ce qui vient d'un navigateur ----------
 /// Une image glissée depuis une page arrive sans fichier : elle rejoint les téléchargements.
 pub fn keep_image(b: &[u8], name: &str) -> Option<PathBuf> {
-    let f = image::guess_format(b).ok().filter(|f| {
-        matches!(
-            f,
-            ImageFormat::Png
-                | ImageFormat::Jpeg
-                | ImageFormat::WebP
-                | ImageFormat::Gif
-                | ImageFormat::Bmp
-        )
-    })?;
-    let ext = if f == ImageFormat::Jpeg {
-        "jpg"
-    } else {
-        f.extensions_str()[0]
+    let ext = match image::guess_format(b) {
+        Ok(ImageFormat::Jpeg) => "jpg",
+        Ok(f @ (ImageFormat::Png | ImageFormat::WebP | ImageFormat::Gif | ImageFormat::Bmp)) => {
+            f.extensions_str()[0]
+        }
+        // Un dessin est du texte : une page qui en contient un n'en est pas un.
+        _ => {
+            let head = String::from_utf8_lossy(&b[..b.len().min(4096)]).to_ascii_lowercase();
+            (head.contains("<svg") && !head.contains("<html")).then_some("svg")?
+        }
     };
     let stem: String = Path::new(name)
         .file_stem()
@@ -825,22 +821,36 @@ pub fn page(
             .find(|l| !l.is_empty() && !l.starts_with('#'))
             .map(str::to_owned)
     };
+    let words = text.as_deref().map(bare).unwrap_or_default();
+    if link.trim().is_empty()
+        && let Some(f) = local(words)
+    {
+        return (vec![f], None, None);
+    }
     // Discord ne donne parfois que l'adresse, comme un simple texte.
-    let alone = text.as_deref().map(str::trim).unwrap_or_default();
-    let alone = (!alone.contains(char::is_whitespace)).then_some(alone);
-    let u = image_link(link, html).or_else(|| image_link(alone?, ""));
+    let alone = (!words.contains(char::is_whitespace)).then(|| web(words));
+    let alone = alone.flatten().unwrap_or_default();
     let mut why = None;
-    if let Some(u) = u {
-        match full(&u).as_deref().map(fetch) {
-            Some(Got::Image(f)) => return (vec![f], None, None),
-            _ => match fetch(&u) {
-                Got::Image(f) => return (vec![f], None, None),
-                Got::Other => {}
-                Got::Lost => {
-                    why = Some("L'image n'est plus à cette adresse, ou la connexion manque")
-                }
-            },
+    if let Some(b) = inline(html) {
+        if let Some(f) = keep_image(&b, "") {
+            return (vec![f], None, None);
         }
+    } else if let Some(u) = image_link(link, html).or_else(|| image_link(&alone, "")) {
+        if let Some(Got::Image(f)) = full(&u).as_deref().map(fetch) {
+            return (vec![f], None, None);
+        }
+        match fetch(&u) {
+            Got::Image(f) => return (vec![f], None, None),
+            Got::Other => why = Some("Cette adresse ouvre une page, pas une image"),
+            Got::Lost => why = Some("L'image n'est plus à cette adresse, ou la connexion manque"),
+        }
+    } else if let Some(u) = first(link)
+        .filter(|l| l.starts_with("http"))
+        .or((!alone.is_empty()).then_some(alone))
+        && serves_image(&u)
+        && let Got::Image(f) = fetch(&u)
+    {
+        return (vec![f], None, None);
     }
     (
         vec![],
@@ -848,8 +858,88 @@ pub fn page(
         why,
     )
 }
-/// Discord montre une copie réduite : l'image entière est à la même place, sur son autre serveur.
+/// Une adresse copiée d'une conversation garde parfois ses chevrons, ses guillemets ou son Markdown.
+fn bare(t: &str) -> &str {
+    let t = t.trim();
+    let t = t
+        .strip_prefix("![")
+        .and_then(|t| t.strip_suffix(')')?.split_once("]("))
+        .map_or(t, |x| x.1);
+    let pair = |a: char, b: char| t.strip_prefix(a).and_then(|t| t.strip_suffix(b));
+    pair('<', '>')
+        .or(pair('"', '"'))
+        .or(pair('\'', '\''))
+        .or(pair('`', '`'))
+        .unwrap_or(t)
+        .trim()
+}
+/// L'adresse, même si le navigateur a caché son début ; seule une image se devine ainsi.
+fn web(t: &str) -> Option<String> {
+    if t.starts_with("https://") || t.starts_with("http://") {
+        return Some(t.into());
+    }
+    let (host, _) = t.split_once('/')?;
+    let site = host.contains('.')
+        && !host.starts_with('.')
+        && host
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || ".-".contains(c));
+    let u = format!("https://{t}");
+    (site && shows_image(&u)).then_some(u)
+}
+/// Une image de ce PC, donnée par son chemin.
+fn local(t: &str) -> Option<PathBuf> {
+    if t.is_empty() || t.contains('\n') {
+        return None;
+    }
+    let p = match t.strip_prefix("file://") {
+        Some(u) => {
+            let u = crate::services::unescape(u);
+            // Sous Windows, « file:///C:/… ».
+            PathBuf::from(match u.strip_prefix('/') {
+                Some(w) if cfg!(windows) => w,
+                _ => &u,
+            })
+        }
+        None => match t.strip_prefix("~/") {
+            Some(r) => dirs::home_dir()?.join(r),
+            None => t.into(),
+        },
+    };
+    (p.is_absolute() && previewable(&p) && p.is_file()).then_some(p)
+}
+/// Rien dans l'adresse ne dit que c'est une image : on demande au site, sans rien télécharger ni ouvrir la page.
+fn serves_image(u: &str) -> bool {
+    agent(4).head(u).call().is_ok_and(|r| {
+        r.headers()
+            .get("content-type")
+            .and_then(|v| v.to_str().ok())
+            .is_some_and(|v| v.trim().to_ascii_lowercase().starts_with("image/"))
+    })
+}
+/// L'image entière, quand l'adresse mène à la page qui la montre ou à une copie réduite.
 fn full(u: &str) -> Option<String> {
+    let main = u.split(['?', '#']).next().unwrap_or(u);
+    let (host, path) = main.split_once("://")?.1.split_once('/')?;
+    // La page d'un fichier de code : le fichier est juste à côté.
+    let raw = match host {
+        "github.com" => Some(("/blob/", "/raw/")),
+        "gitlab.com" => Some(("/-/blob/", "/-/raw/")),
+        "codeberg.org" => Some(("/src/", "/raw/")),
+        _ => None,
+    };
+    if let Some((page, raw)) = raw {
+        return path
+            .contains(page)
+            .then(|| format!("https://{host}/{}", path.replacen(page, raw, 1)));
+    }
+    if host.ends_with(".wikipedia.org") || host == "commons.wikimedia.org" {
+        // « Fichier:Chat.png », « File:Chat.png » : le mot change avec la langue.
+        let name = path.strip_prefix("wiki/")?;
+        let (_, name) = name.split_once(':').or_else(|| name.split_once("%3A"))?;
+        return Some(format!("https://{host}/wiki/Special:FilePath/{name}"));
+    }
+    // Discord sert une copie réduite ; l'image entière est à la même place, sur son autre serveur.
     let rest = u.strip_prefix("https://media.discordapp.net/attachments/")?;
     let (path, q) = rest.split_once('?').unwrap_or((rest, ""));
     let keep: Vec<&str> = q
@@ -885,7 +975,8 @@ fn shows_image(u: &str) -> bool {
         ]
         .contains(&p)
     });
-    picture(&path) || ext(&path) == "gif" || asks || HOSTS.contains(&host)
+    let named = |p: &Path| picture(p) || ["gif", "svg"].contains(&ext(p).as_str());
+    named(&path) || asks || HOSTS.contains(&host)
 }
 /// L'adresse de l'image, si c'est bien une image qu'on a glissée depuis une page.
 fn image_link(link: &str, html: &str) -> Option<String> {
@@ -899,21 +990,52 @@ fn image_link(link: &str, html: &str) -> Option<String> {
     {
         return Some(l.into());
     }
-    // Une image seule : une page entière sélectionnée contient aussi des images, mais c'est son texte qu'on veut.
+    let u = lone_image(html).or_else(|| lone_link(html))?;
+    (u.starts_with("https://") || u.starts_with("http://")).then_some(u)
+}
+/// Une image seule : une page entière sélectionnée contient aussi des images, mais c'est son texte qu'on veut.
+fn lone_image(html: &str) -> Option<String> {
     let low = html.to_ascii_lowercase();
     if low.matches("<img").count() != 1 || strip(html).trim().len() > 2 {
         return None;
     }
-    let at = low.find("<img")?;
+    attr(html, "<img", "src")
+}
+/// Un lien seul vers une image, glissé par son titre.
+fn lone_link(html: &str) -> Option<String> {
+    let low = html.to_ascii_lowercase();
+    if low.matches("<a ").count() != 1 || low.contains("<img") {
+        return None;
+    }
+    // Rien d'écrit autour du lien, sinon c'est la phrase qu'on a prise.
+    let (a, z) = (low.find("<a ")?, low.find("</a>")?);
+    if !strip(&html[..a]).trim().is_empty() || !strip(&html[z..]).trim().is_empty() {
+        return None;
+    }
+    attr(html, "<a ", "href").filter(|u| shows_image(u))
+}
+/// L'image écrite dans la page elle-même, sans adresse.
+fn inline(html: &str) -> Option<Vec<u8>> {
+    let u = lone_image(html)?;
+    let (kind, b) = u.strip_prefix("data:image/")?.split_once(',')?;
+    kind.ends_with(";base64")
+        .then(|| crate::caldav::unbase64(b))?
+}
+/// La valeur d'un attribut de la première balise `tag`, quels que soient ses guillemets.
+fn attr(html: &str, tag: &str, name: &str) -> Option<String> {
+    let low = html.to_ascii_lowercase();
+    let at = low.find(tag)?;
     let tag = &html[at..at + low[at..].find('>')?];
-    let src = tag
-        .to_ascii_lowercase()
-        .find("src=\"")
-        .map(|i| &tag[i + 5..])?
-        .split('"')
-        .next()?
-        .replace("&amp;", "&");
-    (src.starts_with("https://") || src.starts_with("http://")).then_some(src)
+    let low = tag.to_ascii_lowercase();
+    ['"', '\''].into_iter().find_map(|q| {
+        let key = format!("{name}={q}");
+        // « data-src » n'est pas « src ».
+        let i = low
+            .match_indices(&key)
+            .find(|(i, _)| low[..*i].ends_with(char::is_whitespace))?
+            .0;
+        Some(tag[i + key.len()..].split(q).next()?.replace("&amp;", "&"))
+    })
 }
 fn strip(html: &str) -> String {
     let mut on = true;
@@ -936,21 +1058,25 @@ enum Got {
     Other, // une page, malgré son nom
     Lost,  // refusé, expiré ou injoignable
 }
-fn fetch(url: &str) -> Got {
-    let ag: ureq::Agent = ureq::Agent::config_builder()
-        .timeout_global(Some(Duration::from_secs(20)))
+fn agent(secs: u64) -> ureq::Agent {
+    ureq::Agent::config_builder()
+        .timeout_global(Some(Duration::from_secs(secs)))
         .user_agent(concat!("lucarne/", env!("CARGO_PKG_VERSION")))
         .build()
-        .into();
-    let b = ag
+        .into()
+}
+fn fetch(url: &str) -> Got {
+    let b = agent(20)
         .get(url)
         .call()
         .and_then(|mut r| r.body_mut().with_config().limit(40 << 20).read_to_vec());
     let Ok(b) = b else { return Got::Lost };
-    let name = url
-        .split(['?', '#'])
-        .next()
-        .and_then(|u| u.rsplit('/').next())
+    // Certains sites ajoutent des dossiers après le nom : « chat.png/revision/latest ».
+    let main = url.split(['?', '#']).next().unwrap_or_default();
+    let name = main
+        .rsplit('/')
+        .find(|n| previewable(Path::new(n)))
+        .or(main.rsplit('/').next())
         .unwrap_or_default();
     keep_image(&b, &crate::services::unescape(name)).map_or(Got::Other, Got::Image)
 }
@@ -982,6 +1108,7 @@ mod tests {
         noise(20, 20, false)
             .write_to(&mut std::io::Cursor::new(&mut png), ImageFormat::Png)
             .unwrap();
+        let png_copy = png.clone();
         std::thread::spawn(move || {
             for mut c in l.incoming().flatten() {
                 let mut b = [0; 2000];
@@ -990,10 +1117,21 @@ mod tests {
                 let (code, body): (_, &[u8]) = match q.split(' ').nth(1).unwrap_or_default() {
                     p if p.starts_with("/lucarne-essai.png?ex=1") => ("200 OK", &png),
                     p if p.starts_with("/page.png") => ("200 OK", b"<html>"),
+                    "/image" | "/chat.png/revision/latest" => ("200 OK", &png),
+                    "/dessin.svg" => ("200 OK", b"<?xml version=\"1.0\"?><svg></svg>"),
+                    "/article" => ("200 OK", b"<html>"),
                     _ => ("404 Not Found", b""),
                 };
+                let kind = if body == &png[..] {
+                    "image/png"
+                } else {
+                    "text/html"
+                };
+                // Une page sans nom d'image ne se télécharge jamais : la lire pourrait user un lien à usage unique.
+                assert!(!q.starts_with("GET /article"), "{q}");
+                let body = if q.starts_with("HEAD") { b"" } else { body };
                 let head = format!(
-                    "HTTP/1.1 {code}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    "HTTP/1.1 {code}\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
                     body.len()
                 );
                 let _ = (c.write_all(head.as_bytes()), c.write_all(body));
@@ -1009,9 +1147,49 @@ mod tests {
         assert!(f.is_empty() && t == Some(old) && why.is_some());
         let (f, _, why) = page(&format!("{at}/page.png"), "", None);
         assert!(
-            f.is_empty() && why.is_none(),
+            f.is_empty() && why.is_some_and(|w| w.contains("une page")),
             "une page n'est pas une image perdue"
         );
+        // Tout ce qui mène à une image en devient une, d'où que vienne l'adresse.
+        let one = |link: &str, html: &str, text: Option<&str>, name: &str| {
+            let (f, t, why) = page(link, html, text.map(str::to_owned));
+            assert!(
+                f.len() == 1 && t.is_none() && why.is_none(),
+                "{link} {html} {text:?} : {t:?} {why:?}"
+            );
+            assert!(f[0].to_string_lossy().contains(name), "{f:?}");
+            std::fs::remove_file(&f[0]).unwrap();
+        };
+        let u = format!("{at}/lucarne-essai.png?ex=1");
+        one(&format!("{at}/image\r\n"), "", None, "image");
+        one("", "", Some(&format!("{at}/image")), "image");
+        one(
+            "",
+            "",
+            Some(&format!("{at}/chat.png/revision/latest")),
+            "chat",
+        );
+        one("", "", Some(&format!("{at}/dessin.svg")), "dessin.svg");
+        one("", "", Some(&format!("<{u}>")), "lucarne-essai");
+        one("", "", Some(&format!("![Un chat]({u})")), "lucarne-essai");
+        let a = format!("<a class=x href='{u}'>Mon chat</a>");
+        one("", &a, Some("Mon chat"), "lucarne-essai");
+        let a = format!("<img data-src=\"/non.png\" src='{u}'>");
+        one("", &a, None, "lucarne-essai");
+        // Le reste garde ses mots, sans reproche.
+        for t in [
+            format!("{at}/article"),
+            format!("regarde {u}"),
+            "Mon chat.png".into(),
+        ] {
+            assert_eq!(page("", "", Some(t.clone())), (vec![], Some(t), None));
+        }
+        let d = Dir::new("chemin");
+        let f = d.0.join("été 1.png");
+        std::fs::write(&f, &png_copy).unwrap();
+        let t = f.display().to_string();
+        assert_eq!(page("", "", Some(t.clone())).0, std::slice::from_ref(&f));
+        assert_eq!(page("", "", Some(format!("\"{t}\""))).0, [f]);
     }
     /// D'une capture reçue du téléphone jusqu'au coffre, puis plus rien qui la montre.
     #[test]
@@ -1198,6 +1376,29 @@ mod tests {
             Some("https://cdn.discordapp.com/attachments/1/2/image.png?ex=6a&is=6b&hm=7c")
         );
         assert_eq!(full(cdn), None);
+        for (page, file) in [
+            (
+                "https://github.com/a/b/blob/main/docs/x.png?raw=true",
+                "https://github.com/a/b/raw/main/docs/x.png",
+            ),
+            (
+                "https://gitlab.com/a/b/-/blob/main/x.png",
+                "https://gitlab.com/a/b/-/raw/main/x.png",
+            ),
+            (
+                "https://fr.wikipedia.org/wiki/Fichier:Chat.jpg",
+                "https://fr.wikipedia.org/wiki/Special:FilePath/Chat.jpg",
+            ),
+        ] {
+            assert_eq!(full(page).as_deref(), Some(file));
+        }
+        assert_eq!(
+            web("exemple.fr/a/x.png").as_deref(),
+            Some("https://exemple.fr/a/x.png")
+        );
+        assert_eq!(web("dossier/x.png"), None);
+        assert_eq!(web("exemple.fr/article"), None);
+        assert!(keep_image(b"<html><svg></svg>", "x.svg").is_none());
         assert!(image_link("https://pbs.twimg.com/media/Gx?format=jpg&name=small", "").is_some());
         assert_eq!(image_link("https://discord.com/channels/1/2", ""), None);
         assert!(keep_image(b"<html>pas une image", "x.png").is_none());
