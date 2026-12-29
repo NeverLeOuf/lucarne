@@ -148,13 +148,38 @@ fn hex_swatch(s: &str) -> Option<Color32> {
 /// Largeur du bouton « En faire une note ».
 const NOTE: f32 = 128.0;
 /// Le panneau a la taille de ce qu'il montre.
-fn rows(s: &S) -> usize {
-    let n = s.get().clips.len();
-    if n == 0 { 3 } else { n.clamp(3, 7) }
+fn rows(cx: &Look) -> usize {
+    // Neuf, comme les chiffres du clavier. Un petit écran en garde sept.
+    let most = if cx.high < 760.0 { 7 } else { 9 };
+    cx.s.get().clips.len().clamp(3, most)
+}
+/// Une adresse seule : elle s'ouvre, et n'a pas de mise en forme à perdre.
+fn link(s: &str) -> Option<&str> {
+    let s = s.trim();
+    ((s.starts_with("https://") || s.starts_with("http://")) && !s.contains(char::is_whitespace))
+        .then_some(s)
+}
+/// Alt et un chiffre : la ligne visée. Alt Gr écrit des caractères (« @ », « # ») et ne choisit jamais rien : Windows
+/// l'annonce comme Ctrl et Alt ensemble, Linux sans Alt.
+fn digit(ui: &Ui) -> Option<usize> {
+    ui.input_mut(|i| {
+        (0..search::DIGITS.len()).find(|k| {
+            let key = search::DIGITS[*k];
+            let asked = i.events.iter().any(|e| {
+                matches!(e, egui::Event::Key { key: x, pressed: true, repeat: false, modifiers: m, .. }
+                    if *x == key && m.alt && !m.ctrl && !m.command)
+            });
+            asked && {
+                i.events
+                    .retain(|e| !matches!(e, egui::Event::Key { key: x, .. } if *x == key));
+                true
+            }
+        })
+    })
 }
 impl Panel for Clip {
     fn size(&self, cx: &Look) -> Vec2 {
-        vec2(580.0, HEAD + offer(cx.v) + rows(cx.s) as f32 * ROW + 52.0)
+        vec2(580.0, HEAD + offer(cx.v) + rows(cx) as f32 * ROW + 52.0)
     }
     fn open(&mut self, _: &mut Cx) {
         *self = Default::default()
@@ -165,16 +190,19 @@ impl Panel for Clip {
     fn draw(&mut self, ui: &mut Ui, r: Rect, cx: &mut Cx) {
         let t = cx.t;
         // Pris avant le champ : ces touches ne sont pas du texte.
-        let (note, key) = if ui.is_enabled() {
+        let (note, key, visit) = if ui.is_enabled() {
             ui.input_mut(|i| {
                 (
                     i.consume_key(Modifiers::COMMAND, Key::N),
                     i.consume_key(Modifiers::COMMAND, Key::D),
+                    i.consume_key(Modifiers::COMMAND, Key::O),
                 )
             })
         } else {
-            (false, false)
+            (false, false, false)
         };
+        let nth = ui.is_enabled().then(|| digit(ui)).flatten();
+        let numbers = ui.is_enabled() && ui.input(|i| i.modifiers.alt && !i.modifiers.ctrl);
         let enter = self.pick.field(
             ui,
             Rect::from_min_size(r.min, vec2(r.width(), HEAD)),
@@ -184,7 +212,7 @@ impl Panel for Clip {
         );
         let q = index::fold(&self.pick.q);
         let (all, on) = (self.copies(&q, cx.s), cx.v.cfg.clipboard);
-        self.pick.clamp(all.len(), 7);
+        self.pick.clamp(all.len(), rows(&cx.look));
         // Suppr au clavier retire la copie sélectionnée sans lâcher le clavier.
         if ui.is_enabled()
             && self.pick.q.is_empty()
@@ -196,7 +224,7 @@ impl Panel for Clip {
         }
         let list = Rect::from_min_size(
             pos2(r.left() + 8.0, r.top() + HEAD + offer(cx.v)),
-            vec2(r.width() - 16.0, rows(cx.s) as f32 * ROW),
+            vec2(r.width() - 16.0, rows(&cx.look) as f32 * ROW),
         );
         if let Some((site, _)) = cx.v.caught.clone() {
             let b = Rect::from_min_size(
@@ -283,6 +311,17 @@ impl Panel for Clip {
         if enter && ui.is_enabled() && self.due.is_none() {
             go = Some(self.pick.sel as usize)
         }
+        // Le chiffre écrit devant la ligne : une ligne qu'on ne voit pas ne se choisit pas.
+        if let Some(n) = nth.filter(|n| *n < rows && self.due.is_none())
+            && self.pick.scroll + n < all.len()
+        {
+            go = Some(self.pick.scroll + n)
+        }
+        let mut visited = visit
+            .then(|| all.get(self.pick.sel.max(0) as usize))
+            .flatten()
+            .and_then(|e| link(e.as_text()?))
+            .map(str::to_owned);
         // Un texte choisi devient une note, qui reste après l'arrêt de Lucarne.
         let mut kept = note
             .then(|| all.get(self.pick.sel.max(0) as usize))
@@ -298,7 +337,7 @@ impl Panel for Clip {
             go = None;
         }
         let mut remove: Option<ClipEntry> = None;
-        for (row, entry) in all.iter().skip(self.pick.scroll).take(7).enumerate() {
+        for (row, entry) in all.iter().skip(self.pick.scroll).take(rows).enumerate() {
             let q_rect = Rect::from_min_size(
                 list.min + vec2(0.0, row as f32 * ROW),
                 vec2(list.width(), ROW),
@@ -369,7 +408,7 @@ impl Panel for Clip {
                     }
                     ClipEntry::Text(c) => {
                         let one = c.trim();
-                        if one.starts_with("http") {
+                        if link(one).is_some() {
                             ic::LINK
                         } else if c.lines().count() > 1 {
                             ic::TEXT_AA
@@ -391,9 +430,27 @@ impl Panel for Clip {
             }
             let hovered_row = ui
                 .input(|i| i.pointer.hover_pos())
-                .is_some_and(|m| q_rect.contains(m));
+                .is_some_and(|m| q_rect.contains(m))
+                && !numbers
+                && !cx.v.drag.mine;
+            // Une image ou un fichier se tire vers une autre application. Le clic, lui, colle toujours.
+            let files = match entry {
+                ClipEntry::Image { path, .. } => std::slice::from_ref(path),
+                ClipEntry::Files(v) => v,
+                ClipEntry::Text(_) => &[],
+            };
+            let grip = q_rect.with_max_x(q_rect.right() - 32.0);
+            if !files.is_empty() && self.due.is_none() {
+                cx.carry_from(ui, grip, files)
+            }
+            let sub_s = if hovered_row && !files.is_empty() {
+                "à glisser".to_owned()
+            } else {
+                sub_s
+            };
             let is_text = matches!(entry, ClipEntry::Text(_));
-            // Bouton « Brut » au survol pour recopier un texte sans mise en forme ni espaces parasites.
+            // Au survol : « Ouvrir » pour une adresse, « Brut » pour un texte à recopier sans mise en forme.
+            let site = entry.as_text().and_then(link);
             let show_plain = hovered_row && is_text;
             let text_left = thumb_r.right() + 12.0;
             // Au survol d'un texte, le détail laisse place à ce qu'on peut en faire.
@@ -403,7 +460,9 @@ impl Panel for Clip {
             } else {
                 sub_s
             };
-            let right_reserve = if show_plain {
+            let right_reserve = if numbers {
+                52.0
+            } else if show_plain {
                 92.0 + NOTE
             } else if hovered_row {
                 40.0
@@ -423,7 +482,22 @@ impl Panel for Clip {
                 t.text,
                 (q_rect.right() - right_reserve - text_left).max(40.0),
             );
-            if !sub_s.is_empty() && !show_plain {
+            if numbers {
+                // Tant qu'Alt est tenu, comme dans la recherche.
+                let k = Rect::from_center_size(
+                    pos2(q_rect.right() - 24.0, q_rect.center().y),
+                    vec2(24.0, 24.0),
+                );
+                rr(&p, k, R_CTRL, t.raised);
+                text(
+                    &p,
+                    k.center(),
+                    Align2::CENTER_CENTER,
+                    row + 1,
+                    semi(12.0),
+                    t.text,
+                );
+            } else if !sub_s.is_empty() && !show_plain {
                 text(
                     &p,
                     pos2(
@@ -439,10 +513,16 @@ impl Panel for Clip {
             if let ClipEntry::Text(raw) = entry {
                 let b_r = Rect::from_center_size(
                     pos2(q_rect.right() - 56.0, q_rect.center().y),
-                    vec2(46.0, 24.0),
+                    vec2(if site.is_some() { 54.0 } else { 46.0 }, 24.0),
                 );
                 let (rb, hb) = hot(ui, b_r, ("clip-plain", row));
-                let bvis = if show_plain { 1.0 } else { hb };
+                let bvis = if show_plain {
+                    1.0
+                } else if numbers {
+                    0.0
+                } else {
+                    hb
+                };
                 if bvis > 0.01 {
                     rr(
                         &p,
@@ -454,13 +534,16 @@ impl Panel for Clip {
                         &p,
                         b_r.center(),
                         Align2::CENTER_CENTER,
-                        "Brut",
+                        if site.is_some() { "Ouvrir" } else { "Brut" },
                         semi(12.0),
                         t.dim.lerp_to_gamma(t.accent, hb).gamma_multiply(bvis),
                     );
                 }
                 if rb.clicked() {
-                    plain_copy = Some(clean_plain_text(raw));
+                    match site {
+                        Some(s) => visited = Some(s.to_owned()),
+                        None => plain_copy = Some(clean_plain_text(raw)),
+                    }
                     go = None;
                 } else if hovered_row
                     && (raw.lines().nth(1).is_some() || raw.chars().nth(54).is_some())
@@ -473,7 +556,13 @@ impl Panel for Clip {
                 vec2(24.0, 24.0),
             );
             let (rx, hx) = hot(ui, x_r, ("clip-del", row));
-            let vis = if hovered_row { 1.0 } else { hx };
+            let vis = if hovered_row {
+                1.0
+            } else if numbers {
+                0.0
+            } else {
+                hx
+            };
             if vis > 0.01 {
                 text(
                     &p,
@@ -508,6 +597,11 @@ impl Panel for Clip {
             cx.go(Open::None);
             return;
         }
+        if let Some(s) = visited {
+            cx.s.act(Action::Url(s));
+            cx.go(Open::None);
+            return;
+        }
         let fy = cx.brim - 22.0;
         ui.painter().hline(
             r.left() + 1.0..=r.right() - 1.0,
@@ -520,7 +614,10 @@ impl Panel for Clip {
             fy,
             &[
                 ("Entrée", if into { "Coller" } else { "Copier" }),
-                ("Maj Entrée", "Sans mise en forme"),
+                (all.get(self.pick.sel.max(0) as usize))
+                    .and_then(|e| link(e.as_text()?))
+                    .map_or(("Maj Entrée", "Sans style"), |_| ("Ctrl O", "Ouvrir")),
+                ("Alt 1-9", "Choisir"),
                 ("Ctrl N", "Note"),
             ],
             &t,
@@ -569,7 +666,13 @@ impl Panel for Clip {
         // Les touches de la frappe se relâchent ici : encore tenues, elles se mêleraient à celles du collage.
         if let Some((entry, to, at)) = self.due.take() {
             let held = ui.input(|i| i.key_down(Key::Enter) || i.modifiers.any());
-            if held && cx.now - at < 0.6 {
+            // Alt se tient plus longtemps : on lit les chiffres avant d'en taper un.
+            let most = if ui.input(|i| i.modifiers.alt) {
+                2.0
+            } else {
+                0.6
+            };
+            if held && cx.now - at < most {
                 self.due = Some((entry, to, at));
                 ui.ctx().request_repaint_after_secs(0.02)
             } else {
@@ -592,6 +695,21 @@ mod tests {
             clean_plain_text("  Un\t\ttexte   propre  "),
             "Un texte propre"
         );
+    }
+    #[test]
+    fn adresses_seules() {
+        for ok in ["https://a.fr", " http://a.fr/x?y=1\n"] {
+            assert_eq!(link(ok), Some(ok.trim()))
+        }
+        for no in [
+            "voir https://a.fr",
+            "https://a.fr et puis",
+            "httpd",
+            "file:///x",
+            "",
+        ] {
+            assert_eq!(link(no), None, "{no}")
+        }
     }
     /// Un mot-dièse accentué fait six octets sans être une couleur : le copier fermait Lucarne.
     #[test]

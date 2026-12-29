@@ -90,8 +90,8 @@ fn endpoint(cap: bool) -> R<IMMDevice> {
 fn volume_of(cap: bool) -> R<IAudioEndpointVolume> {
     unsafe { endpoint(cap)?.Activate(CLSCTX_ALL, None) }
 }
-fn manager() -> R<IAudioSessionManager2> {
-    unsafe { endpoint(false)?.Activate(CLSCTX_ALL, None) }
+fn manager(cap: bool) -> R<IAudioSessionManager2> {
+    unsafe { endpoint(cap)?.Activate(CLSCTX_ALL, None) }
 }
 
 /// Sessions audio : une par application qui a joué du son.
@@ -130,11 +130,30 @@ fn streams(v: &[Session]) -> Vec<Stream> {
         .collect()
 }
 
+/// Ceux qui écoutent le micro en ce moment, Lucarne exceptée.
+fn listeners(v: &[Session]) -> Vec<String> {
+    let mut l: Vec<String> = v
+        .iter()
+        .filter_map(|(c, _)| unsafe {
+            let on = c.GetState().is_ok_and(|s| s == AudioSessionStateActive);
+            let pid = c.GetProcessId().ok()?;
+            if !on || pid == 0 || pid == std::process::id() {
+                return None;
+            }
+            let exe = exe_of_pid(pid);
+            Some(Path::new(&exe).file_stem()?.to_string_lossy().into_owned())
+        })
+        .collect();
+    l.sort();
+    l.dedup();
+    l
+}
+
 /// Les abonnements à la sortie et à l'entrée en cours.
 struct Heard {
     out: Option<IAudioEndpointVolume>,
     mic: Option<IAudioEndpointVolume>,
-    apps: Option<IAudioSessionManager2>,
+    apps: [Option<IAudioSessionManager2>; 2], // celles qu'on entend, celles qui écoutent
     known: HashMap<String, IAudioSessionControl2>,
     ear: Ear_,
 }
@@ -146,12 +165,13 @@ type Ear_ = (
 impl Heard {
     fn new() -> Heard {
         let ear: Ear_ = (Ear.into(), Ear.into(), Ear.into());
-        let (out, mic, apps) = (volume_of(false).ok(), volume_of(true).ok(), manager().ok());
+        let (out, mic) = (volume_of(false).ok(), volume_of(true).ok());
+        let apps = [false, true].map(|cap| manager(cap).ok());
         unsafe {
             for v in [&out, &mic].into_iter().flatten() {
                 let _ = v.RegisterControlChangeNotify(&ear.0);
             }
-            if let Some(m) = &apps {
+            for m in apps.iter().flatten() {
                 let _ = m.RegisterSessionNotification(&ear.1);
             }
         }
@@ -164,18 +184,17 @@ impl Heard {
         }
     }
     /// Une application de plus : suivie à son tour. Une de moins : oubliée.
-    fn sessions(&mut self) -> Vec<Session> {
-        let v = self
-            .apps
-            .as_ref()
-            .and_then(|m| sessions(m).ok())
-            .unwrap_or_default();
+    fn sessions(&mut self) -> [Vec<Session>; 2] {
+        let v = [0, 1].map(|i| {
+            let m = self.apps[i].as_ref();
+            m.and_then(|m| sessions(m).ok()).unwrap_or_default()
+        });
         let id = |c: &IAudioSessionControl2| unsafe {
             let p = c.GetSessionInstanceIdentifier().ok()?;
             Some(take(p))
         };
         let now: HashMap<String, &IAudioSessionControl2> =
-            v.iter().filter_map(|(c, _)| Some((id(c)?, c))).collect();
+            (v.iter().flatten().filter_map(|(c, _)| Some((id(c)?, c)))).collect();
         self.known.retain(|k, c| {
             now.contains_key(k) || {
                 unsafe {
@@ -200,7 +219,7 @@ impl Drop for Heard {
             for v in [&self.out, &self.mic].into_iter().flatten() {
                 let _ = v.UnregisterControlChangeNotify(&self.ear.0);
             }
-            if let Some(m) = &self.apps {
+            for m in self.apps.iter().flatten() {
                 let _ = m.UnregisterSessionNotification(&self.ear.1);
             }
             for c in self.known.values() {
@@ -224,7 +243,7 @@ pub(super) fn status_loop(s: &S) {
     }
     let mut h = Heard::new();
     loop {
-        let all = h.sessions();
+        let [all, ears] = h.sessions();
         let (v, m, mm) = unsafe {
             (
                 h.out
@@ -234,7 +253,7 @@ pub(super) fn status_loop(s: &S) {
                 h.mic.as_ref().and_then(|a| a.GetMute().ok()),
             )
         };
-        let (bat, apps) = (battery(), streams(&all));
+        let (bat, apps, by) = (battery(), streams(&all), listeners(&ears));
         s.update(|d| {
             let mut x = d.status.clone();
             if let Some(v) = v {
@@ -243,6 +262,7 @@ pub(super) fn status_loop(s: &S) {
             x.muted = m.is_some_and(|m| m.as_bool());
             x.mic_muted = mm.is_some_and(|m| m.as_bool());
             x.battery = bat;
+            x.mic_by = by;
             let c = x != d.status || d.streams != apps;
             (d.status, d.streams) = (x, apps);
             c
@@ -463,7 +483,7 @@ pub(super) fn mute(mic: bool) -> Result<(), String> {
 }
 fn each(ids: &[String], f: impl Fn(&ISimpleAudioVolume) -> R<()>) -> Result<(), String> {
     let mut n = 0;
-    for (c, v) in manager().and_then(|m| sessions(&m)).map_err(text)? {
+    for (c, v) in manager(false).and_then(|m| sessions(&m)).map_err(text)? {
         if unsafe { c.GetProcessId() }.is_ok_and(|p| ids.contains(&p.to_string())) {
             f(&v).map_err(text)?;
             n += 1

@@ -56,13 +56,28 @@ pub(crate) enum Cell {
     Alert,
     Controls,
     Live,
+    Mic,
     Phone,
     Agent,
+}
+/// Le micro écouté : ce qu'un clic y fera, écrit à la place de son nom sous la souris.
+fn mic_verb(off: bool) -> &'static str {
+    if off { "Rouvrir" } else { "Couper" }
+}
+/// La caméra et le micro servent presque toujours ensemble : le micro porte le nom, la caméra se réduit à son icône.
+/// Un écran partagé, lui, se dit toujours en toutes lettres.
+fn live_words(v: &View) -> Option<String> {
+    let (_, s) = v.live()?;
+    match v.mic() {
+        None => Some(s),
+        Some(_) if v.st.seen_by.is_empty() => Some(String::new()),
+        Some(_) => Some("Écran partagé".into()),
+    }
 }
 impl Cell {
     /// Un clic y fait quelque chose de précis : le survol n'ouvre pas le panneau central à sa place.
     pub fn direct(self) -> bool {
-        matches!(self, Cell::Agent)
+        matches!(self, Cell::Agent | Cell::Mic)
     }
     /// Onglet du panneau central qui détaille ce compartiment.
     pub fn tab(self) -> usize {
@@ -236,6 +251,10 @@ impl Pill {
         }
     }
     #[cfg(test)]
+    pub fn on_mic(&self) -> bool {
+        self.cell == Some(Cell::Mic)
+    }
+    #[cfg(test)]
     pub fn hush(&mut self) {
         (self.notif_at, self.notif_due, self.flash, self.vol_at) = (None, None, None, None);
         self.news_due = None;
@@ -311,7 +330,9 @@ impl Pill {
             self.light_at = Some(Instant::now())
         }
         self.light = v.st.brightness;
-        if self.mic.is_some_and(|m| m != v.st.mic_muted) && !busy {
+        // Une application l'écoute : son compartiment dit déjà qu'il change.
+        let shown = seen && !blind && v.mic().is_some() && self.here.contains(&Cell::Mic);
+        if self.mic.is_some_and(|m| m != v.st.mic_muted) && !busy && !shown {
             self.flash = Some(if v.st.mic_muted {
                 (Instant::now(), ic::MICROPHONE_SLASH, "Micro coupé".into())
             } else {
@@ -791,6 +812,14 @@ impl Island for Pill {
                     Some(Cell::Phone) => cx.go(Open::Phone),
                     Some(Cell::Alert) => cx.ask(Ask::Hub(hub::CONTROLS)),
                     Some(Cell::Timer) => cx.ask(Ask::Hub(hub::DAY)),
+                    Some(Cell::Mic) => {
+                        // L'icône répond tout de suite ; le service corrigera si le système refuse.
+                        cx.s.update(|d| {
+                            d.status.mic_muted ^= true;
+                            true
+                        });
+                        cx.s.act(Action::MicMute)
+                    }
                     Some(Cell::Controls | Cell::Live) => cx.ask(Ask::Hub(hub::CONTROLS)),
                     _ => cx.ask(Ask::Hub(hub::DAY)),
                 },
@@ -1399,7 +1428,8 @@ impl Pill {
                     }
                 }
                 Cell::Live => {
-                    let Some((g, s)) = cx.v.live() else { continue };
+                    let Some((g, _)) = cx.v.live() else { continue };
+                    let s = live_words(cx.v).unwrap_or_default();
                     text(&p, lead, Align2::CENTER_CENTER, g, icon_fill(18.0), t.warn);
                     text_clip(
                         &p,
@@ -1410,6 +1440,32 @@ impl Pill {
                         t.text,
                         right - tx + 1.0,
                     );
+                }
+                Cell::Mic => {
+                    let Some((s, off)) = cx.v.mic() else { continue };
+                    let (g, hue) = if off {
+                        (ic::MICROPHONE_SLASH, t.dim)
+                    } else {
+                        (ic::MICROPHONE, t.warn)
+                    };
+                    text(&p, lead, Align2::CENTER_CENTER, g, icon_fill(18.0), hue);
+                    // Sous la souris, le verbe : on sait ce que fera le clic avant de cliquer.
+                    for (s, k, c) in [
+                        (s.as_str(), 1.0 - h, if off { t.dim } else { t.text }),
+                        (mic_verb(off), h, t.accent),
+                    ] {
+                        if k > 0.01 {
+                            text_clip(
+                                &p,
+                                pos2(tx, y),
+                                Align2::LEFT_CENTER,
+                                s,
+                                semi(13.0),
+                                c.gamma_multiply(k),
+                                right - tx + 1.0,
+                            );
+                        }
+                    }
                 }
                 Cell::Agent => {
                     let Some(s) = self.seen.say(cx.v) else {
@@ -1678,6 +1734,7 @@ fn trim(v: &mut Vec<(Cell, f32)>, room: f32) {
         Cell::Media,
         Cell::Live,
         Cell::Phone,
+        Cell::Mic,
         Cell::Timer,
         Cell::Clock,
     ] {
@@ -1727,11 +1784,19 @@ fn cells(p: &Painter, cx: &Look, seen: &agents::Seen) -> Vec<(Cell, f32)> {
             12.0 + 18.0 + 8.0 + width(p, &alert_text(a), semi(13.0)) + 16.0,
         ))
     }
-    if let Some((_, s)) = cx.v.live() {
+    if let Some(s) = live_words(cx.v) {
         v.push((
             Cell::Live,
-            12.0 + 18.0 + 8.0 + width(p, &s, semi(13.0)).min(130.0) + 16.0,
+            if s.is_empty() {
+                42.0
+            } else {
+                12.0 + 18.0 + 8.0 + width(p, &s, semi(13.0)).min(130.0) + 16.0
+            },
         ))
+    }
+    if let Some((s, off)) = cx.v.mic() {
+        let w = width(p, &s, semi(13.0)).max(width(p, mic_verb(off), semi(13.0)));
+        v.push((Cell::Mic, 12.0 + 18.0 + 8.0 + w.min(150.0) + 16.0))
     }
     let agent = seen.say(cx.v);
     if let Some(s) = &agent {

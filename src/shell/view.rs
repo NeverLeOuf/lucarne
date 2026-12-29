@@ -1,6 +1,13 @@
 //! Ce que l'instantané permet de dire : applications de la barre, sons, bureaux, réseau. Rien ici ne dessine ni n'agit.
 use super::*;
 
+/// « Micro : Discord ». PipeWire ouvre la caméra pour le compte d'une autre application : son nom n'apprend rien.
+fn used(what: &str, by: &[String]) -> String {
+    match by.iter().find(|n| *n != "pipewire") {
+        Some(n) => format!("{what} : {n}"),
+        None => format!("{what} en service"),
+    }
+}
 impl View {
     pub fn bar_h(&self) -> f32 {
         self.cfg.bar_h()
@@ -202,19 +209,21 @@ impl View {
             (ic::MONITOR, "Écran partagé", &s.seen_by)
         } else if !s.cam_by.is_empty() {
             (ic::VIDEO_CAMERA, "Caméra", &s.cam_by)
-        } else if !s.mic_by.is_empty() && !s.mic_muted {
-            (ic::MICROPHONE, "Micro", &s.mic_by)
         } else {
             return None;
         };
-        // PipeWire ouvre la caméra pour le compte d'une autre application : son nom n'apprend rien.
-        Some((
-            g,
-            match by.iter().find(|n| *n != "pipewire") {
-                Some(n) => format!("{what} : {n}"),
-                None => format!("{what} en service"),
-            },
-        ))
+        Some((g, used(what, by)))
+    }
+    /// Une application écoute le micro : ce que son compartiment en dit, et s'il est coupé.
+    pub fn mic(&self) -> Option<(String, bool)> {
+        let s = &self.st;
+        (!s.mic_by.is_empty()).then(|| {
+            if s.mic_muted {
+                ("Micro coupé".into(), true)
+            } else {
+                (used("Micro", &s.mic_by), false)
+            }
+        })
     }
     pub fn soon(&self, now: DateTime<Local>) -> Option<(&Event, i64)> {
         self.events

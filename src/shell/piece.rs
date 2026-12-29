@@ -198,12 +198,16 @@ impl Look<'_> {
     }
     /// Tirer une ligne emporte ses fichiers vers une autre application. Le clic simple garde son sens.
     pub fn carry(&self, ui: &Ui, resp: &Response, files: &[std::path::PathBuf]) {
+        self.carry_from(ui, resp.interact_rect, files)
+    }
+    /// La même chose, d'un endroit dont le clic appartient à une liste. Un geste de moins de huit points reste un clic.
+    pub fn carry_from(&self, ui: &Ui, from: Rect, files: &[std::path::PathBuf]) {
         let far = ui.input(|i| {
             i.pointer.primary_down()
                 && i.pointer
                     .press_origin()
                     .zip(i.pointer.latest_pos())
-                    .is_some_and(|(a, b)| resp.interact_rect.contains(a) && a.distance(b) > 8.0)
+                    .is_some_and(|(a, b)| from.contains(a) && a.distance(b) > 8.0)
         });
         // Passé le seuil d'un clic, egui ne dit plus sur quoi on appuie : seul le point d'appui compte.
         if far && !files.is_empty() {
