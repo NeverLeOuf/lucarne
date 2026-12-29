@@ -354,6 +354,17 @@ impl Media {
                 })
     }
 
+    /// Un navigateur (Chromium et ses cousins) annonce une durée sans fin : c'est un flux, donc un direct, même si aucune
+    /// fenêtre ne le nomme. Un lecteur de films bâti sur Chromium porte le même nom ; sa fenêtre, non.
+    pub fn endless(&self, windows: &[Win]) -> bool {
+        let pid = self.player.rsplit_once(".instance").map(|x| x.1);
+        self.len > 1e12
+            && pid.is_some_and(|p| {
+                windows
+                    .iter()
+                    .any(|w| gecko(&w.app) == Some(false) && w.pid.to_string() == p)
+            })
+    }
     /// Une fenêtre du navigateur montre ce direct sur Twitch : elle sera bientôt sur un autre onglet, autant s'en souvenir.
     pub fn on_twitch(&self, windows: &[Win]) -> bool {
         let k = gecko(&self.player);
@@ -380,7 +391,7 @@ impl Media {
             .then_some(self.len)
     }
 }
-pub const STUCK: &str = "Rouvre l'onglet Twitch : le direct repartira tout seul";
+pub const STUCK: &str = "Rouvre l'onglet du direct : il repartira tout seul";
 /// Lecture ou pause, telle que demandée d'un clic. Un direct qui reprend dit « lecture », retombe en pause le temps de se
 /// reconnecter, puis repart : montrer ces à-coups ferait cliquer une seconde fois, et l'arrêterait pour de bon.
 #[derive(Clone, Debug)]
@@ -911,10 +922,15 @@ impl Data {
         w.held = None;
         if age >= Wish::GIVE_UP {
             if w.play {
-                self.toast = Some((
-                    "La lecture n'a pas repris. Relance-la depuis sa fenêtre.".into(),
-                    now,
-                ))
+                // Un direct qui retombe toujours en pause attend son onglet, comme Twitch : on s'en souvient.
+                let live = self.aired.as_ref().is_some_and(|a| m.same_live(a));
+                self.twitch |= live;
+                let say = if live {
+                    STUCK
+                } else {
+                    "La lecture n'a pas repris. Relance-la depuis sa fenêtre."
+                };
+                self.toast = Some((say.into(), now))
             }
             (self.wish, self.waking) = (None, false);
             return None;
@@ -939,7 +955,7 @@ impl Data {
         self.waking &= (self.wish.as_ref()).is_some_and(|w| w.of.player == m.player);
         let same = self.aired.as_ref().is_some_and(|a| m.same_live(a));
         let twitch = m.on_twitch(&self.windows);
-        if twitch || m.is_live() {
+        if twitch || m.is_live() || m.endless(&self.windows) {
             self.twitch = twitch || same && self.twitch;
             if self.aired.as_ref() != Some(m) {
                 self.aired = Some(m.clone())

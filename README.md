@@ -262,7 +262,7 @@ L'encoche garde ce qui se passe maintenant et ses trois onglets.
 - Menus des applications (Façon Mac) : KDE et Qt surtout ; les autres ne montrent que leur nom, qui ouvre leurs fenêtres. Il faut relancer les applications déjà ouvertes.
 - Images glissées depuis Discord : essayées avec un serveur local, pas encore à la souris depuis Discord. Une image privée d'un site où il faut être connecté peut être refusée.
 - Îlots flottants : ils remplacent la « Barre unique », et qui l'avait choisie y passe d'office. Les titres des fenêtres se voient au survol, les chiffres du PC dans le Moniteur. L'anneau se met à jour toutes les dix secondes.
-- « LIVE » : reconnu à l'adresse (Twitch, Kick…), au lecteur (radio) ou aux mots du titre. Twitch dans un navigateur se reconnaît au titre de sa fenêtre : une fois vu, le direct est retenu même onglet derrière, mais pas si Lucarne démarre alors que l'onglet est déjà caché. Un direct que rien n'annonce s'affiche comme un morceau sans durée.
+- « LIVE » : reconnu à l'adresse (Twitch, Kick…), au lecteur (radio) ou aux mots du titre. Twitch dans un navigateur se reconnaît au titre de sa fenêtre : une fois vu, le direct est retenu même onglet derrière. Si Lucarne démarre alors que l'onglet est déjà caché, elle le reconnaît sous Linux à sa durée sans fin (essayé dans un Helium), pas sous Windows. Un direct que rien n'annonce s'affiche comme un morceau sans durée.
 - AppImage : 64 bits, glibc 2.35 au moins (Ubuntu 22.04, Debian 12, Fedora 36 et après).
 - Windows : l'ouverture et le setup sont essayés chez GitHub, jamais sur un vrai PC. Il faut OpenGL. Pas de luminosité, ni d'aperçu des fenêtres ; une seule barre, sur l'écran
   principal ; notifications soumises à l'accord de Windows.

@@ -5157,6 +5157,18 @@ mod essais {
         b.s.get().media = Some(song("On passe à autre chose", "Sardoche", 0.0));
         b.images(5, vec![]);
         assert!(b.shell.v.live);
+        // Lucarne relancée alors que l'onglet est déjà derrière : une durée sans fin, dans un vrai navigateur, suffit.
+        {
+            let mut d = b.s.get();
+            (d.aired, d.twitch) = (None, false);
+            d.media = Some(song("Ranked du soir", "Sardoche", i64::MAX as f64 / 1e6));
+            d.windows[0].pid = 41;
+        }
+        b.images(5, vec![]);
+        assert!(!b.shell.v.live, "un autre programme bâti sur Chromium");
+        b.s.get().windows[0].pid = 42;
+        b.images(5, vec![]);
+        assert!(b.shell.v.live);
         // Un morceau ensuite : tout revient.
         b.s.get().media = Some(song("Clair de lune", "Debussy", 300.0));
         b.images(5, vec![]);
