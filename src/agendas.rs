@@ -1630,10 +1630,12 @@ impl Outbox {
                 Some(a) => {
                     let r = match self.door(a) {
                         Ok(c) => c.delete(&g.href, g.once).map_err(|x| {
-                            if x == Fault::Password {
+                            // Refusé pour le mot de passe : la demande attend le nouveau, comme une création.
+                            let key = x == Fault::Password;
+                            if key {
                                 self.doors.remove(a);
                             }
-                            (x.passing(), x.say(a.who))
+                            (key || x.passing(), x.say(a.who))
                         }),
                         Err(m) => Err((true, m)),
                     };
@@ -1682,10 +1684,11 @@ impl Outbox {
                         };
                         c.change(&x.href, &x.title, (!same).then_some(when))
                             .map_err(|f| {
-                                if f == Fault::Password {
+                                let key = f == Fault::Password;
+                                if key {
                                     self.doors.remove(a);
                                 }
-                                (f.passing(), f.say(a.who))
+                                (key || f.passing(), f.say(a.who))
                             })
                     }
                     Err(m) => Err((true, m)),
@@ -2481,6 +2484,81 @@ mod tests {
         assert!(o.waits, "il repartira");
         assert!(o.doors.is_empty(), "avec le nouveau mot de passe");
         assert!(d.toast.as_ref().is_some_and(|t| t.0.contains("Piscine")));
+    }
+    /// Mot de passe changé chez Apple : une suppression ou un changement demandés entre-temps attendent aussi.
+    #[test]
+    fn refus_garde_tout() {
+        for edit in [false, true] {
+            let srv = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let url = format!("http://{}/essai/perso/", srv.local_addr().unwrap());
+            let href = format!("{url}a.ics");
+            let t = std::thread::spawn(move || {
+                let (mut c, _) = srv.accept().unwrap();
+                crate::caldav::heard(&mut c);
+                write!(
+                    c,
+                    "HTTP/1.1 401 Non\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                )
+                .unwrap()
+            });
+            let s = Shared::demo();
+            let a = Account {
+                who: Who::Apple,
+                user: "essai".into(),
+            };
+            let f = Feed {
+                url,
+                on: true,
+                account: Some(a.clone()),
+                write: true,
+                ..Default::default()
+            };
+            let was = Event {
+                title: "Piscine".into(),
+                at: Local::now() + chrono::Duration::hours(3),
+                href: href.clone(),
+                ..Default::default()
+            };
+            {
+                let mut d = s.get();
+                d.store.events.clear();
+                (d.store.gone, d.store.edits) = (vec![], vec![]);
+                (d.toast, d.feeds) = (None, vec![f.clone()]);
+                let hold = Instant::now();
+                if edit {
+                    d.store.edits.push(Edit {
+                        feed: f.key(),
+                        href,
+                        title: "Piscine à deux".into(),
+                        at: was.at,
+                        end: None,
+                        all_day: false,
+                        was,
+                        hold,
+                    })
+                } else {
+                    d.store.gone.push(Gone {
+                        feed: f.key(),
+                        href,
+                        title: was.title,
+                        once: None,
+                        quiet: false,
+                        hold,
+                    })
+                }
+            }
+            let mut o = Outbox::default();
+            o.doors
+                .insert(a.clone(), (Instant::now(), Arc::new(Client::essai("faux"))));
+            let mut l = [live(f.key())];
+            o.run(&s, &[f], 1, &mut l);
+            t.join().unwrap();
+            let d = s.get();
+            assert_eq!(d.store.gone.len() + d.store.edits.len(), 1, "{edit}");
+            assert!(o.waits && o.doors.is_empty(), "{edit} : il repartira");
+            let said = d.toast.as_ref().map_or("", |t| t.0.as_str());
+            assert!(said.contains("plus tard"), "{edit} : {said}");
+        }
     }
     #[test]
     #[ignore = "demande un serveur jetable : packaging/essai-agenda.sh"]

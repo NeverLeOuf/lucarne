@@ -688,6 +688,47 @@ fn trouble(was: bool, ram: f32, temp: Option<f32>) -> Option<(&'static str, f32)
         .map(|t| ("Processeur", t))
 }
 
+/// Les programmes qui travaillent le plus. Leur liste complète pèse lourd : elle part dès que personne ne regarde.
+#[derive(Default)]
+struct Table(Option<sysinfo::System>);
+impl Table {
+    fn read(&mut self, seen: bool) -> Vec<(String, f32, u64)> {
+        use sysinfo::*;
+        if !seen {
+            self.0 = None;
+            return vec![];
+        }
+        if self.0.is_none() {
+            self.0 = System::new().ok()
+        }
+        let Some(sy) = &mut self.0 else {
+            return vec![];
+        };
+        sy.refresh_cpu_usage();
+        sy.refresh_processes_specifics(
+            ProcessesToUpdate::All,
+            true,
+            ProcessRefreshKind::nothing()
+                .with_cpu()
+                .with_memory()
+                .without_tasks(),
+        );
+        let cores = sy.cpus().len().max(1) as f32;
+        let mut procs: HashMap<String, (f32, u64)> = HashMap::new();
+        for p in sy.processes().values() {
+            let e = procs
+                .entry(p.name().to_string_lossy().into_owned())
+                .or_default();
+            e.0 += p.cpu_usage() / cores;
+            e.1 += p.memory();
+        }
+        let mut list: Vec<_> = procs.into_iter().map(|(k, (c, m))| (k, c, m)).collect();
+        list.sort_by(|a, b| b.1.total_cmp(&a.1).then(b.2.cmp(&a.2)));
+        list.truncate(6);
+        list
+    }
+}
+
 fn stats(s: &S) {
     use sysinfo::*;
     let (Ok(mut sy), Ok(mut nets), Ok(mut disks)) = (
@@ -699,6 +740,7 @@ fn stats(s: &S) {
     };
     let mut comps = Components::new_with_refreshed_list().ok();
     let mut gpu = crate::sys::probe::Gpu::default();
+    let mut table = Table::default();
     const CPU: [&str; 4] = ["Tctl", "Package", "CPU", "Tdie"];
     let (mut last, mut disk_at, mut temp_at) = (Instant::now(), None::<Instant>, None::<Instant>);
     let (mut level, mut fresh, mut hot) = (1u8, true, 0u8);
@@ -716,6 +758,10 @@ fn stats(s: &S) {
         fresh = want == 2 && level != 2;
         let left = level == 2 && want != 2;
         level = want;
+        let list = table.read(level == 2);
+        if left {
+            tidy()
+        }
         sy.refresh_cpu_usage();
         sy.refresh_memory();
         let due = |t: &mut Option<Instant>, secs: u64| {
@@ -764,14 +810,6 @@ fn stats(s: &S) {
                 (st.alert, st.effort) = (alert, effort);
                 c
             });
-            if left {
-                sy.refresh_processes_specifics(
-                    ProcessesToUpdate::Some(&[]),
-                    true,
-                    ProcessRefreshKind::nothing(),
-                );
-                tidy()
-            }
             continue;
         }
         nets.refresh(true);
@@ -786,28 +824,6 @@ fn stats(s: &S) {
             .fold((0, 0), |a, (_, d)| {
                 (a.0 + d.received(), a.1 + d.transmitted())
             });
-        let mut list: Vec<(String, f32, u64)> = vec![];
-        if level == 2 {
-            sy.refresh_processes_specifics(
-                ProcessesToUpdate::All,
-                true,
-                ProcessRefreshKind::nothing()
-                    .with_cpu()
-                    .with_memory()
-                    .without_tasks(),
-            );
-            let mut procs: HashMap<String, (f32, u64)> = HashMap::new();
-            for p in sy.processes().values() {
-                let e = procs
-                    .entry(p.name().to_string_lossy().into_owned())
-                    .or_default();
-                e.0 += p.cpu_usage() / sy.cpus().len().max(1) as f32;
-                e.1 += p.memory();
-            }
-            list.extend(procs.into_iter().map(|(k, (c, m))| (k, c, m)));
-            list.sort_by(|a, b| b.1.total_cmp(&a.1).then(b.2.cmp(&a.2)));
-            list.truncate(6);
-        }
         let gpu_busy = gpu.read().map(|g| g.busy);
         s.update(|d| {
             let st = &mut d.stats;
@@ -848,9 +864,6 @@ fn stats(s: &S) {
             st.alert = alert;
             new_alert || level == 2 || d.cfg.single() && moved
         });
-        if left {
-            tidy()
-        }
     }
 }
 
@@ -1829,6 +1842,23 @@ pub fn unescape(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// Les programmes sont mesurés tant qu'on regarde ; ensuite, leur liste ne reste pas en mémoire.
+    #[test]
+    fn programmes_le_temps_d_un_regard() {
+        let mut t = Table::default();
+        t.read(true);
+        // Deux mesures font une durée ; ce test travaille entre elles.
+        let at = Instant::now();
+        while at.elapsed() < Duration::from_millis(600) {
+            std::hint::black_box(at);
+        }
+        let l = t.read(true);
+        assert!(!l.is_empty() && l.len() <= 6);
+        assert!(l[0].1 > 0.0, "au moins ce test travaille");
+        assert!(l.windows(2).all(|w| w[0].1 >= w[1].1));
+        assert!(t.0.as_ref().is_some_and(|s| !s.processes().is_empty()));
+        assert!(t.read(false).is_empty() && t.0.is_none());
+    }
     /// Le dernier devant, une seule fois chacun, sans ce qui a disparu.
     #[test]
     fn recents_reunis() {
