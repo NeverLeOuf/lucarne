@@ -231,7 +231,7 @@ L'encoche garde ce qui se passe maintenant et ses trois onglets.
 
 ## Limites connues
 
-**0.33.1** (au repos, la barre dort) : pas encore publiée. Sous Linux, une dizaine de fois moins de réveils inutiles : la lumière de nuit, le réseau et les applications installées préviennent, au lieu d'être relus sans cesse.
+**0.33.1** (au repos, la barre dort) : pas encore publiée, installée sur un PC KDE. Sous Linux, trois fois moins de réveils du processeur (14 à 4,6 par seconde) : la lumière de nuit, le réseau et les applications installées préviennent, au lieu d'être relus sans cesse.
 Batterie et luminosité d'un portable : toujours relues toutes les quatre secondes. Windows : rien ne change.
 
 **0.33.0** (micro d'un clic, copies à tirer ou par leur chiffre) : publiée, pas encore utilisée au quotidien. Un petit écran montre sept copies au lieu de neuf. Le micro coupé l'est pour toutes les applications ; Discord garde son propre bouton, sans lien avec celui-ci.
