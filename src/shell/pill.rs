@@ -813,11 +813,7 @@ impl Island for Pill {
                     Some(Cell::Alert) => cx.ask(Ask::Hub(hub::CONTROLS)),
                     Some(Cell::Timer) => cx.ask(Ask::Hub(hub::DAY)),
                     Some(Cell::Mic) => {
-                        // L'icône répond tout de suite ; le service corrigera si le système refuse.
-                        cx.s.update(|d| {
-                            d.status.mic_muted ^= true;
-                            true
-                        });
+                        // Rien d'anticipé : « Micro coupé » ne s'écrit qu'une fois le micro vraiment coupé.
                         cx.s.act(Action::MicMute)
                     }
                     Some(Cell::Controls | Cell::Live) => cx.ask(Ask::Hub(hub::CONTROLS)),

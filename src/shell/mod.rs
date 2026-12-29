@@ -6230,7 +6230,12 @@ mod essais {
         let m = find(&mut b).expect("le micro se vise");
         for off in [true, false] {
             b.clic(m);
-            assert_eq!(b.s.get().status.mic_muted, off);
+            assert_eq!(
+                b.s.get().status.mic_muted,
+                !off,
+                "le système n'a rien confirmé"
+            );
+            b.s.get().status.mic_muted = off;
             assert_eq!(
                 rx.try_iter()
                     .filter(|a| matches!(a, Action::MicMute))
