@@ -469,6 +469,9 @@ mod tests {
     /// Une vraie icône posée par Windows, reçue puis transmise.
     #[test]
     fn icone_recue() {
+        let _t = super::super::win::TURN
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         let _ = STATE.set(Shared::demo());
         let s = STATE.get().unwrap();
         // Le suivi des fenêtres, lancé par l'autre essai, lit le même réglage.
@@ -553,5 +556,18 @@ mod tests {
             }),
             "la vraie barre reprend sa place"
         );
+        // Éteint puis rallumé aussitôt : la zone revient toujours, et se ferme toujours.
+        for i in 0..20 {
+            for on in [true, false, true] {
+                tend(on);
+                std::thread::sleep(Duration::from_millis(i % 4));
+            }
+            assert!(wait(&|| MINE.load(Relaxed) != 0), "rallumée, tour {i}");
+            tend(false);
+            assert!(
+                wait(&|| MINE.load(Relaxed) == 0 && !RUN.load(Relaxed)),
+                "éteinte, tour {i}"
+            );
+        }
     }
 }

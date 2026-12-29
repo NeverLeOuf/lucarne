@@ -2268,9 +2268,53 @@ pub fn autostart(set: Option<bool>) -> Result<bool, String> {
     }
 }
 
+/// Le presse-papiers, le clavier et la barre des tâches sont uniques : ces essais passent chacun leur tour.
+#[cfg(test)]
+pub(super) static TURN: Mutex<()> = Mutex::new(());
 #[cfg(test)]
 mod essais {
     use super::*;
+    fn turn() -> std::sync::MutexGuard<'static, ()> {
+        TURN.lock().unwrap_or_else(|e| e.into_inner())
+    }
+    /// Les services qui écoutent Windows, une seule fois pour tous les essais.
+    fn listen() -> &'static S {
+        static ONCE: std::sync::Once = std::sync::Once::new();
+        let s = state();
+        s.get().cfg.clipboard = true;
+        ONCE.call_once(|| {
+            for f in [win_loop as fn(&S), clip_loop] {
+                std::thread::spawn(move || f(s));
+            }
+            std::thread::spawn(keys);
+            std::thread::sleep(Duration::from_millis(700));
+        });
+        s
+    }
+    /// Laisse passer un moment, en répondant à Windows.
+    fn rest(ms: u64) {
+        let t = Instant::now();
+        wait(|| t.elapsed() > Duration::from_millis(ms));
+    }
+    fn plain(class: PCWSTR, w: i32, h: i32) -> HWND {
+        unsafe {
+            CreateWindowExW(
+                WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+                class,
+                w!(""),
+                WS_POPUP,
+                10,
+                10,
+                w,
+                h,
+                None,
+                None,
+                None,
+                None,
+            )
+            .unwrap()
+        }
+    }
     /// Attend, en répondant à Windows : lire le titre d'une fenêtre de ce programme passe par le fil qui l'a créée.
     fn wait(f: impl Fn() -> bool) -> bool {
         (0..100).any(|_| {
@@ -2323,14 +2367,8 @@ mod essais {
     /// Le vrai Windows sonne : presse-papiers, souris au bord, fenêtre ouverte.
     #[test]
     fn windows_previent() {
-        let s = state();
-        s.get().cfg.clipboard = true;
-        for f in [win_loop as fn(&S), clip_loop] {
-            let s = s.clone();
-            std::thread::spawn(move || f(&s));
-        }
-        std::thread::spawn(keys);
-        std::thread::sleep(Duration::from_millis(700));
+        let _t = turn();
+        let s = listen();
         copy("texte d'essai").unwrap();
         assert!(
             wait(|| {
@@ -2379,6 +2417,211 @@ mod essais {
                 });
                 assert!(seen, "souris à {y}");
             }
+        }
+    }
+    /// Copie un texte comme le fait un autre programme, avec les marques qu'il y ajoute, d'un seul tenant.
+    fn copy_as(owner: HWND, t: &str, marks: &[(PCWSTR, u32)]) {
+        use windows::Win32::System::Memory::*;
+        let put = |f: u32, b: &[u8]| unsafe {
+            let g = GlobalAlloc(GMEM_MOVEABLE, b.len()).unwrap();
+            let p = GlobalLock(g).cast::<u8>();
+            assert!(!p.is_null());
+            std::ptr::copy_nonoverlapping(b.as_ptr(), p, b.len());
+            let _ = GlobalUnlock(g);
+            SetClipboardData(f, Some(HANDLE(g.0))).unwrap();
+        };
+        assert!(
+            wait(|| unsafe { OpenClipboard(Some(owner)) }.is_ok()),
+            "presse-papiers libre"
+        );
+        unsafe { EmptyClipboard() }.unwrap();
+        let text: Vec<u8> = t
+            .encode_utf16()
+            .chain([0])
+            .flat_map(u16::to_le_bytes)
+            .collect();
+        put(13, &text); // CF_UNICODETEXT
+        for (name, v) in marks {
+            put(unsafe { RegisterClipboardFormatW(*name) }, &v.to_le_bytes())
+        }
+        unsafe { CloseClipboard() }.unwrap();
+    }
+    /// Un coffre de mots de passe marque sa copie : elle n'entre jamais dans l'historique.
+    #[test]
+    fn mots_de_passe_jamais_retenus() {
+        let _t = turn();
+        let s = listen();
+        let h = plain(w!("STATIC"), 1, 1);
+        let kept = |t: &str| s.get().clips.iter().any(|c| c.as_text() == Some(t));
+        let history = w!("CanIncludeInClipboardHistory");
+        // La même copie, sans refus : sans ce témoin, un essai muet passerait pour réussi.
+        for (t, marks) in [
+            ("témoin sans marque", &[][..]),
+            ("témoin accepté", &[(history, 1)][..]),
+        ] {
+            copy_as(h, t, marks);
+            assert!(wait(|| kept(t)), "{t}");
+        }
+        for (t, mark) in [
+            ("faux secret 1", (history, 0)),
+            (
+                "faux secret 2",
+                (w!("ExcludeClipboardContentFromMonitorProcessing"), 0),
+            ),
+            ("faux secret 3", (w!("Clipboard Viewer Ignore"), 1)),
+        ] {
+            copy_as(h, t, &[mark]);
+            rest(500);
+            assert!(!kept(t), "{t} retenu");
+        }
+        copy_secret("faux secret 4").unwrap();
+        rest(500);
+        assert!(!kept("faux secret 4"), "copie de Lucarne retenue");
+        copy("témoin final").unwrap();
+        assert!(wait(|| kept("témoin final")), "l'écoute vit encore");
+        assert!(
+            !s.get()
+                .clips
+                .iter()
+                .any(|c| { c.as_text().is_some_and(|t| t.starts_with("faux secret")) })
+        );
+        unsafe {
+            let _ = DestroyWindow(h);
+        }
+    }
+    /// Verrouiller avec Win+L avale le relâchement de la touche : les frappes suivantes ne sont pas prises pour des Win+…
+    #[test]
+    fn touche_win_jamais_coincee() {
+        let _t = turn();
+        let s = state();
+        s.get().cfg.clipboard = true;
+        s.get().cmds.clear();
+        let held = || unsafe { GetAsyncKeyState(VK_LWIN.0 as i32) } < 0;
+        let press = |down: bool| {
+            let i = INPUT {
+                r#type: INPUT_KEYBOARD,
+                Anonymous: INPUT_0 {
+                    ki: KEYBDINPUT {
+                        wVk: VK_LWIN,
+                        dwFlags: if down {
+                            KEYBD_EVENT_FLAGS(0)
+                        } else {
+                            KEYEVENTF_KEYUP
+                        },
+                        ..Default::default()
+                    },
+                },
+            };
+            if !down {
+                mask() // le menu Démarrer reste fermé
+            }
+            unsafe { SendInput(&[i], size_of::<INPUT>() as i32) };
+            assert!(wait(|| held() == down), "touche Win simulée");
+        };
+        // Vrai si la frappe est gardée par Lucarne.
+        let key = |k: VIRTUAL_KEY, down: bool| {
+            let e = KBDLLHOOKSTRUCT {
+                vkCode: k.0 as u32,
+                ..Default::default()
+            };
+            let m = if down { WM_KEYDOWN } else { WM_KEYUP };
+            unsafe {
+                hook(
+                    HC_ACTION as i32,
+                    WPARAM(m as usize),
+                    LPARAM(&raw const e as isize),
+                )
+            }
+            .0 == 1
+        };
+        let got = || std::mem::take(&mut s.get().cmds);
+        assert!(!held(), "aucune touche tenue au départ");
+
+        key(VK_LWIN, true);
+        key(VK_LWIN, false);
+        assert_eq!(got(), [Cmd::Launcher], "Win seule");
+
+        key(VK_LWIN, true);
+        press(true);
+        assert!(key(VK_V, true), "Win+V gardé");
+        press(false);
+        key(VK_LWIN, false);
+        assert_eq!(got(), [Cmd::Clip], "Win+V, sans ouvrir le lanceur");
+
+        // Win+L, puis plus rien : le relâchement est perdu.
+        let lock = || {
+            key(VK_LWIN, true);
+            press(true);
+            key(VIRTUAL_KEY(0x4C), true);
+            press(false);
+        };
+        lock();
+        assert!(!key(VK_V, true), "un simple v s'écrit");
+        assert_eq!(got(), [], "un simple v n'ouvre rien");
+        lock();
+        key(VK_LWIN, true);
+        key(VK_LWIN, false);
+        assert_eq!(
+            got(),
+            [Cmd::Launcher],
+            "premier appui après le verrouillage"
+        );
+    }
+    /// La bulle de volume s'efface une fois ; la même fenêtre, grande pour Alt+Tab, n'est jamais touchée.
+    #[test]
+    fn bulle_de_volume_sans_toucher_alt_tab() {
+        let _t = turn();
+        let s = state();
+        let class = w!("XamlExplorerHostIslandWindow");
+        unsafe extern "system" fn blank(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+            unsafe { DefWindowProcW(h, m, w, l) }
+        }
+        unsafe {
+            RegisterClassW(&WNDCLASSW {
+                lpfnWndProc: Some(blank),
+                hInstance: GetModuleHandleW(None).unwrap().into(),
+                lpszClassName: class,
+                ..Default::default()
+            });
+        }
+        let (sw, sh) = unsafe { (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)) };
+        let (small, big) = (plain(class, sw / 6, sh / 12), plain(class, sw / 2, sh / 2));
+        let show = |h| unsafe {
+            let _ = ShowWindow(h, SW_SHOWNA);
+        };
+        let seen = |h| unsafe { IsWindowVisible(h) }.as_bool();
+        s.get().cfg.hide_taskbar = true;
+
+        show(small);
+        BUBBLE.shown(small);
+        rest(200);
+        assert!(seen(small), "sans changement de volume, on n'y touche pas");
+        rest(500);
+        BUBBLE.volume();
+        BUBBLE.shown(small);
+        assert!(wait(|| !seen(small)), "le volume d'abord");
+
+        rest(500);
+        show(small);
+        BUBBLE.shown(small);
+        BUBBLE.volume();
+        assert!(wait(|| !seen(small)), "la bulle d'abord");
+        show(small);
+        BUBBLE.volume();
+        rest(300);
+        assert!(seen(small), "une bulle déjà effacée ne se retouche pas");
+
+        show(big);
+        BUBBLE.shown(big);
+        BUBBLE.volume();
+        rest(300);
+        assert!(seen(big), "Alt+Tab reste");
+
+        s.get().cfg.hide_taskbar = false;
+        taskbar(false);
+        unsafe {
+            let _ = DestroyWindow(small);
+            let _ = DestroyWindow(big);
         }
     }
     /// Écoute ce qui sort du PC. Un ordinateur sans carte son le dit, sans tomber.

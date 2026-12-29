@@ -391,6 +391,8 @@ mod tests {
     fn envoi_a_windows() {
         let mut p = Page::new(None, [3841, 2160]).unwrap();
         p.show(None).unwrap();
+        // Sans cette marque, Windows y voit un jeu en plein écran et coupe les notifications.
+        assert!(!unsafe { GetPropW(p.win, w!("NonRudeHWND")) }.is_invalid());
         let t = std::time::Instant::now();
         for i in 0..20 {
             unsafe { *p.bits.add(i * 4 + 3) = 200 }
