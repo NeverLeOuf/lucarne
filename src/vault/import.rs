@@ -571,6 +571,10 @@ mod tests {
     use super::*;
     /// Deux comptes et un code à compteur, encodés à la main comme le fait Google Authenticator.
     fn export() -> String {
+        export_part(1)
+    }
+    /// L'une des deux images d'un même export.
+    fn export_part(i: u8) -> String {
         fn field(n: u8, b: &[u8]) -> Vec<u8> {
             [&[n << 3 | 2, b.len() as u8][..], b].concat()
         }
@@ -601,7 +605,7 @@ mod tests {
         ] {
             b.extend(field(1, &x))
         }
-        b.extend([0x10, 1, 0x18, 2, 0x20, 1, 0x28, 42]);
+        b.extend([0x10, 1, 0x18, 2, 0x20, i, 0x28, 42]);
         const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
         let mut s = String::from("otpauth-migration://offline?data=");
         for c in b.chunks(3) {
@@ -621,6 +625,24 @@ mod tests {
             }
         }
         s
+    }
+    /// Déposé entier, un export en deux images n'attend plus de suite. À moitié, il la demande encore.
+    #[test]
+    fn export_en_deux_images() {
+        let f = [0, 1].map(|i| {
+            let p =
+                std::env::temp_dir().join(format!("lucarne-2fa-{i}-{}.txt", std::process::id()));
+            std::fs::write(&p, export_part(i)).unwrap();
+            p
+        });
+        let part = |v: &[PathBuf]| files(v).unwrap().part;
+        assert!(part(&f[..1]).is_some());
+        assert!(
+            part(&[f[0].clone(), f[0].clone()]).is_some(),
+            "deux fois la même"
+        );
+        assert_eq!(part(&f), None);
+        f.iter().for_each(|p| std::fs::remove_file(p).unwrap());
     }
     #[test]
     fn export_de_google() {

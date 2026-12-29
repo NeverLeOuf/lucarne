@@ -406,6 +406,11 @@ pub fn run(s: S) -> Result<(), String> {
         r => r,
     }
 }
+/// Jusqu'à quand attendre l'accord du compositeur pour dessiner. Rien : c'est assez attendu, on dessine sans lui.
+fn patience(drawn: Instant, hurry: Instant, now: Instant) -> Option<Instant> {
+    let late = drawn + Duration::from_millis(if now < hurry { 50 } else { 500 });
+    (late > now).then_some(late)
+}
 fn turn(h: &mut Host, el: &mut EventLoop<Host>, qh: &QueueHandle<Host>) -> Result<(), String> {
     while !h.exit {
         if h.sync.is_some_and(|t| t <= Instant::now()) {
@@ -445,12 +450,9 @@ fn turn(h: &mut Host, el: &mut EventLoop<Host>, qh: &QueueHandle<Host>) -> Resul
                 if orders.0 || !b.events.is_empty() {
                     b.hurry = Instant::now() + Duration::from_secs(1)
                 }
-                let late = b.drawn
-                    + Duration::from_millis(if Instant::now() < b.hurry { 50 } else { 500 });
-                if late <= Instant::now() {
-                    b.waiting = false
-                } else {
-                    b.next = Some(b.next.map_or(late, |n| n.min(late)))
+                match patience(b.drawn, b.hurry, Instant::now()) {
+                    None => b.waiting = false,
+                    Some(late) => b.next = Some(b.next.map_or(late, |n| n.min(late))),
                 }
             }
             if b.dirty && !b.waiting && (b.fresh || b.window.is_some()) {
@@ -1604,3 +1606,18 @@ impl ProvidesRegistryState for Host {
 }
 delegate_registry!(Host);
 smithay_client_toolkit::delegate_dispatch2!(Host);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    /// KWin n'accorde plus d'image à une barre couverte : elle se redessine quand même, vite si quelqu'un attend.
+    #[test]
+    fn jamais_figee() {
+        let t = Instant::now();
+        let ms = |n| t + Duration::from_millis(n);
+        assert_eq!(patience(t, t, ms(100)), Some(ms(500)));
+        assert_eq!(patience(t, t, ms(500)), None);
+        assert_eq!(patience(t, ms(1000), ms(20)), Some(ms(50)));
+        assert_eq!(patience(t, ms(1000), ms(50)), None);
+    }
+}

@@ -74,23 +74,37 @@ pub fn run(s: &S, what: ClipEntry, to: String) -> Result<(), String> {
             Some((w.app.clone(), w.active && !d.desktop))
         };
         while t0.elapsed() < Duration::from_millis(1500) {
-            let Some((name, active)) = app(&s) else { break };
-            if sys::paste::there(&to, active) {
-                std::thread::sleep(Duration::from_millis(40));
-                // Une autre fenêtre a pu passer devant entre-temps.
-                if !app(&s).is_some_and(|(_, active)| sys::paste::there(&to, active)) {
-                    break;
-                }
-                if sys::paste::press(&to, how(&name) == How::CtrlShiftV) {
-                    return;
-                }
-                break;
+            let done = aim(
+                || app(&s),
+                |active| sys::paste::there(&to, active),
+                |shift| sys::paste::press(&to, shift),
+            );
+            match done {
+                Some(true) => return,
+                Some(false) => break,
+                None => std::thread::sleep(Duration::from_millis(15)),
             }
-            std::thread::sleep(Duration::from_millis(15));
         }
         s.toast("Copié, prêt à coller")
     });
     Ok(())
+}
+/// Colle si la bonne fenêtre a le clavier. Rien : pas encore. Faux : il ne faut plus essayer.
+fn aim(
+    app: impl Fn() -> Option<(String, bool)>,
+    there: impl Fn(bool) -> bool,
+    press: impl Fn(bool) -> bool,
+) -> Option<bool> {
+    let Some((name, active)) = app() else {
+        return Some(false);
+    };
+    if !there(active) {
+        return None;
+    }
+    std::thread::sleep(Duration::from_millis(40));
+    // Une autre fenêtre a pu passer devant entre-temps.
+    let still = app().is_some_and(|(_, active)| there(active));
+    Some(still && press(how(&name) == How::CtrlShiftV))
 }
 
 #[cfg(test)]
@@ -126,5 +140,35 @@ mod tests {
         assert_eq!(t(true, ""), None, "aucune fenêtre devant");
         assert_eq!(t(true, "9"), None, "fermée depuis");
         assert_eq!(t(true, "2"), None, "terminal sans raccourci sûr");
+    }
+    /// Ce qui est copié ne part jamais dans une autre fenêtre que celle d'où l'on vient.
+    #[test]
+    fn jamais_dans_une_autre() {
+        use std::cell::{Cell, RefCell};
+        let play = |front: &[bool]| {
+            let (n, keys) = (Cell::new(0), RefCell::new(vec![]));
+            let r = aim(
+                || {
+                    let on = front.get(n.get()).copied();
+                    n.set(n.get() + 1);
+                    on.map(|on| ("konsole".into(), on))
+                },
+                |active| active,
+                |shift| {
+                    keys.borrow_mut().push(shift);
+                    true
+                },
+            );
+            (r, keys.into_inner())
+        };
+        assert_eq!(play(&[true, true]), (Some(true), vec![true]));
+        assert_eq!(play(&[false]), (None, vec![]), "pas encore devant");
+        assert_eq!(
+            play(&[true, false]),
+            (Some(false), vec![]),
+            "une autre est passée devant"
+        );
+        assert_eq!(play(&[true]), (Some(false), vec![]), "fermée entre-temps");
+        assert_eq!(play(&[]), (Some(false), vec![]));
     }
 }

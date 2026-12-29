@@ -247,6 +247,18 @@ pub struct Link {
     pub want: Option<(Want, Instant)>,
     pub turn: u64, // change à chaque essai : un vieil essai n'a plus rien à dire
 }
+impl Link {
+    /// Un essai commence. En cas de refus, un autre mot de passe copié est essayé à son tour : ce qu'on attend reste attendu.
+    fn begin(&mut self) -> u64 {
+        *self = Link {
+            busy: true,
+            turn: self.turn + 1,
+            want: self.want.take(),
+            ..Default::default()
+        };
+        self.turn
+    }
+}
 /// Ce qui vient d'arriver : une phrase, et les agendas en question.
 #[derive(Clone, Default, PartialEq, Debug)]
 pub struct Done {
@@ -892,17 +904,7 @@ pub fn connect(s: &S, who: Who, user: &str, key: &str) -> Result<(), String> {
             format!("Ce n'est pas un mot de passe pour application : {n} en donne un de 16 lettres, comme {like}")
         })?;
     }
-    let turn = {
-        let mut d = s.get();
-        d.link = Link {
-            busy: true,
-            turn: d.link.turn + 1,
-            // En cas de refus, un autre mot de passe copié est essayé à son tour.
-            want: d.link.want.take(),
-            ..Default::default()
-        };
-        d.link.turn
-    };
+    let turn = s.get().link.begin();
     let s = s.clone();
     spawn("agenda", move || {
         let live = || s.get().link.turn == turn;
@@ -2307,8 +2309,18 @@ mod tests {
         }
         let s = Shared::demo();
         assert!(connect(&s, Who::Apple, "lea", "abcd-efgh-ijkl-mnop").is_err());
+        // Même refusé, il sort de l'historique du presse-papiers.
+        s.get().clips = ["vrai mot de passe".into(), "autre".into()].into();
         assert!(connect(&s, Who::Apple, "lea@icloud.com", "vrai mot de passe").is_err());
         assert!(!s.get().link.busy, "rien n'est parti");
+        assert_eq!(s.get().clips, [ClipEntry::from("autre")]);
+        // Un refus d'Apple n'arrête pas l'écoute : la copie suivante sera essayée.
+        wait_for(&s, Some(Want::Key(Who::Apple, "lea@icloud.com".into())));
+        s.get().link.begin();
+        assert!(matches!(
+            s.get().link.want,
+            Some((Want::Key(Who::Apple, _), _))
+        ));
     }
     #[test]
     fn copier_suffit() {
@@ -2420,11 +2432,60 @@ mod tests {
         assert_eq!(s.get().store.events.len(), 2);
     }
     /// Contre un vrai serveur jetable : `packaging/essai-agenda.sh cargo test`.
+    /// Un mot de passe refusé : le rendez-vous reste à envoyer, et on le dit. Il n'est ni perdu, ni rendu à Lucarne seule.
     #[test]
-    fn de_la_barre_au_serveur() {
-        let Ok(door) = std::env::var("LUCARNE_AGENDA") else {
-            return;
+    fn refus_sans_perte() {
+        let srv = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/essai/perso/", srv.local_addr().unwrap());
+        let t = std::thread::spawn(move || {
+            let (mut c, _) = srv.accept().unwrap();
+            crate::caldav::heard(&mut c);
+            write!(
+                c,
+                "HTTP/1.1 401 Non\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+            )
+            .unwrap()
+        });
+        let s = Shared::demo();
+        let a = Account {
+            who: Who::Apple,
+            user: "essai".into(),
         };
+        let f = Feed {
+            url,
+            on: true,
+            account: Some(a.clone()),
+            write: true,
+            main: true,
+            ..Default::default()
+        };
+        {
+            let mut d = s.get();
+            d.store.events.clear();
+            (d.toast, d.feeds) = (None, vec![f.clone()]);
+            book(
+                &mut d,
+                "Piscine",
+                Local::now() + chrono::Duration::hours(3),
+                None,
+            );
+        }
+        let mut o = Outbox::default();
+        o.doors
+            .insert(a.clone(), (Instant::now(), Arc::new(Client::essai("faux"))));
+        let mut l = [live(f.key())];
+        o.run(&s, &[f], 1, &mut l);
+        t.join().unwrap();
+        let d = s.get();
+        assert!(d.store.events.len() == 1 && d.store.events[0].send.is_some());
+        assert!(o.waits, "il repartira");
+        assert!(o.doors.is_empty(), "avec le nouveau mot de passe");
+        assert!(d.toast.as_ref().is_some_and(|t| t.0.contains("Piscine")));
+    }
+    #[test]
+    #[ignore = "demande un serveur jetable : packaging/essai-agenda.sh"]
+    fn de_la_barre_au_serveur() {
+        let door = std::env::var("LUCARNE_AGENDA").unwrap();
         let _seul = crate::caldav::ESSAI
             .lock()
             .unwrap_or_else(|e| e.into_inner());

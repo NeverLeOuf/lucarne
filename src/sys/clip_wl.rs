@@ -190,12 +190,14 @@ protocol!(wlr, 2, {
 mod tests {
     use super::*;
     use std::time::Duration;
-    /// Sous un bureau Wayland jetable (Sway sans écran) : LUCARNE_COPIE=1. Il remplace le presse-papiers.
+    /// Il remplace le presse-papiers : à lancer par `packaging/essai-copie.sh`, sous un bureau jetable. GitHub le fait à chaque PR.
     #[test]
+    #[ignore = "demande un bureau jetable : packaging/essai-copie.sh"]
     fn un_code_ne_laisse_pas_de_trace() {
-        if std::env::var_os("LUCARNE_COPIE").is_none() {
-            return;
-        }
+        assert!(
+            std::env::var_os("LUCARNE_COPIE").is_some(),
+            "à lancer par packaging/essai-copie.sh"
+        );
         let (s, nap) = (Shared::demo(), || {
             std::thread::sleep(Duration::from_millis(500))
         });

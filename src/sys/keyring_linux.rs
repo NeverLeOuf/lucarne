@@ -115,10 +115,9 @@ mod tests {
     use super::*;
     /// Avec un vrai trousseau, jetable : LUCARNE_TROUSSEAU=1 dans un `dbus-run-session` à HOME temporaire.
     #[test]
+    #[ignore = "demande un trousseau jetable"]
     fn aller_retour() {
-        if std::env::var_os("LUCARNE_TROUSSEAU").is_none() {
-            return;
-        }
+        assert!(std::env::var_os("LUCARNE_TROUSSEAU").is_some());
         assert!(all(true).unwrap().unwrap().is_empty());
         put("a1", "Lucarne : é", "otpauth://un").unwrap();
         put("b2", "Lucarne : b", "otpauth://deux").unwrap();
