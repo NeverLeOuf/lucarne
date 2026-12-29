@@ -44,6 +44,9 @@ mod icons;
 mod osd;
 #[cfg(target_os = "linux")]
 pub use icons::{icon, window_icon};
+#[cfg(all(test, target_os = "linux"))]
+#[path = "essai_linux.rs"]
+pub(crate) mod essai;
 #[cfg(target_os = "linux")]
 mod kwin;
 #[cfg(target_os = "linux")]

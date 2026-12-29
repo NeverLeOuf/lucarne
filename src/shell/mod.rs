@@ -4682,6 +4682,44 @@ mod essais {
         deux(&mut b, "https://example.org/a");
         assert_eq!(b.shell.open, Open::None);
     }
+    /// Trois copies d'affilée ne proposent qu'une fois, et ce que Lucarne copie elle-même jamais.
+    #[test]
+    fn copies_qui_ne_demandent_rien() {
+        let s = Shared::demo();
+        let twice = |t: &str| {
+            s.copied(t.into());
+            std::thread::sleep(Duration::from_millis(150));
+            s.copied(t.into());
+            s.get().twice.take().is_some()
+        };
+        assert!(twice("un texte"));
+        std::thread::sleep(Duration::from_millis(150));
+        s.copied("un texte".into());
+        assert!(s.get().twice.is_none(), "la troisième");
+        s.get().own_copy = Some("un code".into());
+        assert!(!twice("un code"), "sa propre copie");
+    }
+    /// Jusqu'à l'écran : un film sans durée n'est pas un direct, et un vrai direct le reste une fois son titre nettoyé.
+    #[test]
+    fn direct_a_l_ecran() {
+        for (player, title, artist, len, live) in [
+            ("chromium", "France 24 – LIVE", "", 0.0, true),
+            ("chromium", "France 24 – LIVE", "", 5400.0, false),
+            ("nuvio", "Dune", "Radio Nova", 0.0, false),
+        ] {
+            let mut b = Banc::au_calme();
+            b.s.get().media = Some(Media {
+                title: title.into(),
+                player: player.into(),
+                artist: artist.into(),
+                len,
+                playing: true,
+                ..Default::default()
+            });
+            b.images(5, vec![]);
+            assert_eq!(b.shell.v.on_air(), live, "{player}, {title}, {len}");
+        }
+    }
     /// Un fichier fini reste dix secondes, se prend à la souris, et disparaît une fois lâché.
     #[test]
     fn telechargement_dans_la_main() {

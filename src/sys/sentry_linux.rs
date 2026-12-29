@@ -176,3 +176,72 @@ fn tell() {
         ),
     );
 }
+
+#[cfg(test)]
+mod tests {
+    use super::super::essai::{Bureau, ailleurs, stowed};
+    use std::{path::Path, process::Command, time::Duration};
+    /// Joue une Lucarne tuée net, puis laisse la sentinelle faire son tour.
+    fn killed() {
+        let mut c = Command::new("sleep")
+            .arg("60")
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let pid = c.id() as i32;
+        let t = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(200));
+            c.kill().unwrap();
+            c.wait().unwrap();
+        });
+        super::watch(pid);
+        t.join().unwrap();
+    }
+    fn given_back(f: &Path) {
+        let b = Bureau::new(false);
+        killed();
+        assert_eq!(b.count(), 1, "la barre de KDE est rendue une fois");
+        assert!(!f.exists());
+    }
+    #[test]
+    fn tuee_net() {
+        if ailleurs("sys::sentry::tests::tuee_net") {
+            return;
+        }
+        given_back(&stowed())
+    }
+    /// Son fichier a été coupé en pleine écriture : la barre revient quand même.
+    #[test]
+    fn sauvegarde_illisible() {
+        if ailleurs("sys::sentry::tests::sauvegarde_illisible") {
+            return;
+        }
+        let f = stowed();
+        std::fs::write(&f, "{\"panels\":[[2,").unwrap();
+        given_back(&f)
+    }
+    /// Relancée aussitôt, c'est la nouvelle Lucarne qui tient la barre : la sentinelle ne lui reprend pas.
+    #[test]
+    fn relancee_aussitot() {
+        if ailleurs("sys::sentry::tests::relancee_aussitot") {
+            return;
+        }
+        let (f, b) = (stowed(), Bureau::new(false));
+        let _new = zbus::blocking::connection::Builder::session()
+            .and_then(|b| b.name(super::super::linux::NAME))
+            .and_then(|b| b.build())
+            .unwrap();
+        killed();
+        assert!(b.count() == 0 && f.exists());
+    }
+    #[test]
+    fn depart_propre() {
+        if ailleurs("sys::sentry::tests::depart_propre") {
+            return;
+        }
+        let b = Bureau::new(false);
+        killed();
+        assert_eq!(b.count(), 0);
+    }
+}

@@ -134,14 +134,10 @@ pub fn start(s: &S) {
             }
             let on = c.get().cfg.hide_taskbar;
             if !STOPPING.load(std::sync::atomic::Ordering::SeqCst) && (on != was || on != away()) {
-                if let Err(m) = replace_panel(on)
+                if let Err(m) = stow(on, super::sentry::post)
                     && on != was
                 {
                     c.toast(m)
-                }
-                // Rangée, même à moitié : quelqu'un doit pouvoir la rendre.
-                if on && away() {
-                    super::sentry::post()
                 }
                 was = on;
             }
@@ -754,6 +750,14 @@ fn restore_js(sv: Option<&Saved>) -> String {
     js
 }
 
+/// Range ou rend la barre de KDE. Rangée, même à moitié, quelqu'un doit pouvoir la rendre : `post` y veille.
+fn stow(on: bool, post: impl Fn()) -> Result<(), String> {
+    let r = replace_panel(on);
+    if on && away() {
+        post()
+    }
+    r
+}
 /// Appelé à la fermeture de Lucarne : empêche tout masquage ultérieur et restaure la barre KDE.
 pub(super) fn restore_on_stop() {
     STOPPING.store(true, std::sync::atomic::Ordering::SeqCst);
@@ -942,5 +946,79 @@ mod tests {
         // Sans sauvegarde, le filet de sécurité débloque tout de même un panneau coincé à 1 px.
         let fallback = restore_js(None);
         assert!(fallback.contains("p.lengthMode = 'fill'; p.hiding = 'none'"));
+    }
+    /// Le script de restauration, vraiment exécuté sur de faux panneaux.
+    fn play(sv: Option<&Saved>, panels: &str) -> serde_json::Value {
+        let js = format!(
+            "const ps = {panels}, panels = () => ps, panelById = i => ps.find(p => p.id == i); {} console.log(JSON.stringify(ps))",
+            restore_js(sv)
+        );
+        let o = std::process::Command::new("node")
+            .args(["-e", &js])
+            .output()
+            .expect("il faut `node` (paquet nodejs)");
+        assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+        serde_json::from_slice(&o.stdout).unwrap()
+    }
+    #[test]
+    fn barre_kde_rendue() {
+        let sv = Saved {
+            panels: vec![(2, "none".into())],
+            shapes: vec![(2, "fill".into(), "center".into(), 0, 1920, 1920)],
+            keys: vec![],
+        };
+        let stuck = |id: i32| {
+            format!(
+                "[{{id: {id}, location: 'bottom', hiding: 'autohide', minimumLength: 1, maximumLength: 1, lengthMode: 'custom', alignment: 'right'}}]"
+            )
+        };
+        let p = play(Some(&sv), &stuck(2));
+        assert!(
+            p[0]["hiding"] == "none" && p[0]["lengthMode"] == "fill",
+            "{p}"
+        );
+        assert!(p[0]["maximumLength"] == 1920 && p[0]["alignment"] == "center");
+        // Plasma a renuméroté ses panneaux, ou la sauvegarde est perdue.
+        for sv in [Some(&sv), None] {
+            let p = play(sv, &stuck(47));
+            assert!(
+                p[0]["hiding"] == "none" && p[0]["lengthMode"] == "fill",
+                "{p}"
+            );
+        }
+        // Ceux que la personne masque elle-même restent comme elle les a voulus.
+        let own = "[{id: 9, location: 'top', hiding: 'autohide', minimumLength: 1, maximumLength: 1, lengthMode: 'custom'}, {id: 8, location: 'bottom', hiding: 'autohide', minimumLength: 800, maximumLength: 800, lengthMode: 'custom'}]";
+        let p = play(Some(&sv), own);
+        assert!(
+            p[0]["hiding"] == "autohide" && p[1]["hiding"] == "autohide",
+            "{p}"
+        );
+        assert!(p[1]["lengthMode"] == "custom" && p[1]["maximumLength"] == 800);
+    }
+    /// Lucarne s'arrête : plus rien ne doit remasquer la barre qu'elle vient de rendre.
+    #[test]
+    fn jamais_remasquee_a_l_arret() {
+        use super::super::essai::{Bureau, ailleurs, stowed};
+        if ailleurs("sys::tray::tests::jamais_remasquee_a_l_arret") {
+            return;
+        }
+        let (f, b) = (stowed(), Bureau::new(false));
+        restore_on_stop();
+        assert!(!f.exists() && b.count() == 1);
+        let _ = replace_panel(true);
+        assert_eq!(b.count(), 1, "{:?}", b.scripts.lock().unwrap());
+        assert!(!f.exists());
+    }
+    /// Le bureau lâche au milieu : la barre est peut-être déjà masquée, la sentinelle doit être là.
+    #[test]
+    fn rangee_a_moitie() {
+        use super::super::essai::{Bureau, ailleurs};
+        if ailleurs("sys::tray::tests::rangee_a_moitie") {
+            return;
+        }
+        let b = Bureau::new(true);
+        let posted = std::cell::Cell::new(false);
+        assert!(stow(true, || posted.set(true)).is_err());
+        assert!(b.count() == 1 && away() && posted.get());
     }
 }

@@ -262,8 +262,10 @@ impl Client {
 
     /// Les agendas du compte. La première demande dit aussi si le mot de passe est bon.
     pub fn discover(&self, who: Who, user: &str) -> Res<Vec<Found>> {
-        let r = self.walk(&who.door(user));
-        match (r, who.main(user)) {
+        self.sort(who, self.walk(&who.door(user)), who.main(user))
+    }
+    fn sort(&self, who: Who, r: Res<Vec<Found>>, main: Option<String>) -> Res<Vec<Found>> {
+        match (r, main) {
             (Ok(v), _) if !v.is_empty() => Ok(v),
             // Apple répond parfois « interdit » là où d'autres disent « mauvais mot de passe ».
             // L'ancienne adresse de Google peut refuser la liste et ouvrir quand même l'agenda principal.
@@ -562,6 +564,25 @@ fn base64(b: &[u8]) -> String {
     o
 }
 
+/// Une demande entière, corps compris : fermer avant la fin couperait la réponse.
+#[cfg(test)]
+pub fn heard(c: &mut std::net::TcpStream) -> String {
+    use std::io::Read;
+    let (mut all, mut b) = (vec![], [0; 4096]);
+    loop {
+        let n = c.read(&mut b).unwrap();
+        all.extend(&b[..n]);
+        let t = String::from_utf8_lossy(&all).to_ascii_lowercase();
+        let done = t.split_once("\r\n\r\n").is_some_and(|(head, body)| {
+            let size = head.lines().find_map(|l| l.strip_prefix("content-length:"));
+            body.len() >= size.and_then(|n| n.trim().parse().ok()).unwrap_or(0)
+        });
+        if n == 0 || done {
+            return t;
+        }
+    }
+}
+
 /// Un seul essai à la fois sur le serveur jetable.
 #[cfg(test)]
 pub static ESSAI: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -632,10 +653,9 @@ mod tests {
     }
     /// Contre un vrai serveur, jetable : `packaging/essai-agenda.sh` lance Radicale et donne son adresse.
     #[test]
+    #[ignore = "demande un serveur jetable : packaging/essai-agenda.sh"]
     fn aller_retour() {
-        let Ok(door) = std::env::var("LUCARNE_AGENDA") else {
-            return;
-        };
+        let door = std::env::var("LUCARNE_AGENDA").unwrap();
         let _seul = ESSAI.lock().unwrap_or_else(|e| e.into_inner());
         let c = Client::essai("secret");
         let bad = Client::essai("faux");
@@ -719,5 +739,42 @@ mod tests {
         assert!(left.len() == 2 && left.iter().all(|e| e.1.at != v[1].1.at));
         c.delete(&href, None).unwrap();
         assert!(all().is_empty());
+    }
+    /// Un serveur qui renvoie ailleurs : on ne suit pas, et le mot de passe ne part pas.
+    #[test]
+    fn redirection_ailleurs() {
+        use std::{io::Write, net::TcpListener};
+        let (home, thief) = (
+            TcpListener::bind("127.0.0.1:0").unwrap(),
+            TcpListener::bind("127.0.0.1:0").unwrap(),
+        );
+        let door = format!("http://{}/", home.local_addr().unwrap());
+        // La même machine sous un autre nom : pour Lucarne, un autre site.
+        let to = format!(
+            "http://localhost:{}/vol",
+            thief.local_addr().unwrap().port()
+        );
+        let t = std::thread::spawn(move || {
+            let (mut c, _) = home.accept().unwrap();
+            let asked = heard(&mut c);
+            write!(c, "HTTP/1.1 302 Found\r\nLocation: {to}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").unwrap();
+            asked
+        });
+        thief.set_nonblocking(true).unwrap();
+        let r = Client::essai("secret").walk(&door);
+        assert!(matches!(r, Err(Fault::Odd(0))), "{r:?}");
+        assert!(t.join().unwrap().contains("authorization: basic"));
+        assert!(thief.accept().is_err(), "l'autre site n'a rien reçu");
+    }
+    /// Apple dit « interdit » pour un mauvais mot de passe : la personne doit lire « mot de passe », pas « interdit ».
+    #[test]
+    fn refus_d_apple() {
+        let c = Client::essai("faux");
+        let r = |f| c.sort(Who::Apple, Err(f), None).unwrap_err();
+        assert!(r(Fault::Denied) == Fault::Password && r(Fault::Password) == Fault::Password);
+        assert!(
+            r(Fault::Away) == Fault::Away,
+            "une coupure n'est pas un refus"
+        );
     }
 }

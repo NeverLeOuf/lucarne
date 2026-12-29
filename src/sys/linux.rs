@@ -177,6 +177,21 @@ impl Bus {
     }
 }
 
+/// Reprend une écoute coupée, de moins en moins vite tant qu'elle ne tient pas. `listen` dit combien de temps elle a tenu ;
+/// `nap` attend, et rend faux pour en finir.
+fn keep_on(mut listen: impl FnMut() -> Duration, mut nap: impl FnMut(Duration) -> bool) {
+    let mut rest = 1;
+    loop {
+        rest = if listen() > Duration::from_secs(60) {
+            1
+        } else {
+            (rest * 2).min(30)
+        };
+        if !nap(Duration::from_secs(rest)) {
+            return;
+        }
+    }
+}
 /// Envoie une commande à l'instance en cours. Faux si aucune ne tourne.
 pub fn send(cmd: &str) -> bool {
     let Some(c) = session().filter(|c| {
@@ -325,17 +340,17 @@ pub fn start(s: &S) {
     let c = s.clone();
     crate::guard::service("notifs", move || {
         // Le bureau peut couper la liaison : on la reprend, sinon plus aucune notification n'arriverait.
-        let mut rest = 1;
-        loop {
-            let t = Instant::now();
-            let _ = notif_loop(&c);
-            rest = if t.elapsed() > Duration::from_secs(60) {
-                1
-            } else {
-                (rest * 2).min(30)
-            };
-            std::thread::sleep(Duration::from_secs(rest))
-        }
+        keep_on(
+            || {
+                let t = Instant::now();
+                let _ = notif_loop(&c);
+                t.elapsed()
+            },
+            |rest| {
+                std::thread::sleep(rest);
+                true
+            },
+        )
     });
     let c = s.clone();
     spawn("keys", move || {
@@ -2796,5 +2811,54 @@ mod tests {
     #[test]
     fn balises() {
         assert_eq!(strip_tags("<b>Code</b> &amp; 12"), "Code & 12");
+    }
+    #[test]
+    fn ecoute_reprise() {
+        let mut held = [0, 0, 0, 0, 0, 90, 0].map(Duration::from_secs).into_iter();
+        let mut rests = vec![];
+        keep_on(
+            || held.next().unwrap(),
+            |r| {
+                rests.push(r.as_secs());
+                rests.len() < 7
+            },
+        );
+        assert_eq!(rests, [2, 4, 8, 16, 30, 1, 2]);
+    }
+    /// Fermer le terminal d'où elle vient ne ferme pas Lucarne.
+    #[test]
+    fn terminal_ferme() {
+        if super::super::essai::ailleurs("sys::linux::tests::terminal_ferme") {
+            return;
+        }
+        let s = Shared::demo();
+        s.get().cmds.clear();
+        install_signals(&s);
+        unsafe { libc::raise(libc::SIGHUP) };
+        std::thread::sleep(Duration::from_millis(400));
+        assert!(!stop_requested() && s.get().cmds.is_empty());
+    }
+    /// `lucarne quit` rend la main une fois l'autre vraiment partie : relancée aussitôt, elle ne se croit pas déjà ouverte.
+    #[test]
+    fn quit_attend_le_depart() {
+        if super::super::essai::ailleurs("sys::linux::tests::quit_attend_le_depart") {
+            return;
+        }
+        let s = Shared::demo();
+        let old = zbus::blocking::connection::Builder::session()
+            .and_then(|b| b.serve_at("/", Bus(s)))
+            .and_then(|b| b.name(NAME))
+            .and_then(|b| b.build())
+            .unwrap();
+        let t = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(400));
+            old.release_name(NAME).unwrap();
+            old
+        });
+        let at = Instant::now();
+        assert!(send("quit"));
+        assert!(at.elapsed() > Duration::from_millis(300), "partie trop tôt");
+        assert!(!send("quit"), "plus personne ne répond");
+        drop(t.join())
     }
 }

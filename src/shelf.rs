@@ -1054,9 +1054,29 @@ mod tests {
             Some(Out::Keys("1 compte ajouté au coffre".into(), true))
         );
         assert!(s.get().shelf.jobs().is_empty() && f.exists());
+        // Reçues du téléphone, elles figurent aussi dans ses derniers envois : là non plus, rien ne doit rester.
+        let job = |id, files: Vec<PathBuf>| crate::share::Job {
+            id,
+            out: false,
+            who: "Téléphone".into(),
+            files,
+            text: None,
+            count: 1,
+            size: 1,
+            stage: crate::share::Stage::Done,
+            flow: Default::default(),
+        };
+        Arc::make_mut(&mut s.get().share).jobs = vec![
+            job(1, vec![f.clone()]),
+            job(2, vec![other.clone(), g.clone()]),
+        ];
         erase(&s);
         wait(&|d| d.shelf.is_empty());
         assert!(!f.exists() && !g.exists() && other.exists() && !s.get().store.stash.contains(&f));
+        let left: Vec<_> = (s.get().share.jobs.iter())
+            .map(|j| (j.id, j.files.clone()))
+            .collect();
+        assert_eq!(left, [(2, vec![other])]);
     }
     /// Du bruit : ce qui se compresse le plus mal.
     fn noise(w: u32, h: u32, alpha: bool) -> DynamicImage {
