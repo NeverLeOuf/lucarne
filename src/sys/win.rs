@@ -1141,7 +1141,9 @@ fn media_loop(s: &S) {
             let x = told.as_ref().ok_or(windows::core::Error::empty())?;
             let p = x.TryGetMediaPropertiesAsync()?.join()?;
             let t = x.GetTimelineProperties()?;
-            let playing = x.GetPlaybackInfo()?.PlaybackStatus()? == Playback::Playing;
+            let info = x.GetPlaybackInfo()?;
+            let playing = info.PlaybackStatus()? == Playback::Playing;
+            let can = info.Controls().ok();
             let (title, artist) = (p.Title()?.to_string_lossy(), p.Artist()?.to_string_lossy());
             let key = format!("{artist}\n{title}");
             if key != art.0 {
@@ -1197,6 +1199,15 @@ fn media_loop(s: &S) {
                     len,
                     art: art.1.clone(),
                     url: String::new(),
+                    no_prev: can
+                        .as_ref()
+                        .is_some_and(|c| c.IsPreviousEnabled().is_ok_and(|x| !x)),
+                    no_next: can
+                        .as_ref()
+                        .is_some_and(|c| c.IsNextEnabled().is_ok_and(|x| !x)),
+                    no_seek: can
+                        .as_ref()
+                        .is_some_and(|c| c.IsPlaybackPositionEnabled().is_ok_and(|x| !x)),
                 },
                 pos,
             ))

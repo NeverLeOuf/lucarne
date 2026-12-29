@@ -278,6 +278,10 @@ pub fn run(args: &[String]) -> Result<(), String> {
             player: "x".into(),
             track_id: String::new(),
             url: String::new(),
+            no_prev: false,
+            no_next: false,
+            // « --fige » : un lecteur qui ne laisse pas choisir sa position.
+            no_seek: args.iter().any(|a| a == "--fige"),
             title: if args.iter().any(|a| a == "--direct") {
                 "Clair de lune – LIVE".into()
             } else {

@@ -1011,7 +1011,7 @@ impl Search {
         if !q.is_empty() {
             let mut v = Self::knob_rows(cx, q);
             // « /home » est un dossier : seule une vraie correspondance fait une action.
-            v.extend(commands().into_iter().filter_map(|c| {
+            v.extend(offered(cx).into_iter().filter_map(|c| {
                 let n = launch::command(c.0, c.1, q).filter(|n| *n > 100)?;
                 Some(row(c, n + 40))
             }));
@@ -1022,7 +1022,7 @@ impl Search {
         let c = cx.s.get().cfg.clone();
         let mut v = front;
         v.extend(head(
-            commands()
+            offered(cx)
                 .into_iter()
                 .map(|c| Item {
                     tag: "",
@@ -1294,7 +1294,7 @@ impl Search {
                     .map(|t| Self::tool_row(t, 0)),
             );
             v.extend(
-                commands()
+                offered(cx)
                     .into_iter()
                     .filter(|c| launch::command(c.0, c.1, f).is_some())
                     .map(|c| Item::new(c.2, c.0, "", "Action", c.3, 0).key(format!("cmd:{}", c.0))),
@@ -1530,7 +1530,7 @@ impl Search {
                 s + 60,
             ))
         }
-        for (name, more, glyph, run) in commands() {
+        for (name, more, glyph, run) in offered(cx) {
             if let Some(s) = launch::command(name, more, q) {
                 v.push(Item::new(glyph, name, "", "Action", run, s + 40).key(format!("cmd:{name}")))
             }
@@ -1986,6 +1986,23 @@ fn tops(items: &[Item], scroll: usize, row: usize) -> f32 {
             * TITLE
 }
 /// Les commandes : nom, autres mots pour la trouver, icône, effet.
+/// Les actions possibles à cet instant : rien à jouer, ou un direct, et changer de titre n'aurait aucun effet.
+fn offered(cx: &Look) -> Vec<(&'static str, &'static str, &'static str, Do)> {
+    let (prev, next) = cx.v.skips();
+    let mut v = commands();
+    v.retain(|c| match &c.3 {
+        Do::Act(Action::Media(m)) => {
+            cx.v.heard.is_some()
+                && match *m {
+                    "Next" => next,
+                    "Previous" => prev,
+                    _ => true,
+                }
+        }
+        _ => true,
+    });
+    v
+}
 fn commands() -> Vec<(&'static str, &'static str, &'static str, Do)> {
     let act = Do::Act;
     let mut v = vec![

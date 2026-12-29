@@ -473,11 +473,36 @@ pub struct SeekOut {
 }
 
 /// Barre de lecture : grossit au survol, affiche le timecode sous le curseur et envoie la position exacte au clic comme au glisser.
-pub fn seek(ui: &Ui, r: Rect, pos: f64, len: f64, c: Color32, t: &Theme, id: &str) -> SeekOut {
+/// Avec `fixed`, le lecteur ne se laisse pas déplacer : la barre montre où l'on en est, sans réagir à la souris.
+#[allow(clippy::too_many_arguments)]
+pub fn seek(
+    ui: &Ui,
+    r: Rect,
+    pos: f64,
+    len: f64,
+    c: Color32,
+    t: &Theme,
+    id: &str,
+    fixed: bool,
+) -> SeekOut {
     if !len.is_finite() || len <= 0.0 {
         return SeekOut {
             commit: None,
             shown: 0.0,
+        };
+    }
+    if fixed {
+        let k = (pos / len).clamp(0.0, 1.0) as f32;
+        rr(ui.painter(), r, FULL, t.raised);
+        rr(
+            ui.painter(),
+            r.with_max_x(egui::lerp(r.left()..=r.right(), k)),
+            FULL,
+            c,
+        );
+        return SeekOut {
+            commit: None,
+            shown: pos.clamp(0.0, len),
         };
     }
     let id = ui.scope_id().with(id);

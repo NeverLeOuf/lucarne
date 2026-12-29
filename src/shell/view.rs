@@ -224,9 +224,12 @@ impl View {
             .filter(|e| (-300..=1800).contains(&e.1))
             .min_by_key(|e| e.1.abs())
     }
-    /// Un vrai direct ? Jugé sur ce que dit le lecteur, avant qu'on en tire un titre lisible.
-    pub fn on_air(&self) -> bool {
-        self.heard.as_ref().is_some_and(|m| m.on_air(&self.windows))
+    /// Peut-on revenir en arrière, passer au suivant ? Jamais dans un direct.
+    pub fn skips(&self) -> (bool, bool) {
+        let Some(m) = &self.heard else {
+            return (true, true);
+        };
+        (!m.no_prev && !self.live, !m.no_next && !self.live)
     }
     pub fn media_line(&self) -> (String, String) {
         match (&self.lyric, &self.media) {

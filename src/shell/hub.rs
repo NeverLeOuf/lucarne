@@ -1248,7 +1248,7 @@ fn music_strip(ui: &mut Ui, r: Rect, cx: &mut Cx) {
     let y = r.center().y;
     let (tx, bx) = (r.left() + 60.0, r.right() - 122.0);
     // Durée inconnue : pas de barre, et le titre prend sa place.
-    let mid = if m.valid_len().is_some() || cx.v.on_air() {
+    let mid = if m.valid_len().is_some() || cx.v.live {
         r.left() + r.width() * 0.44
     } else {
         bx
@@ -1294,7 +1294,7 @@ fn music_strip(ui: &mut Ui, r: Rect, cx: &mut Cx) {
     if let Some(len) = m.valid_len() {
         let pos = cx.v.media_at().min(len);
         let bar = Rect::from_min_max(pos2(mid + 42.0, y - 2.0), pos2(bx - 50.0, y + 2.0));
-        let s = seek(ui, bar, pos, len, hue, &t, "position journee");
+        let s = seek(ui, bar, pos, len, hue, &t, "position journee", m.no_seek);
         if let Some(target) = s.commit {
             cx.s.act(Action::Seek(target))
         }
@@ -1317,10 +1317,12 @@ fn music_strip(ui: &mut Ui, r: Rect, cx: &mut Cx) {
         if m.playing {
             ui.ctx().request_repaint_after_secs(1.0)
         }
-    } else if cx.v.on_air() {
+    } else if cx.v.live {
         let mid_bar = (mid + bx) * 0.5;
         live_badge(&p, pos2(mid_bar, y), Align2::CENTER_CENTER, &t);
     }
+    // Seul, le bouton de lecture garde sa place : rien ne bouge d'un morceau à un direct.
+    let (prev, next) = cx.v.skips();
     for (i, (g, id, act)) in [
         (ic::SKIP_BACK, "prec", "Previous"),
         (
@@ -1332,6 +1334,7 @@ fn music_strip(ui: &mut Ui, r: Rect, cx: &mut Cx) {
     ]
     .into_iter()
     .enumerate()
+    .filter(|(i, _)| [prev, true, next][*i])
     {
         if icon_btn(
             ui,

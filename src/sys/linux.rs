@@ -1199,6 +1199,9 @@ fn media_loop(s: &S) {
                 art: g("mpris:artUrl"),
                 url: g("xesam:url"),
                 playing: state.as_deref() == Some("Playing"),
+                no_prev: a.get("CanGoPrevious").is_some_and(|v| !b_of(v)),
+                no_next: a.get("CanGoNext").is_some_and(|v| !b_of(v)),
+                no_seek: a.get("CanSeek").is_some_and(|v| !b_of(v)),
                 len: meta
                     .get("mpris:length")
                     .and_then(|v| n_of(v))

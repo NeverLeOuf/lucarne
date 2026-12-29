@@ -175,6 +175,7 @@ pub(crate) struct View {
     outputs: Vec<(String, String, bool)>,
     headsets: Option<Arc<Vec<crate::headset::Headset>>>,
     heard: Option<Media>, // tel que reçu ; `media` en est la version lisible
+    live: bool,           // un vrai direct, jugé avant d'en tirer un titre lisible
     media: Option<Media>,
     media_pos: (f64, Option<Instant>),
     lyric: Option<String>,
@@ -1003,6 +1004,8 @@ impl Shell {
                 }
             }
         }
+        d.air();
+        v.live = d.live();
         v.media_pos = d.media_pos;
         let pos = d.media_pos.0 + d.media_pos.1.map_or(0.0, |t| t.elapsed().as_secs_f64());
         let i = d.lyrics.partition_point(|l| l.0 <= pos);
@@ -5048,8 +5051,57 @@ mod essais {
                 ..Default::default()
             });
             b.images(5, vec![]);
-            assert_eq!(b.shell.v.on_air(), live, "{player}, {title}, {len}");
+            assert_eq!(b.shell.v.live, live, "{player}, {title}, {len}");
         }
+    }
+    /// Un direct reste un direct quand son onglet passe derrière, et ne propose ni avant ni après.
+    #[test]
+    fn direct_onglet_quitte() {
+        let tab = |title: &str| {
+            vec![Win {
+                id: "1".into(),
+                title: title.into(),
+                app: "chromium".into(),
+                ..Default::default()
+            }]
+        };
+        let song = |title: &str, artist: &str, len| Media {
+            title: title.into(),
+            artist: artist.into(),
+            player: "chromium.instance42".into(),
+            playing: true,
+            len,
+            ..Default::default()
+        };
+        let mut b = Banc::au_calme();
+        b.s.get().windows = tab("Sardoche - Twitch - Helium");
+        b.s.get().media = Some(song("Ranked du soir", "Sardoche", 9.2e12));
+        b.images(5, vec![]);
+        assert!(b.shell.v.live);
+        assert_eq!(b.shell.v.skips(), (false, false));
+        b.s.get().windows = tab("Recettes - Helium");
+        b.images(5, vec![]);
+        assert!(b.shell.v.live, "l'onglet est derrière, le direct continue");
+        // La chaîne change le titre de son direct.
+        b.s.get().media = Some(song("On passe à autre chose", "Sardoche", 0.0));
+        b.images(5, vec![]);
+        assert!(b.shell.v.live);
+        // Un morceau ensuite : tout revient.
+        b.s.get().media = Some(song("Clair de lune", "Debussy", 300.0));
+        b.images(5, vec![]);
+        assert!(!b.shell.v.live);
+        assert_eq!(b.shell.v.skips(), (true, true));
+        // Une vidéo sans durée, elle, n'hérite de rien.
+        b.s.get().media = Some(song("Dune", "", 0.0));
+        b.images(5, vec![]);
+        assert!(!b.shell.v.live);
+        // Le lecteur dit lui-même qu'il n'y a rien après.
+        b.s.get().media = Some(Media {
+            no_next: true,
+            ..song("Dernier", "Debussy", 300.0)
+        });
+        b.images(5, vec![]);
+        assert_eq!(b.shell.v.skips(), (true, false));
     }
     /// Un fichier fini reste dix secondes, se prend à la souris, et disparaît une fois lâché.
     #[test]
@@ -5952,8 +6004,7 @@ mod essais {
             artist: "Debussy".into(),
             playing: true,
             len: 300.0,
-            art: String::new(),
-            url: String::new(),
+            ..Default::default()
         });
         b.images(60, vec![]);
         assert!(b.shell.body[Slot::Pill].rect.rect().width() > rest_w + 60.0);

@@ -304,8 +304,11 @@ pub struct Media {
     pub artist: String,
     pub playing: bool,
     pub len: f64,
-    pub art: String, // URL ou chemin
-    pub url: String, // ce qui est joué, si le lecteur le dit
+    pub art: String,   // URL ou chemin
+    pub url: String,   // ce qui est joué, si le lecteur le dit
+    pub no_prev: bool, // le lecteur le dit lui-même : rien avant, ou rien après
+    pub no_next: bool,
+    pub no_seek: bool, // ni choisir où l'on en est
 }
 impl Media {
     /// Plus de 24 h : un compteur qui déborde, pas une durée.
@@ -349,6 +352,27 @@ impl Media {
                         gecko(&w.app) == Some(k) && w.title.to_lowercase().contains(" - twitch")
                     })
                 })
+    }
+
+    /// Une fenêtre du navigateur nomme ce direct : elle sera bientôt sur un autre onglet, autant s'en souvenir.
+    pub fn named_live(&self, windows: &[Win]) -> bool {
+        let says = |t: &str| {
+            [&self.artist, &self.title]
+                .iter()
+                .any(|x| !x.trim().is_empty() && t.contains(&x.to_lowercase()))
+        };
+        self.on_air(windows)
+            && (self.is_live()
+                || windows.iter().any(|w| {
+                    let t = w.title.to_lowercase();
+                    gecko(&w.app).is_some() && t.contains(" - twitch") && says(&t)
+                }))
+    }
+    /// Toujours le même direct, même si son titre vient de changer.
+    pub fn same_live(&self, was: &Media) -> bool {
+        self.valid_len().is_none()
+            && self.player == was.player
+            && (self.title == was.title || !self.artist.is_empty() && self.artist == was.artist)
     }
 
     /// Durée exploitable en secondes pour une barre de progression, `None` quand le lecteur ne la dit pas.
@@ -780,6 +804,7 @@ pub struct Data {
     pub app_keys: HashMap<usize, String>, // raccourci réellement obtenu pour chaque icône
     pub ask_menu: Option<String>,         // icône sans action directe : ouvrir son menu
     pub media: Option<Media>,
+    pub aired: Option<Media>, // le dernier direct reconnu
     pub media_pos: (f64, Option<Instant>),
     pub lyrics: Arc<Vec<(f64, String)>>,
     pub lyric_state: u8, // 1 recherche, 2 introuvables, 3 pas de réponse
@@ -832,6 +857,28 @@ pub struct Data {
 }
 
 impl Data {
+    /// Un direct reconnu le reste quand son onglet passe derrière un autre.
+    pub fn air(&mut self) {
+        let Some(m) = &self.media else { return };
+        if m.named_live(&self.windows) {
+            if self.aired.as_ref() != Some(m) {
+                self.aired = Some(m.clone())
+            }
+        } else if self.aired.as_ref().is_some_and(|a| !m.same_live(a)) {
+            self.aired = None
+        }
+    }
+    pub fn live(&self) -> bool {
+        self.media.as_ref().is_some_and(|m| {
+            m.on_air(&self.windows) || self.aired.as_ref().is_some_and(|a| m.same_live(a))
+        })
+    }
+    /// Le morceau dont chercher les paroles : elles sont voulues, et ce n'est pas un direct.
+    pub fn sung(&self) -> Option<&Media> {
+        self.media
+            .as_ref()
+            .filter(|_| self.cfg.lyrics && !self.live())
+    }
     /// Une barre dit ce qu'elle montre ; on mesure pour la plus curieuse.
     pub fn look(&mut self, id: usize, f: impl FnOnce(&mut (u8, bool))) {
         f(self.looks.entry(id).or_default());

@@ -771,11 +771,15 @@ impl Island for Pill {
             if cx.v.media.is_some() && d.x.abs() > d.y.abs() {
                 self.swipe += d.x;
                 if self.swipe.abs() > 70.0 {
-                    cx.s.act(Action::Media(if self.swipe < 0.0 {
-                        "Next"
+                    let (back, on) = cx.v.skips();
+                    let (can, what) = if self.swipe < 0.0 {
+                        (on, "Next")
                     } else {
-                        "Previous"
-                    }));
+                        (back, "Previous")
+                    };
+                    if can {
+                        cx.s.act(Action::Media(what))
+                    }
                     self.swipe = 0.0
                 }
             } else if d.x == 0.0 {
@@ -1443,7 +1447,7 @@ impl Pill {
                     let (art, valid_len, live) =
                         cx.v.media
                             .as_ref()
-                            .map(|m| (m.art.clone(), m.valid_len(), cx.v.on_air()))
+                            .map(|m| (m.art.clone(), m.valid_len(), cx.v.live))
                             .unwrap_or_default();
                     let pos = cx.v.media_at();
                     // Couleur tirée de la pochette.
