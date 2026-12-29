@@ -203,6 +203,7 @@ mod tests {
             code: None,
             mail: None,
             app: String::new(),
+            link: None,
         };
         let mut v = View::default();
         let seen = agents::Seen::default();

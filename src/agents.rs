@@ -310,6 +310,10 @@ pub fn show(s: &S, a: &Agent, wins: &[Win]) -> bool {
         crate::services::spawn("t3-devant", move || match t3::behind(&wins) {
             Some(id) => {
                 s.act(Action::Focus(id));
+                #[cfg(target_os = "linux")]
+                if crate::sys::tab(t3::NAME) {
+                    return;
+                }
                 s.toast("T3 Code est ici, dans un autre onglet")
             }
             None => s.toast("T3 Code n'est ouvert dans aucune fenêtre"),

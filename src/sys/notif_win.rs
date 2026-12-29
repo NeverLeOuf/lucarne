@@ -94,7 +94,7 @@ pub(super) fn notif_loop(s: &S) {
                     .AppInfo()
                     .and_then(|a| a.DisplayInfo()?.DisplayName())
                     .map_or(String::new(), |x| x.to_string_lossy());
-                super::notified(s, &from, &from, title, body)
+                super::notified(s, &from, &from, title, body, None)
             }
         }
         seen = v.iter().filter_map(|n| n.Id().ok()).collect();
