@@ -44,6 +44,11 @@ impl Shell {
     pub(super) fn greet(&mut self, o: Open) {
         self.tips.foot = None;
         self.tips.since = Some(Instant::now());
+        // Sortie du coin, la page n'a ni encoche ni onglets à apprendre.
+        let aside = o == Open::Hub && self.aside(o);
+        if aside {
+            return;
+        }
         if o == Open::Hub {
             self.learn(Tip::Pill)
         }

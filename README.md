@@ -202,6 +202,9 @@ Si rien ne peut recevoir le texte, il reste copié et l'encoche le dit. Une appl
 **Îlots flottants.** Le verre prend la teinte de ton fond d'écran. L'icône survolée grandit et ses voisines s'écartent ; un îlot se gonfle un peu sous la souris et cède à l'appui.
 À droite, la météo ouvre ta journée (si tu l'as activée) et un anneau montre l'effort du PC, sans chiffre ; un clic ouvre le Moniteur. Il passe à l'ambre au-delà de 90 %.
 
+**Chaque état s'ouvre chez lui** (Îlots flottants et Façon Mac). Météo, batterie, notifications ou heure : leur panneau sort au-dessus de l'icône cliquée, sans onglets, comme le réseau et le son.
+L'encoche garde ce qui se passe maintenant et ses trois onglets.
+
 ## Vie privée
 
 - Sous Linux, aucune connexion par défaut. Sous Windows, une demande par jour à GitHub pour les mises à jour (réglable). Météo (Open-Meteo), paroles (LRCLIB), monnaies (Frankfurter)
@@ -213,6 +216,8 @@ Si rien ne peut recevoir le texte, il reste copié et l'encoche le dit. Une appl
 - La liste des noms de fichiers, sans leur contenu, est gardée dans `~/.cache/lucarne`.
 
 ## Limites connues
+
+**0.30.0** (chaque état s'ouvre chez lui) : pas encore publiée ni installée. Essayée en images et par des tests, pas encore à la souris sur un vrai bureau. Windows : compilé seulement.
 
 **0.29.1** : pas encore publiée ni installée. Cinq défauts corrigés : copier un mot-dièse accentué (« #métro ») ne ferme plus Lucarne, un rendez-vous supprimé ou modifié attend le nouveau mot de passe au lieu d'être oublié, un agent ouvert depuis l'encoche est bien marqué lu, la liste des programmes ne reste plus en mémoire, et le menu de l'AppImage ne propose plus d'outils disparus. Vérifiée par des tests ; Windows : compilé seulement.
 

@@ -118,14 +118,13 @@ impl Island for Status {
             if resp.clicked() {
                 cx.peek.dismiss();
                 match what {
-                    "reseau" => cx.toggle(Open::Net),
-                    "bluetooth" => cx.toggle(Open::Bluetooth),
-                    "batterie" => cx.ask(Ask::Hub(hub::CONTROLS)),
-                    "heure" | "temps" => cx.ask(Ask::Hub(hub::DAY)),
+                    "reseau" => cx.ask(Ask::State(Open::Net)),
+                    "bluetooth" => cx.ask(Ask::State(Open::Bluetooth)),
+                    "heure" | "temps" => cx.ask(Ask::Aside(what, hub::DAY)),
                     "effort" => cx.s.act(Action::Monitor(crate::tools::mesures::Page::All)),
-                    "notifs" => cx.ask(Ask::Hub(hub::NOTIFS)),
-                    "son" => cx.toggle(Open::Sound),
-                    _ => cx.ask(Ask::Hub(hub::CONTROLS)),
+                    "notifs" => cx.ask(Ask::Aside(what, hub::NOTIFS)),
+                    "son" => cx.ask(Ask::State(Open::Sound)),
+                    _ => cx.ask(Ask::Aside(what, hub::CONTROLS)),
                 }
             }
             if resp.secondary_clicked() {
@@ -224,7 +223,7 @@ fn zones(
     }
     if cx.v.awake {
         v.push((
-            "rapide",
+            "eveil",
             ic::COFFEE,
             String::new(),
             "Le PC reste éveillé\nClic : les contrôles".into(),
@@ -233,7 +232,7 @@ fn zones(
     }
     if s.mic_muted {
         v.push((
-            "rapide",
+            "micro",
             ic::MICROPHONE_SLASH,
             String::new(),
             "Micro coupé\nClic : les contrôles".into(),

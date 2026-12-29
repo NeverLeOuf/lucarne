@@ -12,24 +12,27 @@ const KEPT: f32 = 56.0;
 const FIELD: f32 = 44.0;
 /// Ce qu'une note demande de plus que trois tâches.
 const PAGE: f32 = 96.0;
+/// Largeur des notifications quand elles sortent seules de leur cloche.
+const LONE: f32 = 440.0;
 
 #[derive(Default)]
 pub(super) struct Hub {
     pub tab: usize,
+    pub side: Option<&'static str>, // sortie de cet état, à droite : une seule page, sans onglets
     left: Option<(usize, f64, f32)>, // onglet quitté, quand, et de quel côté il sort
-    pub day: Option<NaiveDate>,      // jour choisi dans la Journée
-    pub month: Option<i32>,          // le mois est déplié, à tant de mois d'ici
-    note: note::Note,                // ce qui est en train de s'écrire
-    ink: bool,                       // elle a le clavier
+    pub day: Option<NaiveDate>,     // jour choisi dans la Journée
+    pub month: Option<i32>,         // le mois est déplié, à tant de mois d'ici
+    note: note::Note,               // ce qui est en train de s'écrire
+    ink: bool,                      // elle a le clavier
     #[cfg(test)]
     pub spots: std::collections::HashMap<String, Pos2>, // où sont les boutons des notes
-    pub memo: bool,                  // les notes, à la place des tâches
-    page: usize,                     // celle qu'on lit
-    pen: bool,                       // elle prend le clavier dès qu'elle est là
-    seen: Option<NaiveDate>,         // jour dont la liste s'est déjà placée
-    line: rdv::Rdv,                  // supprimer, ou savoir pourquoi c'est impossible
-    ticked: Option<(String, f64)>,   // tâche cochée, qui s'en va
-    spin: f32,                       // glissement latéral entre les onglets
+    pub memo: bool,                 // les notes, à la place des tâches
+    page: usize,                    // celle qu'on lit
+    pen: bool,                      // elle prend le clavier dès qu'elle est là
+    seen: Option<NaiveDate>,        // jour dont la liste s'est déjà placée
+    line: rdv::Rdv,                 // supprimer, ou savoir pourquoi c'est impossible
+    ticked: Option<(String, f64)>,  // tâche cochée, qui s'en va
+    spin: f32,                      // glissement latéral entre les onglets
 }
 /// Le bandeau de la Journée, en haut de la page : résumé, météo, heures. `k` : la ligne des heures, dépliée ou non.
 pub(super) fn band(page: Rect, k: f32) -> Rect {
@@ -71,6 +74,13 @@ pub(super) fn tabs(p: &Painter, r: Rect, count: &str) -> [Rect; TABS.len()] {
 }
 impl Panel for Hub {
     fn size(&self, cx: &Look) -> Vec2 {
+        let alone = self.side.is_some();
+        let head = 16.0 + 36.0 + 8.0;
+        if alone && self.tab == NOTIFS {
+            // Juste la place de ce qui attend.
+            let n = cx.v.notifs.len().clamp(3, 7) as f32;
+            return vec2(LONE, head + n * 48.0 + 40.0 + 16.0);
+        }
         let body = match self.tab {
             DAY => {
                 let day = self.day.unwrap_or(cx.clock.date_naive());
@@ -82,13 +92,21 @@ impl Panel for Hub {
                         230.0 + if self.memo { PAGE } else { 0.0 }
                     }
                     + QUICK
-                    + if cx.v.media.is_some() { STRIP } else { 0.0 }
-                    + if cx.v.stash.is_empty() { 0.0 } else { KEPT }
+                    + if cx.v.media.is_some() && !alone {
+                        STRIP
+                    } else {
+                        0.0
+                    }
+                    + if cx.v.stash.is_empty() || alone {
+                        0.0
+                    } else {
+                        KEPT
+                    }
             }
             CONTROLS => controls::tall(cx),
             _ => 230.0,
         };
-        vec2(680.0, 16.0 + 36.0 + 8.0 + body + 16.0)
+        vec2(680.0, head + body + 16.0)
     }
     fn open(&mut self, cx: &mut Cx) {
         (self.day, self.month, self.memo, self.seen) = (None, None, false, None);
@@ -106,10 +124,94 @@ impl Panel for Hub {
         self.line.close() || self.note.close() || self.month.take().is_some()
     }
     fn draw(&mut self, ui: &mut Ui, r: Rect, cx: &mut Cx) {
-        let t = cx.t;
-        let p = ui.painter().clone();
         self.tick(false, cx);
         let bar = Rect::from_min_size(r.min + vec2(16.0, 16.0), vec2(r.width() - 32.0, 36.0));
+        if self.side.is_some() {
+            self.title(ui, bar, cx)
+        } else {
+            self.head(ui, r, bar, cx)
+        }
+        let b = Rect::from_min_max(
+            pos2(bar.left(), bar.bottom() + 8.0),
+            pos2(bar.right(), r.bottom() - 16.0),
+        );
+        // L'onglet quitté sort d'un côté pendant que l'autre entre du sien : le panneau n'est jamais vide.
+        if let Some((old, at, side)) = self.left {
+            let out = cx.leaving(ui, at);
+            if out < 1.0 {
+                let (tab, wave, typing) = (
+                    std::mem::replace(&mut self.tab, old),
+                    std::mem::replace(&mut cx.wave.0, -9.0),
+                    cx.typing,
+                );
+                let size = self.size(cx);
+                let was = b
+                    .with_min_x(b.right() - size.x + 32.0)
+                    .with_max_y(r.top() + size.y - 16.0)
+                    .translate(vec2(
+                        if pace().kind == Motion::Calm {
+                            0.0
+                        } else {
+                            -16.0 * side * out
+                        },
+                        0.0,
+                    ));
+                let mut u = ui.new_child(UiBuilder::new().max_rect(was).id_salt("onglet quitté"));
+                u.set_opacity(ui.opacity() * (1.0 - out).powi(2));
+                u.disable();
+                self.page(&mut u, was, cx);
+                (self.tab, cx.wave.0, cx.typing) = (tab, wave, typing);
+            } else {
+                self.left = None
+            }
+        }
+        self.page(ui, b, cx);
+    }
+}
+impl Hub {
+    /// Sortie de son état, la page dit ce qu'elle est, sans proposer les autres.
+    fn title(&self, ui: &Ui, bar: Rect, cx: &Look) {
+        let (t, p) = (cx.t, ui.painter().clone());
+        let name = if self.tab == DAY {
+            let d = cx.clock.date_naive();
+            let day = DAYS[d.weekday().num_days_from_monday() as usize];
+            calendar::cap(&format!(
+                "{day} {} {}",
+                d.day(),
+                MONTHS[d.month0() as usize]
+            ))
+        } else {
+            TABS[self.tab].to_owned()
+        };
+        let a = text(
+            &p,
+            bar.left_center() + vec2(if self.tab == CONTROLS { 8.0 } else { 16.0 }, 0.0),
+            Align2::LEFT_CENTER,
+            name,
+            semi(15.0),
+            t.text,
+        );
+        let count = tally(cx.v.notifs.len());
+        if self.tab == NOTIFS && !count.is_empty() {
+            let c = Rect::from_center_size(
+                pos2(a.right() + 4.0 + chip(&p, &count) / 2.0, bar.center().y),
+                vec2(chip(&p, &count) - 4.0, 18.0),
+            );
+            rr(&p, c, FULL, t.raised);
+            text(
+                &p,
+                c.center(),
+                Align2::CENTER_CENTER,
+                &count,
+                semi(12.0),
+                t.text,
+            );
+        }
+    }
+    /// L'heure, puis les trois onglets.
+    fn head(&mut self, ui: &mut Ui, r: Rect, bar: Rect, cx: &mut Cx) {
+        let t = cx.t;
+        let p = ui.painter().clone();
         // Si l'heure vit déjà à droite, un bouton Calendrier discret évite tout doublon ; sinon l'heure tient le coin.
         let day_lbl = format!("{} {}", day_short(cx.clock.weekday()), cx.clock.day());
         let when_w = if cx.v.cfg.clock_in_status() {
@@ -222,42 +324,7 @@ impl Panel for Hub {
                 cx,
             )
         }
-        let b = Rect::from_min_max(
-            pos2(bar.left(), bar.bottom() + 8.0),
-            pos2(bar.right(), r.bottom() - 16.0),
-        );
-        // L'onglet quitté sort d'un côté pendant que l'autre entre du sien : le panneau n'est jamais vide.
-        if let Some((old, at, side)) = self.left {
-            let out = cx.leaving(ui, at);
-            if out < 1.0 {
-                let (tab, wave, typing) = (
-                    std::mem::replace(&mut self.tab, old),
-                    std::mem::replace(&mut cx.wave.0, -9.0),
-                    cx.typing,
-                );
-                let was = b
-                    .with_max_y(r.top() + self.size(cx).y - 16.0)
-                    .translate(vec2(
-                        if pace().kind == Motion::Calm {
-                            0.0
-                        } else {
-                            -16.0 * side * out
-                        },
-                        0.0,
-                    ));
-                let mut u = ui.new_child(UiBuilder::new().max_rect(was).id_salt("onglet quitté"));
-                u.set_opacity(ui.opacity() * (1.0 - out).powi(2));
-                u.disable();
-                self.page(&mut u, was, cx);
-                (self.tab, cx.wave.0, cx.typing) = (tab, wave, typing);
-            } else {
-                self.left = None
-            }
-        }
-        self.page(ui, b, cx);
     }
-}
-impl Hub {
     /// Quelque chose est commencé : on ne referme pas dessus.
     pub fn writing(&self) -> bool {
         self.note.writing() || self.ink
@@ -348,10 +415,12 @@ impl Hub {
             r
         };
         timer_strip(ui, strip(QUICK), cx);
-        if cx.v.media.is_some() {
+        // La musique et les fichiers gardés restent l'affaire de l'encoche.
+        let alone = self.side.is_some();
+        if cx.v.media.is_some() && !alone {
             music_strip(ui, strip(STRIP), cx);
         }
-        if !cx.v.stash.is_empty() {
+        if !cx.v.stash.is_empty() && !alone {
             stash_strip(ui, strip(KEPT), cx)
         }
         let p0 = ui.painter().clone();
