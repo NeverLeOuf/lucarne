@@ -1,5 +1,5 @@
 # Cherche du noir autour des îlots, avec un pilote qui sait rendre une fenêtre transparente, puis avec un qui ne sait pas.
-# Vérifie aussi que la barre reçoit la souris et le clavier. Le seul clic vise l'heure et la rangée d'onglets qui s'ouvre dessous.
+# Vérifie aussi que la barre reçoit la souris et le clavier. Les seuls clics visent l'heure et la rangée d'onglets qui s'ouvre dessous.
 param([Parameter(Mandatory)][string]$Exe, [string]$Out = "$PWD")
 $ErrorActionPreference = 'Stop'
 $Exe = (Resolve-Path $Exe).Path
@@ -60,7 +60,12 @@ foreach ($split in 'false', 'true') {
         }
     }
     & $Exe close; Start-Sleep 2
+    # Le clic sur l'heure mène aux Notifications : privées, elles emportent toute la barre hors des captures, l'heure comprise.
     [Dwm]::Click($r.Width / 2, 24); Start-Sleep 2
+    $b = Shot "$split-prive"; $top = Moved $rest $b 0 50; $n = Moved $rest $b 120 340
+    Say ($top -gt 50 -and $n -eq 0) "les notifications restent hors des captures (l'heure : $top points, le panneau : $n)"
+    # L'onglet Journée, lui, se voit : la souris a bien ouvert l'encoche.
+    [Dwm]::Click($r.Width / 2 - 190, 41); Start-Sleep 2
     $n = Moved $rest (Shot "$split-souris") 120 340
     Say ($n -gt 3000) "la souris sur l'heure ouvre l'encoche ($n points changés)"
     [Dwm]::Move($r.Width / 2, $r.Height - 200); & $Exe close; Start-Sleep 1; & $Exe search; Start-Sleep 2
