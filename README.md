@@ -73,6 +73,9 @@ dessous. Un clic du milieu la range, sans toucher à la musique. Si elle vient d
 - un calcul (« 12,50 € + 3,20 € »), une colonne de nombres, un prix dans une autre monnaie (« $49.99 ») ou une mesure (« 5 miles ») donne son résultat ; un clic le copie ;
 - un autre texte propose « Garder en note ». Rien n'est noté sans ce clic, et `Annuler` le retire.
 
+**Tes copies.** Entrée colle, et `Alt+1` à `Alt+9` collent la ligne du même numéro (tiens Alt : les chiffres s'affichent). Un lien s'ouvre avec « Ouvrir », ou `Ctrl+O`. Une image ou un fichier se tire
+vers une autre application.
+
 Les deux copies doivent se suivre en moins d'une demi-seconde. Il faut que « Presse-papiers » soit allumé dans les réglages. Les mots de passe signalés par ton gestionnaire sont ignorés. Le QR code et les
 calculs se font sur le PC ; seuls les cours des monnaies viennent d'Internet.
 
@@ -96,7 +99,8 @@ pause au milieu ne relance rien, et la musique attend aussi si ton micro sert.
 **Contrôles.** Wi-Fi, Bluetooth, micro, lumière de nuit, veille, silence, son, luminosité, capture, copies, verrouiller, éteindre, et l'état du PC en une phrase
 (un clic ouvre le Moniteur). Le « › » d'un bouton mène à ses détails.
 
-Repliée, elle dit ce qui se passe : musique, minuteur, rendez-vous proche, agent IA qui attend, micro ou caméra en service. Pendant un partage d'écran, elle masque ce
+Repliée, elle dit ce qui se passe : musique, minuteur, rendez-vous proche, agent IA qui attend, micro ou caméra en service. « Micro : Discord » se coupe d'un clic, et « Micro coupé »
+se rouvre de même. Pendant un partage d'écran, elle masque ce
 qui est privé.
 
 ## La recherche
@@ -130,7 +134,7 @@ Pour un lien seul dont le nom ne dit rien, Lucarne demande au site si c'est une 
 
 ![L'encoche qui s'ouvre](docs/aimant.png)
 
-- **Une image** : alléger, convertir, lire le texte, flouter une zone.
+- **Une image** : alléger, convertir, lire le texte, flouter une zone. Le résultat se tire aussitôt vers une autre application.
 - **Un agenda** (`.ics`, `.zip`) : l'ajouter à tes rendez-vous.
 - **Un QR code 2FA**, ou l'export d'une autre application : « Ajouter le code 2FA », puis « Supprimer l'image ».
 - **Tout le reste** est gardé sous la main dans la Journée, et se tire vers une autre application.
@@ -227,14 +231,17 @@ L'encoche garde ce qui se passe maintenant et ses trois onglets.
 
 ## Limites connues
 
+**0.33.0** (micro d'un clic, copies à tirer ou par leur chiffre) : pas encore publiée. Un petit écran montre sept copies au lieu de neuf. Le micro coupé l'est pour toutes les applications ; Discord garde son propre bouton, sans lien avec celui-ci.
+Windows : seul le micro par défaut est suivi, et les copies d'images n'y sont pas gardées ; compilé seulement.
+
 **0.32.0** (solidité) : pas encore publiée. Un fichier de notes illisible n'est plus jamais écrasé : Lucarne le dit, réessaie, et réunit les deux dès qu'il revient ; un disque plein aussi se dit. Devant un plein écran, ni panneau, ni son d'annonce ;
 le volume et la fin d'un minuteur restent. Windows : protection contre les partages vérifiée sur la fenêtre par un essai automatique, jamais avec un vrai partage.
 
-**0.31.1** (un direct le reste quand on change d'onglet, reprend d'un seul clic et ne propose plus que ce qui marche) : pas encore publiée. Comportement de Twitch relevé dans un vrai Helium : il refuse de reprendre tant que son onglet est caché, puis repart seul dès qu'on le revoit. Lucarne le dit, et ouvre l'onglet elle-même si l'extension « Plasma Integration » est installée (chemin non essayé). Windows : compilé seulement.
+**0.31.1** (un direct le reste quand on change d'onglet, reprend d'un seul clic et ne propose plus que ce qui marche) : installée sur un PC KDE. Comportement de Twitch relevé dans un vrai Helium : il refuse de reprendre tant que son onglet est caché, puis repart seul dès qu'on le revoit. Lucarne le dit, et ouvre l'onglet elle-même si l'extension « Plasma Integration » est installée (chemin non essayé). Windows : compilé seulement.
 
-**0.31.0** (Meta+Entrée mène au bon onglet) : pas encore publiée. Essayée avec un vrai Helium, un vrai KWin et l'extension de KDE (`packaging/essai-onglet.sh`), dans une session à part ; jamais avec Firefox. Windows : compilé seulement.
+**0.31.0** (Meta+Entrée mène au bon onglet) : essayée avec un vrai Helium, un vrai KWin et l'extension de KDE (`packaging/essai-onglet.sh`), dans une session à part ; jamais avec Firefox. Windows : compilé seulement.
 
-**0.30.2** (les liens vers une image deviennent l'image) : pas encore publiée. Essayée sur de vrais sites ; Windows : compilé seulement.
+**0.30.2** (les liens vers une image deviennent l'image) : publiée avec la 0.31.0. Essayée sur de vrais sites ; Windows : compilé seulement.
 
 **0.30.1** (animations sans traîne, onglets qui restent sous la souris) : installée sur un PC KDE. Une note quittée rend le clavier, et un panneau du coin ramène toujours au coin.
 

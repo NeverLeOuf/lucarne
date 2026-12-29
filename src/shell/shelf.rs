@@ -676,6 +676,19 @@ impl Shelf {
                 }
             }
             Some(Out::Files(v, say)) => {
+                // Le résultat repart comme l'image est venue : en le tirant.
+                let q = row(y);
+                let (_, h) = hot(ui, q, "résultat à tirer");
+                cx.carry_from(ui, q, v);
+                rr(
+                    &p,
+                    q.expand2(vec2(4.0, 0.0)),
+                    R_CTRL,
+                    t.raised.gamma_multiply(0.7 * h),
+                );
+                if h > 0.0 {
+                    ui.ctx().set_cursor_icon(CursorIcon::Grab)
+                }
                 text(
                     &p,
                     pos2(b.left() + 9.0, y + 16.0),
@@ -688,7 +701,7 @@ impl Shelf {
                     &p,
                     pos2(b.right(), y + 16.0),
                     Align2::RIGHT_CENTER,
-                    say,
+                    format!("{say} · à glisser"),
                     regular(12.0),
                     t.dim,
                 );

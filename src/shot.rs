@@ -501,7 +501,13 @@ pub fn run(args: &[String]) -> Result<(), String> {
         (d.status.bt, d.status.bt_off, d.status.bt_dev) = (Some(false), true, None)
     }
     if name == "micro" {
-        s.get().status.mic_by = vec!["Discord".into()]
+        // « micro:coupe », « micro:camera ».
+        let st = &mut s.get().status;
+        st.mic_by = vec!["Discord".into()];
+        st.mic_muted = arg == "coupe";
+        if arg == "camera" {
+            st.cam_by = vec!["pipewire".into()]
+        }
     }
     if matches!(name, "codes" | "connexion" | "connexion2") {
         let mut d = s.get();
@@ -590,6 +596,11 @@ pub fn run(args: &[String]) -> Result<(), String> {
             focused: true,
             ..Default::default()
         };
+        // « --alt » : la touche tenue, qui montre les chiffres.
+        if f == 20 && args.iter().any(|a| a == "--alt") {
+            raw.events
+                .push(egui::Event::ModifiersChanged(Modifiers::ALT))
+        }
         raw.viewports
             .entry(ViewportId::ROOT)
             .or_default()
@@ -647,7 +658,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
         }
         if f == 2 && name == "depot" {
             let (files, text) = match arg {
-                "image" => (vec!["assets/essai-lecture.png".into()], None),
+                "image" | "image-prete" => (vec!["assets/essai-lecture.png".into()], None),
                 f if f.starts_with('/') => (vec![f.into()], None),
                 "2fa" | "2fa-fait" => (vec![crate::vault::import::sample()], None),
                 _ => (vec![], Some("Bonjour, on se retrouve pour déjeuner demain à 13 h 30 ? Paul apporte les plans du salon, et il faudra choisir la couleur des murs avant vendredi.".to_owned())),
@@ -681,6 +692,11 @@ pub fn run(args: &[String]) -> Result<(), String> {
                 "1 compte ajouté au coffre".into(),
                 true,
             ))
+        }
+        if f == 10 && name == "depot" && arg == "image-prete" {
+            let v = vec!["/tmp/vacances-allégée.jpg".into()];
+            std::sync::Arc::make_mut(&mut s.get().shelf).out =
+                Some(crate::shelf::Out::Files(v, "3,1 Mo de moins".into()))
         }
         if f == 10 && name == "depot" && arg == "resume" {
             let said = "- Déjeuner demain à 13 h 30, avec Paul et ses plans du salon.\n- Couleur des murs à choisir avant vendredi.";

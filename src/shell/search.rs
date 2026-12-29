@@ -18,7 +18,7 @@ const MAX: usize = 9;
 /// Ce qu'une image peut attendre les fichiers sans que l'œil le voie.
 const HASTE: Duration = Duration::from_millis(if cfg!(test) { 2000 } else { 3 });
 pub(super) const TITLE: f32 = 26.0; // titre d'un groupe
-const DIGITS: [Key; 9] = [
+pub(super) const DIGITS: [Key; 9] = [
     Key::Num1,
     Key::Num2,
     Key::Num3,

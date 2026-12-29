@@ -6193,14 +6193,155 @@ mod essais {
         let heard = w(&b);
         assert!(heard > rest + 60.0);
         b.s.get().status.mic_muted = true;
-        b.images(240, vec![]);
-        // Le message « Micro coupé » passe, puis plus rien : personne n'écoute.
-        std::thread::sleep(std::time::Duration::from_millis(2300));
         b.images(90, vec![]);
-        assert!((w(&b) - rest).abs() < 1.0);
+        // Coupé, il reste là pour être rouvert, et aucun message ne passe par-dessus.
+        assert!(!b.shell.pieces.pill.alert() && w(&b) > rest + 60.0);
+        let muted = w(&b);
         b.s.get().status.cam_by = vec!["pipewire".into()];
         b.images(60, vec![]);
-        assert!(w(&b) > rest + 60.0);
+        assert!(
+            (w(&b) - muted - 42.0).abs() < 1.0,
+            "la caméra se réduit à son icône à côté du micro"
+        );
+        b.s.get().status.mic_by.clear();
+        b.images(60, vec![]);
+        assert!(w(&b) > rest + 60.0, "seule, elle se dit en mots");
+    }
+    /// Un clic sur le micro le coupe, un second le rouvre. Rien ne s'ouvre et rien ne bouge sous la souris.
+    #[test]
+    fn micro_sous_le_doigt() {
+        let mut b = Banc::new();
+        let (tx, rx) = std::sync::mpsc::channel();
+        *b.s.tx.lock().unwrap() = Some(tx);
+        b.s.get().status.mic_by = vec!["Discord".into()];
+        b.images(60, vec![]);
+        let r = b.shell.seen(Slot::Pill);
+        let find = |b: &mut Banc| {
+            let mut x = r.left() + 6.0;
+            while x < r.right() {
+                b.images(2, vec![egui::Event::PointerMoved(pos2(x, r.center().y))]);
+                if b.shell.pieces.pill.on_mic() {
+                    return Some(pos2(x + 20.0, r.center().y));
+                }
+                x += 6.0
+            }
+            None
+        };
+        let m = find(&mut b).expect("le micro se vise");
+        for off in [true, false] {
+            b.clic(m);
+            assert_eq!(
+                b.s.get().status.mic_muted,
+                !off,
+                "le système n'a rien confirmé"
+            );
+            b.s.get().status.mic_muted = off;
+            assert_eq!(
+                rx.try_iter()
+                    .filter(|a| matches!(a, Action::MicMute))
+                    .count(),
+                1
+            );
+            assert_eq!(b.shell.open, Open::None);
+            b.images(20, vec![]);
+            assert!(b.shell.pieces.pill.on_mic(), "toujours sous la souris");
+        }
+    }
+    /// Alt et un chiffre collent la ligne du même numéro. Alt Gr, lui, écrit : il ne choisit rien.
+    #[test]
+    fn copie_par_son_chiffre() {
+        let essai = |key: Key, modifiers: Modifiers| {
+            let mut b = Banc::new();
+            let (tx, rx) = std::sync::mpsc::channel();
+            *b.s.tx.lock().unwrap() = Some(tx);
+            b.s.get().clips = (1..=12)
+                .map(|n| ClipEntry::from(format!("n{n}").as_str()))
+                .collect();
+            b.shell.set_open(Open::Clip);
+            b.images(30, vec![]);
+            b.images(
+                4,
+                vec![egui::Event::Key {
+                    key,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers,
+                }],
+            );
+            rx.try_iter().find_map(|a| match a {
+                Action::Copy(t) | Action::Paste(ClipEntry::Text(t), _) => Some(t),
+                _ => None,
+            })
+        };
+        assert_eq!(essai(Key::Num3, Modifiers::ALT).as_deref(), Some("n3"));
+        assert_eq!(essai(Key::Num9, Modifiers::ALT).as_deref(), Some("n9"));
+        for m in [Modifiers::NONE, Modifiers::ALT | Modifiers::CTRL] {
+            assert_eq!(essai(Key::Num3, m), None, "{m:?}")
+        }
+    }
+    /// « Ouvrir » sur une adresse seule, au clavier. Sur un autre texte, la touche ne fait rien.
+    #[test]
+    fn copie_qui_s_ouvre() {
+        for (text, want) in [
+            ("https://a.fr/x ", Some("https://a.fr/x")),
+            ("voir https://a.fr", None),
+        ] {
+            let mut b = Banc::new();
+            let (tx, rx) = std::sync::mpsc::channel();
+            *b.s.tx.lock().unwrap() = Some(tx);
+            b.s.get().clips = [ClipEntry::from(text)].into();
+            b.shell.set_open(Open::Clip);
+            b.images(30, vec![]);
+            b.images(
+                2,
+                vec![egui::Event::Key {
+                    key: Key::O,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: Modifiers::COMMAND,
+                }],
+            );
+            let got = rx.try_iter().find_map(|a| match a {
+                Action::Url(u) => Some(u),
+                _ => None,
+            });
+            assert_eq!(got.as_deref(), want);
+            assert_eq!(b.shell.open == Open::None, want.is_some());
+        }
+    }
+    /// Tirer une copie emporte son fichier. Une main qui tremble de cinq points colle comme avant.
+    #[test]
+    fn copie_a_tirer() {
+        for (far, out) in [(5.0, false), (30.0, true)] {
+            let mut b = Banc::new();
+            let (tx, rx) = std::sync::mpsc::channel();
+            *b.s.tx.lock().unwrap() = Some(tx);
+            let f = std::path::PathBuf::from("/tmp/a.pdf");
+            b.s.get().clips = [ClipEntry::Files(vec![f.clone()])].into();
+            b.shell.set_open(Open::Clip);
+            b.images(60, vec![]);
+            let r = b.shell.seen(Slot::Pill);
+            let m = pos2(r.center().x, r.top() + 76.0);
+            let button = |pos, pressed| egui::Event::PointerButton {
+                pos,
+                button: PointerButton::Primary,
+                pressed,
+                modifiers: Modifiers::NONE,
+            };
+            b.images(3, vec![egui::Event::PointerMoved(m)]);
+            b.images(2, vec![button(m, true)]);
+            let to = m + vec2(far, 0.0);
+            b.images(3, vec![egui::Event::PointerMoved(to)]);
+            let took = std::mem::take(&mut b.s.get().drag.out);
+            assert_eq!(took, if out { vec![f] } else { vec![] }, "{far}");
+            b.images(4, vec![button(to, false)]);
+            let clicked = rx
+                .try_iter()
+                .any(|a| matches!(a, Action::CopyFiles(_) | Action::Paste(..)));
+            assert_eq!(clicked, !out, "{far}");
+        }
     }
     #[test]
     fn jeu_steam_sous_son_lanceur() {
