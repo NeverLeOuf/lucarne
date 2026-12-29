@@ -26,3 +26,5 @@ foreach ($x in $pannes) {
     else { Write-Host "RATÉ : $what, pas vu"; Write-Host $out; $bad++ }
 }
 if ($bad) { throw "Raté : $bad pannes" }
+# Le dernier essai a échoué exprès : son code de sortie ne doit pas passer pour le nôtre.
+exit 0
