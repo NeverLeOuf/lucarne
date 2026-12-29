@@ -51,15 +51,15 @@ impl Way {
         self.read.get(app).copied().unwrap_or_default()
     }
 }
+fn known<'a>(v: &'a View, app: &str) -> Option<&'a App> {
+    (v.apps.iter()).find(|a| a.id.eq_ignore_ascii_case(app) || a.name.eq_ignore_ascii_case(app))
+}
 /// La fenêtre de l'application qui a envoyé ce message.
 fn sender<'a>(v: &'a View, app: &str) -> Option<&'a Win> {
     if app.is_empty() {
         return None;
     }
-    let known = v
-        .apps
-        .iter()
-        .find(|a| a.id.eq_ignore_ascii_case(app) || a.name.eq_ignore_ascii_case(app));
+    let known = known(v, app);
     v.windows.iter().find(|w| {
         w.app.eq_ignore_ascii_case(app)
             || known.is_some_and(|k| find_app(&v.apps, &w.app).is_some_and(|a| a.id == k.id))
@@ -96,6 +96,42 @@ impl Shell {
             (Some(a), _) => Some((a.since, Goal::Agent(a.id.clone()))),
             (_, n) => n,
         }
+    }
+    /// Un clic sur une notification mène à qui l'a envoyée : sa fenêtre et son onglet, ou l'application qu'on rouvre.
+    /// `list` : on vient de la liste, où l'on lit déjà ce qu'on sait d'elle.
+    pub(super) fn reply(&mut self, n: &crate::state::Notif, list: bool) {
+        let v = &self.v;
+        let alive = |l: &&Origin| l.id != 0 && l.click && !l.done;
+        let to = if let Some(w) = sender(v, &n.app) {
+            Some(match &n.link {
+                Some(l) => Action::Visit(w.id.clone(), l.clone()),
+                None => Action::Focus(w.id.clone()),
+            })
+        } else if let Some(l) = n.link.as_ref().filter(alive) {
+            Some(Action::Visit(String::new(), l.clone()))
+        } else {
+            known(v, &n.app).map(|a| Action::Launch(Box::new(a.clone())))
+        };
+        let Some(to) = to else {
+            // Un script, un service : personne à aller voir. Le message, lui, se lit et se copie.
+            if list {
+                self.s.act(Action::Copy(if n.body.trim().is_empty() {
+                    n.title.clone()
+                } else {
+                    n.body.clone()
+                }));
+                self.s.toast("Aucune fenêtre à ouvrir : message copié")
+            } else {
+                self.obey(Ask::Hub(hub::NOTIFS))
+            }
+            return;
+        };
+        let front = self.v.front.clone();
+        if !matches!(&to, Action::Focus(id) | Action::Visit(id, _) if *id == front) {
+            self.way.leave(&front)
+        }
+        self.s.act(to);
+        self.set_open(Open::None)
     }
     /// La touche. Arrivé là-bas, elle ramène ; sinon elle mène à ce qui attend, ou refait le dernier trajet.
     pub(super) fn swing(&mut self) {

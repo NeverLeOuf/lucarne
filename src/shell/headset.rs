@@ -257,6 +257,7 @@ impl Shell {
             // Une carte par-dessus ce qu'on fait déjà, ou sur les onglets d'un navigateur, gênerait : la pilule le dit en petit.
             if matches!(self.open, Open::None | Open::Card)
                 && !self.v.zen
+                && !self.fullscreen_here()
                 && !(hidden && self.over_tabs(self.low(Slot::Pill)))
             {
                 self.pieces.headset.who = Some(h);

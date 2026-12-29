@@ -294,8 +294,12 @@ pub fn erase(s: &S) {
                 }
             }
         }
+        crate::services::forget_thumbs();
         s.update(|d| {
             d.store.stash.retain(|f| !gone.contains(f));
+            d.clips.retain(
+                |c| !matches!(c, crate::state::ClipEntry::Image { path, .. } if gone.contains(path)),
+            );
             let hit = |j: &crate::share::Job| j.files.iter().any(|f| gone.contains(f));
             if d.share.jobs.iter().any(hit) {
                 let x = Arc::make_mut(&mut d.share);

@@ -1157,21 +1157,6 @@ pub fn feed_color(hue: u16, t: &Theme) -> Color32 {
     }
 }
 
-/// Coupe proprement à une limite de mot (jamais un mot coupé en deux comme « GP… » ou « Sugar Talking - Li »).
-pub fn clean_cut(s: &str, max: usize) -> String {
-    let chars: Vec<char> = s.trim().chars().collect();
-    if chars.len() <= max {
-        return s.trim().to_owned();
-    }
-    let slice: String = chars[..max].iter().collect();
-    if let Some(i) = slice.rfind(|c: char| c.is_whitespace() || c == '·' || c == '-')
-        && i >= max / 2
-    {
-        return format!("{}…", slice[..i].trim_end_matches([' ', '-', '·', ',']));
-    }
-    format!("{}…", slice.trim_end())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -402,10 +402,21 @@ pub fn catch(s: &S, d: &mut Data, t: &str) -> bool {
     let Some((want, _)) = d.link.want.clone().filter(|w| w.1.elapsed() < WANT) else {
         return false;
     };
-    if d.link.busy {
-        return false;
-    }
     let text = zeroize::Zeroizing::new(t.trim().to_owned());
+    if d.link.busy {
+        // Une connexion est déjà en route : ce texte ne sert pas, mais il reste un secret.
+        let ours = match want {
+            Want::Key(..) => app_key(&text).is_some(),
+            Want::Address => address(&text),
+        };
+        if ours {
+            d.toast = Some((
+                "Connexion en cours : si elle échoue, copie-le de nouveau".into(),
+                Instant::now(),
+            ))
+        }
+        return ours;
+    }
     match want {
         Want::Key(who, user) if app_key(&text).is_some() => {
             let s = s.clone();
@@ -1777,7 +1788,7 @@ fn publish(s: &S, live: &[Live]) {
         d.store.events.len() < n
     };
     if came {
-        s.save_store()
+        s.save_store();
     }
     s.update(|d| {
         let c = *d.agenda != v;
@@ -2319,6 +2330,11 @@ mod tests {
         assert_eq!(s.get().clips, [ClipEntry::from("autre")]);
         // Un refus d'Apple n'arrête pas l'écoute : la copie suivante sera essayée.
         wait_for(&s, Some(Want::Key(Who::Apple, "lea@icloud.com".into())));
+        // Copié pendant qu'une connexion est en route, un mot de passe n'entre pas davantage dans l'historique.
+        s.get().link.busy = true;
+        s.copied(ClipEntry::Text("abcd-efgh-ijkl-mnop".into()));
+        assert_eq!(s.get().clips, [ClipEntry::from("autre")]);
+        s.get().link.busy = false;
         s.get().link.begin();
         assert!(matches!(
             s.get().link.want,

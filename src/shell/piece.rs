@@ -122,8 +122,9 @@ pub(super) enum Ask {
     Key(char),   // ce que fait un raccourci
     Learn(Tip),
     Welcomed,
-    Hop,   // on part vers une autre fenêtre : de quoi en revenir
-    Setup, // les étapes de l'accueil remises à plus tard
+    Hop,                                   // on part vers une autre fenêtre : de quoi en revenir
+    Reply(Box<crate::state::Notif>, bool), // qui a envoyé cette notification ; `true` : depuis la liste
+    Setup,                                 // les étapes de l'accueil remises à plus tard
 }
 
 /// La barre à cet instant, en dehors des pièces.

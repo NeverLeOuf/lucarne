@@ -157,6 +157,10 @@ impl Data {
         was != on
     }
     /// Le message affiché propose de revenir en arrière.
+    /// La fenêtre où l'on est couvre tout l'écran, jeu ou film : rien ne doit s'y inviter, pas même un son.
+    pub fn immersed(&self) -> bool {
+        self.windows.iter().any(|w| w.active && w.fullscreen)
+    }
     pub fn undoable(&self) -> bool {
         self.regrets() && self.back.as_ref().is_some_and(|b| b.0.elapsed() < REGRET)
     }
@@ -171,6 +175,29 @@ pub const STASH: usize = 24;
 impl Store {
     /// L'ancien bloc-notes à onglets, et la note unique qui l'a suivi, repris une fois : un brouillon, une note. Leurs fichiers
     /// restent où ils sont.
+    /// Retrouvé après coup : ce qui a été ajouté en attendant passe devant.
+    fn join(mut self, new: Store) -> Store {
+        fn front<T>(old: &mut Vec<T>, new: Vec<T>) {
+            old.splice(0..0, new);
+        }
+        front(&mut self.todos, new.todos);
+        front(&mut self.events, new.events);
+        front(&mut self.gone, new.gone);
+        front(&mut self.edits, new.edits);
+        front(&mut self.stash, new.stash);
+        self.stash.truncate(STASH);
+        front(&mut self.recent, new.recent);
+        front(&mut self.did, new.did);
+        if let Some(n) = new.notes {
+            front(self.notes.get_or_insert_default(), n)
+        }
+        self.timer = new.timer.or(self.timer);
+        for (k, n) in new.usage {
+            *self.usage.entry(k).or_default() += n
+        }
+        self.picks.extend(new.picks);
+        self
+    }
     fn with_notes(mut self, old: &Path) -> Store {
         #[derive(Deserialize, Default)]
         #[serde(default)]
@@ -592,6 +619,12 @@ pub struct Notif {
     pub app: String,                      // qui l'envoie
     pub mail: Option<crate::codes::Mail>, // elle annonce un code sans le montrer : où le lire
     pub link: Option<Origin>,
+}
+impl Notif {
+    /// Un code demandé, ou le mail qui le porte : elle reste le temps de s'en servir.
+    pub fn lasts(&self) -> bool {
+        self.code.is_some() || self.mail.is_some()
+    }
 }
 /// Ce que le bureau sait d'une notification affichée : de quoi la cliquer à la place de la personne.
 #[derive(PartialEq, Clone, Debug, Default)]
@@ -1028,7 +1061,10 @@ impl Shared {
         let file = File::open(crate::config::path());
         let d = Data {
             cfg: file.first(),
-            store: load::<Store>(&store_path()).with_notes(&data_dir().join("notes.json")),
+            // Illisible : l'ancien bloc-notes attend aussi, sans quoi ses notes reviendraient en double.
+            store: fetch::<Store>(&store_path())
+                .map(|s| s.with_notes(&data_dir().join("notes.json")))
+                .unwrap_or_default(),
             feeds: crate::agendas::load_feeds(),
             prefers_dark: None,
             ..Default::default()
@@ -1265,22 +1301,29 @@ impl Shared {
         let late = LATE.swap(false, std::sync::atomic::Ordering::SeqCst);
         drop(turn);
         if late {
-            self.save_store()
+            self.save_store();
         }
         if let Some(x) = &self.file {
             x.last();
         }
     }
-    pub fn save_store(&self) {
+    pub fn save_store(&self) -> bool {
         // Une démonstration ou un essai ne touche jamais aux vraies données.
         if self.file.is_none() {
-            return;
+            return true;
         }
         // Chacun son tour, et la copie se prend à son tour : une vieille n'écrase jamais une plus récente.
         let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
         LATE.store(false, std::sync::atomic::Ordering::SeqCst);
         let s = self.get().store.clone();
-        save(&store_path(), &s);
+        let done = save(&store_path(), &s);
+        // Une fois suffit : chaque frappe échouerait de la même façon. Un fichier illisible a déjà son message.
+        if !LOST.swap(!done, std::sync::atomic::Ordering::SeqCst) && !done && !shut(&store_path()) {
+            self.toast(
+                "Tes derniers changements ne s'enregistrent pas : ton disque est peut-être plein",
+            )
+        }
+        done
     }
     /// La même chose, sans que l'écran attende le disque.
     pub fn save_soon(self: &Arc<Self>) {
@@ -1289,9 +1332,51 @@ impl Shared {
             return;
         }
         let s = self.clone();
-        crate::services::spawn("garder", move || s.save_store())
+        crate::services::spawn("garder", move || {
+            use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+            static AGAIN: AtomicBool = AtomicBool::new(false);
+            if s.save_store() || AGAIN.swap(true, SeqCst) {
+                return;
+            }
+            // Le disque se videra peut-être : un seul fil réessaie, sans attendre le prochain changement.
+            while LOST.load(SeqCst) {
+                std::thread::sleep(std::time::Duration::from_secs(30));
+                s.save_store();
+            }
+            AGAIN.store(false, SeqCst)
+        })
+    }
+    /// Les notes, tâches et rendez-vous n'ont pas pu être lus au lancement : on le dit, et on réessaie jusqu'à les retrouver.
+    /// Rien ne s'écrit entre-temps.
+    pub fn recover(self: &Arc<Self>) {
+        let p = store_path();
+        if self.file.is_none() || !shut(&p) {
+            return;
+        }
+        let s = self.clone();
+        crate::services::spawn("retrouver", move || {
+            let mut nap = 3;
+            loop {
+                std::thread::sleep(std::time::Duration::from_secs(nap));
+                if let Some(old) = fetch::<Store>(&p) {
+                    s.update(|d| {
+                        let new = std::mem::take(&mut d.store);
+                        d.store = old.with_notes(&data_dir().join("notes.json")).join(new);
+                        true
+                    });
+                    s.save_soon();
+                    return s.toast("Tes notes et tes tâches sont revenues");
+                }
+                if nap == 3 {
+                    s.toast("Tes notes sont illisibles pour l'instant : rien n'est effacé, Lucarne réessaie")
+                }
+                nap = (nap * 2).min(60)
+            }
+        })
     }
 }
+/// La dernière écriture des notes a échoué.
+static LOST: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static TURN: Mutex<()> = Mutex::new(());
 static LATE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
@@ -1303,19 +1388,44 @@ fn store_path() -> PathBuf {
 pub fn data_dir() -> PathBuf {
     dirs::data_dir().unwrap_or_default().join("lucarne")
 }
+/// Les fichiers qui existent mais n'ont pas pu être lus (droits, disque pas prêt) : les écrire effacerait ce qu'ils portent.
+static SHUT: Mutex<Vec<PathBuf>> = Mutex::new(vec![]);
+fn shut(p: &Path) -> bool {
+    let l = SHUT.lock().unwrap_or_else(|e| e.into_inner());
+    l.iter().any(|x| x == p)
+}
 pub fn load<T: Default + serde::de::DeserializeOwned>(p: &Path) -> T {
-    let Ok(b) = std::fs::read(p) else {
-        return T::default();
+    fetch(p).unwrap_or_default()
+}
+/// Le contenu du fichier, ou un neuf s'il n'y en a pas. Rien s'il est là sans se laisser lire : il ne sera pas écrasé.
+fn fetch<T: Default + serde::de::DeserializeOwned>(p: &Path) -> Option<T> {
+    let r = match std::fs::read(p) {
+        Ok(b) => serde_json::from_slice(&b).or_else(|e| {
+            // Abîmé : mis de côté sous un nom libre, une copie d'avant ne se perd pas non plus.
+            let to = (0..)
+                .map(|i| match i {
+                    0 => p.with_extension("json.bak"),
+                    i => p.with_extension(format!("json.bak{i}")),
+                })
+                .find(|f| !f.exists())
+                .unwrap_or_else(|| p.with_extension("json.bak"));
+            eprintln!(
+                "lucarne : {} illisible ({e}), gardé dans {}",
+                p.display(),
+                to.display()
+            );
+            std::fs::rename(p, to).map(|_| T::default())
+        }),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(T::default()),
+        Err(e) => Err(e),
     };
-    serde_json::from_slice(&b).unwrap_or_else(|e| {
-        // Ne jamais écraser en silence un fichier illisible.
-        eprintln!(
-            "lucarne : {} illisible ({e}), copie gardée en .bak",
-            p.display()
-        );
-        let _ = std::fs::rename(p, p.with_extension("json.bak"));
-        T::default()
+    let mut l = SHUT.lock().unwrap_or_else(|e| e.into_inner());
+    l.retain(|x| x != p);
+    r.inspect_err(|e| {
+        eprintln!("lucarne : {} ne se lit pas ({e})", p.display());
+        l.push(p.into())
     })
+    .ok()
 }
 /// Écriture atomique : fichier temporaire puis renommage. Son nom n'appartient qu'à cette écriture : deux à la fois ne se
 /// volent pas leur brouillon.
@@ -1327,6 +1437,9 @@ pub fn save_private<T: Serialize>(p: &Path, v: &T) {
     replace(p, v, true);
 }
 fn replace<T: Serialize>(p: &Path, v: &T, private: bool) -> bool {
+    if shut(p) {
+        return false;
+    }
     static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
     let tmp = p.with_extension(format!(
         "tmp{}-{}",
@@ -1388,6 +1501,37 @@ mod tests {
         assert!(has(&one.with_notes(&f), &["A\n\nB"]));
         assert_eq!(std::fs::read_to_string(&f).ok().as_deref(), Some(old));
         let _ = std::fs::remove_file(f);
+    }
+    /// Un fichier qui existe sans se laisser lire n'est jamais écrasé, et revient avec ce qui a été ajouté entre-temps.
+    #[test]
+    fn notes_illisibles_jamais_ecrasees() {
+        let d = std::env::temp_dir().join(format!("lucarne-illisible-{}", std::process::id()));
+        let f = d.join("store.json");
+        // Un dossier à sa place : illisible même pour un essai lancé en administrateur.
+        assert!(std::fs::create_dir_all(&f).is_ok());
+        assert!(fetch::<Store>(&f).is_none() && shut(&f));
+        assert!(!save(&f, &Store::default()), "rien ne s'écrit par-dessus");
+        let _ = std::fs::remove_dir(&f);
+        let old = r#"{"todos":[{"text":"pain","done":false}],"notes":["A"]}"#;
+        assert!(std::fs::write(&f, old).is_ok());
+        assert!(!save(&f, &Store::default()), "pas avant de l'avoir relu");
+        let mut new = Store::default();
+        new.jot("B");
+        let s = fetch::<Store>(&f).unwrap_or_default().join(new);
+        assert_eq!(s.notes.as_deref(), Some(&["B".into(), "A".into()][..]));
+        assert_eq!(s.todos.len(), 1);
+        assert!(!shut(&f) && save(&f, &s));
+        // Deux fichiers abîmés de suite : le second ne remplace pas la copie du premier.
+        for x in ["{un", "{deux"] {
+            assert!(std::fs::write(&f, x).is_ok());
+            assert!(fetch::<Store>(&f).is_some());
+        }
+        let bak = |n: &str| std::fs::read_to_string(d.join(n)).unwrap_or_default();
+        assert_eq!(
+            (bak("store.json.bak"), bak("store.json.bak1")),
+            ("{un".into(), "{deux".into())
+        );
+        let _ = std::fs::remove_dir_all(d);
     }
     #[test]
     fn detection_media_live() {

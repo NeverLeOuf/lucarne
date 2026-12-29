@@ -1154,6 +1154,28 @@ impl Hub {
                         t.text,
                         220.0,
                     );
+                    let x = Rect::from_center_size(
+                        pos2(q.right() - 24.0, q.center().y),
+                        Vec2::splat(28.0),
+                    );
+                    let c = Rect::from_center_size(
+                        x.center() - vec2(50.0, 0.0),
+                        vec2(width(&p, "Copier", semi(12.0)) + 16.0, 28.0),
+                    );
+                    let (rx, hx) = hot(ui, x, ("notif x", i));
+                    // Un code se copie déjà d'un clic, et un mail se lit dans sa boîte.
+                    let plain = !cx.v.veil && n.code.is_none() && n.mail.is_none();
+                    let (rc, hc) = if plain {
+                        let (r, h) = hot(ui, c, ("notif copier", i));
+                        (Some(r), h)
+                    } else {
+                        (None, 0.0)
+                    };
+                    let h = h.max(hx).max(hc);
+                    let room = lerp(
+                        q.right() - 58.0..=if plain { c.left() } else { x.left() },
+                        h,
+                    );
                     text_clip(
                         &p,
                         pos2(a.right() + 8.0, q.center().y),
@@ -1161,8 +1183,13 @@ impl Hub {
                         if cx.v.veil { "" } else { &n.body },
                         regular(13.0),
                         t.dim,
-                        q.right() - 66.0 - a.right(),
+                        room - 16.0 - a.right(),
                     );
+                    let full = width(&p, &n.title, semi(13.0)) > 220.0
+                        || width(&p, &n.body, regular(13.0)) > room - 16.0 - a.right();
+                    if plain && full && ui.rect_contains_pointer(q) {
+                        cx.peek.tip = Some(Whole::aside(format!("{}\n{}", n.title, n.body), q))
+                    }
                     // L'heure laisse place à la croix au survol.
                     text(
                         &p,
@@ -1172,19 +1199,24 @@ impl Hub {
                         regular(12.0),
                         t.dim.gamma_multiply(1.0 - h),
                     );
-                    let x = Rect::from_center_size(
-                        pos2(q.right() - 24.0, q.center().y),
-                        Vec2::splat(28.0),
-                    );
-                    let (rx, hx) = hot(ui, x, ("notif x", i));
                     text(
                         &p,
                         x.center(),
                         Align2::CENTER_CENTER,
                         ic::X,
                         icon(14.0),
-                        t.text.gamma_multiply(h.max(hx)),
+                        t.dim.lerp_to_gamma(t.text, hx).gamma_multiply(h),
                     );
+                    if plain {
+                        text(
+                            &p,
+                            c.center(),
+                            Align2::CENTER_CENTER,
+                            "Copier",
+                            semi(12.0),
+                            t.dim.lerp_to_gamma(t.accent, hc).gamma_multiply(h),
+                        );
+                    }
                     if rx.clicked() {
                         let old = {
                             let mut d = cx.s.get();
@@ -1194,21 +1226,22 @@ impl Hub {
                         };
                         cx.s.offer("Notification effacée", Back::Notifs(old));
                         cx.wave = (cx.now, vec2(0.0, 10.0))
+                    } else if rc.is_some_and(|r| r.clicked()) {
+                        cx.s.act(Action::Copy(if n.body.trim().is_empty() {
+                            n.title.clone()
+                        } else {
+                            n.body.clone()
+                        }));
+                        cx.s.toast("Message copié")
                     } else if resp.clicked() {
                         if let Some(m) = &n.mail {
-                            crate::codes::open(cx.s, m);
-                            return;
-                        }
-                        cx.s.act(match &n.code {
-                            Some(c) => Action::Secret(crate::vault::Hush::new(c.clone())),
-                            None if n.body.trim().is_empty() => Action::Copy(n.title.clone()),
-                            None => Action::Copy(n.body.clone()),
-                        });
-                        cx.s.toast(if n.code.is_some() {
-                            "Code copié"
+                            crate::codes::open(cx.s, m)
+                        } else if let Some(c) = &n.code {
+                            cx.s.act(Action::Secret(crate::vault::Hush::new(c.clone())));
+                            cx.s.toast("Code copié")
                         } else {
-                            "Message copié"
-                        })
+                            cx.ask(Ask::Reply(Box::new(n.clone()), true))
+                        }
                     }
                 }
             });
@@ -1395,11 +1428,7 @@ fn timer_strip(ui: &mut Ui, r: Rect, cx: &mut Cx) {
             if k != 0 {
                 add_time(k as i64, cx)
             }
-            cx.peek.hover = Some((
-                "timer-strip-wheel".into(),
-                "Molette : ±1 min".into(),
-                dial_r.center().x,
-            ));
+            cx.peek.tip = Some(Whole::under("Molette : ±1 min", dial_r));
         }
         ring(
             &p,

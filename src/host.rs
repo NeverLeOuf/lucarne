@@ -68,8 +68,11 @@ impl eframe::App for Host {
             }
             let v = self.shell.islands();
             crate::sys::shape(&v, ctx.pixels_per_point());
+            // Avant d'envoyer l'image : la première où un code apparaît est déjà protégée.
+            if crate::sys::shield(_frame, self.shell.private()) {
+                ctx.request_repaint_after_secs(0.2)
+            }
             crate::sys::sheet::close(&ctx, &v);
-            crate::sys::shield(_frame, self.shell.private());
             if !self.s.get().drag.out.is_empty() {
                 crate::sys::drag::carry(&self.s);
                 ctx.request_repaint()

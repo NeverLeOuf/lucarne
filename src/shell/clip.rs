@@ -462,15 +462,10 @@ impl Panel for Clip {
                 if rb.clicked() {
                     plain_copy = Some(clean_plain_text(raw));
                     go = None;
-                } else if hovered_row && (raw.lines().count() > 1 || raw.chars().count() > 54) {
-                    let preview: String = raw
-                        .lines()
-                        .take(4)
-                        .map(|l| clean_cut(l, 64))
-                        .collect::<Vec<_>>()
-                        .join("\n");
-                    cx.peek.hover =
-                        Some((format!("clip-preview-{row}"), preview, q_rect.center().x));
+                } else if hovered_row
+                    && (raw.lines().nth(1).is_some() || raw.chars().nth(54).is_some())
+                {
+                    cx.peek.tip = Some(Whole::aside(raw, q_rect))
                 }
             }
             let x_r = Rect::from_center_size(

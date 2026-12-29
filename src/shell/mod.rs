@@ -53,7 +53,7 @@ use crate::{
 pub(crate) use crate::{state::Event, theme::Theme};
 use chrono::{DateTime, Datelike, Local, NaiveDate, Timelike};
 use egui::*;
-use extras::notch;
+use extras::{Whole, notch};
 pub use piece::Open;
 use std::{
     collections::HashSet,
@@ -416,6 +416,7 @@ impl Shell {
                 .painted()
                 .map(|r| (self.on(r, self.peek.low), 18.0)),
         );
+        v.extend(self.peek.told().map(|r| (r, R_CARD)));
         v.extend(
             self.strips()
                 .into_iter()
@@ -925,11 +926,12 @@ impl Shell {
             Ask::Learn(t) => self.learn(t),
             Ask::Welcomed => self.welcome_end(),
             Ask::Setup => self.setup_again(),
+            Ask::Reply(n, list) => self.reply(&n, list),
             Ask::Hop => self.way.leave(&self.v.front),
         }
     }
     fn snapshot(&mut self) {
-        let held = self.modal() && self.open != Open::Phone;
+        let held = self.modal() && self.open != Open::Phone || self.fullscreen_here();
         let mut d = self.s.get();
         // Déposé sur une icône : ouvrir avec cette application.
         let open = self.open == Open::Shelf
@@ -1266,7 +1268,9 @@ impl Shell {
             return;
         }
         let calls = done || x.offer.as_ref().is_some_and(|o| o.id > seen);
-        if calls && self.lead && !self.v.zen && self.open == Open::None {
+        // Devant un jeu ou un film, il attend : l'écran se libère, et il se montre.
+        let free = !self.v.zen && !self.fullscreen_here();
+        if calls && self.lead && free && self.open == Open::None {
             self.set_open(Open::Phone);
             self.pieces.phone.auto = true
         }
@@ -1640,6 +1644,7 @@ impl Shell {
         let dock = std::mem::take(&mut self.pieces.dock.items);
         self.img.guest = true;
         self.peek_ui(root, &dock);
+        self.whole_ui(root);
         self.img.guest = false;
         self.pieces.dock.items = dock;
         // Les mesures ne tournent vraiment que si quelqu'un les regarde.
@@ -5411,6 +5416,190 @@ mod essais {
         }
         assert_eq!(b.shell.open, Open::None, "parti vers sa fenêtre");
         assert!(b.shell.pieces.pill.seen.has(&a), "et lu");
+    }
+    fn avis(title: &str, body: &str, app: &str) -> crate::state::Notif {
+        crate::state::Notif {
+            title: title.into(),
+            body: body.into(),
+            at: Local::now(),
+            code: None,
+            mail: None,
+            app: app.into(),
+            link: None,
+        }
+    }
+    fn arrive(b: &Banc, n: crate::state::Notif) {
+        let mut d = b.s.get();
+        d.notif_seq += 1;
+        d.notifs.insert(0, n)
+    }
+    /// Sous la souris, une annonce ne s'en va pas pendant qu'on la lit, et sa suite se lit dessous. Quittée, elle repart.
+    #[test]
+    fn annonce_lue_sous_la_souris() {
+        let mut b = Banc::new();
+        b.shell.pieces.pill.hush();
+        let long = "Tu rentres quand ? ".repeat(12);
+        arrive(&b, avis("Maman", &long, ""));
+        b.images(40, vec![]);
+        let m = b.shell.seen(Slot::Pill).center();
+        b.images(40, vec![egui::Event::PointerMoved(m)]);
+        let tip = b.shell.peek.told().expect("le message entier");
+        assert!(tip.top() >= b.shell.seen(Slot::Pill).bottom());
+        // Son temps est presque écoulé, puis dépassé : il ne passe pas.
+        b.shell.pieces.pill.age(6.9);
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        b.images(3, vec![]);
+        assert!(b.shell.pieces.pill.alert(), "toujours là");
+        b.images(3, vec![egui::Event::PointerMoved(pos2(200.0, 700.0))]);
+        assert!(b.shell.pieces.pill.alert(), "le temps de partir");
+        b.shell.pieces.pill.age(1.6);
+        b.images(3, vec![]);
+        assert!(!b.shell.pieces.pill.alert(), "puis elle repart");
+        assert!(b.shell.peek.told().is_none());
+    }
+    /// Le clic du milieu range l'annonce. Il ne coupe la musique que si rien ne la couvre.
+    #[test]
+    fn clic_du_milieu_range() {
+        let mut b = Banc::new();
+        let (tx, rx) = std::sync::mpsc::channel();
+        *b.s.tx.lock().unwrap() = Some(tx);
+        b.s.get().media = Some(crate::state::Media {
+            title: "Chanson".into(),
+            playing: true,
+            ..Default::default()
+        });
+        b.shell.pieces.pill.hush();
+        arrive(&b, avis("Maman", "Coucou", ""));
+        b.images(40, vec![]);
+        let milieu = |b: &mut Banc| {
+            let pos = b.shell.seen(Slot::Pill).center();
+            b.images(4, vec![egui::Event::PointerMoved(pos)]);
+            for pressed in [true, false] {
+                b.images(
+                    2,
+                    vec![egui::Event::PointerButton {
+                        pos,
+                        button: PointerButton::Middle,
+                        pressed,
+                        modifiers: Modifiers::NONE,
+                    }],
+                )
+            }
+        };
+        assert!(b.shell.pieces.pill.alert());
+        milieu(&mut b);
+        assert!(!b.shell.pieces.pill.alert() && b.s.get().notifs.len() == 1);
+        let pause = || rx.try_iter().any(|a| matches!(a, Action::Media(_)));
+        assert!(!pause(), "la musique continue");
+        b.images(40, vec![]);
+        milieu(&mut b);
+        assert!(pause(), "sans annonce, il met en pause");
+    }
+    /// Un clic sur une notification mène à son application, ouverte ou non. Personne au bout : le message se copie, et on le dit.
+    #[test]
+    fn notification_mene_a_son_application() {
+        let mut b = Banc::new();
+        let (tx, rx) = std::sync::mpsc::channel();
+        *b.s.tx.lock().unwrap() = Some(tx);
+        b.s.get().apps = Arc::new(vec![App {
+            id: "org.courrier".into(),
+            name: "Courrier".into(),
+            hint: String::new(),
+            exec: String::new(),
+            icon: String::new(),
+            class: String::new(),
+            terminal: false,
+            acts: vec![],
+        }]);
+        b.images(3, vec![]);
+        for (app, want) in [("b", "b"), ("Courrier", "org.courrier"), ("cron", "corps")] {
+            b.s.get().notifs.clear();
+            b.images(3, vec![]);
+            b.s.get().notifs = vec![avis("Titre", "corps", app)];
+            b.shell.hub_at(hub::NOTIFS);
+            b.images(60, vec![]);
+            let r = b.shell.seen(Slot::Pill);
+            let mut y = r.top() + 60.0;
+            let mut got = None;
+            while got.is_none() && y < r.top() + 140.0 {
+                b.clic(pos2(r.left() + 120.0, y));
+                got = rx.try_iter().find_map(|a| match a {
+                    Action::Focus(x) | Action::Copy(x) => Some(x),
+                    Action::Launch(a) => Some(a.id),
+                    _ => None,
+                });
+                y += 12.0
+            }
+            assert_eq!(got.as_deref(), Some(want), "{app}");
+            b.shell.set_open(Open::None);
+            b.images(60, vec![]);
+        }
+        // Depuis l'annonce elle-même aussi.
+        b.shell.pieces.pill.hush();
+        arrive(&b, avis("Titre", "corps", "b"));
+        b.images(40, vec![]);
+        b.clic(b.shell.seen(Slot::Pill).center());
+        assert!(
+            rx.try_iter()
+                .any(|a| matches!(a, Action::Focus(x) if x == "b"))
+        );
+        assert_eq!(b.shell.open, Open::None);
+    }
+    /// Survoler une longue copie la montre en entier, à côté du panneau. Une courte se lit déjà.
+    #[test]
+    fn longue_copie_en_entier() {
+        let mut b = Banc::new();
+        b.s.get().clips = ["ligne 1\nligne 2\nligne 3", "court"]
+            .map(ClipEntry::from)
+            .into();
+        b.shell.set_open(Open::Clip);
+        b.images(60, vec![]);
+        let r = b.shell.seen(Slot::Pill);
+        let mut seen = vec![];
+        for i in 0..12 {
+            let m = pos2(r.center().x - 100.0, r.top() + 60.0 + 20.0 * i as f32);
+            b.images(40, vec![egui::Event::PointerMoved(m)]);
+            seen.push(b.shell.peek.told())
+        }
+        let tip = seen.iter().flatten().next().expect("jamais montrée");
+        assert!(!tip.intersects(r), "{tip:?} sur {r:?}");
+        assert!(
+            seen.iter().filter(|x| x.is_some()).count() < 6,
+            "la courte non"
+        );
+        assert!(b.shell.islands().iter().all(|i| i.0.is_finite()));
+    }
+    /// Devant un jeu, rien ne s'ouvre : le téléphone attend la fin, et le casque ne dit rien.
+    #[test]
+    fn rien_devant_un_jeu() {
+        let mut b = Banc::new();
+        {
+            let mut d = b.s.get();
+            (d.windows[0].fullscreen, d.windows[0].active) = (true, true);
+            assert!(d.immersed());
+        }
+        b.images(3, vec![]);
+        {
+            let mut d = b.s.get();
+            Arc::make_mut(&mut d.share).jobs.push(crate::share::Job {
+                id: 9,
+                out: false,
+                who: "Téléphone".into(),
+                files: vec![],
+                text: None,
+                count: 1,
+                size: 1,
+                stage: crate::share::Stage::Done,
+                flow: Default::default(),
+            });
+            Arc::make_mut(&mut d.shelf).call = true;
+        }
+        b.images(60, vec![]);
+        assert_eq!(b.shell.open, Open::None);
+        assert!(b.s.get().shelf.call, "la proposition attend aussi");
+        b.s.get().windows[0].fullscreen = false;
+        b.images(60, vec![]);
+        assert_ne!(b.shell.open, Open::None, "elle vient après");
     }
     /// Un jeu laissé en plein écran derrière le navigateur ne retient plus l'encoche ; une petite fenêtre par-dessus, si.
     #[test]
