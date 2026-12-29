@@ -4377,21 +4377,21 @@ mod essais {
         let tall = b.shell.panel_size(Open::Hub).y;
         assert!(tall <= 600.0 - b.shell.band(true) - 16.0, "{tall}");
     }
-    /// Les trois onglets de l'encoche ont la même taille : passer de l'un à l'autre ne bouge rien.
+    /// Les onglets de l'encoche restent sous la souris quand on passe de l'un à l'autre, barre en haut comme en bas.
     #[test]
-    fn onglets_de_meme_taille() {
+    fn onglets_immobiles() {
         for style in [Style::Lucarne, Style::Mac, Style::Pro] {
             let mut b = Banc::new();
             b.s.get().cfg.wear(style);
             b.images(20, vec![]);
             b.shell.hub_at(hub::DAY);
             b.images(60, vec![]);
-            let day = b.shell.seen(Slot::Pill);
+            let day = b.shell.seen(Slot::Pill).top();
             for tab in [hub::NOTIFS, hub::CONTROLS, hub::NOTIFS] {
                 b.shell.set_tab(tab);
                 for _ in 0..40 {
                     b.images(1, vec![]);
-                    assert_eq!(b.shell.seen(Slot::Pill), day, "{tab}")
+                    assert_eq!(b.shell.seen(Slot::Pill).top(), day, "{tab}")
                 }
             }
         }

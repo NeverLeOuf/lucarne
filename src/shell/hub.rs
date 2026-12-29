@@ -94,10 +94,12 @@ impl Panel for Hub {
             + if music { STRIP } else { 0.0 }
             + if kept { KEPT } else { 0.0 };
         let body = match self.tab {
-            DAY if alone => day,
-            CONTROLS if alone => controls::tall(cx),
-            // D'un onglet à l'autre, l'encoche garde sa taille : rien ne bouge sous la souris.
-            _ => day.max(controls::tall(cx)),
+            // Barre en bas, l'encoche grandit vers le haut et emporterait ses onglets : elle garde alors la même
+            // taille de l'un à l'autre. En haut, ils ne bougent pas, et chaque page prend la sienne.
+            _ if !alone && cx.low(Slot::Pill) => day.max(controls::tall(cx)),
+            DAY => day,
+            CONTROLS => controls::tall(cx),
+            _ => 230.0,
         };
         // Sur un petit écran, les listes défilent au lieu de sortir par le haut.
         let room = cx.high - 24.0 - if alone { cx.band } else { tips::TIP };
