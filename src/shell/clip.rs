@@ -135,19 +135,13 @@ pub(super) fn clean_plain_text(s: &str) -> String {
 /// Couleur hexadécimale éventuelle (#rgb ou #rrggbb) pour afficher une pastille.
 fn hex_swatch(s: &str) -> Option<Color32> {
     let h = s.trim().strip_prefix('#')?;
-    match h.len() {
-        6 => {
-            let r = u8::from_str_radix(&h[0..2], 16).ok()?;
-            let g = u8::from_str_radix(&h[2..4], 16).ok()?;
-            let b = u8::from_str_radix(&h[4..6], 16).ok()?;
-            Some(Color32::from_rgb(r, g, b))
-        }
-        3 => {
-            let r = u8::from_str_radix(&h[0..1], 16).ok()? * 17;
-            let g = u8::from_str_radix(&h[1..2], 16).ok()? * 17;
-            let b = u8::from_str_radix(&h[2..3], 16).ok()? * 17;
-            Some(Color32::from_rgb(r, g, b))
-        }
+    let v: Vec<u8> = h
+        .chars()
+        .map(|c| c.to_digit(16).map(|d| d as u8))
+        .collect::<Option<_>>()?;
+    match v[..] {
+        [r, g, b] => Some(Color32::from_rgb(r * 17, g * 17, b * 17)),
+        [r, rr, g, gg, b, bb] => Some(Color32::from_rgb(r * 16 + rr, g * 16 + gg, b * 16 + bb)),
         _ => None,
     }
 }
@@ -603,5 +597,21 @@ mod tests {
             clean_plain_text("  Un\t\ttexte   propre  "),
             "Un texte propre"
         );
+    }
+    /// Un mot-dièse accentué fait six octets sans être une couleur : le copier fermait Lucarne.
+    #[test]
+    fn couleur_ou_mot_diese() {
+        for no in [
+            "#métro", "#début", "#€", "#éa", "#génie", "#+f+f+f", "#", "#ff88", "métro",
+        ] {
+            assert_eq!(hex_swatch(no), None, "{no}")
+        }
+        for (ok, c) in [
+            ("#ff8800", Color32::from_rgb(255, 136, 0)),
+            (" #F80\n", Color32::from_rgb(255, 136, 0)),
+            ("#0a0B0c", Color32::from_rgb(10, 11, 12)),
+        ] {
+            assert_eq!(hex_swatch(ok), Some(c), "{ok}")
+        }
     }
 }

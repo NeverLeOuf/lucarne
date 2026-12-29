@@ -809,6 +809,7 @@ impl Shell {
                 (self.pieces.app.key, self.pieces.app.top) = (key, false);
                 self.set_open(Open::App)
             }
+            Ask::Agent(id) => self.lend(|p, cx| p.pill.seen.go(&id, cx)),
             Ask::Front(at) => self.open_front(at),
             Ask::Menu(id) => self.open_menu(&id),
             Ask::Fill(q) => {
@@ -4846,6 +4847,41 @@ mod essais {
         b.images(60, vec![]);
         presse(&mut b, yes);
         assert_eq!(b.shell.open, Open::None, "répondu");
+    }
+    /// Un agent ouvert depuis le panneau est lu, même si sa fenêtre tarde à venir devant.
+    #[test]
+    fn agent_ouvert_du_panneau() {
+        let mut b = Banc::au_calme();
+        let now = Local::now();
+        let a = crate::agents::Agent {
+            id: "un".into(),
+            who: "Claude Code".into(),
+            place: "/x/lucarne".into(),
+            phase: crate::agents::Phase::Done,
+            note: String::new(),
+            since: now,
+            at: now,
+            pid: None,
+            pids: vec![4242],
+            tab: None,
+            t3: false,
+        };
+        b.s.get().windows[1].pid = 4242;
+        b.s.get().agents = Arc::new(crate::agents::Agents {
+            list: vec![a.clone()],
+            ..Default::default()
+        });
+        b.shell.set_open(Open::Agents);
+        b.images(40, vec![]);
+        assert!(!b.shell.pieces.pill.seen.has(&a));
+        let r = b.shell.seen(Slot::Pill);
+        let mut y = r.top() + 48.0;
+        while b.shell.open == Open::Agents && y < r.bottom() - 56.0 {
+            presse(&mut b, pos2(r.center().x, y));
+            y += 12.0
+        }
+        assert_eq!(b.shell.open, Open::None, "parti vers sa fenêtre");
+        assert!(b.shell.pieces.pill.seen.has(&a), "et lu");
     }
     /// Un jeu laissé en plein écran derrière le navigateur ne retient plus l'encoche ; une petite fenêtre par-dessus, si.
     #[test]

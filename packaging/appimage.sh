@@ -26,9 +26,9 @@ install -Dm644 target/lecteur/tesseract-LICENSE.txt "$dir/usr/share/licenses/luc
 ln -s usr/bin/lucarne "$dir/AppRun"
 ln -s lucarne.svg "$dir/.DirIcon"
 {
-  printf '[Desktop Entry]\nType=Application\nName=Lucarne\nComment=Barre, recherche et outils de bureau\nExec=lucarne\nIcon=lucarne\nCategories=Utility;\nTerminal=false\nX-AppImage-Version=%s\nActions=files;tasks;notes;calc;photos;settings;\n' "$version"
+  printf '[Desktop Entry]\nType=Application\nName=Lucarne\nComment=Barre, recherche et outils de bureau\nExec=lucarne\nIcon=lucarne\nCategories=Utility;\nTerminal=false\nX-AppImage-Version=%s\nActions=tasks;settings;\n' "$version"
   action() { printf '\n[Desktop Action %s]\nName=%s\nExec=lucarne %s\n' "$1" "$2" "$1"; }
-  action files Fichiers; action tasks Moniteur; action notes Notes; action calc Calculatrice; action photos Photos; action settings Réglages
+  action tasks Moniteur; action settings Réglages
 } > "$dir/lucarne.desktop"
 
 # Les gestionnaires d'AppImage lisent cette ligne pour trouver les versions suivantes.

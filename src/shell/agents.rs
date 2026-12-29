@@ -249,7 +249,7 @@ impl Agents {
                 t.dim,
             );
             if cx.chip(ui, b(0.0, 1.0), "Répondre dans T3 Code", "y aller") {
-                Seen::default().go(&a.from, cx)
+                cx.ask(Ask::Agent(a.from.clone()))
             }
             return;
         }
@@ -439,7 +439,7 @@ impl Panel for Agents {
             cx.ask(Ask::Settings("Services"))
         }
         if let Some(f) = go {
-            Seen::default().go(&f, cx)
+            cx.ask(Ask::Agent(f))
         }
     }
 }

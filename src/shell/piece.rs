@@ -113,6 +113,7 @@ pub(super) enum Ask {
     Link(link::Way),        // relier un agenda, par ce chemin
     App(String),            // le menu d'une application de la barre
     BarMenu(Slot),          // menu clic droit sur un îlot ou la pilule
+    Agent(String),          // là où travaille un agent, désormais vu
     Front(Option<i32>),     // les menus de l'application au premier plan, ou l'un d'eux
     Menu(String),           // celui d'une icône de notification
     Fill(String),           // la recherche, déjà remplie

@@ -182,3 +182,23 @@ pub fn run(name: &str, arg: &str) -> Result<(), String> {
     )
     .map_err(|e| e.to_string())
 }
+
+#[cfg(test)]
+mod tests {
+    /// Le clic droit sur l'AppImage ne propose que ce que Lucarne sait encore ouvrir.
+    #[test]
+    fn actions_de_l_appimage() {
+        let f = include_str!("../../packaging/appimage.sh");
+        let l = f
+            .split("Actions=")
+            .nth(1)
+            .and_then(|x| x.split("\\n").next())
+            .unwrap();
+        let v: Vec<&str> = l.split_terminator(';').collect();
+        assert!(!v.is_empty());
+        for a in v {
+            assert!(super::TITLES.iter().any(|t| t.0 == a), "{a} n'existe plus");
+            assert!(f.contains(&format!("action {a} ")), "{a} n'a pas de nom")
+        }
+    }
+}

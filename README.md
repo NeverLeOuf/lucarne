@@ -214,6 +214,8 @@ Si rien ne peut recevoir le texte, il reste copié et l'encoche le dit. Une appl
 
 ## Limites connues
 
+**0.29.1** : pas encore publiée ni installée. Cinq défauts corrigés : copier un mot-dièse accentué (« #métro ») ne ferme plus Lucarne, un rendez-vous supprimé ou modifié attend le nouveau mot de passe au lieu d'être oublié, un agent ouvert depuis l'encoche est bien marqué lu, la liste des programmes ne reste plus en mémoire, et le menu de l'AppImage ne propose plus d'outils disparus. Vérifiée par des tests ; Windows : compilé seulement.
+
 **0.29.0** (Îlots flottants) : pas encore publiée. Installée sur un PC KDE. Les îlots sont essayés en images (1000 à 1920 pixels de large) et mesurés au repos dans un KWin à part : 0,5 Mo de plus que le style Lucarne, processeur presque nul. Pas encore utilisés au quotidien. Windows : compilé seulement.
 
 **0.28.0** : pas encore publiée. Barre rendue après un arrêt brutal : essayée pour de vrai. Collage : essayé dans un KWin à part (`scripts/essai-collage.sh`), en AZERTY et en Bépo. Windows : compilé seulement.
