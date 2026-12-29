@@ -231,10 +231,13 @@ L'encoche garde ce qui se passe maintenant et ses trois onglets.
 
 ## Limites connues
 
-**0.33.0** (micro d'un clic, copies à tirer ou par leur chiffre) : pas encore publiée. Un petit écran montre sept copies au lieu de neuf. Le micro coupé l'est pour toutes les applications ; Discord garde son propre bouton, sans lien avec celui-ci.
+**0.33.1** (au repos, la barre dort) : pas encore publiée, installée sur un PC KDE. Sous Linux, trois fois moins de réveils du processeur (14 à 4,6 par seconde) : la lumière de nuit, le réseau et les applications installées préviennent, au lieu d'être relus sans cesse.
+Batterie et luminosité d'un portable : toujours relues toutes les quatre secondes. Windows : rien ne change.
+
+**0.33.0** (micro d'un clic, copies à tirer ou par leur chiffre) : publiée, pas encore utilisée au quotidien. Un petit écran montre sept copies au lieu de neuf. Le micro coupé l'est pour toutes les applications ; Discord garde son propre bouton, sans lien avec celui-ci.
 Windows : seul le micro par défaut est suivi, et les copies d'images n'y sont pas gardées ; compilé seulement.
 
-**0.32.0** (solidité) : pas encore publiée. Un fichier de notes illisible n'est plus jamais écrasé : Lucarne le dit, réessaie, et réunit les deux dès qu'il revient ; un disque plein aussi se dit. Devant un plein écran, ni panneau, ni son d'annonce ;
+**0.32.0** (solidité) : publiée avec la 0.33.0, pas encore utilisée au quotidien. Un fichier de notes illisible n'est plus jamais écrasé : Lucarne le dit, réessaie, et réunit les deux dès qu'il revient ; un disque plein aussi se dit. Devant un plein écran, ni panneau, ni son d'annonce ;
 le volume et la fin d'un minuteur restent. Windows : protection contre les partages vérifiée sur la fenêtre par un essai automatique, jamais avec un vrai partage.
 
 **0.31.1** (un direct le reste quand on change d'onglet, reprend d'un seul clic et ne propose plus que ce qui marche) : installée sur un PC KDE. Comportement de Twitch relevé dans un vrai Helium : il refuse de reprendre tant que son onglet est caché, puis repart seul dès qu'on le revoit. Lucarne le dit, et ouvre l'onglet elle-même si l'extension « Plasma Integration » est installée (chemin non essayé). Windows : compilé seulement.

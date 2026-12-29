@@ -1,6 +1,6 @@
 [package]
 name = "lucarne"
-version = "0.33.0"
+version = "0.33.1"
 edition = "2024"
 description = "Un bureau vivant : barre, pilule, recherche instantanée et outils natifs, pour Windows et Linux."
 license = "MIT"
@@ -43,6 +43,9 @@ wayland-protocols-plasma = { version = "0.3", features = ["client"] }
 wayland-protocols-wlr = { version = "0.3", features = ["client"] }
 wayland-protocols = { version = "0.32", features = ["client", "staging"] }
 zbus = "5"
+# Pour zbus. La 1.7.0 ne rend plus ses fils inoccupés, et chacun se réveille deux fois par seconde pour toujours
+# (smol-rs/blocking#83, corrigé mais pas encore publié). À retirer dès la version suivante.
+blocking = "=1.6.2"
 secret-service = { version = "5", features = ["rt-async-io-crypto-rust"] }
 wl-clipboard-rs = "0.9"
 pulseaudio = "0.3"

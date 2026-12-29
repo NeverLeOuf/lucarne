@@ -1,6 +1,9 @@
 //! KDE Connect, par D-Bus : les appareils déjà associés, ce qu'ils envoient, ce qu'on leur envoie.
 //! C'est lui qui tient le réseau et l'association ; s'il ne tourne pas, on ne le lance pas.
-use super::linux::{proxy, session};
+use super::{
+    bus::Heard,
+    linux::{proxy, session},
+};
 use crate::{
     services::spawn,
     share::{self, Kind},
@@ -11,7 +14,7 @@ use std::{
     sync::{Arc, Mutex},
     time::Duration,
 };
-use zbus::blocking::{Connection, MessageIterator, fdo::DBusProxy};
+use zbus::blocking::{Connection, fdo::DBusProxy};
 
 const NAME: &str = "org.kde.kdeconnect";
 const ROOT: &str = "/modules/kdeconnect";
@@ -61,7 +64,7 @@ pub fn run(s: &S) {
     ] {
         let (news, s) = (news.clone(), s.clone());
         spawn("kdeconnect", move || {
-            let Ok(it) = MessageIterator::for_match_rule(rule, c, Some(64)) else {
+            let Ok(it) = Heard::rule(rule, c) else {
                 return;
             };
             for m in it.flatten() {

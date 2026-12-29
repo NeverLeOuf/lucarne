@@ -1,5 +1,8 @@
 //! Le Bluetooth sous Linux : BlueZ annonce les connexions et les batteries, on dort entre deux.
-use super::linux::*;
+use super::{
+    bus::{self, Heard},
+    linux::*,
+};
 use crate::{
     headset::{Headset, Part, seen},
     state::S,
@@ -7,7 +10,7 @@ use crate::{
 use std::{collections::HashMap, time::Duration};
 use zbus::{
     Message,
-    blocking::{MessageIterator, connection, fdo::DBusProxy},
+    blocking::fdo::DBusProxy,
     zvariant::{OwnedObjectPath, Value},
 };
 
@@ -168,8 +171,8 @@ fn read(s: &S) {
 }
 /// Une liaison à part : ce qui arrive pendant une lecture attend son tour sans la bloquer.
 fn listen(s: &S) -> zbus::Result<()> {
-    let c = connection::Builder::system()?.build()?;
-    let news = MessageIterator::from(&c);
+    let c = bus::link(zbus::connection::Builder::system()?)?;
+    let news = Heard::all(&c);
     let bus = DBusProxy::new(&c)?;
     for r in [
         "type='signal',sender='org.bluez'",

@@ -151,7 +151,7 @@ pub fn start(s: &S) {
     let s2 = s.clone();
     crate::guard::service("apps", move || {
         loop {
-            let seen = sys::apps_stamp();
+            let news = sys::AppsWatch::new();
             let apps = sys::apps();
             s2.update(|d| {
                 let ch = *d.apps != apps;
@@ -160,13 +160,8 @@ pub fn start(s: &S) {
                 }
                 ch
             });
-            // Une application installée ou retirée se voit en quelques secondes ; relecture complète de temps en temps.
-            for _ in 0..24 {
-                std::thread::sleep(Duration::from_secs(5));
-                if sys::apps_stamp() != seen {
-                    break;
-                }
-            }
+            // Une application installée ou retirée se voit en une seconde ; relecture complète de temps en temps.
+            news.wait(Duration::from_secs(120))
         }
     });
     let s2 = s.clone();
