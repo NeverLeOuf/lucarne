@@ -1433,18 +1433,23 @@ fn refused(f: u32) -> bool {
         }) {
             return true;
         }
-        let no = GetClipboardData(f).map_or(true, |h| {
-            let g = HGLOBAL(h.0);
-            let p = GlobalLock(g).cast::<u8>();
-            if p.is_null() {
-                return true;
+        let no = match GetClipboardData(f) {
+            Err(_) => true,
+            Ok(h) => {
+                let g = HGLOBAL(h.0);
+                let p = GlobalLock(g).cast::<u8>();
+                if p.is_null() {
+                    true
+                } else {
+                    let no = std::slice::from_raw_parts(p, GlobalSize(g).min(4))
+                        .iter()
+                        .all(|b| *b == 0);
+                    let _ = GlobalUnlock(g);
+                    no
+                }
             }
-            let no = std::slice::from_raw_parts(p, GlobalSize(g).min(4))
-                .iter()
-                .all(|b| *b == 0);
-            let _ = GlobalUnlock(g);
-            no
-        });
+        };
+        // Toujours rendre le presse-papiers : sinon plus personne ne peut copier.
         let _ = CloseClipboard();
         no
     }
@@ -2949,6 +2954,30 @@ mod essais {
             }),
             "capture proposée"
         );
+    }
+    /// Lire si une copie demande le silence ne doit pas laisser le presse-papiers ouvert.
+    #[test]
+    fn refused_rend_le_presse_papiers() {
+        use windows::Win32::System::Memory::*;
+        let _clip = CLIPBOARD.lock().unwrap_or_else(|e| e.into_inner());
+        let history = unsafe { RegisterClipboardFormatW(w!("CanIncludeInClipboardHistory")) };
+        unsafe {
+            assert!(OpenClipboard(None).is_ok());
+            assert!(EmptyClipboard().is_ok());
+            let h = GlobalAlloc(GMEM_MOVEABLE, 4).unwrap();
+            let p = GlobalLock(h).cast::<u8>();
+            assert!(!p.is_null());
+            std::ptr::write_bytes(p, 0, 4);
+            let _ = GlobalUnlock(h);
+            assert!(SetClipboardData(history, Some(HANDLE(h.0))).is_ok());
+            assert!(CloseClipboard().is_ok());
+        }
+        assert!(refused(history));
+        unsafe {
+            assert!(OpenClipboard(None).is_ok(), "presse-papiers encore tenu");
+            assert!(CloseClipboard().is_ok());
+        }
+        copy_nothing();
     }
     /// https passe par ShellExecute ; un schéma inconnu rend une erreur lisible.
     #[test]
