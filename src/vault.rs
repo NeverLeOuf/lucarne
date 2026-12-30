@@ -1,6 +1,6 @@
 //! Le coffre : les codes à 6 chiffres des connexions en deux étapes.
 //! Les clés vivent dans le trousseau du système et, le temps que Lucarne tourne, en mémoire. Jamais dans un fichier de
-//! Lucarne, un message, un journal ou l'historique du presse-papiers, et jamais données au serveur MCP.
+//! Lucarne, un message, un journal ou l'historique du presse-papiers.
 use crate::{index::fold, state::*, sys::keyring};
 use aws_lc_rs::hmac;
 use std::{
@@ -174,16 +174,8 @@ fn escape(s: &str) -> String {
         .collect()
 }
 fn unescape(s: &str) -> String {
-    let (b, mut v, mut i) = (s.as_bytes(), vec![], 0);
-    while i < b.len() {
-        let hex = (b[i] == b'%')
-            .then(|| s.get(i + 1..i + 3))
-            .flatten()
-            .and_then(|h| u8::from_str_radix(h, 16).ok());
-        v.push(hex.unwrap_or(b[i]));
-        i += if hex.is_some() { 3 } else { 1 }
-    }
-    String::from_utf8_lossy(&v).trim().to_owned()
+    let s = Zeroizing::new(crate::services::unescape(s));
+    s.trim().to_owned()
 }
 const BAD: &str = "Cette clé est incomplète ou mal copiée";
 /// Lit ce que l'on colle : la clé donnée par le site, ou son lien `otpauth://`. Aucun message ne répète ce qui a été collé.

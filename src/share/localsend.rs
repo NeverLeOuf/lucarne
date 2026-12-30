@@ -1,5 +1,6 @@
 //! LocalSend, protocole 2.2 (https://github.com/localsend/protocol) : on s'annonce en multicast, on se répond en HTTPS.
 use super::{wire::*, *};
+use crate::caldav::percent;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use socket2::{Domain, Protocol, Socket, Type};
@@ -1018,8 +1019,8 @@ fn send_as(
         };
         let to = format!(
             "upload?sessionId={}&fileId={i}&token={}",
-            quote(&pass.session_id),
-            quote(token)
+            percent(&pass.session_id),
+            percent(token)
         );
         let count = Count {
             s: s.clone(),
@@ -1033,7 +1034,7 @@ fn send_as(
                 let _ = me.ask(
                     at,
                     &p.id,
-                    &format!("cancel?sessionId={}", quote(&pass.session_id)),
+                    &format!("cancel?sessionId={}", percent(&pass.session_id)),
                     "",
                     Duration::from_secs(3),
                     || false,
@@ -1314,7 +1315,7 @@ mod tests {
             let to = format!(
                 "upload?sessionId={}&fileId={}&token={}",
                 p.session_id,
-                quote("é&1"),
+                percent("é&1"),
                 p.files["é&1"]
             );
             let v = bodies.iter().map(|x| a.ask(&b, &to, x).0).collect();

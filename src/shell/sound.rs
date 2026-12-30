@@ -176,26 +176,7 @@ pub(super) fn stream_row(
         pos2(r.right() - r.height(), r.top()),
         Vec2::splat(r.height()),
     );
-    let (resp, h) = hot(ui, m, (id, "muet"));
-    rr(
-        ui.painter(),
-        m,
-        R_CARD,
-        if muted {
-            t.fill
-        } else {
-            t.surface.lerp_to_gamma(t.raised, h)
-        },
-    );
-    text(
-        ui.painter(),
-        m.center(),
-        Align2::CENTER_CENTER,
-        ic::SPEAKER_X,
-        icon(18.0),
-        if muted { t.on_accent } else { t.text },
-    );
-    if resp.clicked() {
+    if mute(ui, m, muted, &t, (id, "muet")) {
         cx.set_streams(ids, None, Some(!muted))
     }
 }

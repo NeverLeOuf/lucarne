@@ -68,25 +68,9 @@ pub fn press(id: &str, shift: bool) -> bool {
         return false;
     }
     mask();
-    let k = |v: VIRTUAL_KEY, f| INPUT {
-        r#type: INPUT_KEYBOARD,
-        Anonymous: INPUT_0 {
-            ki: KEYBDINPUT {
-                wVk: v,
-                dwFlags: f,
-                ..Default::default()
-            },
-        },
-    };
-    let keys: &[VIRTUAL_KEY] = if shift {
+    super::win::press(if shift {
         &[VK_CONTROL, VK_SHIFT, VK_V]
     } else {
         &[VK_CONTROL, VK_V]
-    };
-    let all: Vec<INPUT> = keys
-        .iter()
-        .map(|v| k(*v, KEYBD_EVENT_FLAGS(0)))
-        .chain(keys.iter().rev().map(|v| k(*v, KEYEVENTF_KEYUP)))
-        .collect();
-    unsafe { SendInput(&all, size_of::<INPUT>() as i32) == all.len() as u32 }
+    })
 }

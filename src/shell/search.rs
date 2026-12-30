@@ -184,7 +184,6 @@ pub(super) struct Search {
     hunt: Option<Latest<Vec<index::Hit>>>, // recherche de fichiers, à part
     last: Option<(String, Kind, [usize; 4])>, // frappe, filtre, et ce qui a servi à répondre
     hits: Vec<index::Hit>,                 // fichiers trouvés, ajoutés au reste dès qu'ils arrivent
-    since: Option<Instant>,
     kind: Kind,
     items: Vec<Item>,
     sub: Option<Sub>,
@@ -195,7 +194,6 @@ pub(super) struct Search {
     rank: f32,
     turn: f64,
     from: f32, // filtre en place, depuis quand, et de quel côté il vient
-    took: f32,
     facts: Option<(PathBuf, Arc<std::sync::Mutex<Option<Facts>>>)>,
 }
 impl Search {
@@ -806,43 +804,20 @@ impl Panel for Search {
         };
         keys(ui.painter(), r.left() + 16.0, fy, foot, &t);
         if sub.is_none() && n > 0 && !rest {
-            // Les actions, puis le catalogue : des mots, la touche dessinée à côté.
-            let mut right = r.right() - 8.0;
-            let mut link = |ui: &Ui, s: &str, k: &str, id: &str| {
-                let (a, b) = (
-                    width(ui.painter(), s, semi(12.0)),
-                    if k.is_empty() {
-                        0.0
-                    } else {
-                        width(ui.painter(), k, semi(12.0)) + 18.0
-                    },
-                );
-                let c = Rect::from_min_max(
-                    pos2(right - a - b - 16.0, fy - 16.0),
-                    pos2(right, fy + 16.0),
-                );
-                let (resp, h) = hot(ui, c, id);
-                rr(ui.painter(), c, R_CTRL, t.raised.gamma_multiply(h * 0.7));
-                let x = text(
-                    ui.painter(),
-                    pos2(c.left() + 7.0, fy),
-                    Align2::LEFT_CENTER,
-                    s,
-                    semi(12.0),
-                    t.text,
-                )
-                .right();
-                if !k.is_empty() {
-                    key(ui.painter(), x + 6.0, fy, k, &t);
-                }
-                right = c.left() - 4.0;
-                resp.clicked()
-            };
             let more = self
                 .items
                 .get(self.pick.sel as usize)
                 .is_some_and(Item::more);
-            if more && link(ui, "Actions", "Ctrl K", "actions") {
+            if more
+                && action(
+                    ui,
+                    pos2(r.right() - 8.0, fy),
+                    "Actions",
+                    "Ctrl K",
+                    "actions",
+                    &t,
+                )
+            {
                 self.open_actions(self.pick.sel as usize, cx);
                 return;
             }
@@ -1098,22 +1073,13 @@ impl Search {
             format!("Fermer {}", it.name),
             act(Action::CloseWin(cx.v.front.clone())),
         );
-        for i in &mut v {
-            i.key = None
-        }
         v
-    }
-    fn arrived(&mut self, h: Vec<index::Hit>) {
-        self.hits = h;
-        if let Some(t) = self.since.take() {
-            self.took = t.elapsed().as_secs_f32() * 1000.0
-        }
     }
     /// Refait la liste si la frappe a changé ou si des fichiers viennent d'arriver, attendus au plus `wait`.
     fn build_items(&mut self, ctx: &Context, wait: Duration, cx: &Look) {
         let landed = match self.hunt.as_mut().and_then(|h| h.take(wait)) {
             Some(h) => {
-                self.arrived(h);
+                self.hits = h;
                 true
             }
             None => false,
@@ -1307,7 +1273,6 @@ impl Search {
             };
             if !same {
                 let (q, kind, usage) = (q.clone(), self.kind, store.usage.clone());
-                self.since = Some(Instant::now());
                 // Une recherche restée ouverte longtemps retrouve son index.
                 let s = cx.s.clone();
                 if ix.len() == 0 {
@@ -1316,11 +1281,11 @@ impl Search {
                     s.get().index_used = Some(Instant::now())
                 }
                 let hunt = self.hunt.get_or_insert_with(|| Latest::new(ctx));
-                hunt.ask(move || ix.search(&q, kind, None, 60, &|p| boost(&usage, p)));
+                hunt.ask(move || ix.search(&q, kind, 60, &|p| boost(&usage, p)));
                 // Presque toujours là avant l'image suivante. Sinon la liste s'affiche sans attendre, avec ce qui
                 // convient encore de la frappe d'avant.
                 match hunt.take(HASTE) {
-                    Some(h) => self.arrived(h),
+                    Some(h) => self.hits = h,
                     None => {
                         let f = index::fold(&self.pick.q);
                         self.hits.retain(|h| {
@@ -1784,7 +1749,7 @@ impl Search {
         }
         // Éteindre ou mettre en veille ne doit jamais remonter tout seul sous la touche Entrée.
         // Ce qui range la recherche elle-même la laisse ouverte.
-        let msg = match &run {
+        match &run {
             Do::Fill(q) => {
                 self.fill(q.clone());
                 return;
@@ -1828,22 +1793,19 @@ impl Search {
             }
             Do::StopTimer => {
                 s.get().store.timer = None;
-                "Minuteur arrêté".into()
+                s.act(Action::Save);
+                s.toast("Minuteur arrêté");
+                if !self.back_up() {
+                    self.last = None
+                }
+                return;
             }
             Do::PickColor => {
                 crate::color::pick(&s);
                 cx.go(Open::None);
                 return;
             }
-            _ => String::new(),
-        };
-        if !msg.is_empty() {
-            s.act(Action::Save);
-            s.toast(msg);
-            if !self.back_up() {
-                self.last = None
-            }
-            return;
+            _ => {}
         }
         cx.go(Open::None);
         match run {
@@ -2237,6 +2199,26 @@ fn commands() -> Vec<(&'static str, &'static str, &'static str, Do)> {
         ]);
     }
     v
+}
+
+/// Un mot à presser au pied de la liste, la touche dessinée à côté. `at` : son bord droit.
+fn action(ui: &Ui, at: Pos2, s: &str, k: &str, id: &str, t: &Theme) -> bool {
+    let p = ui.painter();
+    let w = width(p, s, semi(12.0)) + width(p, k, semi(12.0)) + 34.0;
+    let c = Rect::from_min_max(pos2(at.x - w, at.y - 16.0), pos2(at.x, at.y + 16.0));
+    let (resp, h) = hot(ui, c, id);
+    rr(p, c, R_CTRL, t.raised.gamma_multiply(h * 0.7));
+    let x = text(
+        p,
+        pos2(c.left() + 7.0, at.y),
+        Align2::LEFT_CENTER,
+        s,
+        semi(12.0),
+        t.text,
+    )
+    .right();
+    key(p, x + 6.0, at.y, k, t);
+    resp.clicked()
 }
 
 #[cfg(test)]

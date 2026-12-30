@@ -459,18 +459,6 @@ impl Link {
     }
 }
 
-/// Écrit une valeur dans une adresse.
-pub fn quote(s: &str) -> String {
-    s.bytes()
-        .map(|b| {
-            if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) {
-                (b as char).to_string()
-            } else {
-                format!("%{b:02X}")
-            }
-        })
-        .collect()
-}
 /// La valeur d'un paramètre d'adresse.
 pub fn param(path: &str, key: &str) -> Option<String> {
     let v = path

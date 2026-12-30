@@ -1,6 +1,6 @@
 //! Le « pop » et le panneau de volume de Plasma, mis de côté tant que Lucarne tient la barre : c'est elle qui répond à la molette
 //! du clavier. L'état d'origine est écrit avant d'y toucher ; même après un arrêt brutal, on sait le rendre.
-use super::linux::sh;
+use super::linux::kwrite;
 use std::path::Path;
 
 const KEYS: [&str; 3] = ["AudioFeedback", "VolumeOsd", "MuteOsd"];
@@ -16,22 +16,8 @@ fn get(k: &str) -> Option<String> {
     let v = String::from_utf8_lossy(&o.stdout).trim().to_owned();
     (!v.is_empty()).then_some(v)
 }
-/// `--notify` : Plasma l'applique aussitôt, sans être relancé.
 fn put(k: &str, v: Option<&str>) -> Result<(), String> {
-    let mut a = vec![
-        "--notify",
-        "--file",
-        "plasmaparc",
-        "--group",
-        "General",
-        "--key",
-        k,
-    ];
-    match v {
-        Some(v) => a.push(v),
-        None => a.extend(["--delete", ""]),
-    }
-    sh("kwriteconfig6", &a)
+    kwrite("plasmaparc", "General", k, v)
 }
 /// Met de côté, ou rend.
 pub(super) fn yields(on: bool) -> Result<(), String> {

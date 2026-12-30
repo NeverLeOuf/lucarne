@@ -131,7 +131,6 @@ pub(super) struct Pill {
     pub stash_n: usize,
     pub cell: Option<Cell>,
     here: Vec<Cell>, // compartiments déjà montrés : un nouveau se glisse parmi eux
-    pub tall: bool,
     pub hinge: Vec2, // l'heure dans la pilule, depuis le milieu de son bord
     code_for: (String, Wanted), // la page qui demande un code, et lequel
     later: Option<(String, Instant)>, // rappel de l'accueil
@@ -171,7 +170,6 @@ impl Default for Pill {
             stash_n: usize::MAX,
             cell: None,
             here: vec![],
-            tall: false,
             hinge: vec2(0.0, H / 2.0),
             code_for: Default::default(),
             code_at: None,
@@ -399,10 +397,7 @@ impl Pill {
         }
         // Un code demandé, ou le mail qui le porte, reste là le temps de s'en servir.
         let code = v.notifs.first().is_some_and(|n| n.lasts());
-        let soon = v.events.iter().filter(|e| !e.all_day).any(|e| {
-            let m = (e.at - now).num_seconds();
-            (-300..=1800).contains(&m)
-        });
+        let soon = v.soon(now).is_some();
         let noted = fresh(self.notif_at, if code { 30.0 } else { HOLD }).is_some();
         // Une annonce d'agent attend elle aussi son tour, et tombe s'il a repris ou si sa fenêtre a été regardée.
         let holds = v.agents.news.as_ref().is_some_and(|n| {
@@ -518,7 +513,6 @@ impl Pill {
         } else {
             self.prev = None
         }
-        self.tall = false;
         // Réveils : au plus une image par seconde quand un contenu avance.
         let next = match &self.mode {
             // Hors de l'écran, seul l'instant où il se termine compte.
@@ -1466,7 +1460,7 @@ impl Pill {
                     let Some(s) = self.seen.say(cx.v) else {
                         continue;
                     };
-                    agents::pulse(&p, lead, &s, &t);
+                    agents::pulse(&p, lead, s.phase, &t);
                     text(
                         &p,
                         pos2(tx, y),

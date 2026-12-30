@@ -305,7 +305,6 @@ fn fragment(t: &str) -> String {
         .trim_matches('\0')
         .into()
 }
-/// Prend la place du receveur de winit, qui ne connaît que les fichiers. À appeler sur le fil de la fenêtre.
 /// Emporte des fichiers vers une autre application. Windows garde la main jusqu'au lâcher : à appeler depuis le fil de la fenêtre.
 pub fn carry(s: &S) {
     let files = std::mem::take(&mut s.get().drag.out);

@@ -174,12 +174,12 @@ impl Dock {
             cx.ask(Ask::BarMenu(Slot::Dock))
         }
         let mut left = hb;
-        let centers: Vec<(String, f32)> = dock
+        let centers: Vec<(&str, f32)> = dock
             .iter()
             .scan(r.left() + left, |x, d| {
                 let c = *x + u / 2.0;
                 *x += u;
-                Some((d.key.clone(), c))
+                Some((d.key.as_str(), c))
             })
             .collect();
         // Ressorts : une icône qui arrive grandit, celles qui la suivent s'écartent.
@@ -567,9 +567,9 @@ impl Dock {
                 cx.peek.dismiss();
                 let near = centers
                     .iter()
-                    .filter(|x| cx.v.cfg.pinned.contains(&x.0))
+                    .filter(|x| cx.v.cfg.pinned.iter().any(|k| k == x.0))
                     .min_by(|a, b| (a.1 - m.x).abs().total_cmp(&(b.1 - m.x).abs()))
-                    .map(|x| x.0.clone());
+                    .map(|x| x.0.to_owned());
                 if let Some(to) = near.filter(|k| *k != it.key) {
                     cx.s.set(|c| {
                         let v = &mut c.pinned;

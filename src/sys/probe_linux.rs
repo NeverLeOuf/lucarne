@@ -1,4 +1,5 @@
 //! Sondes Linux : qui tient un fichier ou un port, carte graphique, pause, démarrage.
+pub use super::{GpuUse, Origin, Startup};
 use std::{
     collections::{BTreeMap, HashMap},
     fs,
@@ -99,13 +100,6 @@ pub fn port_users(port: u16) -> Vec<u32> {
         .collect()
 }
 
-/// D'où vient un processus : son unité systemd, l'application que Lucarne a lancée, et s'il est à nous.
-#[derive(Default, Clone, Debug)]
-pub struct Origin {
-    pub unit: Option<String>,
-    pub tag: Option<String>,
-    pub mine: bool,
-}
 /// Posée au lancement par Lucarne : ses applications restent sinon mêlées à la sienne.
 pub const TAG: &str = "LUCARNE_APP";
 pub fn origin(pid: u32) -> Origin {
@@ -193,15 +187,6 @@ pub fn real_net(name: &str) -> bool {
         .join(name)
         .join("device")
         .exists()
-}
-
-#[derive(Default, Clone)]
-pub struct GpuUse {
-    pub busy: f32,
-    pub mem: u64,
-    pub total: u64,
-    pub temp: Option<f32>,
-    pub per: HashMap<u32, f32>,
 }
 
 /// Pilote NVIDIA, chargé seulement s'il est là : ses mesures ne passent pas par /sys.
@@ -501,14 +486,6 @@ pub fn exe(pid: u32) -> Option<PathBuf> {
 }
 
 // ---------- démarrage ----------
-#[derive(Clone, Debug, PartialEq)]
-pub struct Startup {
-    pub id: String,
-    pub name: String,
-    pub cmd: String,
-    pub on: bool,
-}
-
 fn key<'a>(t: &'a str, k: &str) -> Option<&'a str> {
     let mut sec = false;
     t.lines().find_map(|l| {

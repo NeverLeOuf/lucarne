@@ -231,6 +231,8 @@ L'encoche garde ce qui se passe maintenant et ses trois onglets.
 
 ## Limites connues
 
+**0.33.4** (coupe) : pas encore publiée. Rien ne change à l'écran : près de 400 lignes en moins, les icônes embarquées réduites à celles qui servent, et la carte graphique n'est plus interrogée quand un panneau s'ouvre, seulement dans le Moniteur. Le code Windows réuni (raccourcis simulés, dossiers suivis, choix d'un fichier) est compilé, pas essayé sur un vrai PC.
+
 **0.33.3** (repos) : pas encore publiée. Sous Linux, sur un bureau d'essai avec un lecteur en pause, trois fois moins de réveils du processeur (4,3 à 1,4 par seconde) : les services ne sont réveillés que par un vrai changement, un lecteur en pause est relu toutes les 30 secondes au lieu de 10, et une application installée dans un sous-dossier se voit aussitôt. Un lecteur qui repart sans prévenir se verrait donc 30 secondes plus tard.
 
 **0.33.2** (sûreté) : pas encore publiée. Une image, un QR code ou un dessin malveillant ne peut plus faire tomber la barre ; une copie trop lourde n'entre plus coupée dans l'historique, et Lucarne le dit une fois. Notes et réglages : lisibles par toi seul sur le disque.

@@ -791,7 +791,6 @@ fn stats(s: &S) {
         return;
     };
     let mut comps = Components::new_with_refreshed_list().ok();
-    let mut gpu = crate::sys::probe::Gpu::default();
     let mut table = Table::default();
     const CPU: [&str; 4] = ["Tctl", "Package", "CPU", "Tdie"];
     let (mut last, mut disk_at, mut temp_at) = (Instant::now(), None::<Instant>, None::<Instant>);
@@ -878,12 +877,10 @@ fn stats(s: &S) {
             .fold((0, 0), |a, (_, d)| {
                 (a.0 + d.received(), a.1 + d.transmitted())
             });
-        let gpu_busy = gpu.read().map(|g| g.busy);
         s.update(|d| {
             let st = &mut d.stats;
             for (q, v) in [
                 (&mut st.cpu, sy.global_cpu_usage() / 100.0),
-                (&mut st.ram, ram),
                 (&mut st.down, rx as f32 / dt),
                 (&mut st.up, tx as f32 / dt),
             ] {
@@ -894,10 +891,7 @@ fn stats(s: &S) {
             }
             let moved = st.effort != effort;
             st.effort = effort;
-            st.cores = sy.cpus().iter().map(|c| c.usage() / 100.0).collect();
-            (st.ram_used, st.ram_total, st.temp, st.gpu) =
-                (sy.used_memory(), sy.total_memory(), temp, gpu_busy);
-            st.uptime = System::uptime().unwrap_or(0);
+            (st.ram_used, st.ram_total, st.temp) = (sy.used_memory(), sy.total_memory(), temp);
             let mut seen = HashSet::new();
             st.disks = disks
                 .iter()
@@ -2018,7 +2012,7 @@ mod tests {
         let hit = s
             .get()
             .index
-            .search("devis", crate::index::Kind::All, None, 5, &|_| 0);
+            .search("devis", crate::index::Kind::All, 5, &|_| 0);
         assert_eq!(hit.len(), 1);
         std::fs::remove_dir_all(&d).unwrap();
     }

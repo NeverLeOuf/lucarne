@@ -51,16 +51,10 @@ pub fn demo(s: &S, dark: bool) {
         d.stats
             .cpu
             .push_back(0.25 + 0.18 * (f * 0.35).sin() + 0.1 * (f * 1.7).cos());
-        d.stats.ram.push_back(0.46 + 0.03 * (f * 0.1).sin());
         d.stats.down.push_back(2.4e6 * (1.0 + (f * 0.5).sin()));
         d.stats.up.push_back(3e5 * (1.0 + (f * 0.8).cos()));
     }
-    (
-        d.stats.ram_used,
-        d.stats.ram_total,
-        d.stats.temp,
-        d.stats.cores,
-    ) = (15 << 30, 32 << 30, Some(52.0), vec![0.2; 16]);
+    (d.stats.ram_used, d.stats.ram_total, d.stats.temp) = (15 << 30, 32 << 30, Some(52.0));
     d.stats.disks = vec![("/".into(), 180 << 30, 500 << 30)];
     d.stats.top = vec![
         ("firefox".into(), 6.2, 1_900_000_000),
@@ -631,7 +625,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
         {
             s.get().cmds.push(c)
         }
-        // « cle » : un lien otpauth:// copié. « envoi » : des fichiers choisis dans Fichiers.
+        // « cle » : un lien otpauth:// copié. « envoi » : des fichiers à envoyer au téléphone.
         if f == 2 && name == "cle" {
             s.copied(ClipEntry::Text(
                 "otpauth://totp/GitHub:moi?secret=JBSWY3DPEHPK3PXP".into(),

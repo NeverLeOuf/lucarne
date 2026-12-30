@@ -91,7 +91,7 @@ pub fn from_uri(u: &str) -> Option<PathBuf> {
 }
 
 /// Pose des fichiers comme le font Dolphin et Nautilus. Faux si ce bureau ne le permet pas.
-pub fn clip_set(v: &[PathBuf], cut: bool) -> bool {
+pub fn clip_set(v: &[PathBuf]) -> bool {
     use wl_clipboard_rs::copy::{MimeSource, MimeType, Options, Source};
     let list: Vec<String> = v.iter().map(|p| uri(p)).collect();
     let plain: Vec<String> = v.iter().map(|p| p.display().to_string()).collect();
@@ -102,11 +102,8 @@ pub fn clip_set(v: &[PathBuf], cut: bool) -> bool {
     Options::new()
         .copy_multi(vec![
             one("text/uri-list", list.join("\r\n") + "\r\n"),
-            one(
-                GNOME,
-                format!("{}\n{}", if cut { "cut" } else { "copy" }, list.join("\n")),
-            ),
-            one(KDE_CUT, (cut as u8).to_string()),
+            one(GNOME, format!("copy\n{}", list.join("\n"))),
+            one(KDE_CUT, "0".into()),
             MimeSource {
                 source: Source::Bytes(plain.join("\n").into_bytes().into()),
                 mime_type: MimeType::Text,

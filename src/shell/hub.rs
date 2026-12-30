@@ -835,8 +835,9 @@ impl Hub {
             });
     }
     /// Passe à une autre note. Celles qu'on a laissées vides s'en vont.
-    fn leaf(&mut self, ctx: &Context, to: usize, v: &mut Vec<String>) {
-        let mut at = 0;
+    /// Vrai si une note vide a disparu en route.
+    fn leaf(&mut self, ctx: &Context, to: usize, v: &mut Vec<String>) -> bool {
+        let (mut at, was) = (0, v.len());
         self.page = v[..to.min(v.len())]
             .iter()
             .filter(|n| !n.trim().is_empty())
@@ -846,7 +847,8 @@ impl Hub {
             at - 1 == to || !n.trim().is_empty()
         });
         // Ctrl+Z dans l'une ne doit jamais y ramener les mots d'une autre.
-        TextEdit::store_state(ctx, Id::unique("note libre"), Default::default())
+        TextEdit::store_state(ctx, Id::unique("note libre"), Default::default());
+        v.len() != was
     }
     /// Les notes : du texte libre, gardé à mesure qu'il s'écrit. `c` : la carte, dont l'en-tête porte les boutons.
     fn notes(&mut self, ui: &mut Ui, p: &Painter, c: Rect, r: Rect, cx: &mut Cx) {
@@ -868,7 +870,7 @@ impl Hub {
             return;
         }
         let mut all = cx.s.get().store.notes.clone().unwrap_or_default();
-        let was = all.clone();
+        let mut dirty = false;
         self.page = self.page.min(all.len().saturating_sub(1));
         let blank = all.get(self.page).is_none_or(|n| n.trim().is_empty());
         // Les deux gestes, en toutes lettres, là où on les cherche.
@@ -916,7 +918,8 @@ impl Hub {
         if new {
             if !blank {
                 all.insert(0, String::new());
-                self.leaf(ui.ctx(), 0, &mut all)
+                self.leaf(ui.ctx(), 0, &mut all);
+                dirty = true
             }
             self.pen = true
         }
@@ -925,6 +928,7 @@ impl Hub {
             let to = self.page.min(all.len().saturating_sub(1));
             let at = self.page;
             self.leaf(ui.ctx(), to, &mut all);
+            dirty = true;
             ui.memory_mut(|m| m.surrender_focus(Id::unique("note libre")));
             cx.s.offer("Note supprimée", crate::state::Back::Note(at, old))
         }
@@ -971,7 +975,7 @@ impl Hub {
                     })
                 });
             if let Some(i) = to {
-                self.leaf(ui.ctx(), i, &mut all);
+                dirty |= self.leaf(ui.ctx(), i, &mut all);
                 self.pen = true
             }
         }
@@ -1002,6 +1006,7 @@ impl Hub {
                     e.request_focus()
                 }
                 if e.changed() {
+                    dirty = true;
                     match all.get_mut(self.page) {
                         Some(n) => *n = s,
                         None => all = vec![s],
@@ -1009,7 +1014,7 @@ impl Hub {
                 }
                 self.ink = e.has_focus() || pen
             });
-        if all != was {
+        if dirty {
             cx.s.get().store.notes = Some(all);
             cx.s.save_soon()
         }

@@ -35,21 +35,7 @@ pub fn all(_: bool) -> Result<Option<crate::vault::Kept>, String> {
     Ok(Some(v))
 }
 pub fn put(id: &str, label: &str, secret: &str) -> Result<(), String> {
-    if secret.len() > CRED_MAX_CREDENTIAL_BLOB_SIZE as usize {
-        return Err("Cette clé est trop longue pour le trousseau de Windows".into());
-    }
-    let (name, note) = (HSTRING::from(format!("{HEAD}{id}")), HSTRING::from(label));
-    let mut b = Zeroizing::new(secret.as_bytes().to_vec());
-    let c = CREDENTIALW {
-        Type: CRED_TYPE_GENERIC,
-        TargetName: PWSTR(name.as_ptr() as _),
-        Comment: PWSTR(note.as_ptr() as _),
-        CredentialBlobSize: b.len() as u32,
-        CredentialBlob: b.as_mut_ptr(),
-        Persist: CRED_PERSIST_LOCAL_MACHINE,
-        ..Default::default()
-    };
-    unsafe { CredWriteW(&c, 0) }.map_err(say)
+    put_secret("2fa", id, label, secret)
 }
 pub fn remove(id: &str) -> Result<(), String> {
     remove_secret("2fa", id)

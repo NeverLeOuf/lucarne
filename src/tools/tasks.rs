@@ -80,6 +80,7 @@ pub struct Tasks {
     stale: bool,
     seen: u64,
     found: Found,
+    held: Option<Option<HashSet<u32>>>, // ce que la liste montrée avait retenu d'un port ou d'un fichier
     over: bool,
     jump: bool,
     msg: Option<(String, Instant)>,
@@ -250,6 +251,7 @@ impl Tasks {
             stale: true,
             seen: 0,
             found: Default::default(),
+            held: None,
             over: false,
             jump: false,
             msg: None,
@@ -1702,8 +1704,9 @@ impl Tasks {
     fn list(&mut self, ui: &mut Ui, l: &Live, t: &Theme) {
         let hits = self.special(ui.ctx());
         // La liste n'est refaite que si quelque chose a changé, pas à chaque mouvement de souris.
-        if self.stale || self.seen != l.seq || hits.is_some() {
-            self.refresh(l, hits.clone().map(|h| h.unwrap_or_default()).as_ref())
+        if self.stale || self.seen != l.seq || hits != self.held {
+            self.refresh(l, hits.clone().map(|h| h.unwrap_or_default()).as_ref());
+            self.held = hits.clone()
         }
         self.keys(ui);
         if self.stale {

@@ -278,26 +278,7 @@ fn volume_row(ui: &mut Ui, r: Rect, cx: &Look) {
         cx.volume(ui, v)
     }
     let m = Rect::from_min_max(pos2(r.right() - r.height(), r.top()), r.max);
-    let (resp, h) = hot(ui, m, "muet");
-    rr(
-        ui.painter(),
-        m,
-        R_CARD,
-        if muted {
-            t.fill
-        } else {
-            t.surface.lerp_to_gamma(t.raised, h)
-        },
-    );
-    text(
-        ui.painter(),
-        m.center(),
-        Align2::CENTER_CENTER,
-        ic::SPEAKER_X,
-        icon(18.0),
-        if muted { t.on_accent } else { t.text },
-    );
-    if resp.clicked() {
+    if mute(ui, m, muted, &t, "muet") {
         cx.s.get().status.muted ^= true;
         cx.s.act(Action::Mute)
     }

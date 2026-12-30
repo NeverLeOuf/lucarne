@@ -3,7 +3,6 @@ use super::{AGAIN, again, next_try};
 use crate::{
     services::{detach, spawn},
     state::*,
-    theme::Seed,
 };
 use chrono::{DateTime, Local};
 use std::{
@@ -218,51 +217,38 @@ static ASKING: std::sync::LazyLock<Mutex<std::collections::HashSet<isize>>> =
     std::sync::LazyLock::new(Default::default);
 
 // ---------- raccourcis ----------
-/// Touche muette : évite que Windows ouvre le menu Démarrer ou active la barre de menus.
-pub(super) fn mask() {
-    let k = |f| INPUT {
-        r#type: INPUT_KEYBOARD,
-        Anonymous: INPUT_0 {
-            ki: KEYBDINPUT {
-                wVk: VIRTUAL_KEY(0xE8),
-                dwFlags: f,
-                ..Default::default()
-            },
-        },
-    };
-    unsafe {
-        SendInput(
-            &[k(KEYBD_EVENT_FLAGS(0)), k(KEYEVENTF_KEYUP)],
-            size_of::<INPUT>() as i32,
-        );
-    }
-}
-/// Bureau virtuel neuf : Windows n'offre pas d'autre voie publique que son raccourci, Win+Ctrl+D.
-fn fresh_desktop() {
-    let k = |v: VIRTUAL_KEY, f| INPUT {
+/// Une touche qui descend ou qui remonte, à envoyer comme si on la pressait.
+fn stroke(v: VIRTUAL_KEY, up: bool) -> INPUT {
+    INPUT {
         r#type: INPUT_KEYBOARD,
         Anonymous: INPUT_0 {
             ki: KEYBDINPUT {
                 wVk: v,
-                dwFlags: f,
+                dwFlags: if up {
+                    KEYEVENTF_KEYUP
+                } else {
+                    KEYBD_EVENT_FLAGS(0)
+                },
                 ..Default::default()
             },
         },
-    };
-    let (dn, up, d) = (KEYBD_EVENT_FLAGS(0), KEYEVENTF_KEYUP, VIRTUAL_KEY(0x44));
-    unsafe {
-        SendInput(
-            &[
-                k(VK_LWIN, dn),
-                k(VK_CONTROL, dn),
-                k(d, dn),
-                k(d, up),
-                k(VK_CONTROL, up),
-                k(VK_LWIN, up),
-            ],
-            size_of::<INPUT>() as i32,
-        );
     }
+}
+/// Presse ces touches dans l'ordre et les relâche en sens inverse. Vrai si Windows les a toutes prises.
+pub(super) fn press(keys: &[VIRTUAL_KEY]) -> bool {
+    let down = keys.iter().map(|v| stroke(*v, false));
+    let all: Vec<INPUT> = down
+        .chain(keys.iter().rev().map(|v| stroke(*v, true)))
+        .collect();
+    unsafe { SendInput(&all, size_of::<INPUT>() as i32) == all.len() as u32 }
+}
+/// Touche muette : évite que Windows ouvre le menu Démarrer ou active la barre de menus.
+pub(super) fn mask() {
+    press(&[VIRTUAL_KEY(0xE8)]);
+}
+/// Bureau virtuel neuf : Windows n'offre pas d'autre voie publique que son raccourci, Win+Ctrl+D.
+fn fresh_desktop() {
+    press(&[VK_LWIN, VK_CONTROL, VIRTUAL_KEY(0x44)]);
 }
 unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
     static WIN: AtomicBool = AtomicBool::new(false);
@@ -580,13 +566,19 @@ pub(super) fn taskbar(hide: bool) {
     if HIDDEN.swap(hide, Relaxed) == hide && !hide {
         return;
     }
+    let c = if hide { SW_HIDE } else { SW_SHOWNA };
     unsafe {
-        let c = if hide { SW_HIDE } else { SW_SHOWNA };
         if let Some(h) = super::tray_win::real()
             && IsWindowVisible(h).as_bool() == hide
         {
             let _ = ShowWindow(h, c);
         }
+    }
+    beyond(c)
+}
+/// Les barres des tâches des autres écrans.
+fn beyond(c: SHOW_WINDOW_CMD) {
+    unsafe {
         let mut after = None;
         while let Ok(h) = FindWindowExW(None, after, w!("Shell_SecondaryTrayWnd"), None) {
             let _ = ShowWindow(h, c);
@@ -616,16 +608,10 @@ pub(super) fn running() -> bool {
 }
 /// Remontre la barre des tâches, sur tous les écrans.
 pub(super) fn show_all() {
-    unsafe {
-        if let Some(h) = super::tray_win::real() {
-            let _ = ShowWindow(h, SW_SHOWNA);
-        }
-        let mut after = None;
-        while let Ok(h) = FindWindowExW(None, after, w!("Shell_SecondaryTrayWnd"), None) {
-            let _ = ShowWindow(h, SW_SHOWNA);
-            after = Some(h)
-        }
+    if let Some(h) = super::tray_win::real() {
+        let _ = unsafe { ShowWindow(h, SW_SHOWNA) };
     }
+    beyond(SW_SHOWNA)
 }
 
 pub fn start(s: &S) {
@@ -1447,9 +1433,33 @@ impl Follow {
     }
 }
 fn follow(root: &Path, tx: &std::sync::mpsc::Sender<Option<PathBuf>>) {
+    let what = FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_DIR_NAME;
+    changes(root, true, what, 16384, |v| {
+        if v.is_empty() {
+            return tx.send(None).is_ok();
+        }
+        for (_, name) in v {
+            if !name.split('\\').any(crate::index::skipped)
+                && let Some(d) = root.join(&name).parent()
+            {
+                let _ = tx.send(Some(d.to_owned()));
+            }
+        }
+        true
+    })
+}
+/// Raconte ce qui change dans un dossier, jusqu'à ce que `f` dise non : ce qui s'est passé et le nom, par lots. Un lot vide :
+/// trop de changements d'un coup, Windows en a perdu.
+fn changes(
+    dir: &Path,
+    deep: bool,
+    what: FILE_NOTIFY_CHANGE,
+    room: usize,
+    mut f: impl FnMut(Vec<(u32, String)>) -> bool,
+) {
     unsafe {
         let Ok(h) = CreateFileW(
-            &HSTRING::from(root),
+            &HSTRING::from(dir),
             FILE_LIST_DIRECTORY.0,
             FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
             None,
@@ -1459,50 +1469,32 @@ fn follow(root: &Path, tx: &std::sync::mpsc::Sender<Option<PathBuf>>) {
         ) else {
             return;
         };
-        let mut buf = vec![0u32; 16384];
+        let mut buf = vec![0u32; room];
         loop {
             let mut n = 0;
-            if ReadDirectoryChangesW(
-                h,
-                buf.as_mut_ptr().cast(),
-                (buf.len() * 4) as u32,
-                true,
-                FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_DIR_NAME,
-                Some(&mut n),
-                None,
-                None,
-            )
-            .is_err()
-            {
+            let (at, size) = (buf.as_mut_ptr().cast(), (buf.len() * 4) as u32);
+            if ReadDirectoryChangesW(h, at, size, deep, what, Some(&mut n), None, None).is_err() {
                 break;
             }
-            if n == 0 {
-                if tx.send(None).is_err() {
-                    break;
-                }
-                continue;
-            }
             let b = std::slice::from_raw_parts(buf.as_ptr().cast::<u8>(), n as usize);
-            let mut at = 0;
+            let (mut at, mut v) = (0, vec![]);
             while let Some(e) = b.get(at..at + 12) {
-                let int =
-                    |k: usize| u32::from_le_bytes([e[k], e[k + 1], e[k + 2], e[k + 3]]) as usize;
-                let name: Vec<u16> = b[at + 12..(at + 12 + int(8)).min(b.len())]
+                let int = |k: usize| u32::from_le_bytes([e[k], e[k + 1], e[k + 2], e[k + 3]]);
+                let end = (at + 12 + int(8) as usize).min(b.len());
+                let name: Vec<u16> = b[at + 12..end]
                     .as_chunks::<2>()
                     .0
                     .iter()
                     .map(|c| u16::from_le_bytes(*c))
                     .collect();
-                let name = String::from_utf16_lossy(&name);
-                if !name.split('\\').any(crate::index::skipped)
-                    && let Some(d) = root.join(&name).parent()
-                {
-                    let _ = tx.send(Some(d.to_owned()));
-                }
+                v.push((int(4), String::from_utf16_lossy(&name)));
                 if int(0) == 0 {
                     break;
                 }
-                at += int(0);
+                at += int(0) as usize
+            }
+            if !f(v) {
+                break;
             }
         }
         let _ = CloseHandle(h);
@@ -1556,58 +1548,12 @@ pub fn peers(port: u16) -> Vec<u32> {
 }
 /// Chaque changement de nom dans ce dossier : ce qui s'est passé (2 parti, 4 ancien nom, 5 nouveau nom), et le nom.
 pub fn names(dir: &Path, mut f: impl FnMut(Vec<(u32, String)>)) {
-    unsafe {
-        let Ok(h) = CreateFileW(
-            &HSTRING::from(dir),
-            FILE_LIST_DIRECTORY.0,
-            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-            None,
-            OPEN_EXISTING,
-            FILE_FLAG_BACKUP_SEMANTICS,
-            None,
-        ) else {
-            return;
-        };
-        let mut buf = vec![0u32; 4096];
-        loop {
-            let mut n = 0;
-            if ReadDirectoryChangesW(
-                h,
-                buf.as_mut_ptr().cast(),
-                (buf.len() * 4) as u32,
-                false,
-                FILE_NOTIFY_CHANGE_FILE_NAME,
-                Some(&mut n),
-                None,
-                None,
-            )
-            .is_err()
-            {
-                break;
-            }
-            let b = std::slice::from_raw_parts(buf.as_ptr().cast::<u8>(), n as usize);
-            let (mut at, mut v) = (0, vec![]);
-            while let Some(e) = b.get(at..at + 12) {
-                let int = |k: usize| u32::from_le_bytes([e[k], e[k + 1], e[k + 2], e[k + 3]]);
-                let end = (at + 12 + int(8) as usize).min(b.len());
-                let name: Vec<u16> = b[at + 12..end]
-                    .as_chunks::<2>()
-                    .0
-                    .iter()
-                    .map(|c| u16::from_le_bytes(*c))
-                    .collect();
-                v.push((int(4), String::from_utf16_lossy(&name)));
-                if int(0) == 0 {
-                    break;
-                }
-                at += int(0) as usize
-            }
-            if !v.is_empty() {
-                f(v)
-            }
+    changes(dir, false, FILE_NOTIFY_CHANGE_FILE_NAME, 4096, |v| {
+        if !v.is_empty() {
+            f(v)
         }
-        let _ = CloseHandle(h);
-    }
+        true
+    })
 }
 
 /// Ce dont dépend l'allure de la barre : thème et fond de Windows, réglages de Lucarne. Dort jusqu'à ce que l'un change.
@@ -1719,21 +1665,20 @@ fn shell_open(what: &str, args: Option<&str>) -> Result<(), String> {
 }
 /// Fait choisir un fichier. Rien : renoncé. Attend la personne : jamais depuis l'interface.
 pub fn pick_file(title: &str) -> Result<Option<PathBuf>, String> {
-    unsafe {
-        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
-        let d: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_ALL)
-            .map_err(|e| e.message().to_string())?;
-        shown(&d, title)
-    }
+    pick(title, FILEOPENDIALOGOPTIONS(0))
 }
 /// Fait choisir un dossier.
 pub fn pick_dir(title: &str) -> Result<Option<PathBuf>, String> {
+    pick(title, FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM)
+}
+fn pick(title: &str, how: FILEOPENDIALOGOPTIONS) -> Result<Option<PathBuf>, String> {
     unsafe {
         let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
         let d: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_ALL)
             .map_err(|e| e.message().to_string())?;
-        d.SetOptions(FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM)
-            .map_err(|e| e.message().to_string())?;
+        if how.0 != 0 {
+            d.SetOptions(how).map_err(|e| e.message().to_string())?
+        }
         shown(&d, title)
     }
 }
@@ -1764,24 +1709,7 @@ fn power() -> Result<(), String> {
 /// Les gestes de KWin, traduits pour Windows.
 fn gesture(n: &str) -> Result<(), String> {
     let win = |v: VIRTUAL_KEY| {
-        let k = |v: VIRTUAL_KEY, f| INPUT {
-            r#type: INPUT_KEYBOARD,
-            Anonymous: INPUT_0 {
-                ki: KEYBDINPUT {
-                    wVk: v,
-                    dwFlags: f,
-                    ..Default::default()
-                },
-            },
-        };
-        let (dn, up) = (KEYBD_EVENT_FLAGS(0), KEYEVENTF_KEYUP);
-        if unsafe {
-            SendInput(
-                &[k(VK_LWIN, dn), k(v, dn), k(v, up), k(VK_LWIN, up)],
-                size_of::<INPUT>() as i32,
-            )
-        } == 4
-        {
+        if press(&[VK_LWIN, v]) {
             Ok(())
         } else {
             Err("Windows a refusé le raccourci".to_string())
@@ -2325,9 +2253,6 @@ pub fn wallpaper() -> Option<PathBuf> {
     } else {
         t.is_file().then_some(t)
     }
-}
-pub fn cached_seed() -> Option<Seed> {
-    Seed::from_image(&wallpaper()?)
 }
 /// « Effets d'animation » coupés dans les réglages de Windows.
 pub fn still() -> bool {

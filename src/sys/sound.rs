@@ -168,7 +168,17 @@ fn scaled(old: &ChannelVolume, to: f32) -> ChannelVolume {
     v
 }
 
-fn read_audio(s: &S, l: &mut Link) -> Res<()> {
+/// Le programme derrière ce son : lui-même, ou celui dont la connexion le porte. 0 : inconnu.
+fn pid_of(p: &Props, client: Option<u32>, clients: &[ClientInfo]) -> u32 {
+    let num = |p: &Props, k: &str| prop(p, k).parse().ok();
+    num(p, "application.process.id")
+        .or_else(|| {
+            let c = clients.iter().find(|c| Some(c.index) == client)?;
+            num(&c.props, "application.process.id").or_else(|| num(&c.props, "pipewire.sec.pid"))
+        })
+        .unwrap_or(0)
+}
+fn read_audio(s: &S, l: &mut Link) {
     // Aucune sortie ou aucun micro : le serveur refuse, et la barre garde ce qu'elle affichait.
     let (out, mic) = (
         l.sink().ok().map(|x| {
@@ -181,7 +191,7 @@ fn read_audio(s: &S, l: &mut Link) -> Res<()> {
         l.mic().is_ok_and(|x| x.muted),
     );
     let Some((v, m, name)) = out else {
-        return Ok(());
+        return;
     };
     // La même sortie qui change de volume : une touche, une molette. Un casque qu'on branche n'est pas un geste.
     static LAST: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
@@ -198,7 +208,6 @@ fn read_audio(s: &S, l: &mut Link) -> Res<()> {
         (d.status.vol, d.status.muted, d.status.mic_muted) = n;
         c
     });
-    Ok(())
 }
 /// Sorties et applications qui jouent du son.
 fn read_streams(s: &S, l: &mut Link) -> Res<()> {
@@ -269,21 +278,7 @@ fn stream(x: &SinkInputInfo, clients: &[ClientInfo]) -> Option<Stream> {
     .iter()
     .map(|k| prop(p, k))
     .find(|n| !n.is_empty())?;
-    let owner = || {
-        let c = &clients
-            .iter()
-            .find(|c| Some(c.index) == x.client_index)?
-            .props;
-        prop(c, "application.process.id")
-            .parse()
-            .ok()
-            .or_else(|| prop(c, "pipewire.sec.pid").parse().ok())
-    };
-    let pid: u32 = prop(p, "application.process.id")
-        .parse()
-        .ok()
-        .or_else(owner)
-        .unwrap_or(0);
+    let pid = pid_of(p, x.client_index, clients);
     Some(Stream {
         id: x.index.to_string(),
         name,
@@ -385,21 +380,7 @@ fn human_recorder(
     let raw_name = prop(p, "application.name");
     let binary = prop(p, "application.process.binary");
     let node = prop(p, "node.name");
-    let owner_pid = || {
-        let c = &clients
-            .iter()
-            .find(|c| Some(c.index) == x.client_index)?
-            .props;
-        prop(c, "application.process.id")
-            .parse::<u32>()
-            .ok()
-            .or_else(|| prop(c, "pipewire.sec.pid").parse().ok())
-    };
-    let pid = prop(p, "application.process.id")
-        .parse::<u32>()
-        .ok()
-        .or_else(owner_pid)
-        .unwrap_or(0);
+    let pid = pid_of(p, x.client_index, clients);
 
     // 1. Si le nom déclaré est déjà humain (ex. « OBS Studio », « Audacity »), on le garde tel quel.
     if !technical_name(&raw_name) {
@@ -508,14 +489,14 @@ fn listen(s: &S, l: &mut Link) -> Res<()> {
     l.send(Command::Subscribe(
         M::SINK | M::SOURCE | M::SINK_INPUT | M::SOURCE_OUTPUT | M::SERVER,
     ))?;
-    read_audio(s, l)?;
+    read_audio(s, l);
     read_streams(s, l)?;
     read_recorders(s, l)?;
     loop {
         let v = l.wait()?;
         let any = |f: &[F]| v.iter().any(|e| f.contains(&e.event_facility));
         if any(&[F::Sink, F::Source, F::Server]) {
-            read_audio(s, l)?
+            read_audio(s, l)
         }
         if any(&[F::SinkInput, F::Server])
             || v.iter().any(|e| {
