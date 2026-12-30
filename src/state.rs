@@ -1309,6 +1309,19 @@ impl Shared {
             x.last();
         }
     }
+    /// La même chose au milieu d'une panne : le fil qui tombe tient peut-être l'état, alors un autre s'en charge et on
+    /// ne l'attend pas longtemps.
+    pub fn rescue(self: &Arc<Self>) {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let s = self.clone();
+        let go = std::thread::Builder::new().spawn(move || {
+            s.flush();
+            let _ = tx.send(());
+        });
+        if go.is_ok() {
+            let _ = rx.recv_timeout(std::time::Duration::from_secs(1));
+        }
+    }
     pub fn save_store(&self) -> bool {
         // Une démonstration ou un essai ne touche jamais aux vraies données.
         if self.file.is_none() {

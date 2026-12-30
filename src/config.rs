@@ -732,7 +732,8 @@ impl File {
         if patch.is_empty() {
             return true;
         }
-        let lock = self.lock();
+        // Au moment de quitter, le système ne laisse qu'un instant.
+        let lock = self.lock(Duration::from_millis(if last { 250 } else { 2000 }));
         if lock.is_err() && !last {
             return false;
         }
@@ -761,7 +762,7 @@ impl File {
     }
     /// Verrou entre programmes, rendu à la fermeture même après un plantage. Erreur : un voisin le tient encore, écrire
     /// quand même effacerait ce qu'il est en train de poser. Un disque qui n'offre pas de verrou n'empêche pas d'écrire.
-    fn lock(&self) -> Result<Option<std::fs::File>, ()> {
+    fn lock(&self, wait: Duration) -> Result<Option<std::fs::File>, ()> {
         let _ = self.path.parent().map(std::fs::create_dir_all);
         let Ok(f) = std::fs::OpenOptions::new()
             .create(true)
@@ -771,7 +772,7 @@ impl File {
         else {
             return Ok(None);
         };
-        let end = Instant::now() + Duration::from_secs(2);
+        let end = Instant::now() + wait;
         loop {
             match f.try_lock() {
                 Ok(()) => return Ok(Some(f)),
@@ -965,7 +966,7 @@ mod tests {
                 ..c.clone()
             },
         );
-        let held = b.lock().unwrap();
+        let held = b.lock(Duration::ZERO).unwrap();
         assert!(!a.write() && !p.exists());
         drop(held);
         assert!(a.write() && !read(&disque(&p)).notch);
@@ -976,7 +977,7 @@ mod tests {
                 ..c.clone()
             },
         );
-        let _held = b.lock().unwrap();
+        let _held = b.lock(Duration::ZERO).unwrap();
         assert!(a.last() && read(&disque(&p)).city == "Lille");
     }
     /// La barre et les réglages écrivent chacun de leur côté, sans s'être relus.

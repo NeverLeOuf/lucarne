@@ -1,5 +1,6 @@
 //! Couche système Windows : fenêtres, raccourcis, audio, médias, radios, barre des tâches.
-use super::{AGAIN, again, next_try};
+pub(super) use super::AGAIN;
+use super::{again, next_try};
 use crate::{
     services::{detach, spawn},
     state::*,
@@ -159,6 +160,12 @@ unsafe extern "system" fn wndproc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRES
         WM_QUERYENDSESSION => return LRESULT(1),
         WM_ENDSESSION if w.0 == 0 => {}
         WM_ENDSESSION | WM_CLOSE | WM_DESTROY => {
+            // Windows peut nous couper dès qu'on rend la main.
+            if let Some(s) = STATE.get()
+                && !STOPPED.load(Relaxed)
+            {
+                s.rescue()
+            }
             stop();
             push(Cmd::Quit);
         }
@@ -559,8 +566,11 @@ pub fn grab_focus(on: bool) {
         }
     }
 }
+/// Montrer et cacher se suivent : un « cache » parti juste avant l'arrêt n'arrive jamais après le « montre » de l'arrêt.
+static TURN: Mutex<()> = Mutex::new(());
 pub(super) fn taskbar(hide: bool) {
-    if hide && STOPPING.load(Relaxed) {
+    let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
+    if hide && STOPPING.load(std::sync::atomic::Ordering::SeqCst) {
         return;
     }
     if HIDDEN.swap(hide, Relaxed) == hide && !hide {
@@ -571,7 +581,7 @@ pub(super) fn taskbar(hide: bool) {
         if let Some(h) = super::tray_win::real()
             && IsWindowVisible(h).as_bool() == hide
         {
-            let _ = ShowWindow(h, c);
+            let _ = ShowWindowAsync(h, c); // sans attendre l'Explorateur, qui peut être figé
         }
     }
     beyond(c)
@@ -581,12 +591,13 @@ fn beyond(c: SHOW_WINDOW_CMD) {
     unsafe {
         let mut after = None;
         while let Ok(h) = FindWindowExW(None, after, w!("Shell_SecondaryTrayWnd"), None) {
-            let _ = ShowWindow(h, c);
+            let _ = ShowWindowAsync(h, c);
             after = Some(h)
         }
     }
 }
 fn force_restore_taskbar() {
+    let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
     HIDDEN.store(false, Relaxed);
     show_all()
 }
@@ -606,10 +617,33 @@ pub(super) fn running() -> bool {
         .is_ok()
     }
 }
+/// La barre des tâches manque-t-elle quelque part ? Sans l'Explorateur, elle manque partout.
+pub(super) fn missing() -> bool {
+    let gone = |h| !unsafe { IsWindowVisible(h) }.as_bool();
+    if hw_real().is_none_or(gone) {
+        return true;
+    }
+    let mut after = None;
+    while let Ok(h) = unsafe { FindWindowExW(None, after, w!("Shell_SecondaryTrayWnd"), None) } {
+        if gone(h) {
+            return true;
+        }
+        after = Some(h)
+    }
+    false
+}
+/// À la main, si tout le reste a échoué.
+pub fn give_back() -> Result<(), String> {
+    if running() {
+        return Err("Lucarne tourne : ferme-la d'abord avec « lucarne quit »".into());
+    }
+    show_all();
+    Ok(())
+}
 /// Remontre la barre des tâches, sur tous les écrans.
 pub(super) fn show_all() {
     if let Some(h) = super::tray_win::real() {
-        let _ = unsafe { ShowWindow(h, SW_SHOWNA) };
+        let _ = unsafe { ShowWindowAsync(h, SW_SHOWNA) };
     }
     beyond(SW_SHOWNA)
 }
@@ -621,7 +655,9 @@ pub fn start(s: &S) {
     if again() > 0 {
         s.toast("Lucarne est repartie après une erreur")
     }
+    let last = s.clone();
     crate::guard::install(move || {
+        last.rescue();
         stop();
         if let Some(k) = next_try(again(), born.elapsed())
             && let Ok(exe) = std::env::current_exe()
@@ -997,11 +1033,12 @@ fn win_loop(s: &S) {
             break;
         }
         let hide = s.get().cfg.hide_taskbar;
-        if hide || HIDDEN.load(Relaxed) {
-            taskbar(hide)
-        }
+        // D'abord quelqu'un pour la rendre, ensuite on la cache.
         if hide {
             super::sentry::post()
+        }
+        if hide || HIDDEN.load(Relaxed) {
+            taskbar(hide)
         }
         super::tray_win::tend(hide);
         // Tout ne s'annonce pas : un coup d'œil de loin en loin.

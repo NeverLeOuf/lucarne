@@ -206,7 +206,7 @@ thèmes**, chacun clair et sombre, **deux polices**, le verre dépoli, et les **
 
 « Remplacer la barre de KDE » range celle de Plasma, et Lucarne répond aux touches et à la molette de volume à sa place : un petit cran au lieu du « pop », et le niveau dans
 l'encoche, même devant un plein écran. Réglages de Plasma et barre reviennent dès que Lucarne se ferme. Même tuée net : un second processus minuscule,
-endormi, rend alors la barre du bureau (KDE ou Windows) en deux ou trois secondes. `lucarne kde` la remet à la main.
+endormi, rend alors la barre du bureau (KDE ou Windows) en deux ou trois secondes. `lucarne restore` la remet à la main.
 
 **Presse-papiers.** Entrée colle la ligne choisie là où tu écrivais, Maj+Entrée sans mise en forme, Ctrl+Entrée copie seulement. Les terminaux reçoivent leur propre raccourci (Ctrl+Maj+V).
 Si rien ne peut recevoir le texte, il reste copié et l'encoche le dit. Une application qui demande ton attention saute une fois et prend un point ambre.
@@ -230,6 +230,8 @@ L'encoche garde ce qui se passe maintenant et ses trois onglets.
 - La liste des noms de fichiers, sans leur contenu, est gardée dans `~/.cache/lucarne`.
 
 ## Limites connues
+
+**0.33.5** (filet de sécurité) : pas encore publiée. Ce qui vient de changer est enregistré avant une relance après erreur ou la fermeture de Windows. Sous Windows, la sentinelle est postée avant que la barre des tâches soit cachée, vérifie tous les écrans et relance Lucarne une fois après un plantage. Sous KDE, les raccourcis reviennent même si Plasma ne répond plus, et le script laissé dans KWin est retiré après un arrêt brutal. `lucarne restore` remet la barre sur les deux systèmes (`lucarne kde` marche toujours). Windows : compilé seulement.
 
 **0.33.4** (coupe) : pas encore publiée. Rien ne change à l'écran : près de 400 lignes en moins, les icônes embarquées réduites à celles qui servent, et la carte graphique n'est plus interrogée quand un panneau s'ouvre, seulement dans le Moniteur. Le code Windows réuni (raccourcis simulés, dossiers suivis, choix d'un fichier) est compilé, pas essayé sur un vrai PC.
 
@@ -265,7 +267,7 @@ le volume et la fin d'un minuteur restent. Windows : protection contre les parta
 **0.28.0** : Barre rendue après un arrêt brutal : essayée pour de vrai. Collage : essayé dans un KWin à part (`scripts/essai-collage.sh`), en AZERTY et en Bépo. Windows : compilé seulement.
 
 - Collage par Entrée : xterm et quelques vieux terminaux n'ont pas de raccourci sûr, Lucarne y copie seulement. Sous Windows, une fenêtre lancée en administrateur refuse ses touches.
-- La barre rendue après un arrêt brutal ne l'est pas si la sentinelle (« lucarne-garde ») est tuée aussi : `lucarne kde`, ou relancer Lucarne, la remet.
+- La barre rendue après un arrêt brutal ne l'est pas si la sentinelle (« lucarne-garde ») est tuée aussi, par exemple quand tout le service est arrêté de force : `lucarne restore`, ou relancer Lucarne, la remet.
 
 - Musique et vidéo dans le même navigateur : il n'annonce qu'un seul lecteur, Lucarne ne peut pas les départager. Il faut une application de musique à part (Spotify, Strawberry…).
 - « Ouvrir le mail » ouvre la boîte, pas le message précis. Boîtes reconnues : Gmail, iCloud, Outlook, Proton et Yahoo sur le web, Thunderbird, KMail, Geary, Evolution, Outlook. Un code qui n'arrive par

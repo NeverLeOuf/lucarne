@@ -860,7 +860,8 @@ pub(super) fn replace_panel_if(on: bool, ok: impl Fn() -> bool) -> Result<(), St
         return Ok(());
     }
     // Toujours restaurer la barre Plasma en premier, même si kglobalaccel est déjà coupé lors d'un arrêt système.
-    plasma(&js)?;
+    // S'il ne répond plus (fin de session), les touches reviennent quand même ; le fichier reste, pour réessayer.
+    let bar = plasma(&js);
     if let (Some(sv), Some(a)) = (sv, accel()) {
         // Meta a pu rester à la recherche, si une version d'avant l'y avait mise.
         let find = ["lucarne", "search", "Lucarne", "Rechercher"];
@@ -884,6 +885,7 @@ pub(super) fn replace_panel_if(on: bool, ok: impl Fn() -> bool) -> Result<(), St
             let _ = set(&a, &["plasmashell", from, "plasmashell", from], old);
         }
     }
+    bar?;
     if f.exists() {
         std::fs::remove_file(&f).map_err(|e| e.to_string())?;
     }
@@ -1012,5 +1014,30 @@ mod tests {
         let posted = std::cell::Cell::new(false);
         assert!(stow(true, || posted.set(true)).is_err());
         assert!(b.count() == 1 && away() && posted.get());
+    }
+    /// Plasma ne répond plus : les touches reviennent quand même, et le fichier reste pour réessayer.
+    #[test]
+    fn touches_rendues_sans_plasma() {
+        use super::super::essai::{Bureau, Touches, ailleurs, serve, stowed};
+        if ailleurs("sys::tray::tests::touches_rendues_sans_plasma") {
+            return;
+        }
+        let (f, b) = (stowed(), Bureau::new(true));
+        let all = moves();
+        let (from, to, _) = &all[0];
+        let keys: Vec<_> = all.iter().map(|(from, _, _)| (from, vec![77])).collect();
+        std::fs::write(
+            &f,
+            serde_json::json!({ "panels": [[2, "none"]], "keys": keys }).to_string(),
+        )
+        .unwrap();
+        let t = Touches::default();
+        t.0.lock().unwrap().insert(to.clone(), vec![77]);
+        let _bus = serve("org.kde.kglobalaccel", "/kglobalaccel", t.clone());
+        assert!(replace_panel(false).is_err());
+        assert!(b.count() == 1 && f.exists());
+        let g = t.0.lock().unwrap();
+        assert_eq!(g[from], [77]);
+        assert!(!g[to].contains(&77));
     }
 }
