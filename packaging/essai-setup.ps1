@@ -24,6 +24,9 @@ foreach ($file in "$dir\lucarne.exe", $Setup) {
     $i = (Get-Item $file).VersionInfo
     $say = "$($i.ProductName) $($i.ProductVersion), $($i.CompanyName)"
     Check "identité du fichier : $say" ($say -eq "Lucarne $version, NeverLeOuf")
+    # SignPath n'est pas encore actif : on note l'état, sans faire échouer l'essai.
+    $sig = Get-AuthenticodeSignature $file
+    Write-Host "Signature Authenticode de $file : $($sig.Status) ($($sig.StatusMessage))"
 }
 
 # Pas de carte graphique ici : Mesa dessine à sa place. Rien de cela n'entre dans l'installateur.
@@ -67,6 +70,7 @@ Start-Sleep 3
 & "$PSScriptRoot\essai-halo.ps1" "$dir\lucarne.exe"
 & "$PSScriptRoot\essai-depot.ps1" "$dir\lucarne.exe"
 & "$PSScriptRoot\essai-main.ps1" "$dir\lucarne.exe"
+& "$PSScriptRoot\essai-pin.ps1" "$dir\lucarne.exe"
 # La barre tient encore opengl32.dll : Windows refuse de le retirer tant qu'elle tourne.
 $null = Run "$dir\lucarne.exe" 'quit'
 for ($i = 0; $i -lt 20 -and (Bar).Count; $i++) { Start-Sleep -Milliseconds 250 }

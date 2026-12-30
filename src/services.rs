@@ -2322,4 +2322,22 @@ mod tests {
     fn uri() {
         assert_eq!(unescape("/a%20b/%C3%A9t%C3%A9%"), "/a b/été%");
     }
+    /// Un schéma autre que http(s) est refusé avant d'atteindre le système.
+    #[test]
+    fn adresse() {
+        let s = crate::state::Shared::demo();
+        for bad in [
+            "javascript:alert(1)",
+            "file:///tmp/x",
+            "zoommtg://zoom.us/join",
+        ] {
+            s.get().toast = None;
+            run(&s, Action::Url(bad.into()));
+            assert_eq!(
+                s.get().toast.as_ref().map(|t| t.0.as_str()),
+                Some("Adresse refusée"),
+                "{bad}"
+            );
+        }
+    }
 }

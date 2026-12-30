@@ -2078,7 +2078,31 @@ pub fn copy_image(p: &Path) -> Result<(), String> {
 }
 
 // ---------- actions ----------
+/// Un schéma autre que http(s) n'est pas une adresse à ouvrir : le message ne répète pas le lien.
+fn refused_scheme(what: &str) -> bool {
+    let Some((scheme, _)) = what.split_once(':') else {
+        return false;
+    };
+    // `C:\…` est un chemin, pas un schéma.
+    if scheme.len() <= 1 {
+        return false;
+    }
+    let mut chars = scheme.chars();
+    let Some(first) = chars.next() else {
+        return false;
+    };
+    if !first.is_ascii_alphabetic()
+        || !chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'))
+    {
+        return false;
+    }
+    let scheme = scheme.to_ascii_lowercase();
+    scheme != "http" && scheme != "https"
+}
 fn shell_open(what: &str, args: Option<&str>) -> Result<(), String> {
+    if refused_scheme(what) {
+        return Err("Impossible d'ouvrir ce lien".into());
+    }
     let (w, a) = (HSTRING::from(what), args.map(HSTRING::from));
     let r = unsafe {
         ShellExecuteW(
@@ -2978,5 +3002,18 @@ mod essais {
             assert!(CloseClipboard().is_ok());
         }
         copy_nothing();
+    }
+    /// https passe par ShellExecute ; un schéma inconnu rend une erreur lisible.
+    #[test]
+    fn adresse() {
+        let https = open(std::path::Path::new("https://example.com"));
+        match https {
+            Ok(()) => {}
+            Err(e) => assert_eq!(e, "Impossible d'ouvrir ce lien"),
+        }
+        let bad = open(std::path::Path::new("javascript:alert(1)"));
+        let why = bad.unwrap_err();
+        assert_eq!(why, "Impossible d'ouvrir ce lien");
+        assert!(!why.contains("javascript"));
     }
 }

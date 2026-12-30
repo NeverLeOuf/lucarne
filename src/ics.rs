@@ -464,7 +464,64 @@ fn sub_of(host: &str, domain: &str) -> bool {
             .strip_suffix(domain)
             .is_some_and(|p| p.ends_with('.') && p.len() > 1)
 }
+/// Outlook et Microsoft 365 enveloppent le vrai lien : on le retrouve avant de juger l'adresse.
+fn unwrap_outlook(tok: &str) -> Option<String> {
+    let rest = tok.get(8..).filter(|_| {
+        tok.get(..8)
+            .is_some_and(|p| p.eq_ignore_ascii_case("https://"))
+    })?;
+    let host = rest.split(['/', '?', '#']).next().unwrap_or("");
+    let host = host.split(':').next().unwrap_or(host).to_ascii_lowercase();
+    if host != "safelinks.protection.outlook.com"
+        && !host.ends_with(".safelinks.protection.outlook.com")
+    {
+        return None;
+    }
+    let query = tok.split_once('?')?.1.split('#').next().unwrap_or("");
+    for pair in query.split('&') {
+        let pair = pair.strip_prefix("amp;").unwrap_or(pair);
+        let Some(raw) = pair
+            .strip_prefix("url=")
+            .or_else(|| pair.strip_prefix("URL="))
+        else {
+            continue;
+        };
+        let decoded = percent_decode(raw)?;
+        if decoded
+            .get(..8)
+            .is_some_and(|p| p.eq_ignore_ascii_case("https://"))
+        {
+            return Some(decoded);
+        }
+    }
+    None
+}
+fn percent_decode(s: &str) -> Option<String> {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        match b[i] {
+            b'%' => {
+                let h = std::str::from_utf8(b.get(i + 1..i + 3)?).ok()?;
+                out.push(u8::from_str_radix(h, 16).ok()?);
+                i += 3;
+            }
+            b'+' => {
+                out.push(b' ');
+                i += 1;
+            }
+            c => {
+                out.push(c);
+                i += 1;
+            }
+        }
+    }
+    String::from_utf8(out).ok()
+}
 fn valid_visio(tok: &str) -> Option<String> {
+    let owned = unwrap_outlook(tok);
+    let tok = owned.as_deref().unwrap_or(tok);
     let tok = tok.trim_end_matches(['.', ':', '!', '?']);
     let rest = tok.get(8..).filter(|_| {
         tok.get(..8)
@@ -1260,6 +1317,28 @@ mod tests {
         assert_eq!(
             one("DESCRIPTION:Lien https://meet.jit.si/MaSalle.\r\n").as_deref(),
             Some("https://meet.jit.si/MaSalle")
+        );
+        // Outlook enveloppe le vrai lien : Meet, Teams, Zoom.
+        assert_eq!(
+            one("DESCRIPTION:https://safelinks.protection.outlook.com/?url=https%3A%2F%2Fmeet.google.com%2Fabc-defg-hij&data=05\r\n")
+                .as_deref(),
+            Some("https://meet.google.com/abc-defg-hij")
+        );
+        assert_eq!(
+            one("LOCATION:https://eur.safelinks.protection.outlook.com/?url=https%3A%2F%2Fteams.microsoft.com%2Fl%2Fmeetup-join%2F19%253am%2F0\r\n")
+                .as_deref(),
+            Some("https://teams.microsoft.com/l/meetup-join/19%3am/0")
+        );
+        assert_eq!(
+            one("URL:https://nam.safelinks.protection.outlook.com/?url=https%3A%2F%2Fus02web.zoom.us%2Fj%2F123456%3Fpwd%3DAbC\r\n")
+                .as_deref(),
+            Some("https://us02web.zoom.us/j/123456?pwd=AbC")
+        );
+        assert_eq!(
+            one(
+                "DESCRIPTION:https://safelinks.protection.outlook.com/?url=https%3A%2F%2Fexemple.fr%2Faide\r\n"
+            ),
+            None
         );
         // Lignes repliées et échappements (\n, \,, \;), lien précédé d'un autre site.
         assert_eq!(
