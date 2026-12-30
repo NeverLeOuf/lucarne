@@ -200,7 +200,7 @@ Un autre outil peut se signaler avec `lucarne agent start|wait|done|end "Nom" "d
 
 ## Régler
 
-Une page, un aperçu en direct. **Trois styles** : Lucarne (l'encoche et une barre d'icônes, qui s'effacent devant une fenêtre et reviennent au bord), Dock (menus de l'application, encoche et état du PC sur une fine
+Une page, un aperçu en direct. **Trois styles** : Lucarne (une encoche flottante et une barre d'icônes, qui s'effacent devant une fenêtre et reviennent au bord), Dock (menus de l'application, encoche et état du PC sur une fine
 barre en haut, grand dock en bas), Îlots flottants (trois îlots de verre décollés du bord, en bas ou en haut : applications, encoche, état du PC). **Trois
 thèmes**, chacun clair et sombre, la taille, le verre dépoli, et les **sons** : oui ou non. Le style décide du reste, et les animations suivent le réglage du système.
 Les paroles d'une chanson s'allument et se coupent dans le lecteur de musique.
@@ -235,7 +235,7 @@ L'encoche garde ce qui se passe maintenant et ses trois onglets.
 
 ## Limites connues
 
-**0.34.0** (à côté, puis à la place) : pas encore publiée. Une nouvelle installation se pose à côté de la barre du système ; l'accueil tient en un geste, sans étapes ni rappel. Huit réglages en moins : forme de l'encoche, coin en haut à droite, police, animations, ouverture au survol (un clic l'ouvre), aimant (toujours là), raccourci de recherche et paroles (passées dans le lecteur). Qui avait choisi la pilule, le coin vide ou l'ouverture au survol retrouve le comportement du style. À côté de la barre de KDE, l'encoche et l'accueil gardent toute leur place (ils sortaient par le haut de l'écran). Alt+Espace n'est rendu à KRunner que s'il lui a été emprunté. Essayée sur un vrai Plasma à part, avec une barre KDE en bas ; pas avec une barre en haut. Windows : la place au-dessus de la barre des tâches est compilée et vérifiée par un essai, jamais vue sur un vrai PC.
+**0.34.0** (à côté, puis à la place) : pas encore publiée. Une nouvelle installation se pose à côté de la barre du système ; l'accueil tient en un geste, sans étapes ni rappel. L'encoche du style Lucarne flotte, décollée du bord, et s'ouvre dès qu'on s'y pose. Huit réglages en moins : forme de l'encoche, coin en haut à droite, police, animations, ouverture au survol (toujours là), aimant (toujours là), raccourci de recherche et paroles (passées dans le lecteur). Qui avait soudé l'encoche au bord la retrouve ainsi dans le style Dock ; le coin en haut à droite est toujours là. À côté de la barre de KDE, l'encoche et l'accueil gardent toute leur place (ils sortaient par le haut de l'écran). Alt+Espace n'est rendu à KRunner que s'il lui a été emprunté. Essayée sur un vrai Plasma à part, avec une barre KDE en bas ; pas avec une barre en haut. Windows : la place au-dessus de la barre des tâches est compilée et vérifiée par un essai, jamais vue sur un vrai PC.
 
 **0.33.5** (filet de sécurité) : pas encore publiée. Ce qui vient de changer est enregistré avant une relance après erreur ou la fermeture de Windows. Sous Windows, la sentinelle est postée avant que la barre des tâches soit cachée, vérifie tous les écrans et relance Lucarne une fois après un plantage. Sous KDE, les raccourcis reviennent même si Plasma ne répond plus, et le script laissé dans KWin est retiré après un arrêt brutal. `lucarne restore` remet la barre sur les deux systèmes (`lucarne kde` marche toujours). Windows : compilé seulement.
 

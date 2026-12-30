@@ -72,6 +72,19 @@ fn live_words(v: &View) -> Option<String> {
         Some(_) => Some("Écran partagé".into()),
     }
 }
+impl Cell {
+    /// Un clic y fait quelque chose de précis : le survol n'ouvre pas le panneau central à sa place.
+    pub fn direct(self) -> bool {
+        matches!(self, Cell::Agent | Cell::Mic)
+    }
+    /// Onglet du panneau central qui détaille ce compartiment.
+    pub fn tab(self) -> usize {
+        match self {
+            Cell::Quiet | Cell::Clock | Cell::Soon | Cell::Media | Cell::Timer => hub::DAY,
+            _ => hub::CONTROLS,
+        }
+    }
+}
 /// Un contenu sort, puis l'autre entre : jamais deux textes l'un sur l'autre.
 const SWAP: f32 = 0.30;
 const OUT: f32 = 0.09;
@@ -201,6 +214,22 @@ impl Pill {
     /// L'heure est là, et rien ne la remplace.
     pub fn idle(&self) -> bool {
         self.mode == Mode::Time && self.prev.is_none()
+    }
+    /// Une annonce se lit et se clique : la souris qui s'y pose n'ouvre pas le panneau par-dessus.
+    pub fn hoverable(&self) -> bool {
+        !matches!(
+            self.mode,
+            Mode::Notif
+                | Mode::Done(_)
+                | Mode::Agent(_)
+                | Mode::Code(_)
+                | Mode::Key(_)
+                | Mode::Back(_)
+                | Mode::Plan(_)
+                | Mode::Twice(_)
+                | Mode::Got(_)
+                | Mode::Toast(_, true)
+        )
     }
 
     #[cfg(test)]

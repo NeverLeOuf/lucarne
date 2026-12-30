@@ -241,8 +241,9 @@ pub struct Shell {
     body: Slots<Body>,
     first: bool,
     landed: (u64, u64), // le dernier fichier déposé, le dernier téléchargement
+    hover_since: Option<f64>, // la souris est sur l'encoche fermée
     visited: bool,      // la souris est venue dans le panneau : la voir repartir peut le fermer
-    near: bool,         // la souris est sur l'encoche fermée
+    shut: bool, // panneau fermé sous la souris : elle doit s'éloigner avant de le rouvrir au survol
     leave_since: Option<f64>,
     pieces: Pieces,
     typing: bool, // un champ de l'encoche a le clavier
@@ -322,8 +323,9 @@ impl Shell {
             body: Slots(std::array::from_fn(|_| Body::new())),
             first: true,
             landed: (0, 0),
+            hover_since: None,
             visited: false,
-            near: false,
+            shut: false,
             leave_since: None,
             pieces: Default::default(),
             typing: false,
@@ -658,7 +660,9 @@ impl Shell {
         self.by_key = false;
         self.focus_seen = false;
         self.leave_since = None;
+        self.hover_since = None;
         self.visited = false;
+        self.shut = o == Open::None;
         self.typing = false;
         if o != Open::None {
             self.greet(o)
@@ -1431,8 +1435,8 @@ impl Shell {
                 mk(plan.pill, (Y, H)).translate(vec2(0.0, 96.0 / self.v.cfg.zoom()))
         }
         let mut targets = Slots(closed.0);
-        // La souris arrive : l'encoche s'étire à peine vers elle, un clic l'ouvrira.
-        if self.near && self.open == Open::None && pace().kind != Motion::Off {
+        // Dès que la souris arrive, l'encoche s'étire vers elle : on sent qu'elle va s'ouvrir.
+        if self.hover_since.is_some() && self.open == Open::None && pace().kind != Motion::Off {
             let r = &mut targets[Slot::Pill];
             *r = Rect::from_min_max(r.min - vec2(9.0, 0.0), r.max + vec2(9.0, 5.0))
         }
@@ -1840,9 +1844,32 @@ impl Shell {
                 .reach(self.seen(Slot::Pill).expand(margin), Slot::Pill)
                 .contains(m)
         });
-        self.visited |= over;
-        self.near = over && self.open == Open::None && !self.v.drag.over;
+        if over {
+            self.visited = true;
+            // Une annonce lue ou rangée sous la souris ne laisse pas place au panneau : on n'a rien demandé d'autre.
+            self.shut |= !self.pieces.pill.hoverable()
+        } else {
+            self.shut = false
+        }
         match self.open {
+            Open::None
+                if over
+                    && !self.shut
+                    && !ctx.input(|i| i.pointer.any_down())
+                    && !self.v.drag.over
+                    && !self.pieces.pill.cell.is_some_and(pill::Cell::direct) =>
+            {
+                let st = *self.hover_since.get_or_insert(t);
+                if t - st > 0.34 {
+                    if let Some(c) = self.pieces.pill.cell {
+                        self.pieces.hub.tab = c.tab()
+                    }
+                    self.set_open(Open::Hub);
+                    ctx.request_repaint()
+                } else {
+                    ctx.request_repaint_after_secs((0.35 - (t - st) as f32).max(0.0))
+                }
+            }
             // Un texte commencé retient le panneau ; un champ vide ou une lecture au survol garde une marge confortable.
             Open::Hub
                 if !self.aside(Open::Hub)
@@ -1860,7 +1887,10 @@ impl Shell {
                     ctx.request_repaint_after_secs((wait - (t - st)) as f32 + 0.01)
                 }
             }
-            _ => self.leave_since = None,
+            _ => {
+                self.hover_since = None;
+                self.leave_since = None
+            }
         }
     }
 
@@ -3853,11 +3883,7 @@ mod essais {
     fn le_centre_s_ouvre_et_se_referme_seul() {
         let mut b = Banc::new();
         b.laisse(60, vec![]);
-        // La souris passe sans rien ouvrir : c'est un clic qui ouvre.
         b.laisse(60, vec![egui::Event::PointerMoved(pos2(800.0, 30.0))]);
-        assert!(b.shell.open == Open::None);
-        b.shell.hub_at(0);
-        b.laisse(60, vec![egui::Event::PointerMoved(pos2(800.0, 60.0))]);
         assert!(b.shell.open == Open::Hub && b.shell.body[Slot::Pill].rect.done());
         b.laisse(60, vec![egui::Event::PointerGone]);
         assert!(
@@ -3865,7 +3891,7 @@ mod essais {
             "le centre reste à l'écran"
         );
     }
-    /// La souris arrive : l'encoche répond tout de suite, sans s'ouvrir. Un clic l'ouvre, un autre lance un minuteur.
+    /// La souris arrive : l'encoche répond tout de suite, puis s'ouvre ; un seul clic lance un minuteur.
     #[test]
     fn encoche_au_survol() {
         let mut b = Banc::new();
@@ -3884,16 +3910,6 @@ mod essais {
         assert!(
             b.shell.open == Open::None && b.shell.seen(Slot::Pill).width() > calme.width() + 4.0
         );
-        b.images(60, vec![]);
-        assert_eq!(b.shell.open, Open::None);
-        for pressed in [true, false] {
-            b.image(vec![egui::Event::PointerButton {
-                pos: calme.center(),
-                button: PointerButton::Primary,
-                pressed,
-                modifiers: Default::default(),
-            }]);
-        }
         b.images(60, vec![]);
         assert!(b.shell.open == Open::Hub && b.shell.pieces.hub.tab == 0);
         let r = b.shell.seen(Slot::Pill);
@@ -5749,6 +5765,31 @@ mod essais {
         d.seen_by(vec![]);
         assert!(!d.veiled() && !d.unveil);
     }
+    /// Échap ferme pour de bon : la souris restée sur l'encoche ne la rouvre pas, un vrai retour si.
+    #[test]
+    fn echap_ne_rouvre_pas_au_survol() {
+        let mut b = Banc::new();
+        b.images(40, vec![]);
+        let at = b.shell.seen(Slot::Pill).center();
+        let on = || vec![egui::Event::PointerMoved(at)];
+        b.shell.set_open(Open::Clip);
+        b.images(40, on());
+        b.images(
+            1,
+            vec![egui::Event::Key {
+                key: Key::Escape,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: Default::default(),
+            }],
+        );
+        b.images(120, on());
+        assert!(b.shell.open == Open::None);
+        b.images(20, vec![egui::Event::PointerMoved(pos2(800.0, 800.0))]);
+        b.images(60, on());
+        assert!(b.shell.open == Open::Hub);
+    }
     #[test]
     fn chaque_ecran_sa_barre() {
         let mut b = Banc::new();
@@ -6098,6 +6139,7 @@ mod essais {
             let mut x = r.left() + 6.0;
             while x < r.right() {
                 b.images(2, vec![egui::Event::PointerMoved(pos2(x, r.center().y))]);
+                b.shell.hover_since = None; // la recherche ne s'attarde nulle part
                 if b.shell.pieces.pill.on_mic() {
                     return Some(pos2(x + 20.0, r.center().y));
                 }

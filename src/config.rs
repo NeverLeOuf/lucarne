@@ -69,7 +69,7 @@ impl Style {
         (
             Style::Lucarne,
             "Lucarne",
-            "Une encoche en haut, tes applications en bas. Les deux s'effacent devant une fenêtre et reviennent au bord.",
+            "Une encoche flottante en haut, tes applications en bas. Les deux s'effacent devant une fenêtre et reviennent au bord.",
         ),
         (
             Style::Mac,
@@ -268,7 +268,7 @@ impl Config {
     }
     /// L'encoche tient au bord de l'écran, au lieu de flotter.
     pub fn welded(&self) -> bool {
-        self.style != Style::Pro
+        self.style == Style::Mac
     }
     /// L'heure au bout de la barre des menus, là où un Mac la montre. Ailleurs, l'encoche la porte.
     pub fn clock_in_status(&self) -> bool {
@@ -759,7 +759,7 @@ mod tests {
             assert_eq!((c.style, c.mode, c.pill_mode), (style, show, show));
             assert_eq!(Slot::FIXED.map(|n| c.low(n)), places);
             assert_eq!(c.app_menu(), style == Style::Mac);
-            assert_eq!(c.welded(), style != Style::Pro);
+            assert_eq!(c.welded(), style == Style::Mac);
             // Un seul bord occupé par les îlots flottants, celui qu'on a choisi.
             for (edge, low) in [(Edge::Bottom, true), (Edge::Top, false)] {
                 c.edge = edge;
