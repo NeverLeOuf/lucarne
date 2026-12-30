@@ -267,7 +267,7 @@ fn run(s: &S, a: Action) {
         Action::Url(u) if u.starts_with("https://") || u.starts_with("http://") => {
             sys::open(Path::new(&u))
         }
-        Action::Url(u) => Err(format!("Adresse refusée : {u}")),
+        Action::Url(_) => Err("Adresse refusée".into()),
         Action::Trash(p) => trash::delete(&p)
             .map(|_| s.toast("Mis à la corbeille"))
             .map_err(|e| e.to_string()),

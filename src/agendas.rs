@@ -1774,9 +1774,18 @@ fn publish(s: &S, live: &[Live]) {
         .collect();
     // Le même rendez-vous, recopié d'un agenda à l'autre : une majuscule ou une espace n'en fait pas un second.
     let same = |e: &Event| (e.at, e.title.trim().to_lowercase(), e.end);
-    // Celui qu'on peut modifier l'emporte sur sa copie en lecture seule.
+    // Celui qu'on peut modifier l'emporte sur sa copie en lecture seule, sans perdre le lien de visio.
     v.sort_by_cached_key(|e| (same(e), e.locked, e.join.is_none()));
-    v.dedup_by_key(|e| same(e));
+    v.dedup_by(|b, a| {
+        if same(a) == same(b) {
+            if a.join.is_none() {
+                a.join = b.join.take();
+            }
+            true
+        } else {
+            false
+        }
+    });
     // Enregistré chez Google, et revenu par son lien : la copie d'ici a fait son temps.
     let came = {
         let mut d = s.get();
@@ -2064,6 +2073,21 @@ mod tests {
         assert_eq!(s.get().agenda[0].hue, Some(2));
         publish(&s, &[l(1, false)]);
         assert!(s.get().agenda.is_empty());
+
+        // Doublon : la copie modifiable l'emporte, tout en gardant le lien de visio de la copie en lecture seule.
+        let mut ro = l(1, true);
+        ro.lock = true;
+        ro.events[0].join = Some("https://meet.google.com/abc-defg-hij".into());
+        let mut rw = l(2, true);
+        rw.lock = false;
+        rw.events[0].join = None;
+        publish(&s, &[ro, rw]);
+        assert_eq!(s.get().agenda.len(), 1);
+        assert!(!s.get().agenda[0].locked);
+        assert_eq!(
+            s.get().agenda[0].join.as_deref(),
+            Some("https://meet.google.com/abc-defg-hij")
+        );
     }
 
     fn ics(name: &str, title: &str) -> String {

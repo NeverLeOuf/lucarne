@@ -178,7 +178,7 @@ trousseau du système (KWallet, GNOME Keyring, Gestionnaire d'identification de 
 
 L'assistant ouvre les bonnes pages et reconnaît ce que tu copies. Sans connexion, un ajout attend et part plus tard. Un cadenas marque ce qui se lit seulement, et dit pourquoi.
 
-Si un rendez-vous porte un lien Google Meet, Zoom, Microsoft Teams ou Jitsi (`meet.jit.si`), l'encoche propose « Rejoindre » de cinq minutes avant à dix minutes après le début ; un clic ouvre le navigateur. Il reste aussi « Rejoindre » sur sa ligne dans la Journée ce jour-là. Pendant une prise ou un Focus, l'heure reste affichée à la place.
+Si un rendez-vous porte un lien Google Meet, Zoom, Microsoft Teams ou Jitsi (`meet.jit.si`), l'encoche propose « Rejoindre » de cinq minutes avant à dix minutes après le début ; un clic ouvre le navigateur. Il reste aussi « Rejoindre » sur sa ligne dans la Journée ce jour-là, y compris pendant une prise ou un Focus.
 
 ### Google dans les deux sens
 
