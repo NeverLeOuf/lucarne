@@ -7,9 +7,18 @@ use crate::{
     state::S,
     ui::{self, Motion},
 };
-use std::{cell::RefCell, ptr::null_mut, time::Instant};
+use std::{
+    cell::RefCell,
+    ptr::null_mut,
+    sync::atomic::{AtomicIsize, Ordering::Relaxed},
+    time::Instant,
+};
 
 const WM_MOUSELEAVE: u32 = 0x02A3;
+const WM_HOTKEY: u32 = 0x0312;
+/// Identifiant du raccourci Échap, seulement après un clic sur l'image.
+const ESC_HOTKEY: i32 = 0x4C45;
+static ARMED: AtomicIsize = AtomicIsize::new(0);
 use windows::{
     Win32::{
         Foundation::*,
@@ -18,7 +27,8 @@ use windows::{
         UI::{
             HiDpi::GetDpiForWindow,
             Input::KeyboardAndMouse::{
-                ReleaseCapture, SetCapture, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent, VK_ESCAPE,
+                MOD_NOREPEAT, RegisterHotKey, ReleaseCapture, SetCapture, TME_LEAVE,
+                TRACKMOUSEEVENT, TrackMouseEvent, UnregisterHotKey, VK_ESCAPE,
             },
             WindowsAndMessaging::*,
         },
@@ -114,6 +124,7 @@ pub fn clear() {
     for w in gone {
         w.destroy();
     }
+    disarm(HWND::default());
 }
 
 /// Met à jour la protection contre les partages d'écran sur toutes les fenêtres épinglées.
@@ -247,6 +258,7 @@ impl WinPin {
                 let _ = DeleteDC(self.dc);
             }
             if !self.win.is_invalid() {
+                disarm(self.win);
                 let _ = KillTimer(Some(self.win), 1);
                 let _ = DestroyWindow(self.win);
             }
@@ -465,6 +477,30 @@ impl WinPin {
     }
 }
 
+/// Échap après un clic sur l'image, sans voler le clavier de l'application devant.
+fn arm(win: HWND) {
+    unsafe {
+        let old = ARMED.swap(win.0 as isize, Relaxed);
+        if old != 0 && old != win.0 as isize {
+            let _ = UnregisterHotKey(Some(hw(old)), ESC_HOTKEY);
+        }
+        let _ = RegisterHotKey(Some(win), ESC_HOTKEY, MOD_NOREPEAT, VK_ESCAPE.0 as u32);
+    }
+}
+fn disarm(win: HWND) {
+    let cur = ARMED.load(Relaxed);
+    if cur == 0 {
+        return;
+    }
+    if win.0 as isize != 0 && cur != win.0 as isize {
+        return;
+    }
+    ARMED.store(0, Relaxed);
+    unsafe {
+        let _ = UnregisterHotKey(Some(hw(cur)), ESC_HOTKEY);
+    }
+}
+
 fn close_pin(win: HWND) {
     let mut id = None;
     let mut shared = None;
@@ -475,6 +511,7 @@ fn close_pin(win: HWND) {
             id = Some(w.pin.id);
         }
     });
+    disarm(win);
     unsafe {
         let _ = ShowWindow(win, SW_HIDE);
     }
@@ -495,6 +532,10 @@ unsafe extern "system" fn wndproc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRES
             return LRESULT(0);
         }
         WM_LBUTTONDBLCLK => {
+            close_pin(h);
+            return LRESULT(0);
+        }
+        WM_HOTKEY if w.0 as i32 == ESC_HOTKEY => {
             close_pin(h);
             return LRESULT(0);
         }
@@ -529,6 +570,7 @@ unsafe extern "system" fn wndproc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRES
                 unsafe {
                     SetCapture(h);
                 }
+                arm(h);
             }
             if hit_close {
                 close_pin(h);
@@ -669,4 +711,178 @@ unsafe extern "system" fn wndproc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRES
         _ => {}
     }
     unsafe { DefWindowProcW(h, m, w, l) }
+}
+
+#[cfg(test)]
+mod essais {
+    use super::*;
+    use crate::state::Shared;
+    use std::sync::Mutex;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        FindWindowW, GetClientRect, GetWindowDisplayAffinity, IsWindowVisible, SendMessageW,
+    };
+
+    static LOCK: Mutex<()> = Mutex::new(());
+
+    fn pump() {
+        unsafe {
+            let mut m = MSG::default();
+            while PeekMessageW(&mut m, None, 0, 0, PM_REMOVE).as_bool() {
+                DispatchMessageW(&m);
+            }
+        }
+    }
+    fn wait_idle() {
+        let t = Instant::now();
+        while t.elapsed() < std::time::Duration::from_millis(450) {
+            pump();
+            std::thread::sleep(std::time::Duration::from_millis(16));
+        }
+    }
+    fn pin_hwnd() -> HWND {
+        unsafe { FindWindowW(w!("LucarneEpingle"), None).unwrap_or_default() }
+    }
+    fn count_pins() -> usize {
+        HOST.with_borrow(|h| h.items.len())
+    }
+    fn sample(id: u64) -> Pin {
+        Pin {
+            id,
+            orig: [200, 150],
+            image: std::sync::Arc::new(egui::ColorImage::filled([200, 150], egui::Color32::WHITE)),
+            from: None,
+        }
+    }
+    fn show(s: &S, n: u64) {
+        for id in 1..=n {
+            s.pin(sample(id));
+        }
+        sync(s);
+        wait_idle();
+    }
+    fn click(h: HWND, x: i32, y: i32) {
+        let lp = LPARAM(((y as u32) << 16 | (x as u32 & 0xFFFF)) as isize);
+        unsafe {
+            SendMessageW(h, WM_LBUTTONDOWN, Some(WPARAM(1)), Some(lp));
+            SendMessageW(h, WM_LBUTTONUP, Some(WPARAM(0)), Some(lp));
+        }
+        pump();
+    }
+
+    #[test]
+    fn epingle_fenetre() {
+        let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        clear();
+        let s = Shared::demo();
+        s.get().still = true;
+        show(&s, 1);
+        let h = pin_hwnd();
+        assert!(!h.is_invalid() && unsafe { IsWindowVisible(h).as_bool() });
+        let style = unsafe { GetWindowLongW(h, GWL_EXSTYLE) } as u32;
+        assert_ne!(style & WS_EX_TOPMOST.0, 0, "toujours devant");
+        assert_ne!(style & WS_EX_NOACTIVATE.0, 0, "sans voler le focus");
+        clear();
+        s.get().pins.clear();
+        s.get().pins_rev = s.get().pins_rev.wrapping_add(1);
+        sync(&s);
+        pump();
+        assert!(pin_hwnd().is_invalid() || count_pins() == 0);
+    }
+
+    #[test]
+    fn ferme_croix_double_echap() {
+        let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        clear();
+        let s = Shared::demo();
+        s.get().still = true;
+
+        show(&s, 1);
+        let h = pin_hwnd();
+        assert!(!h.is_invalid());
+        let mut rc = RECT::default();
+        unsafe {
+            let _ = GetClientRect(h, &mut rc);
+        }
+        click(h, rc.right - 16, 16);
+        sync(&s);
+        pump();
+        assert_eq!(s.get().pins.len(), 0, "croix");
+
+        show(&s, 1);
+        let h = pin_hwnd();
+        unsafe {
+            SendMessageW(h, WM_LBUTTONDBLCLK, Some(WPARAM(1)), Some(LPARAM(0)));
+        }
+        sync(&s);
+        pump();
+        assert_eq!(s.get().pins.len(), 0, "double-clic");
+
+        show(&s, 1);
+        let h = pin_hwnd();
+        unsafe {
+            SendMessageW(
+                h,
+                WM_HOTKEY,
+                Some(WPARAM(ESC_HOTKEY as usize)),
+                Some(LPARAM(0)),
+            );
+        }
+        pump();
+        assert_eq!(s.get().pins.len(), 1, "Échap sans clic ne ferme pas");
+        click(h, 40, 40);
+        unsafe {
+            SendMessageW(
+                h,
+                WM_HOTKEY,
+                Some(WPARAM(ESC_HOTKEY as usize)),
+                Some(LPARAM(0)),
+            );
+        }
+        sync(&s);
+        pump();
+        assert_eq!(s.get().pins.len(), 0, "Échap après clic");
+        clear();
+    }
+
+    #[test]
+    fn cinquieme_remplace() {
+        let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        clear();
+        let s = Shared::demo();
+        s.get().still = true;
+        show(&s, 5);
+        assert_eq!(s.get().pins.len(), 4);
+        assert_eq!(count_pins(), 4);
+        assert_eq!(s.get().pins[0].id, 2);
+        clear();
+        s.get().pins.clear();
+    }
+
+    #[test]
+    fn voile_et_sortie() {
+        let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        clear();
+        let s = Shared::demo();
+        s.get().still = true;
+        super::super::win::secret(true);
+        show(&s, 1);
+        veil();
+        let h = pin_hwnd();
+        let mut how = 0u32;
+        unsafe {
+            GetWindowDisplayAffinity(h, &mut how).unwrap();
+        }
+        assert_eq!(how, 0x11, "WDA_EXCLUDEFROMCAPTURE");
+        super::super::win::secret(false);
+        veil();
+        unsafe {
+            GetWindowDisplayAffinity(h, &mut how).unwrap();
+        }
+        assert_eq!(how, 0);
+        clear();
+        pump();
+        assert!(count_pins() == 0);
+        let left = pin_hwnd();
+        assert!(left.is_invalid() || !unsafe { IsWindowVisible(left).as_bool() });
+    }
 }

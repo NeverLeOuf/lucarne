@@ -2847,4 +2847,15 @@ mod essais {
             "capture proposée"
         );
     }
+    /// https passe par ShellExecute ; un schéma inconnu rend une erreur lisible.
+    #[test]
+    fn adresse() {
+        let https = open(std::path::Path::new("https://example.com"));
+        match https {
+            Ok(()) => {}
+            Err(e) => assert_eq!(e, "Impossible d'ouvrir ce lien"),
+        }
+        let bad = open(std::path::Path::new("javascript:alert(1)"));
+        assert_eq!(bad.unwrap_err(), "Impossible d'ouvrir ce lien");
+    }
 }

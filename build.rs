@@ -1,4 +1,4 @@
-//! Icône et identité de l'exécutable Windows : nom, version, éditeur (windres est fourni avec MinGW ; sans lui, on continue sans).
+//! Icône et identité de l'exécutable Windows : nom, version, éditeur. Un binaire MSVC sans VERSIONINFO est refusé.
 use std::{env, path::PathBuf, process::Command};
 fn main() {
     println!("cargo:rerun-if-changed=assets/lucarne.ico");
@@ -22,7 +22,7 @@ fn main() {
         ),
     )
     .unwrap();
-    let ok = ["x86_64-w64-mingw32-windres", "windres"].iter().any(|w| {
+    let mut ok = ["x86_64-w64-mingw32-windres", "windres"].iter().any(|w| {
         Command::new(w)
             .arg(out.join("l.rc"))
             .arg("-O")
@@ -32,8 +32,21 @@ fn main() {
             .status()
             .is_ok_and(|s| s.success())
     });
+    let msvc = env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc");
+    if !ok && msvc {
+        ok = Command::new("rc")
+            .args(["/nologo", "/fo"])
+            .arg(out.join(file))
+            .arg(out.join("l.rc"))
+            .status()
+            .is_ok_and(|s| s.success());
+    }
     if ok {
         println!("cargo:rustc-link-arg={}", out.join(file).display())
+    } else if msvc {
+        panic!(
+            "Lucarne : identité Windows absente. La ressource VERSIONINFO n'a pas pu être liée (windres ou rc.exe)."
+        );
     }
 }
 /// Ce que Windows montre dans les propriétés du fichier et le Gestionnaire des tâches. Un programme anonyme inquiète les antivirus.
