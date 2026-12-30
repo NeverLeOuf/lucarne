@@ -99,6 +99,12 @@ si « Presse-papiers » est allumé. Sous Windows, cette partie n'a jamais été
 Rien à installer ni à régler. Moins de quinze secondes, Ctrl+C ou un terminal devant toi : rien ne s'affiche. Seul le nom de la commande est montré (« cargo build », « rendu.py »), jamais le reste de la ligne. Un logiciel à fenêtre lancé depuis le terminal ne s'annonce pas quand tu le fermes. Lucarne regarde une fois, quand tu quittes le terminal, puis dort jusqu'à la fin.
 Limites : lancée après ton départ (par un autre programme), une commande n'est pas suivie ; dans tmux ou par SSH, c'est la session entière qui compte ; « a échoué » demande un noyau Linux 6.15 ou plus récent, sinon, ou pour des commandes enchaînées par « | », l'encoche dit « a fini ». Pas encore sous Windows.
 
+**Prise protégée** (Linux). Tu t'enregistres (un film ou un son s'écrit dans Vidéos, Images, Musique ou Téléchargements pendant qu'un micro, une caméra ou l'écran est pris) : l'encoche dit « Prise en cours », et plus aucune annonce ne passe, ni la sienne ni les bulles de KDE.
+Les messages attendent dans la liste ; à la fin, une phrase les résume. Un code de connexion passe quand même, et KDE montre toujours ses urgences. S'il reste moins de 5 Go sur le disque, l'encoche le dit pendant qu'il est encore temps.
+Limites : un enregistrement rangé hors de ces dossiers n'est pas vu ; un export pendant un appel compte aussi pour une prise.
+
+**Focus.** « focus 25 » dans la recherche, ou « Focus 25 » dans la Journée. L'encoche compte en minutes, sans rien qui bouge, et tout attend de la même façon. À la fin : « Focus terminé : 2 notifications ». Sous Windows, les bulles du système s'affichent toujours.
+
 **Une seule chose joue à la fois.** Une vidéo démarre, ta musique se met en pause, puis reprend une dizaine de secondes après la fin. Relancée à la main, elle n'est plus touchée. Une vidéo mise en
 pause au milieu ne relance rien, et la musique attend aussi si ton micro sert.
 
@@ -255,6 +261,8 @@ Free code signing provided by [SignPath.io](https://about.signpath.io), certific
 **Ton antivirus bloque Lucarne ?** Vérifie d'abord le fichier comme ci-dessus, puis envoie-le à [Microsoft](https://www.microsoft.com/wdsi/filesubmission) (« Software developer », « Incorrectly detected ») ; ouvre aussi une [demande ici](https://github.com/NeverLeOuf/lucarne/issues) avec le nom donné par l'antivirus.
 
 ## Limites connues
+
+**0.37.0** (prise protégée et Focus) : pas encore publiée. Prise : essayée dans un vrai Plasma à part avec un enregistrement ffmpeg et une fausse écoute du micro ; OBS pas encore. À la fin, le bilan de Plasma est refermé au profit de celui de l’encoche, en devinant son numéro : une notification que Plasma s’enverrait à lui-même juste avant pourrait se fermer à sa place. Windows : seul le Focus change, et les bulles de Windows s'affichent toujours.
 
 **0.36.1** : la bulle d'une notification urgente ne reste plus à l'écran en double. Essayée dans un vrai Plasma à part avec la notification de redémarrage de CachyOS. Pas encore publiée. Windows : rien ne change.
 

@@ -228,7 +228,7 @@ pub fn run(s: &S) {
             let seq = a.seq;
             for x in &list {
                 if let Some(n) = news(&a.list, x, &d.windows).filter(|_| !first) {
-                    a.tell(n, d.quiet)
+                    a.tell(n, d.quiet || d.calm())
                 }
             }
             (a.list, a.asks, a.awake) = (list, asks, held == Some(true));

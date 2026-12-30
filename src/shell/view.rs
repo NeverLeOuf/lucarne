@@ -204,6 +204,10 @@ impl View {
     /// Qui écoute ou filme en ce moment. Micro coupé : personne n'entend rien.
     pub fn live(&self) -> Option<(&'static str, String)> {
         let s = &self.st;
+        // Plusieurs regards sur l'écran : ce n'est pas que l'enregistrement, on le dit.
+        if self.take && s.seen_by.len() < 2 {
+            return Some((ic::VIDEO_CAMERA, "Prise en cours".into()));
+        }
         // La caméra passe avant : elle suppose presque toujours le micro, et l'inverse surprend plus.
         let (g, what, by) = if !s.seen_by.is_empty() {
             (ic::MONITOR, "Écran partagé", &s.seen_by)

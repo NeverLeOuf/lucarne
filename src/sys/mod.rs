@@ -172,8 +172,8 @@ fn notified(
             None => crate::codes::mail(from, &all),
             _ => None,
         };
-        // En silence, elle attend dans la liste ; un code demandé reste utile tout de suite.
-        if !d.quiet || code.is_some() || mail.is_some() {
+        // En silence, pendant une prise ou un Focus, elle attend dans la liste ; un code demandé reste utile tout de suite.
+        if !(d.quiet || d.calm()) || code.is_some() || mail.is_some() {
             d.notif_seq += 1;
             if !d.immersed() {
                 crate::haptic::play(if code.is_some() || mail.is_some() {

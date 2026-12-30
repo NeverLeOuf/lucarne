@@ -1446,7 +1446,7 @@ fn timer_strip(ui: &mut Ui, r: Rect, cx: &mut Cx) {
             &p,
             pos2(r.left() + 60.0, y),
             Align2::LEFT_CENTER,
-            hms(left.ceil() as i64),
+            pill::left_text(&tm, now),
             semi(15.0),
             t.text,
         );

@@ -26,6 +26,7 @@ pub(super) struct Away {
     left: Option<DateTime<Local>>, // le dernier verrouillage déjà raconté
     gone: Option<(Instant, DateTime<Local>)>,
     back: Option<(Instant, Sum)>,
+    kept: bool, // une prise ou un Focus a tu des annonces : même court, il se raconte
 }
 /// Ce que l'encoche doit faire de ce qui attendait.
 #[derive(PartialEq, Debug)]
@@ -35,7 +36,7 @@ pub(super) enum Then {
     Alone, // une seule notification : elle parle mieux que son compte
 }
 impl Away {
-    /// `away` : personne ne regarde. `blind` : quelque chose tient encore la place de l'encoche.
+    /// `away` : personne ne regarde. Une prise ou un Focus se raconte comme une absence, une fois fini. `blind` : quelque chose tient encore la place de l'encoche.
     pub fn follow(
         &mut self,
         away: bool,
@@ -44,7 +45,8 @@ impl Away {
         seen: &agents::Seen,
         now: DateTime<Local>,
     ) -> Then {
-        if away {
+        self.kept |= v.calm;
+        if away || v.calm {
             self.back = None;
             self.gone.get_or_insert((Instant::now(), now));
             return Then::Nothing;
@@ -67,7 +69,8 @@ impl Away {
         };
         // L'horloge du programme s'arrête quand le PC dort, pas celle du mur.
         let gone = (now - from).to_std().unwrap_or_default().max(t.elapsed());
-        if gone < LONG || v.quiet {
+        let kept = std::mem::take(&mut self.kept);
+        if gone < LONG && !kept || v.quiet {
             return Then::Nothing;
         }
         self.settle(sum(v, seen, from, now, gone >= VERY))
@@ -87,6 +90,15 @@ impl Away {
             .as_ref()
             .filter(|b| b.0.elapsed() < STAY)
             .map(|b| &b.1)
+    }
+    /// Le bilan suit une fin qu'on attendait : « Focus terminé : 2 notifications ».
+    pub fn after(&mut self, what: &str) {
+        if let Some((_, s)) = &mut self.back {
+            let mut c = s.words.chars();
+            if let Some(a) = c.next() {
+                s.words = format!("{what} : {}{}", a.to_lowercase(), c.as_str())
+            }
+        }
     }
     pub fn done(&mut self) {
         self.back = None
