@@ -21,7 +21,10 @@ const away = w => !w.onAllDesktops && w.desktops.length && w.desktops.indexOf(wo
 function covers(w, top) {
   if (desk || w.minimized || !ours(w.output) || away(w)) return false;
   const g = w.frameGeometry, s = w.output.geometry;
-  return top ? g.y < s.y + sides[0].band : g.y + g.height > s.y + s.height - sides[1].band;
+  if (top) return g.y < s.y + sides[0].band;
+  // À côté du panneau de KDE, notre barre se pose au-dessus de lui. La place qu'elle réserve elle-même ne compte pas.
+  const a = sides[1].fixed ? s : workspace.clientArea(KWin.MaximizeArea, w.output, workspace.currentDesktop);
+  return g.y + g.height > a.y + a.height - sides[1].band;
 }
 // Sa place sur son écran, si on la voit : le verre liquide a besoin de savoir ce qu'il a derrière lui.
 function area(w) {

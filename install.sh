@@ -26,4 +26,4 @@ entry lucarne-tasks "Moniteur (Lucarne)" "Processus et performances" "tasks" "Sy
 entry lucarne-settings "Réglages de Lucarne" "Barre, couleurs, agendas" "settings" "Settings;"
 # KWin relit ses droits ici : sans cela, pas de miniatures avant la prochaine session.
 command -v kbuildsycoca6 >/dev/null && kbuildsycoca6 >/dev/null 2>&1 || true
-echo "Installée. Lance « lucarne », puis Meta+Espace pour l'aide (« lucarne hotkey » donne Alt+Espace à la recherche)."
+echo "Installée. Lance « lucarne » : elle se pose à côté de ta barre, et te propose de la remplacer."

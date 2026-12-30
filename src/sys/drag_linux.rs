@@ -31,7 +31,6 @@ pub fn watch(s: &S) {
     }
     crate::guard::service("glisser", move || {
         loop {
-            s.pause(Duration::MAX / 4, |d| d.cfg.magnet);
             let t = Instant::now();
             let _ = listen(&s);
             end(&s);
@@ -110,7 +109,7 @@ fn listen(s: &S) -> Result<(), Box<dyn std::error::Error>> {
             continue;
         }
         // Un onglet qu'on détache n'est pas à déposer ici, et l'aimant couvrirait les autres onglets.
-        if !s.get().cfg.magnet || (nested && super::kwin::grips_tab()) {
+        if nested && super::kwin::grips_tab() {
             continue;
         }
         let wm = c

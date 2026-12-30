@@ -58,7 +58,7 @@ pub(super) fn born(h: HWND) {
         return ON.store(false, SeqCst);
     };
     spawn("glisser", move || {
-        if s.get().cfg.magnet && !grips_tab() {
+        if !grips_tab() {
             s.update(|d| {
                 if d.drag.mine {
                     return false;

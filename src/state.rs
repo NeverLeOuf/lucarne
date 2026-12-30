@@ -896,7 +896,8 @@ pub struct Data {
     pub locked: bool,                       // la session est verrouillée
     pub left: Option<(DateTime<Local>, Option<DateTime<Local>>)>, // dernier verrouillage : début, fin
     pub mirror: Option<Option<String>>, // l'écran de l'iPhone : absent, éteint ou allumé
-    pub unveil: bool,                   // « Montrer quand même », jusqu'à la fin de ce partage
+    pub floor: f32, // hauteur de la barre des tâches restée en place (Windows), en points : on se pose au-dessus
+    pub unveil: bool, // « Montrer quand même », jusqu'à la fin de ce partage
     pub picked_color: Option<(u8, u8, u8)>, // dernière couleur capturée via /couleur
     pub own_copy: Option<String>,
     pub apps: Arc<Vec<App>>,
@@ -1268,6 +1269,10 @@ impl Shared {
         if let Some(x) = &self.file {
             x.push(&d.cfg, &c)
         }
+        #[cfg(windows)]
+        if d.cfg.hide_taskbar != c.hide_taskbar {
+            crate::sys::hurry()
+        }
         d.cfg = c;
         // Un service peut attendre ce réglage pour commencer ou s'arrêter.
         self.poke()
@@ -1282,6 +1287,10 @@ impl Shared {
                 done = false;
                 return false;
             };
+            #[cfg(windows)]
+            if d.cfg.hide_taskbar != c.hide_taskbar {
+                crate::sys::hurry()
+            }
             if d.cfg == c {
                 return false;
             }

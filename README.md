@@ -37,7 +37,7 @@ Avec les sources : `./install.sh`, puis `lucarne`. `./install.sh --remove` défa
 | Pour | Windows | KDE |
 |---|---|---|
 | Toutes tes applications | Win | Meta, avec « Remplacer la barre de KDE » |
-| Palette : actions, calculs, réglages | Alt+Espace | Meta+Espace, ou Alt+Espace après `lucarne hotkey` |
+| Palette : actions, calculs, réglages | Alt+Espace | Alt+Espace avec « Remplacer la barre de KDE », sinon Meta+Espace |
 | Tes copies | Win+V | Meta+Ctrl+V |
 | Aller à ce qui t'attend, puis revenir | Win+Entrée | Meta+Entrée |
 | QR code d'un lien, résultat d'un calcul, ou note | copier deux fois | copier deux fois |
@@ -200,11 +200,15 @@ Un autre outil peut se signaler avec `lucarne agent start|wait|done|end "Nom" "d
 
 ## Régler
 
-Une page, un aperçu en direct. **Trois styles** : Lucarne (l'encoche et une barre d'icônes, qui s'effacent devant une fenêtre et reviennent au bord), Façon Mac (menus de l'application, encoche et état du PC sur une fine
+Une page, un aperçu en direct. **Trois styles** : Lucarne (une encoche flottante et une barre d'icônes, qui s'effacent devant une fenêtre et reviennent au bord), Dock (menus de l'application, encoche et état du PC sur une fine
 barre en haut, grand dock en bas), Îlots flottants (trois îlots de verre décollés du bord, en bas ou en haut : applications, encoche, état du PC). **Trois
-thèmes**, chacun clair et sombre, **deux polices**, le verre dépoli, et les **sons** : oui ou non. Les animations suivent le réglage du système.
+thèmes**, chacun clair et sombre, la taille, le verre dépoli, et les **sons** : oui ou non. Le style décide du reste, et les animations suivent le réglage du système.
+Les paroles d'une chanson s'allument et se coupent dans le lecteur de musique.
 
-« Remplacer la barre de KDE » range celle de Plasma, et Lucarne répond aux touches et à la molette de volume à sa place : un petit cran au lieu du « pop », et le niveau dans
+**Au premier lancement**, Lucarne se pose à côté de ta barre habituelle, sans y toucher. « Remplacer la barre », dans l'accueil, au clic droit ou en haut des réglages, lui donne la place. Une installation
+déjà en place ne change pas.
+
+« Remplacer la barre de KDE » range celle de Plasma, et Lucarne répond aux touches (Alt+Espace compris) et à la molette de volume à sa place : un petit cran au lieu du « pop », et le niveau dans
 l'encoche, même devant un plein écran. Réglages de Plasma et barre reviennent dès que Lucarne se ferme. Même tuée net : un second processus minuscule,
 endormi, rend alors la barre du bureau (KDE ou Windows) en deux ou trois secondes. `lucarne restore` la remet à la main.
 
@@ -214,7 +218,7 @@ Si rien ne peut recevoir le texte, il reste copié et l'encoche le dit. Une appl
 **Îlots flottants.** Le verre prend la teinte de ton fond d'écran. L'icône survolée grandit et ses voisines s'écartent ; un îlot se gonfle un peu sous la souris et cède à l'appui.
 À droite, la météo ouvre ta journée (si tu l'as activée) et un anneau montre l'effort du PC, sans chiffre ; un clic ouvre le Moniteur. Il passe à l'ambre au-delà de 90 %.
 
-**Chaque état s'ouvre chez lui** (Îlots flottants et Façon Mac). Météo, batterie, notifications ou heure : leur panneau sort au-dessus de l'icône cliquée, sans onglets, comme le réseau et le son.
+**Chaque état s'ouvre chez lui** (Îlots flottants et Dock). Météo, batterie, notifications ou heure : leur panneau sort au-dessus de l'icône cliquée, sans onglets, comme le réseau et le son.
 L'encoche garde ce qui se passe maintenant et ses trois onglets.
 
 ## Vie privée
@@ -230,6 +234,8 @@ L'encoche garde ce qui se passe maintenant et ses trois onglets.
 - La liste des noms de fichiers, sans leur contenu, est gardée dans `~/.cache/lucarne`.
 
 ## Limites connues
+
+**0.34.0** (à côté, puis à la place) : pas encore publiée. Une nouvelle installation se pose à côté de la barre du système ; l'accueil tient en un geste, sans étapes ni rappel. L'encoche du style Lucarne flotte, décollée du bord, et s'ouvre dès qu'on s'y pose. Huit réglages en moins : forme de l'encoche, coin en haut à droite, police, animations, ouverture au survol (toujours là), aimant (toujours là), raccourci de recherche et paroles (passées dans le lecteur). Qui avait soudé l'encoche au bord la retrouve ainsi dans le style Dock ; le coin en haut à droite est toujours là. À côté de la barre de KDE, l'encoche et l'accueil gardent toute leur place (ils sortaient par le haut de l'écran). Alt+Espace n'est rendu à KRunner que s'il lui a été emprunté. Essayée sur un vrai Plasma à part, avec une barre KDE en bas ; pas avec une barre en haut. Windows : la place au-dessus de la barre des tâches est compilée et vérifiée par un essai, jamais vue sur un vrai PC.
 
 **0.33.5** (filet de sécurité) : pas encore publiée. Ce qui vient de changer est enregistré avant une relance après erreur ou la fermeture de Windows. Sous Windows, la sentinelle est postée avant que la barre des tâches soit cachée, vérifie tous les écrans et relance Lucarne une fois après un plantage. Sous KDE, les raccourcis reviennent même si Plasma ne répond plus, et le script laissé dans KWin est retiré après un arrêt brutal. `lucarne restore` remet la barre sur les deux systèmes (`lucarne kde` marche toujours). Windows : compilé seulement.
 
@@ -285,7 +291,7 @@ le volume et la fin d'un minuteur restent. Windows : protection contre les parta
 - Codes de connexion : la page est reconnue à son titre. Un site trompeur peut imiter un titre, regarde l'adresse avant de coller. Garde les codes de secours donnés par chaque site : il n'y a pas d'export.
 - Partage d'écran : sous Linux, seuls les partages qui passent par PipeWire sont vus (tous ceux de Wayland). Le masque arrive un instant après le début.
 - Linux : fenêtres, miniatures et bureaux virtuels demandent KDE. Ailleurs, la barre s'affiche sans eux ; sous GNOME, comme une simple fenêtre X11.
-- Menus des applications (Façon Mac) : KDE et Qt surtout ; les autres ne montrent que leur nom, qui ouvre leurs fenêtres. Il faut relancer les applications déjà ouvertes.
+- Menus des applications (Dock) : KDE et Qt surtout ; les autres ne montrent que leur nom, qui ouvre leurs fenêtres. Il faut relancer les applications déjà ouvertes.
 - Images glissées depuis Discord : essayées avec un serveur local, pas encore à la souris depuis Discord. Une image privée d'un site où il faut être connecté peut être refusée.
 - Îlots flottants : ils remplacent la « Barre unique », et qui l'avait choisie y passe d'office. Les titres des fenêtres se voient au survol, les chiffres du PC dans le Moniteur. L'anneau se met à jour toutes les dix secondes.
 - « LIVE » : reconnu à l'adresse (Twitch, Kick…), au lecteur (radio) ou aux mots du titre. Twitch dans un navigateur se reconnaît au titre de sa fenêtre : une fois vu, le direct est retenu même onglet derrière. Si Lucarne démarre alors que l'onglet est déjà caché, elle le reconnaît sous Linux à sa durée sans fin (essayé dans un Helium), pas sous Windows. Un direct que rien n'annonce s'affiche comme un morceau sans durée.

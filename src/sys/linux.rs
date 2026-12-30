@@ -592,6 +592,7 @@ fn digit_row() -> [i32; 9] {
         _ => [0x31, 0x32, 0x33, 0x34, 0x35, 0x36, 0x37, 0x38, 0x39],
     }
 }
+const SEARCH: [&str; 4] = ["lucarne", "search", "Lucarne", "Rechercher"];
 const KRUNNER: [&str; 4] = ["org.kde.krunner.desktop", "_launch", "KRunner", "KRunner"];
 
 pub(super) fn accel() -> Option<Proxy<'static>> {
@@ -654,7 +655,7 @@ fn register(s: &S) -> Option<()> {
     all.push((
         "guide".into(),
         "Aide et raccourcis".into(),
-        vec![META | SPACE, META | ALT | SPACE],
+        vec![META | ALT | SPACE],
     ));
     all.extend((1..=9).map(|n| {
         (
@@ -741,11 +742,30 @@ fn hotkeys(s: &S) {
         }
     }
 }
-/// Donne Alt+Espace à Lucarne (ou le rend à KRunner). Seulement sur demande explicite.
+/// Alt+Espace appartient à KRunner et la recherche n'a que son raccourci d'office : en prenant la place de la barre de KDE, Lucarne
+/// peut l'emprunter. Un raccourci choisi à la main, d'un côté ou de l'autre, ne bouge pas.
+pub(super) fn may_take_alt_space() -> bool {
+    let Some(p) = accel() else { return false };
+    let keys = |id: &[&str; 4]| -> Vec<i32> { p.call("shortcut", &(&id[..],)).unwrap_or_default() };
+    keys(&KRUNNER).contains(&(ALT | SPACE))
+        && keys(&SEARCH).iter().all(|k| [0, META | SPACE].contains(k))
+}
+/// Rend ce qui a été emprunté, sauf si la personne a changé la touche entre-temps.
+pub(super) fn give_alt_space_back() {
+    let mine: Vec<i32> = accel()
+        .and_then(|p| p.call("shortcut", &(&SEARCH[..],)).ok())
+        .unwrap_or_default();
+    if mine.contains(&(ALT | SPACE))
+        && let Err(e) = alt_space(false)
+    {
+        eprintln!("lucarne : Alt+Espace : {e}")
+    }
+}
+/// Donne Alt+Espace à Lucarne (ou le rend à KRunner).
 pub fn alt_space(take: bool) -> Result<(), String> {
     let p = accel().ok_or("Ce bureau ne laisse pas choisir le raccourci d'ici : associe Alt+Espace à « lucarne search » dans ton bureau")?;
     let e = |e: zbus::Error| e.to_string();
-    let mine = ["lucarne", "search", "Lucarne", "Rechercher"];
+    let mine = SEARCH;
     let old: Vec<i32> = p.call("shortcut", &(&KRUNNER[..],)).map_err(e)?;
     let rest: Vec<i32> = old
         .into_iter()
@@ -758,6 +778,16 @@ pub fn alt_space(take: bool) -> Result<(), String> {
         p.call_method("setForeignShortcut", &(&mine[..], &[ALT | SPACE][..]))
             .map_err(e)?;
     } else {
+        // Avant la 0.34, l'aide prenait Meta+Espace dès qu'il était libre : la recherche passe d'abord.
+        let help = ["lucarne", "guide", "Lucarne", "Aide et raccourcis"];
+        let had: Vec<i32> = p.call("shortcut", &(&help[..],)).unwrap_or_default();
+        if had.contains(&(META | SPACE)) {
+            p.call_method(
+                "setForeignShortcut",
+                &(&help[..], &[META | ALT | SPACE][..]),
+            )
+            .map_err(e)?;
+        }
         p.call_method("setForeignShortcut", &(&mine[..], &[META | SPACE][..]))
             .map_err(e)?;
         p.call_method(
@@ -768,23 +798,6 @@ pub fn alt_space(take: bool) -> Result<(), String> {
     }
     Ok(())
 }
-pub fn search_key() -> String {
-    let k = accel()
-        .and_then(|p| {
-            p.call::<_, _, Vec<i32>>(
-                "shortcut",
-                &(&["lucarne", "search", "Lucarne", "Rechercher"][..],),
-            )
-            .ok()
-        })
-        .unwrap_or_default();
-    match k.first() {
-        Some(k) if *k == ALT | SPACE => "Alt+Espace".into(),
-        Some(k) if *k == META | SPACE => "Meta+Espace".into(),
-        _ => String::new(),
-    }
-}
-
 // ---------- état : réseau, bluetooth, batterie, luminosité ----------
 fn read(p: impl AsRef<Path>) -> Option<String> {
     std::fs::read_to_string(p).ok().map(|s| s.trim().to_owned())

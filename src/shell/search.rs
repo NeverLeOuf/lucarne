@@ -566,11 +566,7 @@ impl Panel for Search {
         if new < 1.0 {
             ui.ctx().request_repaint()
         }
-        let shift = if pace().kind == Motion::Calm {
-            0.0
-        } else {
-            self.from * 16.0 * (1.0 - new)
-        };
+        let shift = self.from * 16.0 * (1.0 - new);
         self.pick.clamp(self.items.len(), self.rows());
         let mut list = Rect::from_min_max(
             pos2(r.left() + 8.0, r.top() + HEAD + filters),
@@ -1196,13 +1192,14 @@ impl Search {
             // Le catalogue : les raccourcis, ce qui se tape, puis tout ce qui se lance.
             let f = f.trim();
             // La touche vraiment obtenue ; aucune sous Windows, qui garde les siennes.
-            let nth = {
+            let (nth, taken) = {
                 let d = cx.s.get();
-                match d.app_keys.get(&1).map(String::as_str) {
+                let nth = match d.app_keys.get(&1).map(String::as_str) {
                     None | Some("") => None,
                     Some(_) if d.cfg.hide_taskbar => Some("Meta+1 à 9".to_owned()),
                     Some(k) => Some(format!("{k} à 9")),
-                }
+                };
+                (nth, d.cfg.hide_taskbar)
             };
             v = std::iter::once((
                 keys::GO.1,
@@ -1222,11 +1219,14 @@ impl Search {
                 };
                 (*what, how, *g, Do::Key(*c))
             }))
-            .chain(
-                keys::GESTURES
-                    .iter()
-                    .map(|(what, k, g)| (*what, (*k).to_owned(), *g, Do::Fill("?".into()))),
-            )
+            .chain(keys::GESTURES.iter().map(|(what, k, g)| {
+                (
+                    *what,
+                    keys::said(k, taken).to_owned(),
+                    *g,
+                    Do::Fill("?".into()),
+                )
+            }))
             .chain(nth.map(|k| {
                 let what = "Ouvrir l'icône n° 1 à 9";
                 (what, k, ic::APP_WINDOW, Do::Fill("?".into()))

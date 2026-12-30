@@ -75,7 +75,6 @@ pub const MAP_PIN: &str = "\u{e316}";
 pub const MEMORY: &str = "\u{e9c4}";
 pub const MICROPHONE: &str = "\u{e326}";
 pub const MICROPHONE_SLASH: &str = "\u{e328}";
-pub const MINUS: &str = "\u{e32a}";
 pub const MONITOR: &str = "\u{e32e}";
 pub const MOON: &str = "\u{e330}";
 pub const MOON_STARS: &str = "\u{e58e}";

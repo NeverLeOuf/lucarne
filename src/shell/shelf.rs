@@ -37,13 +37,8 @@ fn peers(v: &View) -> &[crate::share::Peer] {
     &x[..x.len().min(3)]
 }
 /// Aucun téléphone encore : pendant qu'on survole l'encoche avec un fichier, un endroit où le lâcher pour en relier un.
-/// Celui qui a dit que ça ne l'intéresse pas n'en entend plus parler.
 fn unpaired(v: &View) -> bool {
-    use crate::config::{Answer, Step};
-    v.drag.over
-        && matches!(v.drag.kind, Kind::File | Kind::Image)
-        && v.share.peers.is_empty()
-        && v.cfg.setup.get(&Step::Phone) != Some(&Answer::Never)
+    v.drag.over && matches!(v.drag.kind, Kind::File | Kind::Image) && v.share.peers.is_empty()
 }
 /// Un glisser est en cours, et il est temps d'en parler.
 fn live(d: &desk::Drag) -> bool {
@@ -219,8 +214,42 @@ fn magnet(ui: &mut Ui, r: Rect, cx: &mut Cx) -> Vec<(Rect, String)> {
                 .is_some_and(|m| aims.iter().any(|a| a.0.contains(m))),
         0.14,
     );
-    let q = r.shrink(12.0);
-    rr(&p, q, R_CARD, t.accent.gamma_multiply(0.06 + 0.12 * k));
+    let empty = !live(d);
+    let (g, say, sub) = match d.kind {
+        _ if d.due.is_some() => (ic::TRAY, "Bien reçu", "Un instant…"),
+        _ if empty => (
+            ic::TRAY,
+            "Glisse quelque chose ici",
+            "Un fichier, une image ou du texte",
+        ),
+        Kind::Image => (
+            ic::IMAGE,
+            "Dépose l'image ici",
+            "Pour l'alléger, la convertir ou en lire le texte",
+        ),
+        Kind::Text => (
+            ic::TEXT_AA,
+            "Dépose le texte ici",
+            "Pour le copier plus tard ou en faire une note",
+        ),
+        Kind::File => (
+            ic::TRAY,
+            "Dépose ici",
+            "Pour le garder sous la main, l'alléger, le convertir…",
+        ),
+        Kind::Any => (
+            ic::TRAY,
+            "Dépose ici",
+            "Fichier, image ou texte : choisis ensuite quoi en faire",
+        ),
+    };
+    well(&p, r.shrink(12.0), k, g, say, sub, &t);
+    aims
+}
+
+/// L'endroit où lâcher : un cadre en tirets qui s'allume, un signe, deux lignes.
+pub(super) fn well(p: &Painter, q: Rect, k: f32, g: &str, say: &str, sub: &str, t: &Theme) {
+    rr(p, q, R_CARD, t.accent.gamma_multiply(0.06 + 0.12 * k));
     let edge = Stroke::new(1.5, t.dim.lerp_to_gamma(t.accent, 0.3 + 0.7 * k));
     // Les coins d'abord, puis des tirets d'un coin à l'autre.
     let c = R_CARD;
@@ -253,38 +282,9 @@ fn magnet(ui: &mut Ui, r: Rect, cx: &mut Cx) -> Vec<(Rect, String)> {
     ] {
         p.extend(Shape::dashed_line(&[a, b], edge, 6.0, 5.0));
     }
-    let empty = !live(d);
-    let (g, say, sub) = match d.kind {
-        _ if d.due.is_some() => (ic::TRAY, "Bien reçu", "Un instant…"),
-        _ if empty => (
-            ic::TRAY,
-            "Glisse quelque chose ici",
-            "Un fichier, une image ou du texte",
-        ),
-        Kind::Image => (
-            ic::IMAGE,
-            "Dépose l'image ici",
-            "Pour l'alléger, la convertir ou en lire le texte",
-        ),
-        Kind::Text => (
-            ic::TEXT_AA,
-            "Dépose le texte ici",
-            "Pour le copier plus tard ou en faire une note",
-        ),
-        Kind::File => (
-            ic::TRAY,
-            "Dépose ici",
-            "Pour le garder sous la main, l'alléger, le convertir…",
-        ),
-        Kind::Any => (
-            ic::TRAY,
-            "Dépose ici",
-            "Fichier, image ou texte : choisis ensuite quoi en faire",
-        ),
-    };
     let m = q.center();
     text(
-        &p,
+        p,
         m - vec2(0.0, 28.0 + 3.0 * k),
         Align2::CENTER_CENTER,
         g,
@@ -292,7 +292,7 @@ fn magnet(ui: &mut Ui, r: Rect, cx: &mut Cx) -> Vec<(Rect, String)> {
         t.accent,
     );
     text(
-        &p,
+        p,
         m + vec2(0.0, 6.0),
         Align2::CENTER_CENTER,
         say,
@@ -300,14 +300,13 @@ fn magnet(ui: &mut Ui, r: Rect, cx: &mut Cx) -> Vec<(Rect, String)> {
         t.text,
     );
     text(
-        &p,
+        p,
         m + vec2(0.0, 28.0),
         Align2::CENTER_CENTER,
         sub,
         regular(12.0),
         t.dim,
     );
-    aims
 }
 
 impl Shelf {

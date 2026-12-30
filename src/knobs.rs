@@ -1,7 +1,13 @@
 //! Tout ce qui se règle sans ouvrir les réglages : la palette d'Alt+Espace s'en sert pour piloter la barre au clavier.
 //! Un réglage est une liste de façons d'être, chacune décrite par la configuration qu'elle donnerait.
-use crate::{config::*, fonts::Face, icons as ic, theme::PALETTES};
+use crate::{config::*, icons as ic, theme::PALETTES};
 
+/// Le nom de ce geste, le même partout.
+pub const TASKBAR: &str = if cfg!(target_os = "linux") {
+    "Remplacer la barre de KDE"
+} else {
+    "Remplacer la barre des tâches"
+};
 /// `Flip` : allumé ou éteint, Entrée bascule. Sinon on en choisit une.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Mode {
@@ -126,45 +132,6 @@ pub fn all(c: &Config) -> Vec<Knob> {
             show(|c| &mut c.pill_mode),
         ))
     }
-    if c.style == Style::Lucarne {
-        v.push(flip(
-            B,
-            "corner",
-            "Réseau, son et batterie en haut à droite",
-            "wifi bluetooth état icônes coin",
-            ic::SLIDERS_HORIZONTAL,
-            |c| &mut c.corner,
-        ));
-        v.push(knob(
-            B,
-            "notch",
-            "Forme de l'encoche",
-            "pilule flottante macbook",
-            ic::MINUS,
-            vec![
-                way("Soudée au bord", c.notch, &|c| c.notch = true),
-                way("Pilule", !c.notch, &|c| c.notch = false),
-            ],
-        ))
-    }
-    v.extend([
-        flip(
-            B,
-            "hover",
-            "Ouvrir l'encoche au survol",
-            "souris panneau",
-            ic::TARGET,
-            |c| &mut c.hub_hover,
-        ),
-        flip(
-            B,
-            "magnet",
-            "L'encoche attire ce que tu glisses",
-            "aimant glisser déposer fichier image texte",
-            ic::TRAY,
-            |c| &mut c.magnet,
-        ),
-    ]);
     const A: &str = "Apparence";
     v.extend([
         knob(
@@ -194,16 +161,6 @@ pub fn all(c: &Config) -> Vec<Knob> {
         ),
         knob(
             A,
-            "font",
-            "Police",
-            "typographie écriture texte caractères",
-            ic::TEXT_AA,
-            [("Inter", Face::Inter), ("Système", Face::System)]
-                .map(|(n, f)| way(n, c.font == f, &|c| c.font = f))
-                .into(),
-        ),
-        knob(
-            A,
             "zoom",
             "Taille de l'interface",
             "zoom texte grand petit échelle",
@@ -224,21 +181,6 @@ pub fn all(c: &Config) -> Vec<Knob> {
             "transparence flou fond matière",
             ic::DROP,
             |c| &mut c.frost,
-        ),
-        knob(
-            A,
-            "motion",
-            "Animations",
-            "mouvement rebond",
-            ic::SPARKLE,
-            [
-                ("Comme le système", Moves::Auto),
-                ("Vives", Moves::Lively),
-                ("Calmes", Moves::Calm),
-                ("Aucune", Moves::Off),
-            ]
-            .map(|(n, m)| way(n, c.motion == m, &|c| c.motion = m))
-            .into(),
         ),
         flip(
             A,
@@ -307,12 +249,8 @@ pub fn all(c: &Config) -> Vec<Knob> {
     v.push(flip(
         U,
         "taskbar",
-        if linux {
-            "Remplacer la barre de KDE"
-        } else {
-            "Masquer la barre des tâches"
-        },
-        "système plasma windows",
+        TASKBAR,
+        "système plasma windows masquer cacher",
         ic::EYE_SLASH,
         |c| &mut c.hide_taskbar,
     ));

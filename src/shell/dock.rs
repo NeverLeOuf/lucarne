@@ -161,7 +161,10 @@ impl Dock {
         if resp.hovered() {
             cx.peek.hover = Some((
                 "loupe".into(),
-                "Palette\nActions, calculs, réglages · Alt+Espace".into(),
+                format!(
+                    "Palette\nActions, calculs, réglages · {}",
+                    keys::palette(&cx.v.cfg)
+                ),
                 c.x,
             ))
         }

@@ -282,6 +282,9 @@ impl Panel for Music {
             {
                 cx.s.set(|c| c.lyrics = true);
             }
+            if cx.v.cfg.lyrics {
+                hush_lyrics(ui, b, cx);
+            }
             return;
         }
         cx.aura(
@@ -290,7 +293,12 @@ impl Panel for Music {
             b.size() * vec2(0.62, 0.7),
             &m.art,
         );
-        if let Some(to) = self.verse.draw(ui, b.shrink(8.0), &ly, pos, &t, m.no_seek) {
+        let to = self.verse.draw(ui, b.shrink(8.0), &ly, pos, &t, m.no_seek);
+        // Un oui se reprend là où il s'est donné. Posé après les lignes : c'est lui qui prend le clic.
+        if hush_lyrics(ui, b, cx) {
+            return;
+        }
+        if let Some(to) = to {
             cx.s.act(Action::Seek(to));
             // La ligne choisie s'allume sous le doigt, sans attendre la réponse du lecteur.
             cx.s.get().media_pos = (to, m.playing.then(Instant::now));
@@ -543,4 +551,33 @@ impl Verse {
         }
         hit.inspect(|_| self.look = None)
     }
+}
+/// « Masquer » au coin des paroles, sous la souris seulement. Plus rien ne part alors à LRCLIB.
+fn hush_lyrics(ui: &Ui, b: Rect, cx: &Cx) -> bool {
+    let k = fade(
+        ui.ctx(),
+        ui.scope_id().with("masquer"),
+        ui.rect_contains_pointer(b),
+        0.16,
+    );
+    if k <= 0.0 {
+        return false;
+    }
+    let w = width(ui.painter(), "Masquer les paroles", regular(12.0)) + 24.0;
+    let r = Rect::from_min_size(pos2(b.right() - w - 8.0, b.bottom() - 40.0), vec2(w, 32.0));
+    let (resp, h) = hot(ui, r, "paroles non");
+    rr(ui.painter(), r, R_CTRL, cx.t.raised.gamma_multiply(k));
+    text(
+        ui.painter(),
+        r.center(),
+        Align2::CENTER_CENTER,
+        "Masquer les paroles",
+        regular(12.0),
+        cx.t.dim.lerp_to_gamma(cx.t.text, h).gamma_multiply(k),
+    );
+    if resp.clicked() {
+        cx.s.set(|c| c.lyrics = false);
+        return true;
+    }
+    false
 }

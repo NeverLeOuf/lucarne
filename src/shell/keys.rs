@@ -12,9 +12,22 @@ pub(crate) const KEYS: [(char, &str, &str); 8] = [
     ('B', "Cacher toutes les barres", ic::EYE_SLASH),
     ('O', "Régler Lucarne", ic::GEAR_SIX),
 ];
+/// La palette. Sous KDE, Alt+Espace vient avec la place de la barre ; à côté d'elle, c'est Meta+Espace.
+const PALETTE: &str = "Alt+Espace";
+pub(super) fn said(keys: &'static str, taken: bool) -> &'static str {
+    let beside = cfg!(target_os = "linux") && !taken;
+    match keys {
+        PALETTE if beside => "Meta+Espace",
+        "Meta" if beside => "Une fois la barre remplacée",
+        _ => keys,
+    }
+}
+pub(super) fn palette(c: &Config) -> &'static str {
+    said(PALETTE, c.hide_taskbar)
+}
 /// Ce qui se fait sans lettre.
 pub(super) const GESTURES: [(&str, &str, &str); 4] = [
-    ("Ouvrir la palette", "Alt+Espace", ic::MAGNIFYING_GLASS),
+    ("Ouvrir la palette", PALETTE, ic::MAGNIFYING_GLASS),
     (
         "Toutes tes applications",
         if cfg!(windows) { "Win" } else { "Meta" },

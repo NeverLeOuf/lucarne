@@ -69,11 +69,11 @@ impl Style {
         (
             Style::Lucarne,
             "Lucarne",
-            "Une encoche en haut, tes applications en bas. Les deux s'effacent devant une fenêtre et reviennent au bord.",
+            "Une encoche flottante en haut, tes applications en bas. Les deux s'effacent devant une fenêtre et reviennent au bord.",
         ),
         (
             Style::Mac,
-            "Façon Mac",
+            "Dock",
             if cfg!(target_os = "linux") {
                 "Les menus de l'application, l'encoche et l'état du PC sur une fine barre en haut ; un grand dock en bas."
             } else {
@@ -107,19 +107,6 @@ pub enum Show {
     #[serde(rename = "fixe")]
     Fixed,
 }
-/// Animations. `Auto` suit le système.
-#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
-pub enum Moves {
-    #[default]
-    #[serde(rename = "auto")]
-    Auto,
-    #[serde(rename = "vives")]
-    Lively,
-    #[serde(rename = "calmes")]
-    Calm,
-    #[serde(rename = "aucune")]
-    Off,
-}
 /// Une astuce montrée tant qu'on ne s'en est pas servi.
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub enum Tip {
@@ -141,34 +128,6 @@ impl Tip {
     pub const DONE: u8 = 255;
     /// Vue autant de fois sans être suivie, elle n'intéresse pas : elle se tait aussi.
     pub const ENOUGH: u8 = 5;
-}
-
-/// Une étape du parcours qui suit l'accueil.
-#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
-pub enum Step {
-    #[serde(rename = "journee")]
-    Day,
-    #[serde(rename = "telephone")]
-    Phone,
-    #[serde(rename = "ia")]
-    Ai,
-}
-impl Step {
-    pub const ALL: [Step; 3] = [Step::Day, Step::Phone, Step::Ai];
-}
-/// Ce qu'on y a répondu.
-#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Answer {
-    #[serde(rename = "fait")]
-    Done,
-    /// Remise, et quand (secondes Unix).
-    #[serde(rename = "plus_tard")]
-    Later(i64),
-    /// Remise, et déjà rappelée une fois.
-    #[serde(rename = "rappele")]
-    Reminded,
-    #[serde(rename = "jamais")]
-    Never,
 }
 
 /// Thème : les couleurs du fond d'écran, écrites « fond », ou un thème de `PALETTES`, par son nom.
@@ -227,20 +186,14 @@ pub struct Config {
     pub edge: Edge,      // des îlots flottants
     pub mode: Show,      // la barre du bas, ou les îlots flottants
     pub pill_mode: Show, // l'encoche, et ce qui l'entoure
-    pub notch: bool,     // soudée au bord ; sinon, une pilule
-    pub corner: bool,    // réseau, son, batterie et notifications en haut à droite
     pub theme: Shade,
     pub palette: Colors,
-    pub font: crate::fonts::Face,
     pub frost: bool, // verre dépoli au lieu d'un fond uni
     pub sounds: bool,
-    pub motion: Moves,
-    pub zoom: f32,       // taille de toute l'interface
-    pub hub_hover: bool, // l'encoche s'ouvre au survol
-    pub magnet: bool,    // et dès qu'un glisser-déposer commence
-    pub hide_taskbar: bool,
-    pub screens: bool,    // une barre sur chaque écran (Linux)
-    pub desks_auto: bool, // un bureau vide toujours prêt, les vides de trop retirés
+    pub zoom: f32,          // taille de toute l'interface
+    pub hide_taskbar: bool, // faux au départ : Lucarne se pose à côté, on la remplace d'un clic
+    pub screens: bool,      // une barre sur chaque écran (Linux)
+    pub desks_auto: bool,   // un bureau vide toujours prêt, les vides de trop retirés
     pub city: String,
     pub weather: bool,
     pub lyrics: bool,
@@ -253,9 +206,8 @@ pub struct Config {
     pub agents_awake: bool, // pas de veille tant qu'un agent IA travaille
     pub pinned: Vec<String>,
     pub roots: Vec<PathBuf>,
-    pub welcomed: bool,                // l'accueil du premier lancement est passé
-    pub setup: BTreeMap<Step, Answer>, // réponses au parcours de l'accueil
-    pub learned: BTreeMap<Tip, u8>,    // combien de fois chaque astuce a été vue, ou `Tip::DONE`
+    pub welcomed: bool,             // l'accueil du premier lancement est passé
+    pub learned: BTreeMap<Tip, u8>, // combien de fois chaque astuce a été vue, ou `Tip::DONE`
 }
 /// Au premier lancement, la plus belle, sans rien à régler.
 impl Default for Config {
@@ -265,18 +217,12 @@ impl Default for Config {
             edge: Edge::Bottom,
             mode: Show::Dodge,
             pill_mode: Show::Dodge,
-            notch: true,
-            corner: true,
             theme: Shade::Auto,
             palette: Colors::Wall,
-            font: Default::default(),
             frost: true,
             sounds: true,
-            motion: Moves::Auto,
             zoom: 1.2,
-            hub_hover: true,
-            magnet: true,
-            hide_taskbar: true,
+            hide_taskbar: false,
             screens: true,
             desks_auto: false,
             city: String::new(),
@@ -292,7 +238,6 @@ impl Default for Config {
             pinned: vec![],
             roots: vec![],
             welcomed: false,
-            setup: BTreeMap::new(),
             learned: BTreeMap::new(),
         }
     }
@@ -323,15 +268,7 @@ impl Config {
     }
     /// L'encoche tient au bord de l'écran, au lieu de flotter.
     pub fn welded(&self) -> bool {
-        match self.style {
-            Style::Lucarne => self.notch,
-            Style::Mac => true,
-            Style::Pro => false,
-        }
-    }
-    /// L'état du PC à droite : au choix avec l'encoche seule, toujours ailleurs.
-    pub fn corners(&self) -> bool {
-        self.corner || self.style != Style::Lucarne
+        self.style == Style::Mac
     }
     /// L'heure au bout de la barre des menus, là où un Mac la montre. Ailleurs, l'encoche la porte.
     pub fn clock_in_status(&self) -> bool {
@@ -386,19 +323,8 @@ impl Config {
         }
     }
     /// Allure des animations. `still` : le système demande de les couper.
-    pub fn pace(&self, still: bool) -> Pace {
-        let kind = match self.motion {
-            Moves::Lively => Motion::Lively,
-            Moves::Calm => Motion::Calm,
-            Moves::Off => Motion::Off,
-            Moves::Auto => {
-                if still {
-                    Motion::Off
-                } else {
-                    Motion::Lively
-                }
-            }
-        };
+    pub fn pace(still: bool) -> Pace {
+        let kind = if still { Motion::Off } else { Motion::Lively };
         Pace { kind, speed: 1.15 }
     }
     /// Reprend ce qui a changé de `old` à `new`, et rien d'autre.
@@ -413,13 +339,6 @@ impl Config {
                 .filter(|(k, v)| old.get(k) != Some(v)),
         );
         *self = read(&all);
-    }
-    /// Retient une réponse. Déjà rappelée, une étape remise de nouveau ne le sera plus.
-    pub fn answer(&mut self, s: Step, a: Answer) {
-        let again = self.setup.get(&s) == Some(&Answer::Reminded);
-        if !(again && matches!(a, Answer::Later(_))) {
-            self.setup.insert(s, a);
-        }
     }
     /// Une astuce a servi, ou vient d'être vue une fois de plus.
     pub fn tip_done(&mut self, t: Tip) {
@@ -452,7 +371,7 @@ impl Config {
 use serde_json::Value;
 pub type Fields = serde_json::Map<String, Value>;
 /// Une étape par version du fichier ; en ajouter une suffit.
-const STEPS: [fn(&mut Fields); 6] = [
+const STEPS: [fn(&mut Fields); 7] = [
     // 0 → 3 : elles posaient les valeurs d'origine de barres qu'on composait soi-même. La dernière étape n'en a plus besoin.
     |_| {},
     |m| {
@@ -481,13 +400,33 @@ const STEPS: [fn(&mut Fields); 6] = [
         m.entry("pill_mode").or_insert("fixe".into());
         for (k, v) in [
             ("style", serde_json::to_value(style).unwrap_or_default()),
-            ("corner", (!is(m, "buttons", Value::Array(vec![]))).into()),
             ("sounds", (!is(m, "feel", "silencieux".into())).into()),
         ] {
             m.insert(k.into(), v);
         }
         m.retain(|k, _| !GONE.contains(&k.as_str()))
     },
+    // 6 → 7 : le style décide de plus de choses. Une nouvelle Lucarne se pose à côté de la barre du système ; une ancienne la
+    // remplaçait d'office, et continue.
+    |m| {
+        if !m.is_empty() {
+            m.entry("hide_taskbar").or_insert(true.into());
+        }
+        // Pas GONE : « edge » y désigne un très vieux réglage, le nom a resservi depuis.
+        for k in LEFT_AT_7 {
+            m.remove(k);
+        }
+    },
+];
+/// Partis avec la version 7.
+const LEFT_AT_7: [&str; 7] = [
+    "notch",
+    "corner",
+    "font",
+    "motion",
+    "hub_hover",
+    "magnet",
+    "setup",
 ];
 /// Réglages que plus rien ne lit.
 const GONE: [&str; 54] = [
@@ -790,6 +729,18 @@ impl File {
 mod tests {
     use super::*;
     /// Un style change la barre, jamais les goûts ; et il se montre tel qu'annoncé, d'où qu'on vienne.
+    /// Les îlots flottants du haut y restent : ce nom avait servi à autre chose.
+    #[test]
+    fn edge_survit_a_la_7() {
+        let mut m: Fields =
+            serde_json::from_str(r#"{"version":6,"edge":"haut","notch":false}"#).unwrap();
+        migrate(&mut m);
+        assert!(m["edge"] == "haut" && !m.contains_key("notch"));
+        let mine = serde_json::to_value(Config::default()).unwrap();
+        for k in LEFT_AT_7 {
+            assert!(mine.get(k).is_none(), "{k} sert encore")
+        }
+    }
     #[test]
     fn trois_styles() {
         for (style, show, places) in [
@@ -802,14 +753,13 @@ mod tests {
                 theme: Shade::Light,
                 zoom: 1.4,
                 city: "Lille".into(),
-                corner: false,
                 ..Default::default()
             };
             c.wear(style);
             assert_eq!((c.style, c.mode, c.pill_mode), (style, show, show));
             assert_eq!(Slot::FIXED.map(|n| c.low(n)), places);
             assert_eq!(c.app_menu(), style == Style::Mac);
-            assert!(!c.corner && c.corners() == (style != Style::Lucarne));
+            assert_eq!(c.welded(), style == Style::Mac);
             // Un seul bord occupé par les îlots flottants, celui qu'on a choisi.
             for (edge, low) in [(Edge::Bottom, true), (Edge::Top, false)] {
                 c.edge = edge;
@@ -847,20 +797,14 @@ mod tests {
     #[test]
     fn mots_du_fichier() {
         let m = json(
-            r#"{"version":6,"style":"mac","theme":"sombre","palette":"encre","mode":"esquive","pill_mode":"fixe","motion":"calmes","font":"systeme","frost":false,"sounds":false}"#,
+            r#"{"version":7,"style":"mac","theme":"sombre","palette":"encre","mode":"esquive","pill_mode":"fixe","frost":false,"sounds":false}"#,
         );
         let c = read(&m);
         assert!(
-            (c.style, c.theme, c.mode, c.pill_mode, c.motion)
-                == (
-                    Style::Mac,
-                    Shade::Dark,
-                    Show::Dodge,
-                    Show::Fixed,
-                    Moves::Calm
-                )
+            (c.style, c.theme, c.mode, c.pill_mode)
+                == (Style::Mac, Shade::Dark, Show::Dodge, Show::Fixed)
         );
-        assert!(c.palette.id() == "encre" && c.font == crate::fonts::Face::System);
+        assert!(c.palette.id() == "encre");
         assert!(!c.frost && !c.sounds);
         let out = fields(&c);
         for (k, v) in &m {
@@ -870,49 +814,38 @@ mod tests {
     #[test]
     fn valeur_inconnue_ne_coute_qu_elle() {
         let c = read(&json(
-            r#"{"version":6,"mode":"flottante","palette":"nord","zoom":null,"font":"Comic Sans","city":"Lille","notch":false}"#,
+            r#"{"version":6,"mode":"flottante","palette":"nord","zoom":null,"city":"Lille","frost":false}"#,
         ));
         assert!(c.mode == Show::Dodge && c.palette == Colors::Wall && c.zoom == 1.2);
-        assert!(c.font == crate::fonts::Face::Inter && c.city == "Lille" && !c.notch);
+        assert!(c.city == "Lille" && !c.frost);
     }
     #[test]
     fn migration() {
         // Une barre composée à la main devient le style qui lui ressemble ; les goûts restent, le reste s'en va.
-        for (old, style, corner, sounds) in [
-            (
-                r#"{"glass":true,"city":"Lille"}"#,
-                Style::Lucarne,
-                true,
-                true,
-            ),
+        for (old, style, sounds) in [
+            (r#"{"glass":true,"city":"Lille"}"#, Style::Lucarne, true),
             (
                 r#"{"version":5,"city":"Lille","app_menu":true,"labels":true,"feel":"soie"}"#,
                 Style::Mac,
-                true,
                 true,
             ),
             (
                 r#"{"version":5,"city":"Lille","labels":true,"tint":0.4,"buttons":["son"]}"#,
                 Style::Pro,
                 true,
-                true,
             ),
             (
                 r#"{"version":5,"city":"Lille","buttons":[],"feel":"silencieux","mine":{"notch":true}}"#,
                 Style::Lucarne,
-                false,
                 false,
             ),
         ] {
             let mut m = json(old);
             migrate(&mut m);
             let c = read(&m);
-            assert_eq!(
-                (c.style, c.corner, c.sounds),
-                (style, corner, sounds),
-                "{old}"
-            );
+            assert_eq!((c.style, c.sounds), (style, sounds), "{old}");
             assert!(c.city == "Lille" && c.pill_mode == Show::Fixed);
+            assert!(c.hide_taskbar, "la barre du système reste rangée");
             assert!(GONE.iter().all(|k| !m.contains_key(*k)), "{m:?}");
             let known = fields(&Config::default());
             assert!(m.keys().all(|k| known.contains_key(k)), "{m:?}");
@@ -943,7 +876,7 @@ mod tests {
         f.push(
             &c,
             &Config {
-                notch: false,
+                frost: false,
                 ..c.clone()
             },
         );
@@ -962,14 +895,14 @@ mod tests {
         a.push(
             &c,
             &Config {
-                notch: false,
+                frost: false,
                 ..c.clone()
             },
         );
         let held = b.lock(Duration::ZERO).unwrap();
         assert!(!a.write() && !p.exists());
         drop(held);
-        assert!(a.write() && !read(&disque(&p)).notch);
+        assert!(a.write() && !read(&disque(&p)).frost);
         a.push(
             &c,
             &Config {
@@ -1006,18 +939,18 @@ mod tests {
         a.push(
             &c,
             &Config {
-                notch: false,
+                frost: false,
                 ..c.clone()
             },
         );
         let (turn, m) = a.read();
-        assert!(!a.merge(turn, m.clone()).unwrap().notch);
+        assert!(!a.merge(turn, m.clone()).unwrap().frost);
         assert!(a.write() && a.merge(turn, m).is_none());
         // À moitié tapé dans un éditeur : on garde ce qu'on avait, et l'écriture suivante met la moitié de côté.
-        std::fs::write(&p, r#"{"notch": tr"#).unwrap();
+        std::fs::write(&p, r#"{"frost": tr"#).unwrap();
         let (turn, m) = a.read();
         let c = a.merge(turn, m).unwrap();
-        assert!(!c.notch && c.pinned == ["firefox"]);
+        assert!(!c.frost && c.pinned == ["firefox"]);
         a.push(
             &c,
             &Config {
@@ -1037,7 +970,7 @@ mod tests {
         let p = dossier("neuf");
         let f = seul(&p);
         let c = f.first();
-        assert!(c == Config::default() && !c.welcomed);
+        assert!(c == Config::default() && !c.welcomed && !c.hide_taskbar);
         f.push(
             &c,
             &Config {
@@ -1087,13 +1020,13 @@ mod tests {
         let p = dossier("foule");
         let base = Config::default();
         let change: [fn(&mut Config); 8] = [
-            |c| c.notch = false,
-            |c| c.corner = false,
+            |c| c.vault = true,
+            |c| c.headset = false,
             |c| c.frost = false,
             |c| c.zoom = 1.4,
             |c| c.sounds = false,
             |c| c.lyrics = true,
-            |c| c.magnet = false,
+            |c| c.weather = true,
             |c| c.mode = Show::Dodge,
         ];
         std::thread::scope(|t| {

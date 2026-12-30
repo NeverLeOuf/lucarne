@@ -11,14 +11,10 @@ use crate::{
 use egui::*;
 use std::sync::{Arc, Mutex};
 
-/// Le raccourci en place, et ce que le changement demandé a donné.
-type Told = (String, Option<(String, bool)>);
 pub struct Settings {
     s: S,
     c: Config,
     auto: bool,
-    key: String,
-    wait: Option<Arc<Mutex<Option<Told>>>>,
     msg: Option<(String, bool)>,
     msg_at: Option<(String, f64)>, // depuis quand il est affiché
     dir: std::sync::Arc<std::sync::Mutex<Option<std::path::PathBuf>>>, // dossier choisi
@@ -40,8 +36,6 @@ impl Settings {
             s: s.clone(),
             c,
             auto: crate::sys::autostart(None).unwrap_or(false),
-            key: String::new(),
-            wait: None,
             msg: None,
             msg_at: None,
             dir: Default::default(),
@@ -56,25 +50,6 @@ impl Settings {
             tops: [0.0; PARTS.len()],
             at: 0.0,
         }
-        .ask_key(None)
-    }
-    /// KDE peut mettre plusieurs secondes à répondre : la question part à part, la fenêtre reste vive.
-    fn ask_key(mut self, take: Option<bool>) -> Settings {
-        self.key_job(take);
-        self
-    }
-    fn key_job(&mut self, take: Option<bool>) {
-        let slot: Arc<Mutex<Option<Told>>> = Default::default();
-        self.wait = Some(slot.clone());
-        let s = self.s.clone();
-        crate::services::spawn("raccourci", move || {
-            let msg = take.map(|on| match crate::sys::alt_space(on) {
-                Ok(()) => ("Raccourci mis à jour".into(), false),
-                Err(e) => (e, true),
-            });
-            *slot.lock().unwrap_or_else(|e| e.into_inner()) = Some((crate::sys::search_key(), msg));
-            s.update(|_| true);
-        });
     }
     /// Ouvert sur un chapitre : « lucarne settings apparence ».
     pub fn at(s: &S, part: &str) -> Settings {
@@ -134,6 +109,12 @@ pub(super) fn line(ui: &mut Ui, t: &Theme, title: &str, sub: &str, f: impl FnOnc
 pub(super) fn choice(ui: &mut Ui, t: &Theme, opts: &[(&str, bool)]) -> Option<usize> {
     segments(ui, t, opts, false)
 }
+/// Ce que fait « Remplacer la barre », et comment en revenir.
+const TAKES: &str = if cfg!(target_os = "linux") {
+    "Elle se range, et Lucarne répond à sa place : Meta, Meta+1 à 9, Alt+Espace, le son. Tout revient si tu coupes ce réglage ou fermes Lucarne."
+} else {
+    "Elle se range, et ses petites icônes passent dans Lucarne. Elle revient si tu coupes ce réglage ou fermes Lucarne."
+};
 /// Une seule page ; ces mots y mènent.
 const PARTS: [&str; 5] = ["Barre", "Apparence", "Agendas", "Services", "Système"];
 /// Ce qu'une vignette montre au bord de l'écran.
@@ -722,7 +703,11 @@ impl Settings {
                     t.warn.lerp_to_gamma(t.text, 0.2 * (1.0 - h)),
                 );
                 if resp
-                    .on_hover_text("Ferme Lucarne et restaure automatiquement la barre du système")
+                    .on_hover_text(if self.c.hide_taskbar {
+                        "Ferme Lucarne et remet la barre du système"
+                    } else {
+                        "Ferme Lucarne"
+                    })
                     .clicked()
                 {
                     if panel {
@@ -769,6 +754,21 @@ impl Settings {
         self.system_part(ui, t);
     }
     fn bar_part(&mut self, ui: &mut Ui, t: &Theme) {
+        if crate::shell::beside(&self.c) {
+            card(ui, t, crate::knobs::TASKBAR, |ui| {
+                line(
+                    ui,
+                    t,
+                    "Lucarne est posée à côté, pour l'instant",
+                    TAKES,
+                    |ui| {
+                        if button(ui, "", "Remplacer la barre", true, t).clicked() {
+                            self.c.hide_taskbar = true
+                        }
+                    },
+                )
+            })
+        }
         card(ui, t, "Style de barre", |ui| {
             style_tiles(ui, t, &theme(&self.s), &mut self.c);
             let fixed = |ui: &mut Ui, m: &mut Show, title: &str| {
@@ -814,49 +814,6 @@ impl Settings {
                 fixed(ui, &mut self.c.mode, low);
                 fixed(ui, &mut self.c.pill_mode, top)
             }
-            if self.c.style == Style::Lucarne {
-                line(
-                    ui,
-                    t,
-                    "Forme",
-                    "Soudée au bord de l'écran, ou posée juste dessous.",
-                    |ui| {
-                        let n = self.c.notch;
-                        if let Some(i) = choice(ui, t, &[("Encoche", n), ("Pilule", !n)]) {
-                            self.c.notch = i == 0
-                        }
-                    },
-                );
-            }
-            if self.c.style == Style::Lucarne {
-                line(
-                    ui,
-                    t,
-                    "Réseau, son et batterie en haut à droite",
-                    "Sans eux, tout reste à portée dans l'encoche, onglet Contrôles.",
-                    |ui| {
-                        toggle(ui, &mut self.c.corner, t);
-                    },
-                );
-            }
-            line(
-                ui,
-                t,
-                "Ouvrir l'encoche au survol",
-                "Sinon, un clic l'ouvre.",
-                |ui| {
-                    toggle(ui, &mut self.c.hub_hover, t);
-                },
-            );
-            line(
-                ui,
-                t,
-                "Attirer ce que tu glisses",
-                "Un fichier, une image ou un texte pris à la souris : l'encoche descend pour le garder ou l'envoyer.",
-                |ui| {
-                    toggle(ui, &mut self.c.magnet, t);
-                },
-            );
         });
     }
     fn look_part(&mut self, ui: &mut Ui, t: &Theme) {
@@ -876,47 +833,10 @@ impl Settings {
                 },
             );
         });
-        card(ui, t, "Taille et police", |ui| {
+        card(ui, t, "Taille", |ui| {
             size_tiles(ui, t, &mut self.c);
-            use crate::fonts::Face;
-            line(
-                ui,
-                t,
-                "Police",
-                "Inter est celle de Lucarne ; l'autre, celle de ton bureau.",
-                |ui| {
-                    let f = &mut self.c.font;
-                    let o = [
-                        ("Inter", *f == Face::Inter),
-                        ("Système", *f == Face::System),
-                    ];
-                    if let Some(i) = choice(ui, t, &o) {
-                        *f = [Face::Inter, Face::System][i]
-                    }
-                },
-            );
         });
-        card(ui, t, "Mouvement et sons", |ui| {
-            let k = self.c.pace(self.s.get().still).kind;
-            let say = match k {
-                Motion::Off if self.c.motion == Moves::Auto => "Coupées, comme dans ton système.",
-                Motion::Off => "Tout apparaît d'un coup.",
-                Motion::Calm => "Les mêmes mouvements, sans rebond ni lumière au clic.",
-                _ => "La barre sort depuis la souris, un clic s'éclaire, les icônes rebondissent.",
-            };
-            line(ui, t, "Animations", say, |ui| {
-                if let Some(i) = choice(
-                    ui,
-                    t,
-                    &[
-                        ("Vives", k == Motion::Lively),
-                        ("Calmes", k == Motion::Calm),
-                        ("Aucune", k == Motion::Off),
-                    ],
-                ) {
-                    self.c.motion = [Moves::Lively, Moves::Calm, Moves::Off][i]
-                }
-            });
+        card(ui, t, "Sons", |ui| {
             line(
                 ui,
                 t,
@@ -952,7 +872,7 @@ impl Settings {
             ui,
             t,
             "Revoir l'accueil",
-            "Les deux gestes et la configuration, à revoir. Les astuces reviennent aussi.",
+            "Le premier geste, à refaire. Les astuces reviennent aussi.",
             |ui| {
                 if button(ui, "", "Revoir", false, t).clicked() {
                     self.c.welcomed = false;
@@ -963,27 +883,10 @@ impl Settings {
     }
     fn system_part(&mut self, ui: &mut Ui, t: &Theme) {
         card(ui, t, "Avec le système", |ui| {
-            if cfg!(windows) {
-                line(
-                    ui,
-                    t,
-                    "Masquer la barre des tâches",
-                    "Celle de Windows. Ses petites icônes passent dans Lucarne, et elle revient dès que Lucarne se ferme.",
-                    |ui| {
-                        toggle(ui, &mut self.c.hide_taskbar, t);
-                    },
-                )
-            }
+            line(ui, t, crate::knobs::TASKBAR, TAKES, |ui| {
+                toggle(ui, &mut self.c.hide_taskbar, t);
+            });
             if cfg!(target_os = "linux") {
-                line(
-                    ui,
-                    t,
-                    "Remplacer la barre de KDE",
-                    "Elle se range, et Lucarne reprend la touche Meta, Meta+1 à 9, le son et l'affichage du volume. Tout revient si tu coupes ce réglage ou fermes Lucarne.",
-                    |ui| {
-                        toggle(ui, &mut self.c.hide_taskbar, t);
-                    },
-                );
                 line(
                     ui,
                     t,
@@ -1253,7 +1156,7 @@ impl Settings {
                 if crate::sys::appimage::source().is_some() {
                     "Ton gestionnaire d'AppImage installe les nouvelles versions ; relance ensuite Lucarne."
                 } else {
-                    "Compilée sur ce PC : git pull, puis ./install.sh."
+                    "Version locale, construite sur ce PC."
                 },
                 |_| {},
             );
@@ -1309,53 +1212,6 @@ impl Settings {
         let s = self.s.clone();
         self.agents.show(ui, t, &s, &mut self.c);
         card(ui, t, "Recherche", |ui| {
-            let told = self
-                .wait
-                .as_ref()
-                .and_then(|w| w.lock().unwrap_or_else(|e| e.into_inner()).take());
-            if let Some((k, m)) = told {
-                (self.key, self.wait) = (k, None);
-                if m.is_some() {
-                    self.msg = m
-                }
-            }
-            let busy = self.wait.is_some();
-            if busy {
-                ui.ctx()
-                    .request_repaint_after(std::time::Duration::from_millis(100))
-            }
-            line(
-                ui,
-                t,
-                "Raccourci",
-                &if busy {
-                    "Le bureau répond…".to_owned()
-                } else if self.key.is_empty() {
-                    "Aucun raccourci actif.".to_owned()
-                } else {
-                    format!("Actuel : {}", self.key)
-                },
-                |ui| {
-                    let mine = self.key == "Alt+Espace";
-                    if !busy
-                        && !(cfg!(windows) && mine)
-                        && button(
-                            ui,
-                            "",
-                            if mine {
-                                "Rendre Alt+Espace au bureau"
-                            } else {
-                                "Utiliser Alt+Espace"
-                            },
-                            !mine,
-                            t,
-                        )
-                        .clicked()
-                    {
-                        self.key_job(Some(!mine));
-                    }
-                },
-            );
             let roots = self.c.roots();
             for r in &roots {
                 ui.horizontal(|ui| {
@@ -1433,15 +1289,6 @@ impl Settings {
                     ui.label(RichText::new(e).font(regular(12.0)).color(t.warn));
                 }
             }
-            line(
-                ui,
-                t,
-                "Paroles synchronisées",
-                "Pour les trouver, Lucarne envoie le titre et l'artiste à LRCLIB.",
-                |ui| {
-                    toggle(ui, &mut self.c.lyrics, t);
-                },
-            );
         });
         card(ui, t, "Sur cet ordinateur seulement", |ui| {
             line(
@@ -1488,7 +1335,7 @@ impl Settings {
                 ui,
                 t,
                 "Codes de connexion",
-                "L'encoche propose le code à 6 chiffres quand une page le demande. Les clés restent dans le trousseau du système. Pour en ajouter : Alt+Espace, « codes ».",
+                "L'encoche propose le code à 6 chiffres quand une page le demande. Les clés restent dans le trousseau du système. Pour en ajouter : « codes », dans la recherche.",
                 |ui| {
                     toggle(ui, &mut self.c.vault, t);
                 },

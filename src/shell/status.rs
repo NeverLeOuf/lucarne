@@ -157,9 +157,6 @@ fn zones(
     // chiffre au survol.
     let calm = cx.v.cfg.strip() || cx.v.cfg.single();
     let one = |w: f32| if calm { 36.0 } else { w };
-    if !cx.v.cfg.corners() {
-        return v;
-    }
     // Le temps qu'il fait et l'effort du PC, d'abord : on les lit, on n'y touche presque jamais.
     if cx.v.cfg.single() {
         if let Some(w) =
