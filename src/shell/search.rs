@@ -197,6 +197,7 @@ pub(super) struct Search {
     turn: f64,
     from: f32, // filtre en place, depuis quand, et de quel côté il vient
     facts: Option<(PathBuf, Arc<std::sync::Mutex<Option<Facts>>>)>,
+    shown: Vec<(usize, Rect)>, // lignes visibles, pour que l'image naisse de la bonne
 }
 impl Search {
     /// Le lanceur garde sa taille, grille ou réponses. La palette, compacte au repos, ne fait que grandir pendant qu'on tape.
@@ -613,6 +614,7 @@ impl Panel for Search {
             run = Some((i, false))
         }
         let list = list.translate(vec2(shift, 0.0));
+        self.shown.clear();
         for row in 0..self.rows().min(n.saturating_sub(self.pick.scroll)) {
             let i = self.pick.scroll + row;
             let it = self.items[i].clone();
@@ -620,6 +622,7 @@ impl Panel for Search {
                 list.min + vec2(0.0, tops(&self.items, self.pick.scroll, row)),
                 vec2(list.width(), ROW),
             );
+            self.shown.push((i, q));
             if !it.head.is_empty() {
                 text(
                     ui.painter(),
@@ -836,14 +839,8 @@ impl Panel for Search {
                 (_, Some(id)) if alt && sub.is_none() => Do::Pin(id.clone()),
                 _ => it.run,
             };
-            if let Do::Act(Action::Pin(_)) = &run
-                && let Some(p) = ui.input(|i| i.pointer.interact_pos())
-            {
-                crate::pin::pin_here(
-                    cx.s,
-                    egui::Rect::from_center_size(p, egui::vec2(48.0, 24.0)),
-                    cx.v.cfg.zoom(),
-                );
+            if let Do::Act(Action::Pin(_)) = &run {
+                self.pin_from(i, cx);
             }
             self.perform(run, it.key, cx);
         }
@@ -1794,6 +1791,12 @@ impl Search {
         let v = Self::actions(&it, cx);
         self.enter(it.title, v);
     }
+    /// L'image naît de la ligne choisie, au clavier comme à la souris.
+    fn pin_from(&self, i: usize, cx: &Cx) {
+        if let Some((_, q)) = self.shown.iter().find(|(j, _)| *j == i) {
+            crate::pin::pin_here(cx.s, *q, cx.v.cfg.zoom(), cx.screen);
+        }
+    }
     /// Exécute un choix. `key` : ce qui a été choisi, à retenir pour cette frappe.
     fn perform(&mut self, run: Do, key: Option<String>, cx: &mut Cx) {
         let s = cx.s.clone();
@@ -1877,6 +1880,9 @@ impl Search {
         cx.go(Open::None);
         match run {
             Do::Act(a) => {
+                if matches!(a, Action::Pin(_)) {
+                    self.pin_from(self.pick.sel as usize, cx);
+                }
                 let copied = matches!(a, Action::Copy(_));
                 s.act(a);
                 if copied {

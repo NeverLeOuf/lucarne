@@ -796,6 +796,7 @@ impl Shell {
             s: &self.s,
             v: &self.v,
             scene: self.scene(),
+            screen: &self.screen,
         }
     }
     fn scene(&self) -> Scene {
@@ -830,6 +831,7 @@ impl Shell {
             scene: self.scene(),
             s: &self.s,
             v: &self.v,
+            screen: &self.screen,
         };
         let mut cx = Cx {
             look,
@@ -3094,6 +3096,20 @@ mod essais {
         b.images(100, vec![]);
         assert_eq!(b.shell.open, Open::Welcome);
         assert!(
+            b.texts
+                .iter()
+                .any(|t| t.0.contains("Glisse un fichier jusqu'ici pour le garder")),
+            "l'accueil dit le geste"
+        );
+        assert!(
+            b.texts.iter().any(|t| t.0 == "Dépose-le ici"),
+            "le puits ne répète pas la même phrase"
+        );
+        assert!(
+            !b.texts.iter().any(|t| t.0 == "Glisse un fichier jusqu'ici"),
+            "une seule fois le geste"
+        );
+        assert!(
             !b.shell.modal() && !b.shell.keyboard(),
             "on continue à se servir de son PC"
         );
@@ -5122,6 +5138,10 @@ mod essais {
         b.s.get().got = Some(Arc::new(crate::grab::Got::sample(&["/tmp/a.pdf"])));
         b.images(40, vec![]);
         assert!(b.shell.pieces.pill.alert());
+        assert!(
+            !b.texts.iter().any(|t| t.0.contains("à glisser")),
+            "Dans ta main ne dit plus « à glisser »"
+        );
         let m = b.shell.seen(Slot::Pill).center();
         b.images(2, vec![egui::Event::PointerMoved(m)]);
         b.image(vec![egui::Event::PointerButton {
@@ -6728,6 +6748,23 @@ mod essais {
                 && has_text(&b, "dans 4 min")
                 && !has_text(&b, "SecretMotDePasse")
         );
+        // Avec la musique, l'encoche se serre : « Rejoindre » reste entier dans le verre, ou le rendez-vous s'efface.
+        b.s.get().media = Some(Media {
+            title: "Un titre assez long pour remplir l'encoche".into(),
+            artist: "Artiste".into(),
+            playing: true,
+            ..Default::default()
+        });
+        b.images(40, vec![]);
+        let pill = b.shell.seen(Slot::Pill);
+        if let Some(at) = b.texts.iter().find(|t| t.0 == "Rejoindre").map(|t| t.1) {
+            assert!(
+                pill.expand(1.0).contains(at),
+                "« Rejoindre » n'est pas rogné : {at:?} hors de {pill:?}"
+            );
+        }
+        b.s.get().media = None;
+        b.images(20, vec![]);
         let p = find_cell(&mut b).unwrap();
         b.images(30, vec![egui::Event::PointerMoved(p)]);
         assert_eq!(b.shell.open, Open::None);
@@ -6852,6 +6889,8 @@ mod essais {
             .expect("Épingler dans l'annonce");
         b.clic(at);
         assert_eq!(pinned().as_slice(), std::slice::from_ref(&img));
+        assert!(b.s.get().pin_from.is_some(), "l'image naît du bouton");
+        b.s.get().pin_from = None;
 
         // 2. Étagère de l'encoche.
         crate::shelf::put(&b.s, &mut b.s.get(), vec![img.clone()], None);
@@ -6865,6 +6904,11 @@ mod essais {
             .expect("Épingler dans l'étagère");
         b.clic(at);
         assert_eq!(pinned().as_slice(), std::slice::from_ref(&img));
+        assert!(
+            b.s.get().pin_from.is_some(),
+            "l'image naît du bouton Épingler"
+        );
+        b.s.get().pin_from = None;
 
         // 3. Presse-papiers (Open::Clip) au survol d'une image copiée.
         b.s.get().clips = [ClipEntry::Image {
@@ -6890,15 +6934,31 @@ mod essais {
             .expect("Épingler dans le presse-papiers");
         b.clic(at);
         assert_eq!(pinned().as_slice(), std::slice::from_ref(&img));
+        assert!(b.s.get().pin_from.is_some(), "l'image naît du bouton");
+        b.s.get().pin_from = None;
 
-        // 4. Recherche (Open::Search) sur une image copiée.
+        // 4. Recherche (Open::Search) sur une image copiée, au clavier.
         b.shell.set_open(Open::Search);
         b.images(30, vec![]);
-        b.shell.pieces.search.fill("image".into());
+        b.shell.pieces.search.fill("400".into());
         b.images(10, vec![]);
         assert!(
             b.texts.iter().any(|t| t.0 == "Épingler"),
             "Épingler dans la recherche"
+        );
+        let enter = |pressed| egui::Event::Key {
+            key: Key::Enter,
+            physical_key: None,
+            pressed,
+            repeat: false,
+            modifiers: Modifiers::NONE,
+        };
+        b.images(4, vec![enter(true)]);
+        b.images(4, vec![enter(false)]);
+        assert_eq!(pinned().as_slice(), std::slice::from_ref(&img));
+        assert!(
+            b.s.get().pin_from.is_some(),
+            "Entrée fait naître l'image de la ligne, sans la souris"
         );
     }
 }

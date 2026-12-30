@@ -151,6 +151,8 @@ pub(super) struct Look<'a> {
     pub s: &'a S,
     pub v: &'a View,
     pub scene: Scene,
+    /// Nom de l'écran de cette barre, vide tant que le système ne l'a pas dit.
+    pub screen: &'a str,
 }
 impl std::ops::Deref for Look<'_> {
     type Target = Scene;

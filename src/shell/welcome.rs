@@ -135,7 +135,7 @@ impl Panel for Welcome {
         let (g, say, sub) = if self.kept {
             (ic::CHECK, "C'est arrivé, et c'est gardé", "")
         } else {
-            (ic::TRAY, "Glisse un fichier jusqu'ici", "")
+            (ic::TRAY, "Dépose-le ici", "")
         };
         shelf::well(&p, zone, k, g, say, sub, &t);
         // Pied compris, tout se compte depuis le bas.

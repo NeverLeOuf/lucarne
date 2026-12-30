@@ -283,9 +283,10 @@ pub(super) fn well(p: &Painter, q: Rect, k: f32, g: &str, say: &str, sub: &str, 
         p.extend(Shape::dashed_line(&[a, b], edge, 6.0, 5.0));
     }
     let m = q.center();
+    let lone = sub.is_empty();
     text(
         p,
-        m - vec2(0.0, 28.0 + 3.0 * k),
+        m - vec2(0.0, if lone { 16.0 } else { 28.0 } + 3.0 * k),
         Align2::CENTER_CENTER,
         g,
         icon(28.0),
@@ -293,13 +294,13 @@ pub(super) fn well(p: &Painter, q: Rect, k: f32, g: &str, say: &str, sub: &str, 
     );
     text(
         p,
-        m + vec2(0.0, 6.0),
+        m + vec2(0.0, if lone { 16.0 } else { 6.0 }),
         Align2::CENTER_CENTER,
         say,
         semi(15.0),
         t.text,
     );
-    if !sub.is_empty() {
+    if !lone {
         text(
             p,
             m + vec2(0.0, 28.0),
@@ -531,13 +532,12 @@ impl Shelf {
                 }
                 Some(0) => copy_files(&x.files, cx),
                 Some(1) if pin => {
-                    if let Some(p) = ui.input(|i| i.pointer.interact_pos()) {
-                        crate::pin::pin_here(
-                            cx.s,
-                            egui::Rect::from_center_size(p, egui::vec2(48.0, 24.0)),
-                            cx.v.cfg.zoom(),
-                        );
-                    }
+                    crate::pin::pin_here(
+                        cx.s,
+                        btn(row(y), names.len(), 1),
+                        cx.v.cfg.zoom(),
+                        cx.screen,
+                    );
                     cx.s.act(Action::Pin(f.clone()));
                     cx.go(Open::None)
                 }
@@ -751,13 +751,12 @@ impl Shelf {
                 match acts(ui, row(y + 40.0), &names, true, cx) {
                     Some(0) => copy_files(v, cx),
                     Some(1) if pin => {
-                        if let Some(p) = ui.input(|i| i.pointer.interact_pos()) {
-                            crate::pin::pin_here(
-                                cx.s,
-                                egui::Rect::from_center_size(p, egui::vec2(48.0, 24.0)),
-                                cx.v.cfg.zoom(),
-                            );
-                        }
+                        crate::pin::pin_here(
+                            cx.s,
+                            btn(row(y + 40.0), names.len(), 1),
+                            cx.v.cfg.zoom(),
+                            cx.screen,
+                        );
                         cx.s.act(Action::Pin(v[0].clone()));
                         cx.go(Open::None);
                     }
@@ -819,13 +818,16 @@ fn copy_files(v: &[std::path::PathBuf], cx: &mut Cx) {
     cx.s.act(Action::CopyFiles(v.to_vec()));
     cx.go(Open::None)
 }
+/// Le i-ème bouton d'une rangée d'égale largeur.
+fn btn(r: Rect, n: usize, i: usize) -> Rect {
+    let w = (r.width() - 8.0 * (n as f32 - 1.0)) / n as f32;
+    Rect::from_min_size(r.min + vec2(i as f32 * (w + 8.0), 0.0), vec2(w, r.height()))
+}
 /// Des boutons d'égale largeur. `strong` : ce sont eux qu'on propose.
 fn acts(ui: &Ui, r: Rect, names: &[&str], strong: bool, cx: &Look) -> Option<usize> {
-    let w = (r.width() - 8.0 * (names.len() as f32 - 1.0)) / names.len() as f32;
     let mut hit = None;
     for (i, name) in names.iter().enumerate() {
-        let q = Rect::from_min_size(r.min + vec2(i as f32 * (w + 8.0), 0.0), vec2(w, r.height()));
-        if act(ui, q, name, strong && i == 0, cx) {
+        if act(ui, btn(r, names.len(), i), name, strong && i == 0, cx) {
             hit = Some(i)
         }
     }

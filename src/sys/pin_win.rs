@@ -181,13 +181,14 @@ impl WinPin {
             .map_err(e)?;
             polite(win);
             cover(win);
-            let dpi = (GetDpiForWindow(win).max(96) as f32) / 96.0;
             let host_hwnd = hw(bar());
             let ref_win = if host_hwnd.is_invalid() {
                 win
             } else {
                 host_hwnd
             };
+            // Même échelle que `ui_origin` : le DPI de la barre, pas celui de l'écran principal.
+            let dpi = (GetDpiForWindow(ref_win).max(96) as f32) / 96.0;
             let mon = monitor_rect(ref_win, dpi);
             let local = initial_rect(pin.orig, [mon[2], mon[3]], index);
             let dest = local.translate(egui::vec2(mon[0], mon[1]));
@@ -465,6 +466,15 @@ impl WinPin {
     }
 }
 
+fn busy(win: HWND) -> bool {
+    HOST.with_borrow(|h| {
+        h.items
+            .iter()
+            .find(|i| i.win == win)
+            .is_some_and(|i| i.flying || i.fade)
+    })
+}
+
 fn close_pin(win: HWND) {
     let mut id = None;
     let mut shared = None;
@@ -495,11 +505,15 @@ unsafe extern "system" fn wndproc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRES
             return LRESULT(0);
         }
         WM_LBUTTONDBLCLK => {
-            close_pin(h);
+            if !busy(h) {
+                close_pin(h);
+            }
             return LRESULT(0);
         }
         WM_KEYDOWN if w.0 as u16 == VK_ESCAPE.0 => {
-            close_pin(h);
+            if !busy(h) {
+                close_pin(h);
+            }
             return LRESULT(0);
         }
         WM_LBUTTONDOWN => {
@@ -659,9 +673,14 @@ unsafe extern "system" fn wndproc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRES
             HOST.with_borrow_mut(|host| {
                 for item in &mut host.items {
                     item.mon = monitor_rect(item.win, item.dpi);
-                    let local = item.rect.translate(egui::vec2(-item.mon[0], -item.mon[1]));
-                    let clamped = crate::pin::clamp_rect(local, [item.mon[2], item.mon[3]]);
-                    item.rect = clamped.translate(egui::vec2(item.mon[0], item.mon[1]));
+                    let screen = [item.mon[2], item.mon[3]];
+                    let at = egui::vec2(item.mon[0], item.mon[1]);
+                    let hold = |r: egui::Rect| {
+                        crate::pin::clamp_rect(r.translate(-at), screen).translate(at)
+                    };
+                    item.rect = hold(item.rect);
+                    item.dest = hold(item.dest);
+                    item.from = item.from.map(hold);
                     let _ = item.render(false);
                 }
             });
