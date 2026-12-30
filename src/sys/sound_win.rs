@@ -153,9 +153,27 @@ fn listeners(v: &[Session]) -> Vec<String> {
 struct Heard {
     out: Option<IAudioEndpointVolume>,
     mic: Option<IAudioEndpointVolume>,
-    apps: [Option<IAudioSessionManager2>; 2], // celles qu'on entend, celles qui écoutent
+    apps: [Option<IAudioSessionManager2>; 2], // celles qu'on entend, l'entrée par défaut
+    mics: Vec<IAudioSessionManager2>,         // toutes les entrées actives, pas seulement eConsole
     known: HashMap<String, IAudioSessionControl2>,
     ear: Ear_,
+}
+fn capture_managers() -> Vec<IAudioSessionManager2> {
+    unsafe {
+        let Ok(list) = devices() else {
+            return vec![];
+        };
+        let Ok(all) = list.EnumAudioEndpoints(eCapture, DEVICE_STATE_ACTIVE) else {
+            return vec![];
+        };
+        let n = all.GetCount().unwrap_or(0);
+        (0..n)
+            .filter_map(|i| {
+                let d = all.Item(i).ok()?;
+                d.Activate(CLSCTX_ALL, None).ok()
+            })
+            .collect()
+    }
 }
 type Ear_ = (
     IAudioEndpointVolumeCallback,
@@ -167,6 +185,7 @@ impl Heard {
         let ear: Ear_ = (Ear.into(), Ear.into(), Ear.into());
         let (out, mic) = (volume_of(false).ok(), volume_of(true).ok());
         let apps = [false, true].map(|cap| manager(cap).ok());
+        let mics = capture_managers();
         unsafe {
             for v in [&out, &mic].into_iter().flatten() {
                 let _ = v.RegisterControlChangeNotify(&ear.0);
@@ -174,21 +193,38 @@ impl Heard {
             for m in apps.iter().flatten() {
                 let _ = m.RegisterSessionNotification(&ear.1);
             }
+            for m in &mics {
+                let _ = m.RegisterSessionNotification(&ear.1);
+            }
         }
         Heard {
             out,
             mic,
             apps,
+            mics,
             known: HashMap::new(),
             ear,
         }
     }
     /// Une application de plus : suivie à son tour. Une de moins : oubliée.
     fn sessions(&mut self) -> [Vec<Session>; 2] {
-        let v = [0, 1].map(|i| {
-            let m = self.apps[i].as_ref();
-            m.and_then(|m| sessions(m).ok()).unwrap_or_default()
-        });
+        let mut ears = Vec::new();
+        for m in &self.mics {
+            ears.extend(sessions(m).unwrap_or_default());
+        }
+        if ears.is_empty() {
+            ears = self.apps[1]
+                .as_ref()
+                .and_then(|m| sessions(m).ok())
+                .unwrap_or_default();
+        }
+        let v = [
+            self.apps[0]
+                .as_ref()
+                .and_then(|m| sessions(m).ok())
+                .unwrap_or_default(),
+            ears,
+        ];
         let id = |c: &IAudioSessionControl2| unsafe {
             let p = c.GetSessionInstanceIdentifier().ok()?;
             Some(take(p))
@@ -220,6 +256,9 @@ impl Drop for Heard {
                 let _ = v.UnregisterControlChangeNotify(&self.ear.0);
             }
             for m in self.apps.iter().flatten() {
+                let _ = m.UnregisterSessionNotification(&self.ear.1);
+            }
+            for m in &self.mics {
                 let _ = m.UnregisterSessionNotification(&self.ear.1);
             }
             for c in self.known.values() {

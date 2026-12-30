@@ -1082,7 +1082,7 @@ impl Data {
         !self.unveil && !self.status.seen_by.is_empty()
     }
     /// Ceux qui voient l'écran. « Montrer quand même » ne vaut que pour eux : un nouveau venu remet le masque.
-    #[cfg(any(target_os = "linux", test))]
+    #[cfg(any(target_os = "linux", windows, test))]
     pub fn seen_by(&mut self, v: Vec<String>) -> bool {
         self.unveil &= !v.is_empty() && v.iter().all(|x| self.status.seen_by.contains(x));
         let new = self.status.seen_by != v;
