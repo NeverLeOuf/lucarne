@@ -79,7 +79,10 @@ pub fn sync(s: &S) {
     let mut gone = Vec::new();
     let mut lost = Vec::new();
     HOST.with_borrow_mut(|h| {
-        if h.s.is_none() {
+        if h.s
+            .as_ref()
+            .is_none_or(|old| !std::sync::Arc::ptr_eq(old, s))
+        {
             h.s = Some(s.clone());
         }
         if h.rev == rev && h.items.len() + h.failed.len() == pins.len() {
@@ -120,7 +123,12 @@ pub fn sync(s: &S) {
 
 /// Ferme toutes les fenêtres épinglées à l'arrêt de Lucarne.
 pub fn clear() {
-    let gone: Vec<_> = HOST.with_borrow_mut(|h| h.items.drain(..).collect());
+    let gone: Vec<_> = HOST.with_borrow_mut(|h| {
+        h.s = None;
+        h.rev = 0;
+        h.failed.clear();
+        h.items.drain(..).collect()
+    });
     for w in gone {
         w.destroy();
     }
@@ -748,7 +756,7 @@ mod essais {
     use crate::state::Shared;
     use std::sync::Mutex;
     use windows::Win32::UI::WindowsAndMessaging::{
-        FindWindowW, GetClientRect, GetWindowDisplayAffinity, IsWindowVisible, SendMessageW,
+        GetClientRect, GetWindowDisplayAffinity, IsWindowVisible, SendMessageW,
     };
 
     static LOCK: Mutex<()> = Mutex::new(());
@@ -769,7 +777,7 @@ mod essais {
         }
     }
     fn pin_hwnd() -> HWND {
-        unsafe { FindWindowW(w!("LucarneEpingle"), None).unwrap_or_default() }
+        HOST.with_borrow(|h| h.items.first().map(|w| w.win).unwrap_or_default())
     }
     fn count_pins() -> usize {
         HOST.with_borrow(|h| h.items.len())
@@ -812,8 +820,12 @@ mod essais {
         assert_ne!(style & WS_EX_TOPMOST.0, 0, "toujours devant");
         assert_ne!(style & WS_EX_NOACTIVATE.0, 0, "sans voler le focus");
         clear();
-        s.get().pins.clear();
-        s.get().pins_rev = s.get().pins_rev.wrapping_add(1);
+        {
+            // Deux `get()` dans la même ligne gardent le verrou et bloquent l'essai.
+            let mut d = s.get();
+            d.pins.clear();
+            d.pins_rev = d.pins_rev.wrapping_add(1);
+        }
         sync(&s);
         pump();
         assert!(pin_hwnd().is_invalid() || count_pins() == 0);
@@ -875,8 +887,11 @@ mod essais {
             1,
             "Échap rendu dès que la souris quitte l'image"
         );
-        click(h, 40, 40);
+        // La touche part avant la file : le curseur réel peut quitter l'image et rendre Échap.
         unsafe {
+            let lp = LPARAM((40u32 << 16 | 40) as isize);
+            SendMessageW(h, WM_LBUTTONDOWN, Some(WPARAM(1)), Some(lp));
+            SendMessageW(h, WM_LBUTTONUP, Some(WPARAM(0)), Some(lp));
             SendMessageW(
                 h,
                 WM_HOTKEY,
