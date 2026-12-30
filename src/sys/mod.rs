@@ -13,6 +13,8 @@ pub mod desk;
 #[path = "drag_linux.rs"]
 pub mod drag;
 #[cfg(target_os = "linux")]
+mod ended;
+#[cfg(target_os = "linux")]
 #[path = "headset_linux.rs"]
 mod headset;
 #[cfg(target_os = "linux")]

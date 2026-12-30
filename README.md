@@ -94,6 +94,10 @@ Lucarne regarde Téléchargements, Vidéos, Images et Musique, avec leurs dossie
 Limites : un export rangé hors de ces dossiers n'est pas vu ; une archive protégée par un mot de passe ne s'extrait pas d'ici ; un dossier réglé sur ton dossier personnel entier est ignoré. Une capture seulement copiée est reconnue avec l'outil de KDE,
 si « Presse-papiers » est allumé. Sous Windows, cette partie n'a jamais été essayée sur un vrai PC, et une capture seulement copiée n'y est pas vue.
 
+**C'est fini** (KDE). Une commande longue se termine dans un terminal que tu ne regardes plus : l'encoche dit « cargo build a fini » ou « a échoué », avec sa durée. Meta+Entrée ou un clic y ramène, jusqu'au bon onglet de Konsole.
+Rien à installer ni à régler. Moins de quinze secondes, Ctrl+C ou un terminal devant toi : rien ne s'affiche. Seul le nom de la commande est montré (« cargo build », « rendu.py »), jamais le reste de la ligne. Un logiciel à fenêtre lancé depuis le terminal ne s'annonce pas quand tu le fermes. Lucarne regarde une fois, quand tu quittes le terminal, puis dort jusqu'à la fin.
+Limites : lancée après ton départ (par un autre programme), une commande n'est pas suivie ; dans tmux ou par SSH, c'est la session entière qui compte ; « a échoué » demande un noyau Linux 6.15 ou plus récent, sinon, ou pour des commandes enchaînées par « | », l'encoche dit « a fini ». Pas encore sous Windows.
+
 **Une seule chose joue à la fois.** Une vidéo démarre, ta musique se met en pause, puis reprend une dizaine de secondes après la fin. Relancée à la main, elle n'est plus touchée. Une vidéo mise en
 pause au milieu ne relance rien, et la musique attend aussi si ton micro sert.
 
@@ -250,6 +254,8 @@ Free code signing provided by [SignPath.io](https://about.signpath.io), certific
 **Ton antivirus bloque Lucarne ?** Vérifie d'abord le fichier comme ci-dessus, puis envoie-le à [Microsoft](https://www.microsoft.com/wdsi/filesubmission) (« Software developer », « Incorrectly detected ») ; ouvre aussi une [demande ici](https://github.com/NeverLeOuf/lucarne/issues) avec le nom donné par l'antivirus.
 
 ## Limites connues
+
+**0.36.0** (c'est fini) : pas encore publiée. Essayée dans un vrai Plasma à part avec Konsole ; les autres terminaux sont reconnus à leur nom, sans avoir été essayés. Windows : rien de nouveau.
 
 **0.35.0** (dans ta main) : pas encore publiée. Les vidéos, sons et images exportés et les captures rejoignent les téléchargements dans l'encoche. Essayée dans un vrai Plasma à part avec un export ffmpeg et une capture Spectacle ; OBS et Kdenlive pas encore. Windows : compilé seulement.
 
