@@ -1670,6 +1670,15 @@ pub(super) fn sh(cmd: &str, args: &[&str]) -> Result<(), String> {
         ))
     }
 }
+/// Un réglage de Plasma ; rien : sa valeur d'office. `--notify` : appliqué aussitôt, sans rien relancer.
+pub(super) fn kwrite(file: &str, group: &str, key: &str, v: Option<&str>) -> Result<(), String> {
+    let mut a = vec!["--notify", "--file", file, "--group", group, "--key", key];
+    match v {
+        Some(v) => a.push(v),
+        None => a.extend(["--delete", ""]),
+    }
+    sh("kwriteconfig6", &a)
+}
 pub use super::sound::play;
 pub fn act(s: &S, a: Action) -> Result<(), String> {
     let z = |e: zbus::Error| e.to_string();
@@ -2974,9 +2983,9 @@ pub fn wallpaper() -> Option<PathBuf> {
         let dark = p.join("contents/images_dark");
         // De jour comme de nuit les teintes se valent : le thème en cours suffit à choisir.
         if dark.is_dir() && frag != "light" && (frag == "dark" || prefers_dark() == Some(true)) {
-            return biggest(&dark, false);
+            return smallest(&dark);
         }
-        return pick_wall(p, true);
+        return pick_wall(p);
     }
     let dark = prefers_dark() == Some(true);
     let u = out(
@@ -2997,15 +3006,15 @@ pub fn wallpaper() -> Option<PathBuf> {
     p.is_file().then_some(p)
 }
 /// Un paquet Plasma contient une image par résolution ; une petite suffit pour les couleurs.
-pub(super) fn pick_wall(p: PathBuf, small: bool) -> Option<PathBuf> {
+pub(super) fn pick_wall(p: PathBuf) -> Option<PathBuf> {
     if p.is_file() {
         Some(p)
     } else {
-        biggest(&p.join("contents/images"), !small)
+        smallest(&p.join("contents/images"))
     }
 }
-fn biggest(dir: &Path, big: bool) -> Option<PathBuf> {
-    let mut v: Vec<_> = std::fs::read_dir(dir)
+fn smallest(dir: &Path) -> Option<PathBuf> {
+    std::fs::read_dir(dir)
         .ok()?
         .flatten()
         .map(|e| e.path())
@@ -3014,9 +3023,7 @@ fn biggest(dir: &Path, big: bool) -> Option<PathBuf> {
                 .and_then(|e| e.to_str())
                 .is_some_and(|e| ["png", "jpg", "jpeg", "webp"].contains(&e))
         })
-        .collect();
-    v.sort_by_key(|p| std::fs::metadata(p).map(|m| m.len()).unwrap_or(u64::MAX));
-    if big { v.pop() } else { v.into_iter().next() }
+        .min_by_key(|p| std::fs::metadata(p).map_or(u64::MAX, |m| m.len()))
 }
 pub fn prefers_dark() -> Option<bool> {
     let p = proxy(
@@ -3033,10 +3040,6 @@ pub fn prefers_dark() -> Option<bool> {
         2 => Some(false),
         _ => None,
     }
-}
-/// Couleurs du fond d'écran, pour ouvrir un outil directement avec la bonne palette.
-pub fn cached_seed() -> Option<crate::theme::Seed> {
-    crate::theme::Seed::from_image(&wallpaper()?)
 }
 /// Prénom de la session, pour la saluer. Vide si le compte n'en porte pas.
 pub fn first_name() -> String {

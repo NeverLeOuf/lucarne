@@ -132,15 +132,7 @@ impl Welcome {
         let mut enter = false;
         match step {
             Step::Day => {
-                enter |= entry(
-                    ui,
-                    row(0.0),
-                    0.0,
-                    ("Ta ville", "Lyon"),
-                    &mut self.setup.town,
-                    false,
-                    cx,
-                );
+                enter |= entry(ui, row(0.0), ("Ta ville", "Lyon"), &mut self.setup.town, cx);
                 let feeds = cx.s.get().feeds.len();
                 let (say, go) = if feeds > 0 {
                     ("Ton agenda est là", "En ajouter un")
@@ -303,16 +295,8 @@ impl Welcome {
         slot.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 }
-/// Un mot, un champ. Vrai quand on y presse Entrée. `keep` : place laissée à droite.
-fn entry(
-    ui: &mut Ui,
-    r: Rect,
-    keep: f32,
-    (what, hint): (&str, &str),
-    s: &mut String,
-    hide: bool,
-    cx: &mut Cx,
-) -> bool {
+/// Un mot, un champ. Vrai quand on y presse Entrée.
+fn entry(ui: &mut Ui, r: Rect, (what, hint): (&str, &str), s: &mut String, cx: &mut Cx) -> bool {
     let t = cx.t;
     text(
         ui.painter(),
@@ -324,7 +308,7 @@ fn entry(
     );
     let q = Rect::from_min_max(
         pos2(r.left() + 96.0, r.top() + 6.0),
-        pos2(r.right() - keep, r.bottom() - 6.0),
+        pos2(r.right(), r.bottom() - 6.0),
     );
     rr(ui.painter(), q, R_CTRL, t.raised);
     let e = ui.put(
@@ -332,7 +316,6 @@ fn entry(
         TextEdit::singleline(s)
             .id(Id::unique(("accueil", what)))
             .char_limit(2000)
-            .password(hide)
             .frame(Frame::NONE)
             .font(regular(13.0))
             .align(Align2::LEFT_CENTER)

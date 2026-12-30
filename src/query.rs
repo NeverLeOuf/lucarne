@@ -39,7 +39,7 @@ pub fn parse(q: &str, now: DateTime<Local>) -> Option<Intent> {
     }
     let low = low.trim_start_matches(['=', ' ']).to_owned();
     if let Some(v) = convert(&low)
-        .or_else(|| calc_line(&low))
+        .or_else(|| sum(&low))
         .or_else(|| dates(&low, now.date_naive()))
     {
         return Some(Intent::Value(v));
@@ -246,9 +246,6 @@ pub fn calc(s: &str) -> Option<f64> {
 }
 /// Un calcul posé sur une ligne, déjà écrit comme on le lit.
 pub fn sum(s: &str) -> Option<String> {
-    calc_line(s)
-}
-fn calc_line(s: &str) -> Option<String> {
     let s = s.trim_end_matches([' ', '=']);
     // Un nombre seul n'est pas un calcul.
     let has_op = s.chars().skip(1).any(|c| "+-*/^%×÷!(√:".contains(c)) || s.contains("mod");

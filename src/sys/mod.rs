@@ -111,6 +111,32 @@ mod win;
 #[cfg(windows)]
 pub use win::*;
 
+// ---------- processus ----------
+/// D'où vient un processus : son unité systemd, l'application que Lucarne a lancée, et s'il est à nous.
+#[derive(Default, Clone, Debug)]
+pub struct Origin {
+    pub unit: Option<String>,
+    pub tag: Option<String>,
+    pub mine: bool,
+}
+/// Ce que fait la carte graphique, en tout et par processus.
+#[derive(Default, Clone)]
+pub struct GpuUse {
+    pub busy: f32,
+    pub mem: u64,
+    pub total: u64,
+    pub temp: Option<f32>,
+    pub per: std::collections::HashMap<u32, f32>,
+}
+/// Un programme qui s'ouvre avec la session.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Startup {
+    pub id: String,
+    pub name: String,
+    pub cmd: String,
+    pub on: bool,
+}
+
 // ---------- notifications ----------
 /// Une notification vient d'arriver sur cet ordinateur.
 /// `from` : le nom qu'elle se donne ; `app` : de quoi retrouver sa fenêtre.

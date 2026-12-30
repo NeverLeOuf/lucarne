@@ -9,8 +9,6 @@ pub trait Tool {
     fn ui(&mut self, ui: &mut egui::Ui);
     /// Appelé à la fermeture de la fenêtre.
     fn close(&mut self) {}
-    /// Avant chaque image : ce que le clavier et la souris ont fait.
-    fn input(&mut self, _: &egui::Context, _: &mut egui::RawInput) {}
 }
 
 pub fn make(name: &str, arg: &str, ctx: &egui::Context, s: &S) -> Option<Box<dyn Tool>> {
@@ -92,7 +90,6 @@ impl eframe::App for Win {
         self.t.bg.to_normalized_gamma_f32()
     }
     fn raw_input_hook(&mut self, c: &egui::Context, i: &mut egui::RawInput) {
-        self.tool.input(c, i);
         self.paste.keys(c, i)
     }
     fn on_exit(&mut self, _: Option<&eframe::glow::Context>) {
@@ -135,7 +132,8 @@ pub fn run(name: &str, arg: &str) -> Result<(), String> {
     let size = [(size[0] * z).min(1500.0), (size[1] * z).min(920.0)];
     // Bonne palette dès la première image.
     let look = s.clone();
-    if let Some(seed) = crate::sys::cached_seed() {
+    let seed = crate::sys::wallpaper().and_then(|p| Seed::from_image(&p));
+    if let Some(seed) = seed {
         s.get().seed = seed
     }
     s.get().prefers_dark = crate::sys::prefers_dark();

@@ -365,7 +365,7 @@ pub(super) fn windows(s: &S, json: &str) {
 pub(super) fn watch(c: &Config, zen: bool, screens: &[String]) {
     let z = c.zoom();
     let side = |low: bool| json!({ "top": !low, "on": c.band(low) > 0.0, "always": zen, "band": (c.band(low) * z).round() });
-    let mut conf = json!({ "bars": screens, "sides": [side(false), side(true)], "center": (150.0 * z).round(), "delay": 120, "rule": "malin" });
+    let mut conf = json!({ "bars": screens, "sides": [side(false), side(true)] });
     let on = {
         let mut g = line();
         if let Some(l) = g.as_mut() {

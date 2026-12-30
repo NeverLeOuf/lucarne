@@ -3,20 +3,7 @@ use super::linux::*;
 use crate::state::Night;
 
 fn put(key: &str, v: Option<&str>) -> Result<(), String> {
-    let mut a = vec![
-        "--notify",
-        "--file",
-        "kwinrc",
-        "--group",
-        "NightColor",
-        "--key",
-        key,
-    ];
-    match v {
-        Some(v) => a.push(v),
-        None => a.extend(["--delete", ""]),
-    }
-    sh("kwriteconfig6", &a)
+    kwrite("kwinrc", "NightColor", key, v)
 }
 /// Allumées, elles suivent le soleil.
 pub fn enable() -> Result<(), String> {

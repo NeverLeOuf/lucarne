@@ -43,25 +43,14 @@ pub fn all(ask: bool) -> Result<Option<crate::vault::Kept>, String> {
     Ok(Some(v))
 }
 pub fn put(id: &str, label: &str, secret: &str) -> Result<(), String> {
-    let ss = service()?;
-    // Un bureau tout neuf n'a pas encore de trousseau : le système propose alors d'en créer un.
-    let c = match ss.get_default_collection() {
-        Err(Error::NoResult) => ss.create_collection("Lucarne", "default"),
-        c => c,
-    }
-    .map_err(say)?;
-    if c.is_locked().map_err(say)? {
-        c.unlock().map_err(say)?
-    }
-    c.create_item(label, tags(Some(id)), secret.as_bytes(), true, "text/plain")
-        .map(|_| ())
-        .map_err(say)
+    put_secret("2fa", id, label, secret)
 }
 pub fn remove(id: &str) -> Result<(), String> {
     remove_secret("2fa", id)
 }
 pub fn put_secret(kind: &str, id: &str, label: &str, secret: &str) -> Result<(), String> {
     let ss = service()?;
+    // Un bureau tout neuf n'a pas encore de trousseau : le système propose alors d'en créer un.
     let c = match ss.get_default_collection() {
         Err(Error::NoResult) => ss.create_collection("Lucarne", "default"),
         c => c,

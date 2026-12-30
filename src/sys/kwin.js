@@ -5,7 +5,7 @@ const call = (m, ...a) => callDBus(NAME, "/", NAME, m, ...a);
 
 // ---------- réglages, donnés au chargement puis par l'ordre « setup » ----------
 const first = workspace.activeScreen;
-let bars = [], center = 150, delay = 0, rule = "malin", auto = false;
+let bars = [], auto = false;
 let sides = [{ top: true }, { top: false }];
 // Écrans qui portent une barre ; pas encore connus, celui actif au lancement.
 function ours(o) { return !!o && (bars.length ? bars.indexOf(o.name) >= 0 : o === first); }
@@ -49,7 +49,7 @@ function dump(all) {
     hit = [hit[0] || o.top, hit[1] || o.low];
     if (all || sent[o.id] !== k) set.push(o);
   }
-  const need = rule !== "jamais" && sides.some((e, i) => e.on && (e.always || hit[i]));
+  const need = sides.some((e, i) => e.on && (e.always || hit[i]));
   if (need !== watching) { watching = need; sleepless(true); if (need) beat.start(); else { beat.stop(); sides.forEach(leave); } }
   const line = ids.join();
   if (all || set.length || line !== order) call("Windows", JSON.stringify({ n: ++count, all: !!all, set: set, order: all || line !== order ? ids : null }));
@@ -91,11 +91,11 @@ function pushSide(e) {
   if (over ? over.fullScreen : !e.always) return;
   // En bas, pas d'onglets à protéger : un simple temps d'arrêt suffit.
   // En haut, devant un navigateur (onglets contre le bord), un court maintien protège les clics sur toute la largeur (gauche, centre et droite).
-  const careful = e.top && rule === "malin" && over && bare(over), now = Date.now();
+  const careful = e.top && over && bare(over), now = Date.now();
   // Viser un onglet fait glisser la souris le long du bord : on repart alors de zéro.
   if (!e.since || (careful && Math.abs(c.x - e.from) > 24)) { e.since = now; e.from = c.x; }
   if (e.done) return;
-  if (now - e.since >= delay + (careful ? 260 : 0)) { e.done = true; e.held = true; call("Edge", !e.top, String(o.name), true); }
+  if (now - e.since >= (careful ? 380 : 120)) { e.done = true; e.held = true; call("Edge", !e.top, String(o.name), true); }
 }
 beat.timeout.connect(push);
 
@@ -125,7 +125,7 @@ const soon = () => { if (auto) later.start(); };
 const win = (id, f) => { for (const w of workspace.stackingOrder) if (String(w.internalId) === id) { f(w); return; } };
 const ops = {
   setup(c) {
-    bars = c.bars; center = c.center; delay = c.delay; rule = c.rule;
+    bars = c.bars;
     sides.forEach(leave);
     sides = c.sides.map(e => Object.assign({ since: 0, from: 0, done: false }, e));
     dump(true);

@@ -78,9 +78,7 @@ fn parse_uris(bytes: &[u8]) -> Vec<PathBuf> {
     String::from_utf8_lossy(bytes)
         .lines()
         .filter(|l| !l.starts_with('#'))
-        .filter_map(|l| l.trim().strip_prefix("file://"))
-        .map(|u| PathBuf::from(crate::services::unescape(u)))
-        .filter(|p| !p.as_os_str().is_empty())
+        .filter_map(super::desk::from_uri)
         .collect()
 }
 macro_rules! quiet { ($st:ty; $($t:ty, $u:ty);*) => { $(impl Dispatch<$t, $u> for $st { fn event(_: &mut Self, _: &$t, _: <$t as Proxy>::Event, _: &$u, _: &Connection, _: &QueueHandle<Self>) {} })* } }

@@ -309,7 +309,6 @@ pub fn rim(p: &Painter, r: Rect, cr: CornerRadius, dark: bool) {
     });
 }
 
-/// Rayons emboîtés : panneau 28, carte 14 (posée à 14 du bord), commande 10.
 /// Les rayons, et il n'y en a pas d'autres : ce qu'on presse, ce qui regroupe, ce qui s'ouvre. Le reste est tout rond.
 pub const R_CTRL: f32 = 8.0;
 pub const R_CARD: f32 = 12.0;
@@ -1022,6 +1021,71 @@ pub fn switch(p: &Painter, r: Rect, k: f32, t: &Theme) {
         .as_shape(b, CornerRadius::same(12)),
     );
     rr(p, b, FULL, Color32::WHITE);
+}
+/// Une ligne qui s'allume ou s'éteint, pressable d'un bout à l'autre. Avec une icône, elle prend la mise d'un menu.
+pub fn switch_row(
+    ui: &Ui,
+    mut r: Rect,
+    glyph: Option<&str>,
+    say: &str,
+    on: bool,
+    t: &Theme,
+    id: &str,
+) -> bool {
+    let (resp, h) = tap(ui, &mut r, id);
+    let p = ui.painter();
+    let (round, lit, left, edge, size) = match glyph {
+        Some(_) => (R_CTRL, 0.7, 38.0, 24.0, vec2(38.0, 22.0)),
+        None => (R_CARD, 0.55, 12.0, 28.0, vec2(42.0, 24.0)),
+    };
+    rr(p, r, round, t.raised.gamma_multiply(lit * h));
+    if let Some(g) = glyph {
+        text(
+            p,
+            pos2(r.left() + 18.0, r.center().y),
+            Align2::CENTER_CENTER,
+            g,
+            icon(18.0),
+            if on { t.accent } else { t.dim },
+        );
+    }
+    text(
+        p,
+        pos2(r.left() + left, r.center().y),
+        Align2::LEFT_CENTER,
+        say,
+        semi(13.0),
+        t.text,
+    );
+    let k = fade(ui.ctx(), resp.id.with("on"), on, 0.16);
+    let at = pos2(r.right() - edge, r.center().y);
+    switch(p, Rect::from_center_size(at, size), k, t);
+    resp.clicked()
+}
+/// Le bouton muet au bout d'un curseur de volume. Vrai quand on le presse.
+pub fn mute(
+    ui: &Ui,
+    r: Rect,
+    muted: bool,
+    t: &Theme,
+    id: impl std::hash::Hash + std::fmt::Debug,
+) -> bool {
+    let (resp, h) = hot(ui, r, id);
+    let fill = if muted {
+        t.fill
+    } else {
+        t.surface.lerp_to_gamma(t.raised, h)
+    };
+    rr(ui.painter(), r, R_CARD, fill);
+    text(
+        ui.painter(),
+        r.center(),
+        Align2::CENTER_CENTER,
+        ic::SPEAKER_X,
+        icon(18.0),
+        if muted { t.on_accent } else { t.text },
+    );
+    resp.clicked()
 }
 /// La même courbe, à partir de points déjà placés : les mesures n'y sont pas forcément régulières.
 pub fn curve(p: &Painter, pts: &[Pos2], bottom: f32, c: Color32) {

@@ -122,8 +122,8 @@ pub(super) fn beat_next(ctx: &Context) {
     }
 }
 /// Le point de l'encoche : il bat pendant le travail, il est plein quand on t'attend.
-pub(super) fn pulse(p: &Painter, c: Pos2, s: &Say, t: &Theme) {
-    match s.phase {
+pub(super) fn pulse(p: &Painter, c: Pos2, phase: Phase, t: &Theme) {
+    match phase {
         Phase::Done => {
             text(
                 p,
@@ -404,15 +404,10 @@ impl Panel for Agents {
                 Phase::Done => ("Terminé", t.dim),
                 Phase::Rests => ("Interrompu", t.dim),
             };
-            let mark = Say {
-                phase: x.phase,
-                words: String::new(),
-                one: None,
-            };
             if x.phase == Phase::Rests {
                 p.circle_filled(pos2(q.left() + 20.0, q.center().y), 4.0, t.line);
             } else {
-                pulse(&p, pos2(q.left() + 20.0, q.center().y), &mark, &t)
+                pulse(&p, pos2(q.left() + 20.0, q.center().y), x.phase, &t)
             }
             let name = match x.folder() {
                 f if f.is_empty() => x.who.clone(),

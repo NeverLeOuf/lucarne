@@ -1,4 +1,5 @@
 //! Sondes Windows : qui tient un fichier ou un port, carte graphique, pause, démarrage.
+pub use super::{GpuUse, Origin, Startup};
 use std::{
     collections::HashMap,
     os::windows::ffi::OsStrExt,
@@ -98,12 +99,6 @@ pub fn port_users(port: u16) -> Vec<u32> {
 }
 
 /// Sous Windows, le programme et son parent suffisent à trouver l'application.
-#[derive(Default, Clone, Debug)]
-pub struct Origin {
-    pub unit: Option<String>,
-    pub tag: Option<String>,
-    pub mine: bool,
-}
 pub fn origin(pid: u32) -> Origin {
     Origin {
         mine: exe(pid).is_some_and(|p| !p.to_string_lossy().to_lowercase().contains("\\windows\\")),
@@ -123,14 +118,6 @@ pub fn real_net(_: &str) -> bool {
     true
 }
 
-#[derive(Default, Clone)]
-pub struct GpuUse {
-    pub busy: f32,
-    pub mem: u64,
-    pub total: u64,
-    pub temp: Option<f32>,
-    pub per: HashMap<u32, f32>,
-}
 /// Compteurs de performance « GPU Engine », les mêmes que ceux du Gestionnaire des tâches.
 #[derive(Default)]
 pub struct Gpu {
@@ -292,13 +279,6 @@ pub fn exe(pid: u32) -> Option<PathBuf> {
 }
 
 // ---------- démarrage ----------
-#[derive(Clone, Debug, PartialEq)]
-pub struct Startup {
-    pub id: String,
-    pub name: String,
-    pub cmd: String,
-    pub on: bool,
-}
 const RUN: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 const OK: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\";
 

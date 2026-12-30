@@ -156,11 +156,11 @@ impl Data {
         }
         was != on
     }
-    /// Le message affiché propose de revenir en arrière.
     /// La fenêtre où l'on est couvre tout l'écran, jeu ou film : rien ne doit s'y inviter, pas même un son.
     pub fn immersed(&self) -> bool {
         self.windows.iter().any(|w| w.active && w.fullscreen)
     }
+    /// Le message affiché propose de revenir en arrière.
     pub fn undoable(&self) -> bool {
         self.regrets() && self.back.as_ref().is_some_and(|b| b.0.elapsed() < REGRET)
     }
@@ -173,8 +173,6 @@ impl Data {
 /// Ce que garde la réserve de l'encoche.
 pub const STASH: usize = 24;
 impl Store {
-    /// L'ancien bloc-notes à onglets, et la note unique qui l'a suivi, repris une fois : un brouillon, une note. Leurs fichiers
-    /// restent où ils sont.
     /// Retrouvé après coup : ce qui a été ajouté en attendant passe devant.
     fn join(mut self, new: Store) -> Store {
         fn front<T>(old: &mut Vec<T>, new: Vec<T>) {
@@ -684,19 +682,15 @@ impl Weather {
 #[derive(Default)]
 pub struct Stats {
     pub cpu: VecDeque<f32>,
-    pub ram: VecDeque<f32>,
     pub down: VecDeque<f32>,
     pub up: VecDeque<f32>,
-    pub cores: Vec<f32>,
     pub ram_used: u64,
     pub ram_total: u64,
     pub disks: Vec<(String, u64, u64)>,
-    pub gpu: Option<f32>,
     pub temp: Option<f32>,
     pub top: Vec<(String, f32, u64)>,
     pub effort: Option<[u8; 2]>, // processeur et mémoire en seizièmes : ne bouge que si cela se voit
     pub alert: Option<(&'static str, f32)>, // seulement quand il y a un vrai problème
-    pub uptime: u64,
 }
 
 #[derive(Clone, Debug, PartialEq)]

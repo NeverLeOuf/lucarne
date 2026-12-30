@@ -473,7 +473,7 @@ impl Index {
             })
             .collect::<Vec<_>>());
         b.extend(sum(&b).to_le_bytes());
-        // Écrit à côté puis mis en place d'un coup : la barre et les Fichiers peuvent le lire à tout moment.
+        // Écrit à côté puis mis en place d'un coup : on peut le lire à tout moment.
         let tmp = p.with_extension(format!("{}.tmp", std::process::id()));
         std::fs::create_dir_all(p.parent().unwrap_or(p))?;
         let mut o = std::fs::OpenOptions::new();
@@ -572,26 +572,11 @@ impl Index {
         p
     }
 
-    /// Où se trouve un dossier : lui-même, ou les racines qu'il contient. Vide s'il n'est pas dans l'index.
-    fn place(&self, d: &Path) -> Vec<u32> {
-        self.roots
-            .iter()
-            .enumerate()
-            .filter_map(|(r, root)| {
-                if root.starts_with(d) {
-                    return Some(r as u32);
-                }
-                self.down(r as u32, d.strip_prefix(root).ok()?)
-            })
-            .collect()
-    }
-
-    /// `under` limite la recherche à un dossier. `boost` favorise des chemins (fichiers récents).
+    /// `boost` favorise des chemins (fichiers récents).
     pub fn search(
         &self,
         query: &str,
         kind: Kind,
-        under: Option<&Path>,
         limit: usize,
         boost: &(dyn Fn(&Path) -> i32 + Sync),
     ) -> Vec<Hit> {
@@ -600,11 +585,7 @@ impl Index {
         toks.sort_by_key(|t| std::cmp::Reverse(t.len()));
         toks.dedup();
         toks.truncate(32);
-        let within = under.map(|u| self.place(u));
-        if toks.is_empty()
-            || self.fold_off.is_empty()
-            || within.as_ref().is_some_and(|w| w.is_empty())
-        {
+        if toks.is_empty() || self.fold_off.is_empty() {
             return vec![];
         }
         let find: Vec<_> = toks
@@ -613,14 +594,13 @@ impl Index {
             .collect();
         let (exts, n, roots) = (kind.exts(), self.len(), self.roots.len());
         let chunk = (n / (rayon::current_num_threads() * 4)).max(8192);
-        // Ce que valent les dossiers au-dessus d'une entrée : les termes qu'on y trouve, et s'ils sont sous `under`.
+        // Ce que valent les dossiers au-dessus d'une entrée : les termes qu'on y trouve.
         // Les fichiers d'un même dossier se suivent : on ne remonte qu'une fois pour tous.
-        let above = |mut p: usize| -> (u32, bool) {
-            let (mut has, mut inside) = (0u32, within.is_none());
+        let above = |mut p: usize| -> u32 {
+            let mut has = 0u32;
             loop {
-                inside |= within.as_ref().is_some_and(|w| w.contains(&(p as u32)));
                 if p < roots {
-                    return (has, inside);
+                    return has;
                 }
                 let name = self.fold_name(p);
                 if toks.len() > 1 {
@@ -649,8 +629,8 @@ impl Index {
                     .get(b)
                     .map_or(self.fold.len(), |x| *x as usize);
                 let hay = &self.fold[start..end];
-                let plain = toks.len() == 1 && within.is_none();
-                let mut last = (usize::MAX, (0, true));
+                let plain = toks.len() == 1;
+                let mut last = (usize::MAX, 0);
                 let mut eval = |i: usize, k: usize, at: usize| -> Option<(i32, u32)> {
                     let dir = self.parent[i] & DIR != 0;
                     if (kind == Kind::Files && dir) || (kind == Kind::Dirs && !dir) {
@@ -676,10 +656,7 @@ impl Index {
                         if last.0 != p {
                             last = (p, above(p))
                         }
-                        let (has, inside) = last.1;
-                        if !inside {
-                            return None;
-                        }
+                        let has = last.1;
                         for (j, f) in find.iter().enumerate().skip(k + 1) {
                             s += match f.find(name) {
                                 Some(at) => score_at(name, toks[j], at),
@@ -784,7 +761,7 @@ mod tests {
     fn recherche() {
         let (d, ix) = sample();
         let names = |q: &str, k| {
-            ix.search(q, k, None, 10, &|_| 0)
+            ix.search(q, k, 10, &|_| 0)
                 .into_iter()
                 .map(|h| {
                     h.path
@@ -807,17 +784,6 @@ mod tests {
         assert_eq!(names("impots", Kind::Dirs), ["Impôts"]);
         assert_eq!(names("ete", Kind::Images), ["photos/été.jpg"]);
         assert!(names("absent", Kind::All).is_empty());
-        assert_eq!(
-            ix.search(
-                "facture",
-                Kind::All,
-                Some(&d.join("Impôts/2023")),
-                10,
-                &|_| 0
-            )
-            .len(),
-            1
-        );
     }
     fn all(ix: &Index) -> Vec<PathBuf> {
         let mut v: Vec<_> = (0..ix.len()).map(|i| ix.path(i)).collect();
@@ -844,7 +810,7 @@ mod tests {
         let (new, full) = (ix.refresh(&dirty), Index::build(std::slice::from_ref(&d)));
         assert_eq!((dirty.len(), all(&new)), (3, all(&full)));
         let find = |ix: &Index, q: &str| {
-            ix.search(q, Kind::All, Some(&d), 10, &|_| 0)
+            ix.search(q, Kind::All, 10, &|_| 0)
                 .into_iter()
                 .map(|h| (h.path, h.score))
                 .collect::<Vec<_>>()
@@ -876,7 +842,7 @@ mod tests {
         assert!(v.contains(&d.join("photos/2023")), "{v:?}");
         let ix = ix.refresh(&v.iter().filter_map(|p| ix.locate(p)).collect());
         assert_eq!(
-            ix.search("neuf", Kind::All, None, 5, &|_| 0)[0].path,
+            ix.search("neuf", Kind::All, 5, &|_| 0)[0].path,
             d.join("photos/2023/neuf.txt")
         );
     }

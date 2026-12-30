@@ -164,7 +164,6 @@ pub(crate) struct View {
     cfg: Config,
     st: Status,
     desktop: bool,
-    blur: bool,
     windows: Vec<Win>,
     tray: Vec<Tray>,
     menu: Option<(String, Vec<MenuItem>)>,
@@ -198,7 +197,6 @@ pub(crate) struct View {
     left: Option<(DateTime<Local>, Option<DateTime<Local>>)>, // le dernier verrouillage : début, fin
     caught: Option<(String, Instant)>, // un lien pour le coffre vient d'être copié : son site, et quand
     weather: Option<Weather>,
-    weather_err: Option<String>,
     apps: Arc<Vec<App>>,
     todos: Vec<Todo>,
     events: Vec<Event>, // les siens et ceux des agendas en ligne
@@ -224,11 +222,8 @@ pub(crate) struct View {
     room: Option<f32>, // place de l'encoche entre ses voisins, si elle lui est comptée
     slim: usize,       // boutons effacés faute de place
     effort: Option<[u8; 2]>, // ce que font le processeur et la mémoire, en seizièmes
-    ram: Vec<f32>,
     down: Vec<f32>,
     up: Vec<f32>,
-    gpu: Option<f32>,
-    uptime: u64,
     alert: Option<(&'static str, f32)>,
     front: String, // dernière fenêtre active
 }
@@ -961,7 +956,6 @@ impl Shell {
             v.st = d.status.clone()
         }
         v.desktop = d.desktop;
-        v.blur = d.blur;
         if v.windows != d.windows {
             v.windows = d.windows.clone();
             crate::agents::t3::note(&v.windows)
@@ -1050,7 +1044,6 @@ impl Shell {
         (v.locked, v.left) = (d.locked, d.left);
         v.caught = d.caught.as_ref().map(|c| (c.site.clone(), c.at));
         follow(&mut v.weather, &d.weather);
-        follow(&mut v.weather_err, &d.weather_err);
         v.apps = d.apps.clone();
         follow(&mut v.todos, &d.store.todos);
         // Réunis seulement quand l'un des deux change, pas à chaque image.
@@ -1100,7 +1093,6 @@ impl Shell {
         );
         for (to, q) in [
             (&mut v.cpu, &d.stats.cpu),
-            (&mut v.ram, &d.stats.ram),
             (&mut v.down, &d.stats.down),
             (&mut v.up, &d.stats.up),
         ] {
@@ -1109,7 +1101,7 @@ impl Shell {
                 to.extend(q)
             }
         }
-        (v.gpu, v.uptime, v.effort) = (d.stats.gpu, d.stats.uptime, d.stats.effort);
+        v.effort = d.stats.effort;
         let (mut send, mut key, mut take) = (None, false, vec![]);
         // Un raccourci ou un fichier déposé ne concerne qu'une barre.
         let (files, words, cmds, ask) = if self.lead {
@@ -2295,10 +2287,6 @@ impl Shell {
             )
     }
 
-    // ---------- applications ----------
-
-    // ---------- menu d'une application ----------
-
     // ---------- widgets ----------
     /// Demande sa part à chaque îlot, partage, puis dit à chacun ce qu'il a obtenu.
     fn plan(&mut self, p: &Painter, pill: f32) -> place::Plan {
@@ -2550,8 +2538,7 @@ mod tests {
                         ..Default::default()
                     })
                     .collect();
-                (d.stats.cpu, d.stats.ram, d.stats.down) =
-                    ([0.5].into(), [0.5].into(), [1e6].into());
+                (d.stats.cpu, d.stats.down) = ([0.5].into(), [1e6].into());
                 d.desktop = true;
             }
             let mut sh = Shell::new(&ctx, s);

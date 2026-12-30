@@ -328,10 +328,12 @@ fn tuned(data: &Data, wght: f32, opsz: f32, size: bool) -> FontData {
     };
     f
 }
+/// Les icônes, réduites à celles d'icons.rs. Pour en ajouter une, repartir des fichiers entiers de Phosphor :
+/// `pyftsubset Phosphor.ttf --unicodes=<tous les codes d'icons.rs> --layout-features=liga --no-layout-closure`
+static PH: &[u8] = include_bytes!("../assets/Phosphor.ttf");
+static PHF: &[u8] = include_bytes!("../assets/Phosphor-Fill.ttf");
 /// Tout ce dont l'interface a besoin pour s'écrire : la police, ses chiffres, les icônes et les secours.
 fn compose(cuts: Option<[Data; 3]>) -> FontDefinitions {
-    static PH: &[u8] = include_bytes!("../assets/Phosphor.ttf");
-    static PHF: &[u8] = include_bytes!("../assets/Phosphor-Fill.ttf");
     let inter: Data = (Cow::Borrowed(INTER), 0);
     let mut d = FontDefinitions::empty();
     let mut add = |n: String, f: FontData| {
@@ -497,6 +499,23 @@ mod tests {
         let f = "[Colors]\nfont=Non\n[General]\nfixed=Hack,10\nfont=Noto Sans,10,-1,5\n";
         assert_eq!(kde_font(f).as_deref(), Some("Noto Sans"));
         assert_eq!(kde_font("[General]\nfont=\n"), None);
+    }
+    /// Les polices d'icônes sont réduites : chaque icône nommée doit y être, dans les deux graisses.
+    #[test]
+    fn icones_presentes() {
+        for font in [PH, PHF] {
+            let map = FontRef::new(font).unwrap().charmap();
+            let mut n = 0;
+            for l in include_str!("icons.rs").lines() {
+                let Some((_, x)) = l.split_once("\\u{") else {
+                    continue;
+                };
+                let c = u32::from_str_radix(x.split('}').next().unwrap(), 16).unwrap();
+                assert!(map.map(c).is_some_and(|g| g.to_u32() > 0), "{l}");
+                n += 1
+            }
+            assert!(n > 100)
+        }
     }
     /// Les dix chiffres ont la même largeur et les lignes la même hauteur, quelle que soit la police : rien ne saute à l'essai.
     #[test]

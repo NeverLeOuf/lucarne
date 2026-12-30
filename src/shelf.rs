@@ -620,24 +620,27 @@ fn open(f: &Path) -> Result<Shot, String> {
     Ok(Shot { pixels, icc })
 }
 fn encode(i: &Shot, to: ImageFormat) -> Result<Vec<u8>, String> {
+    pack(&i.pixels, &i.icc, to)
+}
+fn pack(i: &DynamicImage, icc: &Option<Vec<u8>>, to: ImageFormat) -> Result<Vec<u8>, String> {
     let mut b = vec![];
     let bad = |_| "Conversion impossible".to_owned();
     if to == ImageFormat::Png {
         let mut e = PngEncoder::new(&mut b);
-        if let Some(c) = &i.icc {
+        if let Some(c) = icc {
             let _ = e.set_icc_profile(c.clone());
         }
-        i.pixels.write_with_encoder(e).map_err(bad)?;
+        i.write_with_encoder(e).map_err(bad)?;
     } else {
         let mut e = WebPEncoder::new_lossless(&mut b);
-        if let Some(c) = &i.icc {
+        if let Some(c) = icc {
             let _ = e.set_icc_profile(c.clone());
         }
         // Ce format ne connaît que huit bits par couleur.
-        if i.pixels.color().has_alpha() {
-            i.pixels.to_rgba8().write_with_encoder(e)
+        if i.color().has_alpha() {
+            i.to_rgba8().write_with_encoder(e)
         } else {
-            i.pixels.to_rgb8().write_with_encoder(e)
+            i.to_rgb8().write_with_encoder(e)
         }
         .map_err(bad)?;
     }
@@ -663,13 +666,7 @@ fn lighten(f: &Path, max: usize) -> Result<Option<(PathBuf, u64, u64)>, String> 
     let clear = i.pixels.color().has_alpha() && i.pixels.to_rgba8().pixels().any(|p| p.0[3] < 255);
     let make = |x: &DynamicImage, q: u8| {
         if clear {
-            encode(
-                &Shot {
-                    pixels: x.clone(),
-                    icc: i.icc.clone(),
-                },
-                ImageFormat::WebP,
-            )
+            pack(x, &i.icc, ImageFormat::WebP)
         } else {
             jpeg(x, &i.icc, q)
         }

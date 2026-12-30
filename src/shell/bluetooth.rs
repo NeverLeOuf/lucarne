@@ -106,29 +106,13 @@ impl Panel for Bluetooth {
         }
 
         if let Some(bt) = st.bt {
-            let mut row = Rect::from_min_size(pos2(l, y), vec2(w, 44.0));
-            let (resp, h) = tap(ui, &mut row, "bt bascule");
-            rr(&p, row, R_CARD, t.raised.gamma_multiply(0.55 * h));
-            text(
-                &p,
-                pos2(row.left() + 12.0, row.center().y),
-                Align2::LEFT_CENTER,
-                if bt {
-                    "Bluetooth activé"
-                } else {
-                    "Bluetooth désactivé"
-                },
-                semi(13.0),
-                t.text,
-            );
-            let k = fade(ui.ctx(), resp.id.with("on"), bt, 0.16);
-            switch(
-                &p,
-                Rect::from_center_size(pos2(row.right() - 28.0, row.center().y), vec2(42.0, 24.0)),
-                k,
-                &t,
-            );
-            if resp.clicked() {
+            let row = Rect::from_min_size(pos2(l, y), vec2(w, 44.0));
+            let say = if bt {
+                "Bluetooth activé"
+            } else {
+                "Bluetooth désactivé"
+            };
+            if switch_row(ui, row, None, say, bt, &t, "bt bascule") {
                 cx.s.get().status.bt = Some(!bt);
                 cx.s.act(Action::Bluetooth(!bt));
             }
@@ -205,25 +189,9 @@ impl Panel for Bluetooth {
 
         // Option simple : bascule automatique du son sur le casque.
         let follow = cx.v.cfg.headset;
-        let mut hrow = Rect::from_min_size(pos2(l, y), vec2(w, 44.0));
-        let (resp, h) = tap(ui, &mut hrow, "suivre casque");
-        rr(&p, hrow, R_CARD, t.raised.gamma_multiply(0.55 * h));
-        text(
-            &p,
-            pos2(hrow.left() + 12.0, hrow.center().y),
-            Align2::LEFT_CENTER,
-            "Le son suit le casque",
-            semi(13.0),
-            t.text,
-        );
-        let k = fade(ui.ctx(), resp.id.with("on"), follow, 0.16);
-        switch(
-            &p,
-            Rect::from_center_size(pos2(hrow.right() - 28.0, hrow.center().y), vec2(42.0, 24.0)),
-            k,
-            &t,
-        );
-        if resp.clicked() {
+        let row = Rect::from_min_size(pos2(l, y), vec2(w, 44.0));
+        let say = "Le son suit le casque";
+        if switch_row(ui, row, None, say, follow, &t, "suivre casque") {
             cx.s.set(|c| c.headset = !follow);
         }
         y += 56.0;

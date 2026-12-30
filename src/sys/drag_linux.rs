@@ -286,7 +286,7 @@ pub fn read_text(i: &DynamicImage) -> Result<String, String> {
 }
 /// Des fichiers, prêts à coller dans une messagerie ou un dossier.
 pub fn copy_files(v: &[PathBuf]) -> Result<(), String> {
-    if super::desk::clip_set(v, false) {
+    if super::desk::clip_set(v) {
         return Ok(());
     }
     super::linux::x_clip(|c| c.set().file_list(v))

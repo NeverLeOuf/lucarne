@@ -721,11 +721,9 @@ fn moves() -> Vec<(String, String, String)> {
 /// tout panneau du bas resté réduit à 1 px en autohide (ex. si plasmashell a réattribué les IDs).
 fn restore_js(sv: Option<&Saved>) -> String {
     let mut js = String::new();
-    let mut known_ids = Vec::new();
     let word = |h: &str| !h.is_empty() && h.chars().all(|c| c.is_ascii_alphanumeric());
     if let Some(sv) = sv {
         for (id, m, a, off, min, max) in &sv.shapes {
-            known_ids.push(*id);
             if word(m) && word(a) {
                 js += &format!(
                     "(function(){{ const p = panelById({id}); if (p) {{ p.minimumLength = {min}; p.maximumLength = {max}; p.alignment = '{a}'; p.offset = {off}; p.lengthMode = '{m}'; }} }})();"
@@ -733,9 +731,6 @@ fn restore_js(sv: Option<&Saved>) -> String {
             }
         }
         for (id, h) in &sv.panels {
-            if !known_ids.contains(id) {
-                known_ids.push(*id);
-            }
             if word(h) {
                 js += &format!(
                     "(function(){{ const p = panelById({id}); if (p) p.hiding = '{h}'; }})();"

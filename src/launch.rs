@@ -46,20 +46,9 @@ pub static LINKS: [Link; 9] = [
     ),
     link("amz", "Amazon", "https://www.amazon.fr/s?k={q}"),
 ];
-pub fn encode(s: &str) -> String {
-    s.bytes()
-        .map(|b| {
-            if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) {
-                (b as char).to_string()
-            } else {
-                format!("%{b:02X}")
-            }
-        })
-        .collect()
-}
 impl Link {
     pub fn to(&self, q: &str) -> String {
-        self.url.replace("{q}", &encode(q.trim()))
+        self.url.replace("{q}", &crate::caldav::percent(q.trim()))
     }
 }
 

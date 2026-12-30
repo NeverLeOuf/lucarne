@@ -64,20 +64,16 @@ pub fn ask(
 }
 /// Fait choisir un fichier. Rien : renoncé.
 pub fn pick_file(title: &str) -> Result<Option<PathBuf>, String> {
-    choose("OpenFile", title, &[])
+    choose(title, &[])
 }
 /// Fait choisir un dossier.
 pub fn pick_dir(title: &str) -> Result<Option<PathBuf>, String> {
-    choose("OpenFile", title, &[("directory", true.into())])
+    choose(title, &[("directory", true.into())])
 }
-fn choose(
-    method: &str,
-    title: &str,
-    more: &[(&'static str, Value)],
-) -> Result<Option<PathBuf>, String> {
+fn choose(title: &str, more: &[(&'static str, Value)]) -> Result<Option<PathBuf>, String> {
     let r = ask(
         "org.freedesktop.portal.FileChooser",
-        method,
+        "OpenFile",
         Some(title),
         more,
     )?;

@@ -65,36 +65,17 @@ impl Panel for BarMenu {
 
         // Bascule « Toujours visible » (fixe sauf plein écran) <-> « Masquage auto ».
         let fixed = cx.v.cfg.mode == Show::Fixed && cx.v.cfg.pill_mode == Show::Fixed;
-        let mut vis_row = Rect::from_min_size(pos2(l, y), vec2(w, 40.0));
-        let (r_vis, h_vis) = tap(ui, &mut vis_row, "menu-toujours");
-        rr(&p, vis_row, R_CTRL, t.raised.gamma_multiply(0.7 * h_vis));
-        text(
-            &p,
-            pos2(vis_row.left() + 18.0, vis_row.center().y),
-            Align2::CENTER_CENTER,
-            if fixed { ic::EYE } else { ic::EYE_SLASH },
-            icon(18.0),
-            if fixed { t.accent } else { t.dim },
-        );
-        text(
-            &p,
-            pos2(vis_row.left() + 38.0, vis_row.center().y),
-            Align2::LEFT_CENTER,
+        let row = Rect::from_min_size(pos2(l, y), vec2(w, 40.0));
+        let eye = if fixed { ic::EYE } else { ic::EYE_SLASH };
+        if switch_row(
+            ui,
+            row,
+            Some(eye),
             "Toujours visible",
-            semi(13.0),
-            t.text,
-        );
-        let k_vis = fade(ui.ctx(), r_vis.id.with("on"), fixed, 0.16);
-        switch(
-            &p,
-            Rect::from_center_size(
-                pos2(vis_row.right() - 24.0, vis_row.center().y),
-                vec2(38.0, 22.0),
-            ),
-            k_vis,
+            fixed,
             &t,
-        );
-        if r_vis.clicked() {
+            "menu-toujours",
+        ) {
             let next = if fixed { Show::Dodge } else { Show::Fixed };
             cx.s.set(|c| {
                 (c.mode, c.pill_mode) = (next, next);
@@ -104,36 +85,9 @@ impl Panel for BarMenu {
 
         // Mode discret (Zen) : tout cacher jusqu'au retour au bord.
         let zen = cx.v.zen;
-        let mut zen_row = Rect::from_min_size(pos2(l, y), vec2(w, 40.0));
-        let (r_zen, h_zen) = tap(ui, &mut zen_row, "menu-zen");
-        rr(&p, zen_row, R_CTRL, t.raised.gamma_multiply(0.7 * h_zen));
-        text(
-            &p,
-            pos2(zen_row.left() + 18.0, zen_row.center().y),
-            Align2::CENTER_CENTER,
-            ic::MOON_STARS,
-            icon(18.0),
-            if zen { t.accent } else { t.dim },
-        );
-        text(
-            &p,
-            pos2(zen_row.left() + 38.0, zen_row.center().y),
-            Align2::LEFT_CENTER,
-            "Masquer tout (Zen)",
-            semi(13.0),
-            t.text,
-        );
-        let k_zen = fade(ui.ctx(), r_zen.id.with("on"), zen, 0.16);
-        switch(
-            &p,
-            Rect::from_center_size(
-                pos2(zen_row.right() - 24.0, zen_row.center().y),
-                vec2(38.0, 22.0),
-            ),
-            k_zen,
-            &t,
-        );
-        if r_zen.clicked() {
+        let row = Rect::from_min_size(pos2(l, y), vec2(w, 40.0));
+        let moon = Some(ic::MOON_STARS);
+        if switch_row(ui, row, moon, "Masquer tout (Zen)", zen, &t, "menu-zen") {
             cx.s.hush(!zen);
             cx.go(Open::None);
         }

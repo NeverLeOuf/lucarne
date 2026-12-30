@@ -227,15 +227,6 @@ fn mark_functions(size: usize, align: &[usize]) -> (Vec<bool>, Vec<bool>) {
         set(8, size as isize - 1 - i, false);
     }
     set(8, size as isize - 8, true);
-    // Zones réservées à la version (v7+)
-    if size >= 45 {
-        for i in 0..6 {
-            for j in 0..3 {
-                set(size as isize - 11 + j, i, false);
-                set(i, size as isize - 11 + j, false);
-            }
-        }
-    }
     (dark, func)
 }
 
