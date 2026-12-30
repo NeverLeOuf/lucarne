@@ -71,6 +71,10 @@ Start-Sleep 3
 & "$PSScriptRoot\essai-depot.ps1" "$dir\lucarne.exe"
 & "$PSScriptRoot\essai-main.ps1" "$dir\lucarne.exe"
 & "$PSScriptRoot\essai-pin.ps1" "$dir\lucarne.exe"
+# La barre tient encore opengl32.dll : Windows refuse de le retirer tant qu'elle tourne.
+$null = Run "$dir\lucarne.exe" 'quit'
+for ($i = 0; $i -lt 20 -and (Bar).Count; $i++) { Start-Sleep -Milliseconds 250 }
+Check 'la barre s''arrête avant le retrait des DLL d''essai' (-not (Bar).Count)
 $dlls | ForEach-Object { Remove-Item "$dir\$_" }
 
 # L'installateur attend une copie de lui-même : on patiente jusqu'à la disparition du dossier.
