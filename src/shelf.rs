@@ -703,14 +703,17 @@ fn lighten(f: &Path, max: usize) -> Result<Option<(PathBuf, u64, u64)>, String> 
     )))
 }
 /// Écrit à côté de l'original, sans jamais rien remplacer ; dans les téléchargements si ce dossier est en lecture seule.
+/// Une capture seulement copiée vit en mémoire vive et s'effacerait : sa retouche rejoint les images.
 fn write(near: &Path, tail: &str, ext: &str, b: &[u8]) -> Result<PathBuf, String> {
-    let stem = near
-        .file_stem()
-        .unwrap_or_default()
-        .to_string_lossy()
-        .into_owned()
-        + tail;
-    [near.parent().map(Path::to_owned), Some(downloads())]
+    let (stem, dir) = if crate::grab::copied(near) {
+        let at = chrono::Local::now().format("Capture du %Y-%m-%d à %Hh%M");
+        (at.to_string(), dirs::picture_dir().filter(|d| d.is_dir()))
+    } else {
+        let stem = near.file_stem().unwrap_or_default().to_string_lossy();
+        (stem.into_owned(), near.parent().map(Path::to_owned))
+    };
+    let stem = stem + tail;
+    [dir, Some(downloads())]
         .into_iter()
         .flatten()
         .find_map(|d| fresh(&d, &stem, ext, b))

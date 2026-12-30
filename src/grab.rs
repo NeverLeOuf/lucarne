@@ -1,4 +1,5 @@
-//! Le téléchargement dans la main : un fichier qui finit d'arriver se propose dans l'encoche, à glisser, ouvrir ou extraire.
+//! Dans ta main : ce qui finit d'arriver (téléchargement, vidéo ou son exporté, capture) se propose dans l'encoche, à glisser,
+//! ouvrir, extraire ou retoucher.
 //! Le système prévient ; rien ne tourne entre deux fichiers.
 use crate::{services::spawn, state::*};
 use std::{
@@ -13,6 +14,7 @@ use std::{
 pub enum Do {
     Open,
     Extract,
+    Edit, // une capture : cacher un nom, alléger, avant de l'envoyer
     Show, // un programme ne se lance pas d'un clic distrait ; plusieurs fichiers se voient ensemble
 }
 #[derive(Clone, Debug, PartialEq)]
@@ -27,6 +29,7 @@ pub struct Got {
 impl Got {
     pub fn name(&self) -> String {
         match &self.files[..] {
+            [f] if copied(f) => "Capture d'écran".into(),
             [f] => short(&f.file_name().unwrap_or_default().to_string_lossy(), 30),
             v => format!("{} fichiers", v.len()),
         }
@@ -59,7 +62,8 @@ fn low(p: &Path) -> String {
 }
 /// Le nom provisoire d'un navigateur pendant qu'il télécharge.
 fn partial(name: &str) -> bool {
-    let n = name.to_lowercase();
+    // Windows donne le chemin depuis le dossier suivi.
+    let n = name.rsplit('\\').next().unwrap_or(name).to_lowercase();
     [
         ".crdownload",
         ".part",
@@ -115,9 +119,94 @@ fn program(p: &Path) -> bool {
 }
 fn best(v: &[PathBuf]) -> Do {
     match v {
+        [f] if capture(f) => Do::Edit,
         [f] if archive(f) => Do::Extract,
         [f] if !program(f) => Do::Open,
         _ => Do::Show,
+    }
+}
+
+/// Une capture seulement copiée : elle attend en mémoire vive, sous un nom qui ne dit rien à personne.
+pub fn copied(p: &Path) -> bool {
+    low(p).starts_with("clip-") && p.parent() == Some(&session())
+}
+/// Ce qui ne vaut que pour cette session : en mémoire vive, vidé à la fermeture.
+pub fn session() -> PathBuf {
+    dirs::runtime_dir()
+        .unwrap_or_else(std::env::temp_dir)
+        .join("lucarne")
+}
+fn capture(p: &Path) -> bool {
+    let is = |s: &str| {
+        ["screenshot", "capture d", "captures d"]
+            .iter()
+            .any(|w| s.contains(w))
+    };
+    crate::shelf::picture(p)
+        && (copied(p) || is(&low(p)) || p.parent().is_some_and(|d| is(&low(d))))
+}
+fn film(p: &Path) -> bool {
+    [".mp4", ".mkv", ".mov", ".webm", ".avi", ".m4v"]
+        .iter()
+        .any(|e| low(p).ends_with(e))
+}
+/// Ce qu'une personne crée : le reste d'un dossier de projet (réglages, sauvegardes) ne regarde qu'elle.
+fn made(p: &Path) -> bool {
+    film(p)
+        || [
+            ".gif", ".png", ".jpg", ".jpeg", ".webp", ".avif", ".tif", ".tiff", ".svg", ".pdf",
+            ".wav", ".flac", ".mp3", ".ogg", ".opus", ".m4a", ".aiff",
+        ]
+        .iter()
+        .any(|e| low(p).ends_with(e))
+}
+/// Copié d'ailleurs, un fichier garde sa date ; exporté, il vient d'être écrit.
+fn now(p: &Path) -> bool {
+    let age = p.metadata().and_then(|m| m.modified()).map(|t| t.elapsed());
+    // Une horloge remise à l'heure peut le dater de demain.
+    age.is_ok_and(|a| a.map_or(true, |a| a < Duration::from_secs(60)))
+}
+/// Le numéro d'une image dans une suite : « plan_0042.png ». Un rendu 3D en pose une par minute pendant des heures.
+fn frame(p: &Path) -> Option<(PathBuf, u64)> {
+    let n = p.file_stem()?.to_str()?;
+    let k = n.trim_end_matches(|c: char| c.is_ascii_digit());
+    let d = &n[k.len()..];
+    (4..=8)
+        .contains(&d.len())
+        .then(|| Some((p.with_file_name(k), d.parse().ok()?)))?
+}
+/// Ce qu'on garde de ce qui vient de finir, hors des téléchargements : la première image d'une suite, jamais les suivantes.
+fn worth(v: Vec<PathBuf>, last: &mut Option<(PathBuf, u64)>) -> Vec<PathBuf> {
+    v.into_iter()
+        .filter(|p| {
+            if !made(p) || !now(p) {
+                return false;
+            }
+            // Deux captures prises à une seconde d'écart se suivent aussi, mais on les a voulues toutes les deux.
+            let Some(f) = frame(p).filter(|_| !capture(p)) else {
+                return true;
+            };
+            let follows = last
+                .as_ref()
+                .is_some_and(|l| l.0 == f.0 && f.1 == l.1.wrapping_add(1));
+            *last = Some(f);
+            !follows
+        })
+        .collect()
+}
+/// Une capture vient d'être copiée, par un outil de capture et pas depuis une page.
+#[cfg(target_os = "linux")]
+pub fn captured(s: &S, p: PathBuf) {
+    // Enregistrée aussi dans un dossier, elle s'annonce par là.
+    std::thread::sleep(Duration::from_millis(600));
+    let twin = s.get().got.as_ref().is_some_and(|g| {
+        // Une capture déjà copiée juste avant n'est pas celle-ci.
+        g.act == Do::Edit
+            && g.at.elapsed() < Duration::from_secs(2)
+            && !g.files.iter().any(|f| copied(f))
+    });
+    if !twin {
+        landed(s, vec![p])
     }
 }
 
@@ -149,7 +238,11 @@ fn landed(s: &S, v: Vec<PathBuf>) {
         let n = turn();
         if let Some(g) = old.filter(|g| !g.dir && !g.busy && g.at.elapsed() < TOGETHER) {
             let mut all = g.files.clone();
-            all.retain(|f| !v.contains(f));
+            // OBS récrit son .mkv en .mp4 : c'est le même film. Et une capture copiée chasse la précédente.
+            let same = |a: &Path, b: &Path| {
+                film(a) && film(b) && a.with_extension("") == b.with_extension("")
+            };
+            all.retain(|f| !copied(f) && !v.iter().any(|x| x == f || copied(x) || same(f, x)));
             all.append(&mut v);
             v = all
         }
@@ -164,14 +257,18 @@ fn landed(s: &S, v: Vec<PathBuf>) {
         true
     })
 }
-/// Supprimé ou rangé ailleurs : l'encoche ne tend pas un fichier qui n'est plus là.
+/// Supprimé ou rangé ailleurs, lui ou son dossier : l'encoche ne tend pas un fichier qui n'est plus là.
 fn gone(s: &S, p: &Path) {
     s.update(|d| {
-        let Some(g) = d.got.as_mut().filter(|g| g.files.iter().any(|f| f == p)) else {
+        let Some(g) = d
+            .got
+            .as_mut()
+            .filter(|g| g.files.iter().any(|f| f.starts_with(p)))
+        else {
             return false;
         };
         let mut v = g.files.clone();
-        v.retain(|f| f != p);
+        v.retain(|f| !f.starts_with(p));
         if v.is_empty() {
             d.got = None
         } else {
@@ -181,18 +278,46 @@ fn gone(s: &S, p: &Path) {
         true
     })
 }
-/// Le dossier des téléchargements. Rien si c'est tout le dossier personnel : le moindre fichier y passerait.
-fn place() -> Option<PathBuf> {
-    dirs::download_dir().filter(|d| Some(d) != dirs::home_dir().as_ref() && d.is_dir())
+/// Les dossiers suivis, et jusqu'à quelle profondeur. Jamais tout le dossier personnel : le moindre fichier y passerait.
+fn places() -> Vec<(PathBuf, u8)> {
+    let home = dirs::home_dir();
+    [
+        (dirs::download_dir(), 0),
+        (dirs::video_dir(), 2),
+        (dirs::picture_dir(), 2),
+        (dirs::audio_dir(), 2),
+    ]
+    .into_iter()
+    .filter_map(|(d, n)| Some((d?, n)))
+    .filter(|(d, _)| Some(d) != home.as_ref())
+    .collect()
 }
 pub fn run(s: &S) {
+    let last = Mutex::new(None);
+    let done = |v: Vec<PathBuf>| {
+        let down = dirs::download_dir();
+        let (mut a, b): (Vec<_>, Vec<_>) =
+            v.into_iter().partition(|p| p.parent() == down.as_deref());
+        a.extend(worth(
+            b,
+            &mut last.lock().unwrap_or_else(|e| e.into_inner()),
+        ));
+        landed(s, a)
+    };
     // Dossier déplacé, effacé ou sur un disque débranché : il est repris à son retour.
     loop {
-        if let Some(d) = place() {
-            follow(&d, |v| landed(s, v), |p| gone(s, &p));
-        }
-        std::thread::sleep(std::time::Duration::from_secs(300))
+        let t = Instant::now();
+        follow(&places(), &done, &|p| gone(s, &p));
+        std::thread::sleep(again(t))
     }
+}
+/// Un dossier suivi depuis un moment vient de partir : les autres se reprennent aussitôt. Introuvables, ils peuvent attendre.
+fn again(since: Instant) -> Duration {
+    Duration::from_secs(if since.elapsed() > Duration::from_secs(5) {
+        2
+    } else {
+        300
+    })
 }
 
 /// Un changement dans le dossier, tel que le système le dit.
@@ -238,20 +363,38 @@ impl Judge {
     }
 }
 
+/// Un dossier suivi, avec ce qu'il lui reste de profondeur.
 #[cfg(target_os = "linux")]
-fn follow(dir: &Path, f: impl Fn(Vec<PathBuf>), gone: impl Fn(PathBuf)) {
-    use std::os::{
-        fd::{AsRawFd, FromRawFd, OwnedFd},
-        unix::ffi::OsStrExt,
-    };
-    let raw = unsafe { libc::inotify_init1(libc::IN_CLOEXEC | libc::IN_NONBLOCK) };
+struct Spot {
+    dir: PathBuf,
+    deep: u8,
+    root: bool,
+    judge: Judge,
+}
+/// Dossiers de travail d'un logiciel : ce qui s'y écrit ne se montre pas.
+fn backstage(name: &str) -> bool {
+    let n = name.to_lowercase();
+    n.starts_with('.')
+        || [
+            "cache", "proxy", "proxies", "preview", "backup", "autosave", "thumb",
+        ]
+        .iter()
+        .any(|w| n.contains(w))
+}
+#[cfg(target_os = "linux")]
+fn watch(
+    fd: i32,
+    spots: &mut std::collections::HashMap<i32, Spot>,
+    dir: PathBuf,
+    deep: u8,
+    root: bool,
+) {
+    use std::os::unix::ffi::OsStrExt;
+    // Une grande photothèque ne remplit pas la mémoire du noyau.
+    const MOST: usize = 256;
     let Ok(c) = std::ffi::CString::new(dir.as_os_str().as_bytes()) else {
         return;
     };
-    if raw < 0 {
-        return;
-    }
-    let fd = unsafe { OwnedFd::from_raw_fd(raw) };
     let mask = libc::IN_CREATE
         | libc::IN_CLOSE_WRITE
         | libc::IN_MOVE
@@ -259,12 +402,66 @@ fn follow(dir: &Path, f: impl Fn(Vec<PathBuf>), gone: impl Fn(PathBuf)) {
         | libc::IN_DELETE_SELF
         | libc::IN_MOVE_SELF
         | libc::IN_ONLYDIR;
-    if unsafe { libc::inotify_add_watch(raw, c.as_ptr(), mask) } < 0 {
+    if spots.len() >= MOST {
         return;
     }
-    let mut j = Judge::default();
+    let w = unsafe { libc::inotify_add_watch(fd, c.as_ptr(), mask) };
+    // Deux réglages du bureau peuvent mener au même dossier.
+    if w < 0 || spots.contains_key(&w) {
+        return;
+    }
+    if deep > 0 {
+        let mut v: Vec<_> = std::fs::read_dir(&dir)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
+            .filter(|e| !backstage(&e.file_name().to_string_lossy()))
+            .map(|e| (e.metadata().and_then(|m| m.modified()).ok(), e.path()))
+            .collect();
+        v.sort_by(|a, b| b.cmp(a)); // les plus récents d'abord, s'il n'y a pas de place pour tous
+        spots.insert(
+            w,
+            Spot {
+                dir,
+                deep,
+                root,
+                judge: Judge::default(),
+            },
+        );
+        for (_, d) in v {
+            watch(fd, spots, d, deep - 1, false)
+        }
+    } else {
+        spots.insert(
+            w,
+            Spot {
+                dir,
+                deep,
+                root,
+                judge: Judge::default(),
+            },
+        );
+    }
+}
+/// Rend la main quand un des dossiers demandés s'en va.
+#[cfg(target_os = "linux")]
+fn follow(dirs: &[(PathBuf, u8)], f: &dyn Fn(Vec<PathBuf>), gone: &dyn Fn(PathBuf)) {
+    use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+    let raw = unsafe { libc::inotify_init1(libc::IN_CLOEXEC | libc::IN_NONBLOCK) };
+    if raw < 0 {
+        return;
+    }
+    let fd = unsafe { OwnedFd::from_raw_fd(raw) };
+    let mut spots = std::collections::HashMap::<i32, Spot>::new();
+    for (d, deep) in dirs {
+        watch(raw, &mut spots, d.clone(), *deep, true)
+    }
+    if spots.is_empty() {
+        return;
+    }
     let mut ready: Vec<PathBuf> = vec![];
-    let mut from: Vec<(u32, String)> = vec![]; // départs dont on attend l'arrivée
+    let mut from: Vec<(u32, i32, String)> = vec![]; // départs dont on attend l'arrivée
     // Aligné comme l'attend le noyau.
     let mut buf = [0u64; 1024];
     loop {
@@ -291,20 +488,50 @@ fn follow(dir: &Path, f: impl Fn(Vec<PathBuf>), gone: impl Fn(PathBuf)) {
         let mut i = 0;
         while let Some(h) = b.get(i..i + HEAD) {
             let int = |k: usize| u32::from_ne_bytes([h[k], h[k + 1], h[k + 2], h[k + 3]]);
-            let (mask, cookie, len) = (int(4), int(8), int(12) as usize);
+            let (wd, mask, cookie, len) = (int(0) as i32, int(4), int(8), int(12) as usize);
             let name = b.get(i + HEAD..i + HEAD + len).unwrap_or_default();
             let name = name.split(|c| *c == 0).next().unwrap_or_default();
             let name = String::from_utf8_lossy(name).into_owned();
             i += HEAD + len;
-            // Le dossier lui-même est parti.
+            let Some(at) = spots.get_mut(&wd) else {
+                continue;
+            };
+            // Le dossier lui-même est parti. Un dossier de projet s'oublie ; un des principaux se cherche de nouveau.
             if mask & (libc::IN_DELETE_SELF | libc::IN_MOVE_SELF | libc::IN_IGNORED) != 0 {
-                return;
+                if at.root {
+                    return;
+                }
+                spots.remove(&wd);
+                unsafe { libc::inotify_rm_watch(raw, wd) };
+                continue;
             }
-            if mask & libc::IN_ISDIR != 0 || name.is_empty() {
+            if name.is_empty() {
+                continue;
+            }
+            if mask & libc::IN_ISDIR != 0 {
+                let (x, left) = (at.dir.join(&name), at.deep);
+                let calls = !backstage(&name);
+                // Renommé, il garde son numéro chez le noyau : l'oublier avec ses sous-dossiers avant de le reprendre
+                // sous son nouveau nom.
+                if mask & (libc::IN_MOVED_FROM | libc::IN_DELETE) != 0 {
+                    spots.retain(|wd, s| {
+                        let keep = s.root || !s.dir.starts_with(&x);
+                        if !keep {
+                            unsafe { libc::inotify_rm_watch(raw, *wd) };
+                        }
+                        keep
+                    });
+                    ready.retain(|p| !p.starts_with(&x));
+                    gone(x);
+                    continue;
+                }
+                if mask & (libc::IN_CREATE | libc::IN_MOVED_TO) != 0 && left > 0 && calls {
+                    watch(raw, &mut spots, x, left - 1, false)
+                }
                 continue;
             }
             let e = if mask & libc::IN_MOVED_FROM != 0 {
-                from.push((cookie, name.clone()));
+                from.push((cookie, wd, name.clone()));
                 if from.len() > 64 {
                     from.remove(0);
                 }
@@ -312,10 +539,10 @@ fn follow(dir: &Path, f: impl Fn(Vec<PathBuf>), gone: impl Fn(PathBuf)) {
             } else if mask & libc::IN_MOVED_TO != 0 {
                 match from
                     .iter()
-                    .position(|f| f.0 == cookie)
+                    .position(|f| (f.0, f.1) == (cookie, wd))
                     .map(|k| from.remove(k))
                 {
-                    Some((_, a)) => Ev::Renamed(a, name),
+                    Some((_, _, a)) => Ev::Renamed(a, name),
                     None => continue, // rangé ici à la main
                 }
             } else if mask & libc::IN_DELETE != 0 {
@@ -326,41 +553,103 @@ fn follow(dir: &Path, f: impl Fn(Vec<PathBuf>), gone: impl Fn(PathBuf)) {
                 Ev::Written(name)
             };
             if let Ev::Gone(n) | Ev::Renamed(n, _) = &e {
-                let x = dir.join(n);
+                let x = at.dir.join(n);
                 ready.retain(|p| *p != x);
                 gone(x)
             }
-            if let Some(x) = j.see(e).map(|n| dir.join(n)) {
+            if let Some(x) = at.judge.see(e).map(|n| at.dir.join(n)) {
                 ready.retain(|p| *p != x);
                 ready.push(x)
             }
         }
     }
 }
+/// Un fil par dossier : Windows n'en surveille qu'un à la fois. Chacun reprend le sien quand il revient.
 #[cfg(windows)]
-fn follow(dir: &Path, f: impl Fn(Vec<PathBuf>), gone: impl Fn(PathBuf)) {
+fn follow(
+    dirs: &[(PathBuf, u8)],
+    f: &(dyn Fn(Vec<PathBuf>) + Sync),
+    gone: &(dyn Fn(PathBuf) + Sync),
+) {
+    std::thread::scope(|t| {
+        for (d, deep) in dirs {
+            t.spawn(move || {
+                loop {
+                    let t = Instant::now();
+                    let _ = crate::guard::catch(|| one(d, *deep, f, gone));
+                    std::thread::sleep(again(t))
+                }
+            });
+        }
+    })
+}
+/// Assez près du dossier suivi, et pas dans les coulisses d'un logiciel. `name` : son chemin depuis ce dossier.
+#[cfg(any(windows, test))]
+fn fits(name: &str, deep: u8) -> bool {
+    let mut v = name.split('\\');
+    v.next_back();
+    let mut n = 0;
+    v.all(|d| {
+        n += 1;
+        n <= deep && !backstage(d)
+    })
+}
+#[cfg(windows)]
+fn one(dir: &Path, deep: u8, f: &dyn Fn(Vec<PathBuf>), gone: &dyn Fn(PathBuf)) {
     let mut j = Judge::default();
     let mut old = String::new();
-    crate::sys::names(dir, |v| {
+    let mut open: Vec<PathBuf> = vec![]; // apparus, encore en écriture
+    crate::sys::names(dir, deep > 0, |v| {
         let mut ready = vec![];
+        // Trop de changements d'un coup, Windows en a perdu : ce qu'on attendait est peut-être fini.
+        let mut look = v.is_empty();
         for (what, name) in v {
-            // Windows ne dit pas quand une écriture finit : seul le nom définitif d'un navigateur le montre.
             let e = match what {
                 4 => {
                     old = name;
                     continue;
                 }
-                5 => Ev::Renamed(std::mem::take(&mut old), name),
+                5 if fits(&name, deep) => Ev::Renamed(std::mem::take(&mut old), name),
+                5 => Ev::Gone(std::mem::take(&mut old)),
                 2 => Ev::Gone(name),
+                1 if deep > 0 && fits(&name, deep) => {
+                    let p = dir.join(name);
+                    if made(&p) && !open.contains(&p) {
+                        open.push(p);
+                        let k = open.len().saturating_sub(64);
+                        open.drain(..k);
+                        look = true
+                    }
+                    continue;
+                }
+                3 => {
+                    look |= !open.is_empty() && open.contains(&dir.join(name));
+                    continue;
+                }
                 _ => continue,
             };
             if let Ev::Gone(n) | Ev::Renamed(n, _) = &e {
-                gone(dir.join(n))
+                let x = dir.join(n);
+                open.retain(|p| !p.starts_with(&x));
+                gone(x)
             }
             ready.extend(j.see(e).map(|n| dir.join(n)))
         }
-        if !ready.is_empty() {
+        if !ready.is_empty() || look && !open.is_empty() {
             std::thread::sleep(Duration::from_millis(400));
+            // Windows ne dit pas quand une écriture finit : tant qu'un logiciel tient le fichier, on ne peut pas l'ouvrir seul.
+            // Il annonce un dernier changement en le lâchant, et on revient ici.
+            open.retain(|p| {
+                use std::os::windows::fs::OpenOptionsExt;
+                const TAKEN: i32 = 32; // ERROR_SHARING_VIOLATION
+                match std::fs::OpenOptions::new().read(true).share_mode(1).open(p) {
+                    Ok(_) => ready.push(p.clone()),
+                    Err(e) => return e.raw_os_error() == Some(TAKEN),
+                }
+                false
+            });
+        }
+        if !ready.is_empty() {
             f(ready)
         }
     })
@@ -600,6 +889,82 @@ mod tests {
         assert_eq!(stem(Path::new("/d/src.tar.gz")), "src");
         assert_eq!(stem(Path::new("/d/.zip")), "Archive");
     }
+    /// Un export se propose ; un vieux fichier recopié, un projet ou la suite d'un rendu image par image, non.
+    #[test]
+    fn ce_qui_vaut_la_peine() {
+        let d = std::env::temp_dir().join(format!("lucarne-main-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let new = |n: &str| {
+            std::fs::write(d.join(n), "abc").unwrap();
+            d.join(n)
+        };
+        let mut last = None;
+        let mut on = |v: &[&str]| -> Vec<String> {
+            let v = v.iter().map(|n| new(n)).collect();
+            worth(v, &mut last).iter().map(|p| low(p)).collect()
+        };
+        assert_eq!(
+            on(&["film.mp4", "film.kdenlive", "voix.wav"]),
+            ["film.mp4", "voix.wav"]
+        );
+        assert_eq!(on(&["plan_0001.png", "plan_0002.png"]), ["plan_0001.png"]);
+        assert!(on(&["plan_0003.png"]).is_empty());
+        assert_eq!(on(&["photo-12.png", "photo-13.png"]).len(), 2);
+        let shots = [
+            "Screenshot_20261230_120001.png",
+            "Screenshot_20261230_120002.png",
+        ];
+        assert_eq!(on(&shots).len(), 2, "deux captures à une seconde");
+        let old = new("vacances.mp4");
+        let t = std::time::SystemTime::now() - Duration::from_secs(86_400);
+        std::fs::File::options()
+            .write(true)
+            .open(&old)
+            .unwrap()
+            .set_modified(t)
+            .unwrap();
+        assert!(worth(vec![old], &mut None).is_empty());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+    /// L'enregistrement qu'OBS récrit reste un seul film ; une capture se retouche, la dernière seulement.
+    #[test]
+    fn le_meme_film() {
+        let d = std::env::temp_dir().join(format!("lucarne-obs-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let s = Shared::demo();
+        let put = |n: &str| {
+            std::fs::write(d.join(n), "abc").unwrap();
+            landed(&s, vec![d.join(n)]);
+            let g = s.get().got.clone().unwrap();
+            (g.files.len(), g.act, g.name())
+        };
+        put("prise.mkv");
+        assert_eq!(put("prise.mp4"), (1, Do::Open, "prise.mp4".into()));
+        assert_eq!(put("autre.mp4").0, 2);
+        assert_eq!(put("clip-intro.mp4").2, "3 fichiers", "un vrai fichier");
+        std::fs::create_dir_all(session()).unwrap();
+        let mem = |n: &str| {
+            let p = session().join(format!("clip-{n}-{}.png", std::process::id()));
+            std::fs::write(&p, "abc").unwrap();
+            landed(&s, vec![p.clone()]);
+            let _ = std::fs::remove_file(p);
+            let g = s.get().got.clone().unwrap();
+            (g.files.len(), g.act, g.name())
+        };
+        assert_eq!(mem("a1"), (1, Do::Edit, "Capture d'écran".into()));
+        assert_eq!(mem("b2").0, 1);
+        assert_eq!(best(&["/i/Captures d'écran/x.png".into()]), Do::Edit);
+        assert_eq!(best(&["/i/Screenshot_1.jpg".into()]), Do::Edit);
+        assert_eq!(best(&["/i/affiche.png".into()]), Do::Open);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+    /// Windows donne des chemins : ni trop loin, ni dans les coulisses, mais un film peut s'appeler « preview ».
+    #[test]
+    fn a_portee() {
+        assert!(fits("preview.mp4", 0) && fits(r"Projet\Rendu\a.mp4", 2));
+        assert!(!fits(r"a\b\c\d.mp4", 2) && !fits(r"CacheClip\a.mp4", 2));
+        assert!(partial(r"Projet\.com.google.Chrome.x") && !partial(r"a.part\film.mp4"));
+    }
     /// Supprimé, il n'est plus proposé ; les autres restent.
     #[test]
     fn disparu() {
@@ -621,11 +986,11 @@ mod tests {
         let at = d.clone();
         std::thread::spawn(move || {
             follow(
-                &at,
-                |v| {
+                &[(at, 2)],
+                &|v| {
                     let _ = tx.send(v);
                 },
-                |_| {},
+                &|_| {},
             )
         });
         std::thread::sleep(Duration::from_millis(100));
@@ -635,6 +1000,26 @@ mod tests {
             rx.recv_timeout(Duration::from_secs(5)).ok(),
             Some(vec![d.join("x.txt")])
         );
+        // Un dossier de projet créé après coup est suivi ; les coulisses d'un logiciel, non.
+        for x in ["projet", "projet/rendu", "CacheClip"] {
+            std::fs::create_dir(d.join(x)).unwrap();
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        std::fs::write(d.join("CacheClip/a.mov"), "abc").unwrap();
+        std::fs::write(d.join("projet/rendu/film.mp4"), "abc").unwrap();
+        assert_eq!(
+            rx.recv_timeout(Duration::from_secs(5)).ok(),
+            Some(vec![d.join("projet/rendu/film.mp4")])
+        );
+        // Renommé, il reste suivi avec ses sous-dossiers, sous son nouveau nom.
+        std::fs::rename(d.join("projet"), d.join("clip")).unwrap();
+        std::thread::sleep(Duration::from_millis(100));
+        std::fs::write(d.join("clip/rendu/fin.mp4"), "abc").unwrap();
+        assert_eq!(
+            rx.recv_timeout(Duration::from_secs(5)).ok(),
+            Some(vec![d.join("clip/rendu/fin.mp4")])
+        );
+        std::fs::remove_dir_all(d.join("clip")).unwrap();
         if Command::new("tar").arg("--version").output().is_ok() {
             let ok = Command::new("tar")
                 .arg("-cf")
