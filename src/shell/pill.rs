@@ -74,10 +74,6 @@ fn live_words(v: &View) -> Option<String> {
     }
 }
 impl Cell {
-    /// Un clic y fait quelque chose de précis : le survol n'ouvre pas le panneau central à sa place.
-    pub fn direct(self) -> bool {
-        matches!(self, Cell::Agent | Cell::Mic)
-    }
     /// Onglet du panneau central qui détaille ce compartiment.
     pub fn tab(self) -> usize {
         match self {
@@ -244,9 +240,21 @@ impl Pill {
             *t -= Duration::from_secs_f32(s)
         }
     }
+    /// Un clic sur le compartiment visé agit directement : le survol n'ouvre pas le panneau central par-dessus.
+    pub fn direct(&self, v: &View, now: DateTime<Local>) -> bool {
+        match self.cell {
+            Some(Cell::Agent | Cell::Mic) => true,
+            Some(Cell::Soon) => v.join_soon(now).is_some(),
+            _ => false,
+        }
+    }
     #[cfg(test)]
     pub fn on_mic(&self) -> bool {
         self.cell == Some(Cell::Mic)
+    }
+    #[cfg(test)]
+    pub fn on_soon(&self) -> bool {
+        self.cell == Some(Cell::Soon)
     }
     #[cfg(test)]
     pub fn hush(&mut self) {
@@ -800,6 +808,11 @@ impl Island for Pill {
                         Some(id) => self.seen.go(&id, cx),
                         None => cx.go(Open::Agents),
                     },
+                    Some(Cell::Soon) if cx.v.join_soon(cx.clock).is_some() => {
+                        if let Some((_, url)) = cx.v.join_soon(cx.clock) {
+                            cx.s.act(Action::Url(url.to_owned()))
+                        }
+                    }
                     Some(Cell::Media) => cx.go(Open::Music),
                     Some(Cell::Phone) => cx.go(Open::Phone),
                     Some(Cell::Alert) => cx.ask(Ask::Hub(hub::CONTROLS)),
@@ -1303,6 +1316,7 @@ impl Pill {
         let mouse = ui
             .input(|i| i.pointer.hover_pos())
             .filter(|m| cx.reach(r, Slot::Pill).contains(*m));
+        self.cell = None;
         let mut x = r.center().x - cells.iter().map(|c| c.1).sum::<f32>() / 2.0;
         // Un compartiment arrive ou s'en va : les autres glissent jusqu'à leur nouvelle place, l'heure comprise.
         let was = std::mem::replace(&mut self.here, cells.iter().map(|c| c.0).collect());
@@ -1528,6 +1542,7 @@ impl Pill {
                     let Some((e, s)) = cx.v.soon(now) else {
                         continue;
                     };
+                    let join = cx.v.join_soon(now).is_some();
                     text(
                         &p,
                         lead,
@@ -1540,9 +1555,13 @@ impl Pill {
                         &p,
                         pos2(right, y),
                         Align2::RIGHT_CENTER,
-                        soon_text(s),
-                        regular(13.0),
-                        t.dim,
+                        if join {
+                            "Rejoindre".into()
+                        } else {
+                            soon_text(s)
+                        },
+                        if join { semi(13.0) } else { regular(13.0) },
+                        if join { t.accent } else { t.dim },
                     );
                     text_clip(
                         &p,
@@ -1778,14 +1797,14 @@ fn cells(p: &Painter, cx: &Look, seen: &agents::Seen) -> Vec<(Cell, f32)> {
         ))
     }
     if let Some((e, s)) = cx.v.soon(now) {
+        let w = if cx.v.join_soon(now).is_some() {
+            width(p, "Rejoindre", semi(13.0))
+        } else {
+            width(p, &soon_text(s), regular(13.0))
+        };
         v.push((
             Cell::Soon,
-            12.0 + 18.0
-                + 8.0
-                + width(p, &e.title, semi(13.0)).min(110.0)
-                + 8.0
-                + width(p, &soon_text(s), regular(13.0))
-                + 16.0,
+            12.0 + 18.0 + 8.0 + width(p, &e.title, semi(13.0)).min(110.0) + 8.0 + w + 16.0,
         ))
     }
     if let Some(a) = cx.v.alert {

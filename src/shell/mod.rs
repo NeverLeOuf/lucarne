@@ -1866,7 +1866,7 @@ impl Shell {
                     && !self.shut
                     && !ctx.input(|i| i.pointer.any_down())
                     && !self.v.drag.over
-                    && !self.pieces.pill.cell.is_some_and(pill::Cell::direct) =>
+                    && !self.pieces.pill.direct(&self.v, self.clock) =>
             {
                 let st = *self.hover_since.get_or_insert(t);
                 if t - st > 0.34 {
@@ -2830,6 +2830,13 @@ mod mouvement {
 mod essais {
     use super::*;
     use crate::config::Style;
+    fn push_texts(shape: &Shape, out: &mut Vec<(String, Pos2)>) {
+        match shape {
+            Shape::Vec(v) => v.iter().for_each(|s| push_texts(s, out)),
+            Shape::Text(t) => out.push((t.galley.text().into(), t.visual_bounding_rect().center())),
+            _ => {}
+        }
+    }
     /// Une barre complète, sans écran. Chaque image rend les zones que l'hôte montrerait au compositeur.
     struct Banc {
         ctx: Context,
@@ -2837,6 +2844,7 @@ mod essais {
         shell: Shell,
         n: u32,
         last: Vec<ClippedPrimitive>,
+        texts: Vec<(String, Pos2)>,
         next: f32,
         size: Vec2,
     }
@@ -2865,6 +2873,7 @@ mod essais {
                 shell,
                 n: 0,
                 last: vec![],
+                texts: vec![],
                 next: 0.0,
                 size: vec2(1600.0, 900.0),
             };
@@ -2895,6 +2904,10 @@ mod essais {
                 .values()
                 .map(|v| v.repaint_delay.as_secs_f32())
                 .fold(f32::MAX, f32::min);
+            self.texts.clear();
+            for s in &out.shapes {
+                push_texts(&s.shape, &mut self.texts);
+            }
             let prims = self.ctx.tessellate(out.shapes, out.pixels_per_point);
             let d = crate::sys::damage::damage(&self.last, &prims, &out.textures_delta);
             self.last = prims;
@@ -6651,5 +6664,109 @@ mod essais {
         b.images(20, vec![]);
         assert_eq!(b.shell.pieces.clip.copies("webp", &b.s).len(), 1);
         assert_eq!(b.shell.pieces.clip.copies("1920", &b.s).len(), 1);
+    }
+    /// Un rendez-vous avec visio propose « Rejoindre » de -5 à +10 min (sauf en calme), et le garde dans la Journée.
+    #[test]
+    fn rejoindre_une_visio() {
+        let mut b = Banc::au_calme();
+        let (tx, rx) = std::sync::mpsc::channel();
+        *b.s.tx.lock().unwrap() = Some(tx);
+        let now = Local::now();
+        b.shell.clock_override = Some(now);
+        let url = "https://meet.google.com/abc-defg-hij?pwd=SecretMotDePasse";
+        let set_ev = |b: &mut Banc, mins: i64, join: Option<&str>| {
+            b.s.get().agenda = Arc::new(vec![Event {
+                title: "Point".into(),
+                at: now + chrono::Duration::minutes(mins),
+                end: Some(now + chrono::Duration::minutes(mins + 45)),
+                hue: Some(250),
+                join: join.map(str::to_owned),
+                ..Default::default()
+            }]);
+            b.images(40, vec![]);
+        };
+        let urls = || {
+            rx.try_iter()
+                .filter_map(|a| match a {
+                    Action::Url(u) => Some(u),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        let has_text = |b: &Banc, needle: &str| b.texts.iter().any(|t| t.0.contains(needle));
+        let find_cell = |b: &mut Banc| {
+            let r = b.shell.seen(Slot::Pill);
+            let mut x = r.left() + 6.0;
+            while x < r.right() {
+                b.images(2, vec![egui::Event::PointerMoved(pos2(x, r.center().y))]);
+                b.shell.hover_since = None;
+                if b.shell.pieces.pill.on_soon() {
+                    return Some(pos2(x + 12.0, r.center().y));
+                }
+                x += 6.0;
+            }
+            None
+        };
+
+        // 15 min avant : l'heure s'affiche, pas « Rejoindre » ; un clic ouvre la Journée.
+        set_ev(&mut b, 15, Some(url));
+        assert!(!has_text(&b, "Rejoindre") && !has_text(&b, "SecretMotDePasse"));
+        let p = find_cell(&mut b).unwrap();
+        b.clic(p);
+        b.images(5, vec![]);
+        assert!(urls().is_empty() && b.shell.open == Open::Hub);
+        b.shell.set_open(Open::None);
+        b.images(40, vec![]);
+
+        // 4 min avant : « Rejoindre » apparaît, le survol n'ouvre pas la Journée, un clic ouvre le lien.
+        set_ev(&mut b, 4, Some(url));
+        assert!(has_text(&b, "Rejoindre") && !has_text(&b, "SecretMotDePasse"));
+        let p = find_cell(&mut b).unwrap();
+        b.images(30, vec![egui::Event::PointerMoved(p)]);
+        assert_eq!(b.shell.open, Open::None);
+        b.clic(p);
+        assert_eq!(urls(), [url]);
+        assert_eq!(b.shell.open, Open::None);
+
+        // Pendant un Focus (`calm`) : l'heure reste visible, le clic ouvre la Journée.
+        b.s.get().store.timer = Some(Timer {
+            end: now + chrono::Duration::minutes(20),
+            total: 1200,
+            focus: true,
+        });
+        b.images(20, vec![]);
+        assert!(b.shell.v.calm && !has_text(&b, "Rejoindre"));
+        let p = find_cell(&mut b).unwrap();
+        b.clic(p);
+        assert!(urls().is_empty() && b.shell.open == Open::Hub);
+        b.s.get().store.timer = None;
+        b.shell.set_open(Open::None);
+        b.images(40, vec![]);
+
+        // 8 min après le début : encore « Rejoindre » ; 11 min après : parti de l'encoche.
+        set_ev(&mut b, -8, Some(url));
+        assert!(has_text(&b, "Rejoindre"));
+        set_ev(&mut b, -11, Some(url));
+        assert!(b.shell.v.soon(now).is_none() && !has_text(&b, "Rejoindre"));
+
+        // Sans lien : rien ne change (parti après 5 min).
+        set_ev(&mut b, 4, None);
+        assert!(!has_text(&b, "Rejoindre"));
+        set_ev(&mut b, -8, None);
+        assert!(b.shell.v.soon(now).is_none());
+
+        // Dans la Journée ce jour-là : « Rejoindre » reste présent et cliquable même 25 min après le début.
+        set_ev(&mut b, -25, Some(url));
+        b.shell.day(now.date_naive());
+        b.images(60, vec![]);
+        assert!(!has_text(&b, "SecretMotDePasse"));
+        let at = b
+            .texts
+            .iter()
+            .find(|t| t.0 == "Rejoindre")
+            .map(|t| t.1)
+            .expect("Rejoindre dans la Journée");
+        b.clic(at);
+        assert_eq!(urls(), [url]);
     }
 }

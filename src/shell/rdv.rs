@@ -12,7 +12,7 @@ fn id(e: &Event) -> (u64, String, DateTime<Local>) {
     (e.feed, e.title.clone(), e.at)
 }
 /// Un petit bouton, posé à gauche du précédent.
-fn small(ui: &Ui, q: Rect, edge: &mut f32, s: &str, warn: bool, cx: &Cx) -> bool {
+fn small(ui: &Ui, q: Rect, edge: &mut f32, s: &str, col: Color32, id: usize, cx: &Cx) -> bool {
     let t = cx.t;
     let w = width(ui.painter(), s, semi(12.0)) + 16.0;
     let mut c = Rect::from_center_size(
@@ -20,7 +20,7 @@ fn small(ui: &Ui, q: Rect, edge: &mut f32, s: &str, warn: bool, cx: &Cx) -> bool
         vec2(w, (q.height() - 4.0).min(24.0)),
     );
     *edge = c.left() - 4.0;
-    let (resp, h) = tap(ui, &mut c, ("rdv", s));
+    let (resp, h) = tap(ui, &mut c, ("rdv", id, s));
     rr(
         ui.painter(),
         c,
@@ -33,7 +33,7 @@ fn small(ui: &Ui, q: Rect, edge: &mut f32, s: &str, warn: bool, cx: &Cx) -> bool
         Align2::CENTER_CENTER,
         s,
         semi(12.0),
-        if warn { t.warn } else { t.text },
+        col,
     );
     resp.clicked()
 }
@@ -87,7 +87,7 @@ impl Rdv {
                 (f.from(), f.page(e.at.date_naive()), f.file())
             });
             if let Some(url) = page
-                && small(ui, q, &mut edge, &format!("Ouvrir {from}"), false, cx)
+                && small(ui, q, &mut edge, &format!("Ouvrir {from}"), t.text, 0, cx)
             {
                 cx.s.act(Action::Url(url));
                 over = true
@@ -99,7 +99,7 @@ impl Rdv {
                 _ => None,
             };
             if let Some(way) = way.filter(|_| link)
-                && small(ui, q, &mut edge, "Pouvoir modifier", false, cx)
+                && small(ui, q, &mut edge, "Pouvoir modifier", t.text, 0, cx)
             {
                 self.ask = None;
                 cx.ask(Ask::Link(way));
@@ -112,11 +112,11 @@ impl Rdv {
             }
         } else {
             let (all, one) = (e.series, if e.series { "Celui-ci" } else { "Supprimer" });
-            if all && small(ui, q, &mut edge, "Toute la série", true, cx) {
+            if all && small(ui, q, &mut edge, "Toute la série", t.warn, 0, cx) {
                 crate::agendas::erase(cx.s, e, true);
                 over = true
             }
-            if small(ui, q, &mut edge, one, true, cx) {
+            if small(ui, q, &mut edge, one, t.warn, 0, cx) {
                 crate::agendas::erase(cx.s, e, false);
                 over = true
             }
@@ -148,8 +148,15 @@ impl Rdv {
         }
         true
     }
-    /// Ce qui se dit au bout de la ligne, et la place que cela prend. `h` : la ligne est survolée.
-    pub fn tail(&mut self, ui: &Ui, q: Rect, e: &Event, i: usize, h: f32, cx: &mut Cx) -> f32 {
+    /// Ce qui se dit au bout de la ligne, et la place que cela prend. `row` : (rang, survol 0..1, bouton Rejoindre).
+    pub fn tail(
+        &mut self,
+        ui: &Ui,
+        q: Rect,
+        e: &Event,
+        (i, h, join): (usize, f32, bool),
+        cx: &mut Cx,
+    ) -> f32 {
         let t = cx.t;
         let p = ui.painter();
         let c = pos2(q.right() - 14.0, q.center().y);
@@ -203,19 +210,25 @@ impl Rdv {
         if e.send.is_some() {
             return 92.0;
         }
+        let mut edge = q.right() - 28.0;
+        if join
+            && let Some(url) = e.join.as_deref().filter(|u| u.starts_with("https://"))
+            && small(ui, q, &mut edge, "Rejoindre", t.accent, i, cx)
+        {
+            cx.s.act(Action::Url(url.to_owned()))
+        }
         // Google ne se modifie pas d'ici, mais sa page s'ouvre déjà remplie.
         if e.at > Local::now() && !e.locked && crate::agendas::offers(&cx.s.get(), e) {
-            let mut edge = q.right() - 28.0;
-            if small(ui, q, &mut edge, "+ Google", false, cx) {
+            let right = edge;
+            if small(ui, q, &mut edge, "+ Google", t.text, i, cx) {
                 crate::agendas::hand(cx.s, e)
             }
-            let on = Rect::from_min_max(pos2(edge, q.top()), pos2(q.right() - 28.0, q.bottom()));
+            let on = Rect::from_min_max(pos2(edge, q.top()), pos2(right, q.bottom()));
             ui.interact(on, ui.scope_id().with(("google", i)), Sense::hover())
                 .on_hover_text(
                     "Il n'est que dans Lucarne. Ouvre Google, déjà rempli : il reste à enregistrer",
                 );
-            return q.right() - edge;
         }
-        28.0
+        q.right() - edge
     }
 }

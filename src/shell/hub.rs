@@ -687,7 +687,8 @@ impl Hub {
             FULL,
             hue.gamma_multiply(if past { 0.4 } else { 1.0 }),
         );
-        let tail = self.line.tail(ui, q, e, i, h, cx);
+        let join = !e.all_day && !past && sel == today && e.on(today) && e.join.is_some();
+        let tail = self.line.tail(ui, q, e, (i, h, join), cx);
         let ink = if past { t.dim } else { t.text };
         let x = q.left() + 12.0;
         let room = q.right() - x - tail - 4.0;
