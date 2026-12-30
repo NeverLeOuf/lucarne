@@ -630,11 +630,13 @@ impl Notif {
 /// Ce que le bureau sait d'une notification affichée : de quoi la cliquer à la place de la personne.
 #[derive(PartialEq, Clone, Debug, Default)]
 pub struct Origin {
-    pub call: u64,    // l'appel qui l'a posée : son numéro arrive ensuite
-    pub id: u32,      // 0 : le bureau ne l'a pas encore numérotée, ou l'application l'a oubliée
-    pub click: bool,  // un clic mène quelque part
+    pub call: u64,                // l'appel qui l'a posée : son numéro arrive ensuite
+    pub id: u32, // 0 : le bureau ne l'a pas encore numérotée, ou l'application l'a oubliée
+    pub click: bool, // un clic mène quelque part
     pub site: String, // celui de l'onglet qui l'envoie, si c'est un navigateur
-    pub done: bool,   // déjà cliquée ou refermée
+    pub done: bool, // déjà cliquée ou refermée
+    pub win: String, // la fenêtre exacte, quand c'est Lucarne qui parle d'un terminal
+    pub tab: Option<[String; 3]>, // son onglet de Konsole : service, fenêtre, session
 }
 #[derive(Clone, Debug, PartialEq)]
 pub struct App {

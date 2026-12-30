@@ -55,7 +55,12 @@ fn known<'a>(v: &'a View, app: &str) -> Option<&'a App> {
     (v.apps.iter()).find(|a| a.id.eq_ignore_ascii_case(app) || a.name.eq_ignore_ascii_case(app))
 }
 /// La fenêtre de l'application qui a envoyé ce message.
-fn sender<'a>(v: &'a View, app: &str) -> Option<&'a Win> {
+fn sender<'a>(v: &'a View, n: &crate::state::Notif) -> Option<&'a Win> {
+    let app = n.app.as_str();
+    // D'un terminal, on sait laquelle.
+    if let Some(l) = n.link.as_ref().filter(|l| !l.win.is_empty()) {
+        return v.windows.iter().find(|w| w.id == l.win);
+    }
     if app.is_empty() {
         return None;
     }
@@ -82,7 +87,7 @@ impl Shell {
             if n.link.as_ref().is_some_and(|l| l.done) {
                 return None;
             }
-            let w = sender(v, &n.app)?;
+            let w = sender(v, n)?;
             // Le navigateur devant ne montre pas forcément le bon onglet : seul le trajet compte.
             let news = match n.link.as_ref().filter(|l| !l.site.is_empty()) {
                 Some(_) => n.at > self.way.last("onglet"),
@@ -102,7 +107,7 @@ impl Shell {
     pub(super) fn reply(&mut self, n: &crate::state::Notif, list: bool) {
         let v = &self.v;
         let alive = |l: &&Origin| l.id != 0 && l.click && !l.done;
-        let to = if let Some(w) = sender(v, &n.app) {
+        let to = if let Some(w) = sender(v, n) {
             Some(match &n.link {
                 Some(l) => Action::Visit(w.id.clone(), l.clone()),
                 None => Action::Focus(w.id.clone()),

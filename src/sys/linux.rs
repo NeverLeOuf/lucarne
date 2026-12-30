@@ -330,6 +330,8 @@ pub fn start(s: &S) {
     let c = s.clone();
     crate::guard::service("ecran-vu", move || cast_loop(&c));
     let c = s.clone();
+    crate::guard::service("fini", move || super::ended::run(&c));
+    let c = s.clone();
     crate::guard::service("camera", move || camera_loop(&c));
     let c = s.clone();
     crate::guard::service("mpris", move || media_loop(&c));
@@ -1619,6 +1621,13 @@ pub fn tab(what: &str, hint: &str) -> bool {
 }
 /// Va à ce qui a prévenu : la conversation si l'application s'en souvient, son onglet si on le trouve, sinon sa fenêtre.
 fn visit(s: &S, win: String, l: Origin) {
+    if !l.win.is_empty() {
+        if let Some(t) = &l.tab {
+            konsole_tab(t)
+        }
+        let _ = super::kwin::order(json!(["focus", l.win]));
+        return;
+    }
     let look = || -> Vec<(String, String)> {
         let d = s.get();
         let app = d.windows.iter().find(|w| w.id == win).map(|w| &w.app);
