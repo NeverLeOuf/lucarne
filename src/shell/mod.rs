@@ -2029,16 +2029,14 @@ impl Shell {
         if i == Slot::Dock && self.v.cfg.dock() {
             clip.min.y -= 20.0
         }
-        // Contenu fermé : s'efface dès que l'îlot grandit.
+        // Contenu fermé : s'efface pendant que l'îlot grandit, sans laisser le verre vide.
         // L'heure qui part vers son coin passe sur la date : celle-ci lui laisse la place aussitôt.
-        let a = (1.0
-            - k * if self.body[i].shown == Open::Hub {
-                6.0
-            } else {
-                3.0
-            })
-        .clamp(0.0, 1.0)
-            * fade_side;
+        let hub = self.body[i].shown == Open::Hub;
+        let a = if hub {
+            (1.0 - k / 0.38).clamp(0.0, 1.0)
+        } else {
+            (1.0 - k * 3.0).clamp(0.0, 1.0)
+        } * fade_side;
         if a > 0.0 {
             let mut u = root.new_child(UiBuilder::new().max_rect(r).id_salt(("ilot", i)));
             u.set_clip_rect(self.see().reach(clip, i));
@@ -2066,7 +2064,12 @@ impl Shell {
             }
         }
         // Panneau : posé à sa taille finale, révélé par la découpe de l'îlot.
-        let b = ((k - 0.25) / 0.6).clamp(0.0, 1.0);
+        // La Journée arrive dès que le verre s'ouvre, pendant que la date s'efface encore.
+        let b = if hub {
+            ((k - 0.10) / 0.70).clamp(0.0, 1.0)
+        } else {
+            ((k - 0.25) / 0.6).clamp(0.0, 1.0)
+        };
         if b > 0.0 && self.body[i].shown != Open::None && self.body[i].shown != self.fallen {
             let what = self.body[i].shown;
             let mut full = if self.open == what {
@@ -6718,9 +6721,13 @@ mod essais {
         b.shell.set_open(Open::None);
         b.images(40, vec![]);
 
-        // 4 min avant : « Rejoindre » apparaît, le survol n'ouvre pas la Journée, un clic ouvre le lien.
+        // 4 min avant : « Rejoindre » apparaît avec le décompte, le survol n'ouvre pas la Journée, un clic ouvre le lien.
         set_ev(&mut b, 4, Some(url));
-        assert!(has_text(&b, "Rejoindre") && !has_text(&b, "SecretMotDePasse"));
+        assert!(
+            has_text(&b, "Rejoindre")
+                && has_text(&b, "dans 4 min")
+                && !has_text(&b, "SecretMotDePasse")
+        );
         let p = find_cell(&mut b).unwrap();
         b.images(30, vec![egui::Event::PointerMoved(p)]);
         assert_eq!(b.shell.open, Open::None);

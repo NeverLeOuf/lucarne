@@ -96,6 +96,36 @@ fn wide(p: &Path) -> Vec<u16> {
 pub(super) fn bar() -> isize {
     HWND_BAR.load(Relaxed)
 }
+/// Rectangle de l'interface, en points d'écran logiques de l'image épinglée.
+pub fn ui_origin(r: egui::Rect, zoom: f32) -> [f32; 4] {
+    let h = hw(bar());
+    if h.is_invalid() {
+        return [
+            r.left() * zoom,
+            r.top() * zoom,
+            r.width() * zoom,
+            r.height() * zoom,
+        ];
+    }
+    unsafe {
+        let dpi = (windows::Win32::UI::HiDpi::GetDpiForWindow(h).max(96) as f32) / 96.0;
+        let mut wr = RECT::default();
+        if GetWindowRect(h, &mut wr).is_err() {
+            return [
+                r.left() * zoom,
+                r.top() * zoom,
+                r.width() * zoom,
+                r.height() * zoom,
+            ];
+        }
+        [
+            wr.left as f32 / dpi + r.left() * zoom,
+            wr.top as f32 / dpi + r.top() * zoom,
+            r.width() * zoom,
+            r.height() * zoom,
+        ]
+    }
+}
 pub(super) fn hw(v: isize) -> HWND {
     HWND(v as *mut _)
 }

@@ -18,7 +18,6 @@ const PLAN: f32 = 10.0;
 /// Une copie faite deux fois, ou un fichier fini : le temps de s'en servir.
 const TWICE: f32 = 10.0;
 const GRAB: f32 = 10.0;
-const DRAG_IT: &str = "à glisser où tu veux";
 const JOT: &str = "Garder en note";
 const COPY_IT: &str = "Copier";
 const NOTE_IT: &str = "Ajouter à l'agenda";
@@ -615,7 +614,7 @@ impl Pill {
                 } else {
                     0.0
                 };
-                w(&g.name()).min(220.0) + width(p, DRAG_IT, regular(12.0)) + w(todo(g)) + pin + 86.0
+                w(&g.name()).min(220.0) + w(todo(g)) + pin + 86.0
             }
             Mode::Volume | Mode::Light => 220.0,
             Mode::Flash(_, s) => w(s) + 58.0,
@@ -786,6 +785,9 @@ impl Island for Pill {
                         .is_some_and(|pt| self.got_pin.is_some_and(|q| q.contains(pt)));
                     if pin_hit && let Some(f) = g.image() {
                         self.got.1 = None;
+                        if let Some(q) = self.got_pin {
+                            crate::pin::pin_here(cx.s, q, cx.v.cfg.zoom());
+                        }
                         cx.s.act(Action::Pin(f.clone()));
                     } else {
                         match (g.act, g.files.first()) {
@@ -1137,7 +1139,7 @@ impl Pill {
                     g.name()
                 };
                 let room = right_edge - 16.0 - tx;
-                let a = text_clip(
+                text_clip(
                     &p,
                     pos2(tx, y),
                     Align2::LEFT_CENTER,
@@ -1146,21 +1148,6 @@ impl Pill {
                     t.text,
                     room,
                 );
-                let left = room - a.width() - 8.0;
-                // En entier, en bref, ou pas du tout : jamais coupé.
-                let hint = [DRAG_IT, "à glisser"]
-                    .into_iter()
-                    .find(|h| !g.busy && width(&p, h, regular(12.0)) <= left);
-                if let Some(h) = hint {
-                    text(
-                        &p,
-                        pos2(a.right() + 8.0, y),
-                        Align2::LEFT_CENTER,
-                        h,
-                        regular(12.0),
-                        t.dim,
-                    );
-                }
             }
             Mode::Toast(s, _) | Mode::Back(s) => {
                 ico(
@@ -1601,18 +1588,34 @@ impl Pill {
                         icon_fill(18.0),
                         t.accent,
                     );
-                    let b = text(
-                        &p,
-                        pos2(right, y),
-                        Align2::RIGHT_CENTER,
-                        if join {
-                            "Rejoindre".into()
-                        } else {
-                            soon_text(s)
-                        },
-                        if join { semi(13.0) } else { regular(13.0) },
-                        if join { t.accent } else { t.dim },
-                    );
+                    let when = soon_text(s);
+                    let b = if join {
+                        let go = text(
+                            &p,
+                            pos2(right, y),
+                            Align2::RIGHT_CENTER,
+                            "Rejoindre",
+                            semi(13.0),
+                            t.accent,
+                        );
+                        text(
+                            &p,
+                            pos2(go.left() - 8.0, y),
+                            Align2::RIGHT_CENTER,
+                            &when,
+                            regular(13.0),
+                            t.dim,
+                        )
+                    } else {
+                        text(
+                            &p,
+                            pos2(right, y),
+                            Align2::RIGHT_CENTER,
+                            when,
+                            regular(13.0),
+                            t.dim,
+                        )
+                    };
                     text_clip(
                         &p,
                         pos2(tx, y),
@@ -1847,10 +1850,11 @@ fn cells(p: &Painter, cx: &Look, seen: &agents::Seen) -> Vec<(Cell, f32)> {
         ))
     }
     if let Some((e, s)) = cx.v.soon(now) {
+        let when = width(p, &soon_text(s), regular(13.0));
         let w = if cx.v.join_soon(now).is_some() {
-            width(p, "Rejoindre", semi(13.0))
+            when + 8.0 + width(p, "Rejoindre", semi(13.0))
         } else {
-            width(p, &soon_text(s), regular(13.0))
+            when
         };
         v.push((
             Cell::Soon,

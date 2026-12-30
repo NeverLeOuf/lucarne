@@ -234,8 +234,12 @@ fn run(s: &S, a: Action) {
         Action::CopyImage(p) => sys::copy_image(&p),
         Action::Pin(p) => {
             let s = s.clone();
+            let from = s.get().pin_from.take();
             spawn("epingle", move || match crate::pin::load(&p) {
-                Ok(pin) => s.pin(pin),
+                Ok(mut pin) => {
+                    pin.from = from;
+                    s.pin(pin)
+                }
                 Err(why) => s.toast(why),
             });
             Ok(())

@@ -836,6 +836,15 @@ impl Panel for Search {
                 (_, Some(id)) if alt && sub.is_none() => Do::Pin(id.clone()),
                 _ => it.run,
             };
+            if let Do::Act(Action::Pin(_)) = &run
+                && let Some(p) = ui.input(|i| i.pointer.interact_pos())
+            {
+                crate::pin::pin_here(
+                    cx.s,
+                    egui::Rect::from_center_size(p, egui::vec2(48.0, 24.0)),
+                    cx.v.cfg.zoom(),
+                );
+            }
             self.perform(run, it.key, cx);
         }
     }

@@ -26,6 +26,8 @@ pub struct Pin {
     pub id: u64,
     pub orig: [u32; 2],
     pub image: Arc<ColorImage>,
+    /// Bouton d'où l'image est partie, en points d'écran.
+    pub from: Option<[f32; 4]>,
 }
 
 impl PartialEq for Pin {
@@ -41,6 +43,8 @@ pub struct PinState {
     pub screen: [f32; 2],
     pub index: usize,
     born: Option<f64>,
+    dest: Rect,
+    from: Option<Rect>,
 }
 
 impl Default for PinState {
@@ -50,6 +54,8 @@ impl Default for PinState {
             screen: [0.0, 0.0],
             index: 0,
             born: None,
+            dest: Rect::ZERO,
+            from: None,
         }
     }
 }
@@ -146,6 +152,7 @@ pub fn load(path: &Path) -> Result<Pin, String> {
         id: NEXT_ID.fetch_add(1, Relaxed),
         orig,
         image: Arc::new(img),
+        from: None,
     })
 }
 
@@ -208,6 +215,44 @@ fn load_raster(path: &Path, name: &str) -> Result<([u32; 2], ColorImage), String
     let img =
         ColorImage::from_rgba_unmultiplied([rgba.width() as usize, rgba.height() as usize], &rgba);
     Ok((orig, img))
+}
+
+/// Retient d'où l'image va naître, avant d'envoyer l'ordre d'épingler.
+pub fn pin_here(s: &crate::state::S, r: Rect, zoom: f32) {
+    s.get().pin_from = Some(to_screen(r, zoom));
+}
+
+/// Passe un rectangle de l'interface vers les points d'écran de l'image épinglée.
+pub fn to_screen(r: Rect, zoom: f32) -> [f32; 4] {
+    let z = if zoom.is_finite() {
+        zoom.clamp(0.8, 2.0)
+    } else {
+        1.0
+    };
+    #[cfg(windows)]
+    {
+        crate::sys::ui_origin(r, z)
+    }
+    #[cfg(not(windows))]
+    {
+        [r.left() * z, r.top() * z, r.width() * z, r.height() * z]
+    }
+}
+
+/// Petite image posée sur le bouton, prête à grandir jusqu'à sa place.
+pub fn birth_rect(from: Rect, dest: Rect, screen: [f32; 2]) -> Rect {
+    let side = dest.width().max(dest.height()).max(1.0);
+    let scale = (56.0 / side).clamp(0.12, 1.0);
+    clamp_rect(
+        Rect::from_center_size(from.center(), dest.size() * scale),
+        screen,
+    )
+}
+
+/// Trajet de l'image, du bouton jusqu'à sa place.
+pub fn fly_rect(from: Rect, to: Rect, k: f32) -> Rect {
+    let k = ease(k.clamp(0.0, 1.0));
+    Rect::from_min_max(from.min.lerp(to.min, k), from.max.lerp(to.max, k))
 }
 
 /// Taille et place de départ : taille réelle réduite pour tenir dans 40 % de l'écran.
@@ -294,9 +339,23 @@ pub fn draw_pin(
     let vp = ui.ctx().viewport_rect();
     let screen = [vp.width().max(MIN_SIDE), vp.height().max(MIN_SIDE)];
     if st.rect == Rect::ZERO {
-        st.rect = initial_rect(pin.orig, screen, st.index);
+        st.dest = initial_rect(pin.orig, screen, st.index);
+        st.from = pin.from.map(|[x, y, w, h]| {
+            birth_rect(
+                Rect::from_min_size(pos2(x, y), vec2(w.max(1.0), h.max(1.0))),
+                st.dest,
+                screen,
+            )
+        });
+        st.rect = if pace().kind == Motion::Off {
+            st.from = None;
+            st.dest
+        } else {
+            st.from.unwrap_or(st.dest)
+        };
         st.screen = screen;
     } else if st.screen != screen {
+        st.dest = clamp_rect(st.dest, screen);
         st.rect = clamp_rect(st.rect, screen);
         st.screen = screen;
     }
@@ -310,15 +369,26 @@ pub fn draw_pin(
 
     let now = ui.input(|i| i.time);
     let born = *st.born.get_or_insert(now);
-    let alpha = if pace().kind == Motion::Off {
+    let flying = st.from.is_some() && pace().kind != Motion::Off;
+    let k = if pace().kind == Motion::Off {
         1.0
     } else {
-        let k = ease(((now - born) as f32 * pace().speed / 0.18).clamp(0.0, 1.0));
-        if k < 1.0 {
-            ui.ctx().request_repaint();
-        }
-        k
+        let span = if flying { 0.28 } else { 0.18 };
+        ((now - born) as f32 * pace().speed / span).clamp(0.0, 1.0)
     };
+    if k < 1.0 {
+        ui.ctx().request_repaint();
+    }
+    if flying {
+        if let Some(from) = st.from {
+            st.rect = fly_rect(from, st.dest, k);
+        }
+        if k >= 1.0 {
+            st.from = None;
+            st.rect = st.dest;
+        }
+    }
+    let alpha = if flying { 1.0 } else { ease(k) };
 
     let id = ui.scope_id().with(("pin", pin.id));
     let img_resp = ui.interact(st.rect, id, Sense::click_and_drag());
@@ -340,13 +410,15 @@ pub fn draw_pin(
         || img_resp.double_clicked()
         || ui.input(|i| i.key_pressed(Key::Escape));
 
-    if !close && img_resp.dragged_by(PointerButton::Primary) {
+    if flying {
+        // Pendant le trajet, l'image n'est pas encore à prendre.
+    } else if !close && img_resp.dragged_by(PointerButton::Primary) {
         let d = img_resp.drag_delta();
         if d != egui::Vec2::ZERO {
             st.rect = drag_rect(st.rect, d, screen);
         }
     }
-    if !close && hovered {
+    if !flying && !close && hovered {
         let dy = ui.input(|i| i.smooth_scroll_delta().y);
         if dy != 0.0 {
             let at = ptr.unwrap_or_else(|| st.rect.center());
@@ -477,6 +549,7 @@ mod tests {
             id,
             orig: [200, 150],
             image: Arc::new(ColorImage::filled([200, 150], Color32::WHITE)),
+            from: None,
         }
     }
 
@@ -515,6 +588,20 @@ mod tests {
         let min_r = zoom_rect(start, orig, screen, -5000.0, ptr);
         assert!((min_r.width() - 80.0).abs() < 0.1);
         assert!((min_r.height() - 60.0).abs() < 0.1);
+    }
+
+    #[test]
+    fn trajet_depuis_le_bouton() {
+        let screen = [1920.0, 1080.0];
+        let dest = initial_rect([800, 600], screen, 0);
+        let from = Rect::from_min_size(pos2(900.0, 12.0), vec2(72.0, 24.0));
+        let start = birth_rect(from, dest, screen);
+        assert!((start.center() - from.center()).length() < 1.0);
+        assert!(start.width() < dest.width());
+        let mid = fly_rect(start, dest, 0.5);
+        assert!(mid.width() > start.width() && mid.width() < dest.width());
+        let end = fly_rect(start, dest, 1.0);
+        assert!((end.min - dest.min).length() < 0.5);
     }
 
     #[test]

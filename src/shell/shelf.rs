@@ -299,14 +299,16 @@ pub(super) fn well(p: &Painter, q: Rect, k: f32, g: &str, say: &str, sub: &str, 
         semi(15.0),
         t.text,
     );
-    text(
-        p,
-        m + vec2(0.0, 28.0),
-        Align2::CENTER_CENTER,
-        sub,
-        regular(12.0),
-        t.dim,
-    );
+    if !sub.is_empty() {
+        text(
+            p,
+            m + vec2(0.0, 28.0),
+            Align2::CENTER_CENTER,
+            sub,
+            regular(12.0),
+            t.dim,
+        );
+    }
 }
 
 impl Shelf {
@@ -529,6 +531,13 @@ impl Shelf {
                 }
                 Some(0) => copy_files(&x.files, cx),
                 Some(1) if pin => {
+                    if let Some(p) = ui.input(|i| i.pointer.interact_pos()) {
+                        crate::pin::pin_here(
+                            cx.s,
+                            egui::Rect::from_center_size(p, egui::vec2(48.0, 24.0)),
+                            cx.v.cfg.zoom(),
+                        );
+                    }
                     cx.s.act(Action::Pin(f.clone()));
                     cx.go(Open::None)
                 }
@@ -742,6 +751,13 @@ impl Shelf {
                 match acts(ui, row(y + 40.0), &names, true, cx) {
                     Some(0) => copy_files(v, cx),
                     Some(1) if pin => {
+                        if let Some(p) = ui.input(|i| i.pointer.interact_pos()) {
+                            crate::pin::pin_here(
+                                cx.s,
+                                egui::Rect::from_center_size(p, egui::vec2(48.0, 24.0)),
+                                cx.v.cfg.zoom(),
+                            );
+                        }
                         cx.s.act(Action::Pin(v[0].clone()));
                         cx.go(Open::None);
                     }

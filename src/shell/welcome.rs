@@ -125,7 +125,7 @@ impl Panel for Welcome {
             &p,
             pos2(x, r.top() + 70.0),
             Align2::LEFT_CENTER,
-            "Lucarne est prête. Un seul geste pour la comprendre.",
+            "Glisse un fichier jusqu'ici pour le garder sous la main.",
             regular(13.0),
             t.dim,
         );
@@ -133,17 +133,9 @@ impl Panel for Welcome {
         let zone = Rect::from_min_size(pos2(x, r.top() + 96.0), vec2(r.width() - 2.0 * PAD, ZONE));
         let k = fade(ui.ctx(), ui.scope_id().with("gardé"), self.kept, 0.24);
         let (g, say, sub) = if self.kept {
-            (
-                ic::CHECK,
-                "C'est arrivé, et c'est gardé",
-                "Tu le retrouves dans l'encoche, d'un clic, pour l'envoyer ou le déposer ailleurs",
-            )
+            (ic::CHECK, "C'est arrivé, et c'est gardé", "")
         } else {
-            (
-                ic::TRAY,
-                "Glisse un fichier jusqu'ici",
-                "Depuis ton bureau ou un dossier : l'encoche s'ouvre et le garde sous la main",
-            )
+            (ic::TRAY, "Glisse un fichier jusqu'ici", "")
         };
         shelf::well(&p, zone, k, g, say, sub, &t);
         // Pied compris, tout se compte depuis le bas.

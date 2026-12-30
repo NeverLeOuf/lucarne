@@ -2,10 +2,12 @@
 //! sans jamais prendre la main sur la fenêtre active.
 use super::win::{bar, cover, hw, polite};
 use crate::{
-    pin::{Pin, close_rect, drag_rect, initial_rect, zoom_rect},
+    config::Config,
+    pin::{Pin, birth_rect, close_rect, drag_rect, fly_rect, initial_rect, zoom_rect},
     state::S,
+    ui::{self, Motion},
 };
-use std::{cell::RefCell, ptr::null_mut};
+use std::{cell::RefCell, ptr::null_mut, time::Instant};
 
 const WM_MOUSELEAVE: u32 = 0x02A3;
 use windows::{
@@ -37,6 +39,11 @@ struct PinHost {
 struct WinPin {
     pin: Pin,
     rect: egui::Rect,
+    dest: egui::Rect,
+    from: Option<egui::Rect>,
+    born: Instant,
+    flying: bool,
+    fade: bool,
     mon: [f32; 4], // x, y, w, h logiques de l'écran qui porte l'image
     dpi: f32,
     win: HWND,
@@ -75,10 +82,11 @@ pub fn sync(s: &S) {
                 gone.push(h.items.remove(i));
             }
         }
+        let still = h.s.as_ref().is_some_and(|s| s.get().still);
         for (idx, p) in pins.into_iter().enumerate() {
             let id = p.id;
             if !h.items.iter().any(|w| w.pin.id == id) && !h.failed.contains(&id) {
-                match WinPin::create(p, idx) {
+                match WinPin::create(p, idx, still) {
                     Ok(w) => h.items.push(w),
                     Err(_) => {
                         h.failed.push(id);
@@ -143,7 +151,7 @@ fn monitor_rect(near: HWND, dpi: f32) -> [f32; 4] {
 }
 
 impl WinPin {
-    fn create(pin: Pin, index: usize) -> Result<Self, String> {
+    fn create(pin: Pin, index: usize, still: bool) -> Result<Self, String> {
         let e = |e: windows::core::Error| e.message().to_string();
         unsafe {
             let m = GetModuleHandleW(None).map_err(e)?;
@@ -182,11 +190,27 @@ impl WinPin {
             };
             let mon = monitor_rect(ref_win, dpi);
             let local = initial_rect(pin.orig, [mon[2], mon[3]], index);
-            let rect = local.translate(egui::vec2(mon[0], mon[1]));
+            let dest = local.translate(egui::vec2(mon[0], mon[1]));
+            ui::set_pace(Config::pace(still));
+            let off = still || ui::pace().kind == Motion::Off;
+            let from = (!off).then(|| pin.from).flatten().map(|[x, y, w, h]| {
+                let local_from =
+                    egui::Rect::from_min_size(egui::pos2(x - mon[0], y - mon[1]), egui::vec2(w, h));
+                birth_rect(local_from, local, [mon[2], mon[3]])
+                    .translate(egui::vec2(mon[0], mon[1]))
+            });
+            let flying = from.is_some();
+            let fade = !off && from.is_none();
+            let rect = from.unwrap_or(dest);
             let dc = CreateCompatibleDC(None);
             let mut item = WinPin {
                 pin,
                 rect,
+                dest,
+                from,
+                born: Instant::now(),
+                flying,
+                fade,
                 mon,
                 dpi,
                 win,
@@ -206,6 +230,9 @@ impl WinPin {
                 item.destroy();
                 return Err(err);
             }
+            if item.flying || item.fade {
+                let _ = SetTimer(Some(item.win), 1, 16, None);
+            }
             Ok(item)
         }
     }
@@ -220,6 +247,7 @@ impl WinPin {
                 let _ = DeleteDC(self.dc);
             }
             if !self.win.is_invalid() {
+                let _ = KillTimer(Some(self.win), 1);
                 let _ = DestroyWindow(self.win);
             }
         }
@@ -260,6 +288,38 @@ impl WinPin {
         Ok(())
     }
 
+    fn tick(&mut self) {
+        let span = if self.flying { 0.28 } else { 0.18 };
+        let k = (self.born.elapsed().as_secs_f32() * ui::pace().speed / span).clamp(0.0, 1.0);
+        if self.flying {
+            if let Some(from) = self.from {
+                self.rect = fly_rect(from, self.dest, k);
+            }
+            if k >= 1.0 {
+                self.flying = false;
+                self.from = None;
+                self.rect = self.dest;
+            }
+        }
+        if self.fade && k >= 1.0 {
+            self.fade = false;
+        }
+        if !self.flying && !self.fade {
+            unsafe {
+                let _ = KillTimer(Some(self.win), 1);
+            }
+        }
+        let _ = self.render(false);
+    }
+
+    fn alpha(&self) -> u8 {
+        if self.flying || !self.fade {
+            return 255;
+        }
+        let k = (self.born.elapsed().as_secs_f32() * ui::pace().speed / 0.18).clamp(0.0, 1.0);
+        (ui::ease(k) * 255.0).round() as u8
+    }
+
     fn render(&mut self, first: bool) -> Result<(), String> {
         let w = (self.rect.width() * self.dpi).round().max(1.0) as i32;
         let h = (self.rect.height() * self.dpi).round().max(1.0) as i32;
@@ -274,7 +334,7 @@ impl WinPin {
         let mix = BLENDFUNCTION {
             BlendOp: AC_SRC_OVER as u8,
             BlendFlags: 0,
-            SourceConstantAlpha: 255,
+            SourceConstantAlpha: self.alpha(),
             AlphaFormat: AC_SRC_ALPHA as u8,
         };
         let info = UPDATELAYEREDWINDOWINFO {
@@ -426,6 +486,14 @@ fn close_pin(win: HWND) {
 unsafe extern "system" fn wndproc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     match m {
         WM_MOUSEACTIVATE => return LRESULT(MA_NOACTIVATE as isize),
+        WM_TIMER => {
+            HOST.with_borrow_mut(|host| {
+                if let Some(item) = host.items.iter_mut().find(|i| i.win == h) {
+                    item.tick();
+                }
+            });
+            return LRESULT(0);
+        }
         WM_LBUTTONDBLCLK => {
             close_pin(h);
             return LRESULT(0);
@@ -439,6 +507,9 @@ unsafe extern "system" fn wndproc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRES
             let mut grab = false;
             HOST.with_borrow_mut(|host| {
                 if let Some(item) = host.items.iter_mut().find(|i| i.win == h) {
+                    if item.flying || item.fade {
+                        return;
+                    }
                     if item.close_hit(l) {
                         hit_close = true;
                     } else {
@@ -467,6 +538,9 @@ unsafe extern "system" fn wndproc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRES
         WM_MOUSEMOVE => {
             HOST.with_borrow_mut(|host| {
                 if let Some(item) = host.items.iter_mut().find(|i| i.win == h) {
+                    if item.flying {
+                        return;
+                    }
                     if item.dragging {
                         let mut pt = POINT::default();
                         unsafe {
@@ -562,6 +636,9 @@ unsafe extern "system" fn wndproc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRES
             let delta = ((w.0 >> 16) as i16) as f32 / 120.0 * 50.0;
             HOST.with_borrow_mut(|host| {
                 if let Some(item) = host.items.iter_mut().find(|i| i.win == h) {
+                    if item.flying {
+                        return;
+                    }
                     let sx = (l.0 & 0xFFFF) as i16 as f32 / item.dpi - item.mon[0];
                     let sy = ((l.0 >> 16) & 0xFFFF) as i16 as f32 / item.dpi - item.mon[1];
                     let local = item.rect.translate(egui::vec2(-item.mon[0], -item.mon[1]));

@@ -941,6 +941,8 @@ pub struct Data {
     pub back: Option<(Instant, Back)>, // ce que le dernier message permet d'annuler
     pub pins: Vec<crate::pin::Pin>,
     pub pins_rev: u64,
+    /// D'où part la prochaine image épinglée, en points d'écran.
+    pub pin_from: Option<[f32; 4]>,
     #[cfg_attr(not(windows), allow(dead_code))]
     pub update: crate::update::Update,
 }

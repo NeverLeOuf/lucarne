@@ -90,7 +90,7 @@ retrouve avec l'extension de KDE, [Plasma Integration](https://chromewebstore.go
 Limites : la même touche ne ramène pas à l'onglet d'avant dans la même fenêtre ; Firefox ne dit pas quel site a écrit, donc seule la bulle encore à l'écran y mène ; Windows ramène la fenêtre, pas l'onglet.
 
 **Dans ta main.** Ce qui vient de finir reste dix secondes dans l'encoche, et tant que la souris est dessus : un téléchargement, une vidéo ou un son exporté, une capture d'écran. Glisse-le dans une conversation, ou clique :
-« Ouvrir », « Extraire » pour une archive (dans un dossier neuf à côté, sans rien remplacer), « Retoucher » pour une capture (flouter, alléger, copier le texte), « Voir le dossier » pour un programme ou plusieurs fichiers. Devant un plein écran, il attend jusqu'à trois minutes.
+« Ouvrir », « Extraire » pour une archive (dans un dossier neuf à côté, sans rien remplacer), « Retoucher » pour une capture (flouter, alléger, copier le texte), « Voir le dossier » pour un programme ou plusieurs fichiers. Devant un plein écran, il attend jusqu'à trois minutes. L'encoche dit le nom du fichier et le geste à faire.
 Lucarne regarde Téléchargements, Vidéos, Images et Musique, avec leurs dossiers de projet sur deux niveaux. Un fichier copié d'ailleurs, les fichiers de travail d'un logiciel et la suite d'un rendu image par image ne s'annoncent pas.
 Limites : un export rangé hors de ces dossiers n'est pas vu ; une archive protégée par un mot de passe ne s'extrait pas d'ici ; un dossier réglé sur ton dossier personnel entier est ignoré. Une capture seulement copiée est reconnue avec l'outil de KDE,
 si « Presse-papiers » est allumé. Sous Windows, cette partie n'a jamais été essayée sur un vrai PC, et une capture seulement copiée n'y est pas vue.
@@ -152,7 +152,7 @@ Pour un lien seul dont le nom ne dit rien, Lucarne demande au site si c'est une 
 - **Tout le reste** est gardé sous la main dans la Journée, et se tire vers une autre application.
 - **Lâché sur un téléphone à portée**, il y part.
 
-**Épingler une image.** Sur l'annonce d'une capture ou d'un export, dans l'étagère de l'encoche ou sur une image du presse-papiers dans la recherche, clique « Épingler » pour la garder flottante au-dessus de tes fenêtres (jusqu'à quatre à la fois). Glisser la déplace, la molette ajuste sa taille, double-clic, Échap ou la croix au survol la ferment. Rien n'est gardé à la fermeture de Lucarne, et elle se cache au partage d'écran si le reste de Lucarne l'est déjà.
+**Épingler une image.** Sur l'annonce d'une capture ou d'un export, dans l'étagère de l'encoche ou sur une image du presse-papiers dans la recherche, clique « Épingler » pour la garder flottante au-dessus de tes fenêtres (jusqu'à quatre à la fois). L'image naît du bouton, puis grandit jusqu'à sa place. Glisser la déplace, la molette ajuste sa taille, double-clic, Échap ou la croix au survol la ferment. Rien n'est gardé à la fermeture de Lucarne, et elle se cache au partage d'écran si le reste de Lucarne l'est déjà.
 
 ## Codes de connexion (2FA)
 
@@ -180,7 +180,7 @@ trousseau du système (KWallet, GNOME Keyring, Gestionnaire d'identification de 
 
 L'assistant ouvre les bonnes pages et reconnaît ce que tu copies. Sans connexion, un ajout attend et part plus tard. Un cadenas marque ce qui se lit seulement, et dit pourquoi.
 
-Si un rendez-vous porte un lien Google Meet, Zoom, Microsoft Teams ou Jitsi (`meet.jit.si`), l'encoche propose « Rejoindre » de cinq minutes avant à dix minutes après le début ; un clic ouvre le navigateur. Il reste aussi « Rejoindre » sur sa ligne dans la Journée ce jour-là, y compris pendant une prise ou un Focus.
+Si un rendez-vous porte un lien Google Meet, Zoom, Microsoft Teams ou Jitsi (`meet.jit.si`), l'encoche montre le décompte et « Rejoindre » de cinq minutes avant à dix minutes après le début ; un clic ouvre le navigateur. Il reste aussi « Rejoindre » sur sa ligne dans la Journée ce jour-là, y compris pendant une prise ou un Focus.
 
 ### Google dans les deux sens
 
@@ -266,7 +266,7 @@ Free code signing provided by [SignPath.io](https://about.signpath.io), certific
 
 ## Limites connues
 
-**0.39.0** (épingler) : pas encore publiée. Épingle jusqu'à quatre images flottantes (capture, export, étagère, presse-papiers dans la recherche) sans rien garder après la fermeture. Essayée dans un Plasma à part : l'image apparaît sans prendre le clavier, la croix se lit au survol, Échap ferme après un clic, et au repos le processeur se réveille environ une fois par seconde. Windows : compilé seulement ; Échap n'y ferme pas l'image, la croix et le double-clic oui. Linux sans Wayland : l'image ne s'affiche pas.
+**0.39.0** (épingler) : pas encore publiée. Épingle jusqu'à quatre images flottantes (capture, export, étagère, presse-papiers dans la recherche) sans rien garder après la fermeture. L'image naît du bouton « Épingler ». L'encoche garde le décompte à côté de « Rejoindre », et n'annonce plus « à glisser ». Essayée dans un Plasma à part : l'image apparaît sans prendre le clavier, la croix se lit au survol, Échap ferme après un clic, et au repos le processeur se réveille environ une fois par seconde. Windows : compilé seulement ; Échap n'y ferme pas l'image, la croix et le double-clic oui. Linux sans Wayland : l'image ne s'affiche pas.
 
 **0.38.0** (rejoindre) : pas encore publiée. Reconnaît les liens `https` de Google Meet, Zoom, Microsoft Teams et Jitsi (`meet.jit.si`) dans les agendas `.ics`, CalDAV et Google ; vérifiée par des tests automatiques (aucun essai en direct sur un vrai agenda ni sous Windows).
 

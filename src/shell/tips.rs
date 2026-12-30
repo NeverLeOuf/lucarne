@@ -22,7 +22,7 @@ fn words(t: Tip) -> &'static str {
         Tip::Hub => "Fais tourner la molette sur les onglets pour passer de l'un à l'autre.",
         Tip::Quick => "La molette sur l'icône du son règle le volume, sans rien ouvrir.",
         Tip::Edge => "Pousse la souris contre le bas de l'écran pour revoir la barre",
-        Tip::Pill => "Clique ici : journée, notifications, contrôles",
+        Tip::Pill => "Survole l'encoche",
     }
 }
 
