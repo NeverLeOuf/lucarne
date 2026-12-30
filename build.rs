@@ -1,4 +1,4 @@
-//! Icône de l'exécutable Windows (windres est fourni avec MinGW ; sans lui, on continue sans icône).
+//! Icône et identité de l'exécutable Windows : nom, version, éditeur (windres est fourni avec MinGW ; sans lui, on continue sans).
 use std::{env, path::PathBuf, process::Command};
 fn main() {
     println!("cargo:rerun-if-changed=assets/lucarne.ico");
@@ -16,8 +16,9 @@ fn main() {
     std::fs::write(
         out.join("l.rc"),
         format!(
-            "1 ICON \"{}\"\n",
-            ico.display().to_string().replace('\\', "/")
+            "1 ICON \"{}\"\n{}",
+            ico.display().to_string().replace('\\', "/"),
+            identity()
         ),
     )
     .unwrap();
@@ -34,4 +35,27 @@ fn main() {
     if ok {
         println!("cargo:rustc-link-arg={}", out.join(file).display())
     }
+}
+/// Ce que Windows montre dans les propriétés du fichier et le Gestionnaire des tâches. Un programme anonyme inquiète les antivirus.
+fn identity() -> String {
+    let version = env::var("CARGO_PKG_VERSION").unwrap();
+    let four = version.replace('.', ",") + ",0";
+    let words = [
+        ("CompanyName", "NeverLeOuf"),
+        ("FileDescription", "Lucarne"),
+        ("FileVersion", &version),
+        ("InternalName", "lucarne"),
+        ("LegalCopyright", "MIT License, NeverLeOuf"),
+        ("OriginalFilename", "lucarne.exe"),
+        ("ProductName", "Lucarne"),
+        ("ProductVersion", &version),
+    ]
+    .map(|(k, v)| format!("VALUE \"{k}\", \"{v}\\0\"\n"))
+    .concat();
+    // 0x40004 : un programme pour Windows NT. 040C 04B0 : français, Unicode.
+    format!(
+        "1 VERSIONINFO\nFILEVERSION {four}\nPRODUCTVERSION {four}\nFILEOS 0x40004\nFILETYPE 1\nBEGIN\n\
+         BLOCK \"StringFileInfo\"\nBEGIN\nBLOCK \"040C04B0\"\nBEGIN\n{words}END\nEND\n\
+         BLOCK \"VarFileInfo\"\nBEGIN\nVALUE \"Translation\", 0x040C, 1200\nEND\nEND\n"
+    )
 }

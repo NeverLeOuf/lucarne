@@ -21,7 +21,7 @@ Tout est sur la page des [versions](https://github.com/NeverLeOuf/lucarne/releas
   `am -e https://github.com/NeverLeOuf/lucarne lucarne`, puis `am -u`. Après une mise à jour, relance Lucarne : la nouvelle
   prend la place de l'ancienne.
 - **Windows** : `Lucarne-Setup.exe`, sans droits d'administrateur. Lucarne demande ensuite à GitHub, une fois par jour, s'il y a
-  mieux ; Réglages, Version, « Installer ». Le setup n'est pas signé : si Windows s'en inquiète, « Informations complémentaires »,
+  mieux ; Réglages, Version, « Installer ». Le setup n'est [pas encore signé](#code-signing-policy) : si Windows s'en inquiète, « Informations complémentaires »,
   puis « Exécuter quand même ».
 
 Pour retirer Lucarne sous Linux : `./Lucarne-x86_64.AppImage remove` (ou `lucarne remove` avec AM), puis supprime l'AppImage. Sous Windows, depuis les
@@ -233,7 +233,24 @@ L'encoche garde ce qui se passe maintenant et ses trois onglets.
 - Sous Windows, un code ou une notification à l'écran sort des partages et des captures.
 - La liste des noms de fichiers, sans leur contenu, est gardée dans `~/.cache/lucarne`.
 
+## Code signing policy
+
+Free code signing provided by [SignPath.io](https://about.signpath.io), certificate by [SignPath Foundation](https://signpath.org).
+
+**Status: not active yet, current releases are unsigned.** *La demande à SignPath reste à envoyer : aucune version publiée n'est signée pour l'instant.*
+
+- **Committers, reviewers and approvers:** [NeverLeOuf](https://github.com/NeverLeOuf). Every signed release is approved by hand.
+- **Origin:** Windows files are built from this repository by [GitHub Actions](.github/workflows/version.yml), never on a personal computer.
+- **Privacy policy:** Lucarne has no account, no telemetry and no server of its own. On Windows it asks GitHub once a day whether a new version exists; this can be turned off in Settings. Every other connection (weather, lyrics, currencies, calendars) only starts when you use that feature. Details: [Vie privée](#vie-privée).
+- **System changes:** the first launch leaves the taskbar alone; replacing it takes one explicit click and can be undone. Uninstall from Windows' installed apps.
+
+**Vérifier un fichier**, à partir de la 0.34.1 : `SHA256SUMS` accompagne chaque version, et `gh attestation verify Lucarne-Setup.exe -R NeverLeOuf/lucarne` prouve qu'il sort bien de ce dépôt.
+
+**Ton antivirus bloque Lucarne ?** Vérifie d'abord le fichier comme ci-dessus, puis envoie-le à [Microsoft](https://www.microsoft.com/wdsi/filesubmission) (« Software developer », « Incorrectly detected ») ; ouvre aussi une [demande ici](https://github.com/NeverLeOuf/lucarne/issues) avec le nom donné par l'antivirus.
+
 ## Limites connues
+
+**0.34.1** (identité Windows) : pas encore publiée. Le programme et son setup portent leur nom, leur version et leur éditeur ; chaque version est accompagnée de ses empreintes et d'une preuve d'origine. Cela ne remplace pas la signature : l'avertissement de Windows reste jusque-là. La publication avec preuve n'a encore jamais tourné : elle ne se vérifie qu'à la première version publiée.
 
 **0.34.0** (à côté, puis à la place) : pas encore publiée. Une nouvelle installation se pose à côté de la barre du système ; l'accueil tient en un geste, sans étapes ni rappel. L'encoche du style Lucarne flotte, décollée du bord, et s'ouvre dès qu'on s'y pose. Huit réglages en moins : forme de l'encoche, coin en haut à droite, police, animations, ouverture au survol (toujours là), aimant (toujours là), raccourci de recherche et paroles (passées dans le lecteur). Qui avait soudé l'encoche au bord la retrouve ainsi dans le style Dock ; le coin en haut à droite est toujours là. À côté de la barre de KDE, l'encoche et l'accueil gardent toute leur place (ils sortaient par le haut de l'écran). Alt+Espace n'est rendu à KRunner que s'il lui a été emprunté. Essayée sur un vrai Plasma à part, avec une barre KDE en bas ; pas avec une barre en haut. Windows : la place au-dessus de la barre des tâches est compilée et vérifiée par un essai, jamais vue sur un vrai PC.
 
@@ -317,5 +334,7 @@ Plusieurs idées (barre qui sort depuis la souris, îlots qui se penchent vers e
 îlots de largeur stable, de [Pilune](https://github.com/JunnDung/pilune). Aucun code n'en est repris.
 
 L'idée du menu des applications dans la barre vient de [Lickintosh](https://github.com/kelian-4/lickintosh), sans code repris.
+
+Lucarne est libre, sous licence [MIT](LICENSE).
 
 Polices : Inter (OFL, modifiée : ses chiffres de largeur fixe servent d'office) et Phosphor (MIT), licences dans `assets/`.

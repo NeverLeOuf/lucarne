@@ -20,6 +20,11 @@ $version = (Select-String -Path Cargo.toml -Pattern '^version = "(.*)"').Matches
 Check 'programme posé' (Test-Path "$dir\lucarne.exe")
 Check 'raccourci du menu Démarrer' (Test-Path "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Lucarne.lnk")
 Check 'version annoncée à Windows' ((Get-ItemProperty $key).DisplayVersion -eq $version)
+foreach ($file in "$dir\lucarne.exe", $Setup) {
+    $i = (Get-Item $file).VersionInfo
+    $say = "$($i.ProductName) $($i.ProductVersion), $($i.CompanyName)"
+    Check "identité du fichier : $say" ($say -eq "Lucarne $version, NeverLeOuf")
+}
 
 # Pas de carte graphique ici : Mesa dessine à sa place. Rien de cela n'entre dans l'installateur.
 $mesa = Join-Path ([IO.Path]::GetTempPath()) 'mesa.7z'

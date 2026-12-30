@@ -18,12 +18,15 @@ VIProductVersion "${VERSION}.0"
 VIAddVersionKey "ProductName" "Lucarne"
 VIAddVersionKey "FileDescription" "Installation de Lucarne"
 VIAddVersionKey "FileVersion" "${VERSION}"
-VIAddVersionKey "LegalCopyright" "MIT"
+VIAddVersionKey "ProductVersion" "${VERSION}"
+VIAddVersionKey "CompanyName" "NeverLeOuf"
+VIAddVersionKey "LegalCopyright" "MIT License, NeverLeOuf"
 
 !define MUI_ICON "..\assets\lucarne.ico"
 !define MUI_UNICON "..\assets\lucarne.ico"
 !define MUI_FINISHPAGE_RUN "$INSTDIR\lucarne.exe"
 !define MUI_FINISHPAGE_RUN_TEXT "Lancer Lucarne"
+!define MUI_DIRECTORYPAGE_TEXT_TOP "À la première ouverture, Lucarne se pose à côté de ta barre des tâches, sans y toucher. Une fois par jour, elle demande à GitHub s'il existe une nouvelle version ; cela se coupe dans les réglages. Rien sur toi n'est envoyé."
 !insertmacro MUI_PAGE_DIRECTORY
 !insertmacro MUI_PAGE_INSTFILES
 !insertmacro MUI_PAGE_FINISH
