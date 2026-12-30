@@ -77,11 +77,8 @@ impl Shell {
             }
             'B' => {
                 self.set_open(Open::None);
-                let on = {
-                    let mut d = self.s.get();
-                    d.zen ^= true;
-                    d.zen
-                };
+                let on = !self.s.get().zen;
+                self.s.hush(on);
                 if !on {
                     self.s.toast("Barres de retour")
                 }

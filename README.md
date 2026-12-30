@@ -231,6 +231,8 @@ L'encoche garde ce qui se passe maintenant et ses trois onglets.
 
 ## Limites connues
 
+**0.33.3** (repos) : pas encore publiée. Sous Linux, sur un bureau d'essai avec un lecteur en pause, trois fois moins de réveils du processeur (4,3 à 1,4 par seconde) : les services ne sont réveillés que par un vrai changement, un lecteur en pause est relu toutes les 30 secondes au lieu de 10, et une application installée dans un sous-dossier se voit aussitôt. Un lecteur qui repart sans prévenir se verrait donc 30 secondes plus tard.
+
 **0.33.2** (sûreté) : pas encore publiée. Une image, un QR code ou un dessin malveillant ne peut plus faire tomber la barre ; une copie trop lourde n'entre plus coupée dans l'historique, et Lucarne le dit une fois. Notes et réglages : lisibles par toi seul sur le disque.
 Une phrase commencée revient après avoir changé un rendez-vous ; retirer un agenda demande confirmation sur place ; un jeu réduit ou resté sur un autre bureau ne cache plus la barre ; les raccourcis reviennent si le service de KDE redémarre, sans remplacer ceux que tu as choisis.
 Windows, compilé seulement : « Terminer » ferme les fenêtres au lieu de tuer le programme, ce qui sort d'une archive venue d'internet garde l'avertissement de Windows, la mise à jour est vérifiée avant d'être lancée, et la place de la barre revient si l'Explorateur redémarre.

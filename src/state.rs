@@ -1103,6 +1103,11 @@ impl Shared {
     pub fn pause(&self, d: std::time::Duration, until: impl Fn(&Data) -> bool) {
         let _ = self.cv.wait_timeout_while(self.get(), d, |x| !until(x));
     }
+    /// Cache tout, ou remontre tout. KWin et la barre l'apprennent aussitôt.
+    pub fn hush(&self, on: bool) {
+        self.update(|d| std::mem::replace(&mut d.zen, on) != on);
+        self.poke()
+    }
     pub fn wake(&self) {
         if let Some(w) = self.wake.get() {
             w();

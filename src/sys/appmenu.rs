@@ -145,13 +145,21 @@ impl Dispatch<Window, String> for St {
             win::Event::ApplicationMenu {
                 service_name,
                 object_path,
-            } => st.0.update(|d| {
-                if service_name.is_empty() || object_path.is_empty() {
-                    return d.app_menus.remove(id).is_some();
+            } => {
+                let mut new = false;
+                st.0.update(|d| {
+                    let v = (service_name, object_path);
+                    new = if v.0.is_empty() || v.1.is_empty() {
+                        d.app_menus.remove(id).is_some()
+                    } else {
+                        d.app_menus.insert(id.clone(), v.clone()) != Some(v)
+                    };
+                    new
+                });
+                if new {
+                    st.0.poke()
                 }
-                let v = (service_name, object_path);
-                d.app_menus.insert(id.clone(), v.clone()) != Some(v)
-            }),
+            }
             win::Event::Unmapped => {
                 w.destroy();
                 st.0.update(|d| d.app_menus.remove(id).is_some())

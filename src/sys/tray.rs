@@ -135,7 +135,9 @@ pub fn start(s: &S) {
                 }
                 was = on;
             }
-            c.pause(Duration::from_secs(5), |d| {
+            // Rangée comme demandé : plus rien à surveiller de près.
+            let nap = if on == away() { 60 } else { 5 };
+            c.pause(Duration::from_secs(nap), |d| {
                 STOPPING.load(std::sync::atomic::Ordering::SeqCst)
                     || d.cfg.hide_taskbar != was
                     || d.cfg.desks_auto != auto
