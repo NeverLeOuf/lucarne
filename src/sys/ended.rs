@@ -428,7 +428,8 @@ mod tests {
     fn pour_de_vrai() {
         use std::{io::Write, process::*};
         let Ok(mut c) = Command::new("script")
-            .args(["-q", "-c", "bash --norc --noprofile -i", "/dev/null"])
+            // `exec` : sans lui, le `sh` d'Ubuntu reste devant et passe pour l'onglet.
+            .args(["-q", "-c", "exec bash --norc --noprofile -i", "/dev/null"])
             .stdin(Stdio::piped())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
