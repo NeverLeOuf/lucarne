@@ -697,6 +697,9 @@ fn follow(
         }
     })
 }
+/// L'essai attend que le dossier soit vraiment suivi, avant d'y poser un fichier.
+#[cfg(all(windows, test))]
+static WATCH_READY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 /// Un fichier encore tenu, ou dont la taille vient de bouger, n'est pas fini.
 #[cfg(windows)]
 fn busy(p: &Path) -> bool {
@@ -734,6 +737,120 @@ fn fits(name: &str, deep: u8) -> bool {
         n <= deep && !backstage(d)
     })
 }
+/// Ce qui est déjà là : un changement manqué se retrouve en relisant le dossier, sans reprendre l'existant.
+#[cfg(windows)]
+fn beneath(dir: &Path, deep: u8) -> Vec<PathBuf> {
+    fn walk(at: &Path, prefix: &str, left: u8, deep: u8, out: &mut Vec<PathBuf>) {
+        let Ok(rd) = std::fs::read_dir(at) else {
+            return;
+        };
+        for e in rd.flatten() {
+            let name = e.file_name();
+            let name = name.to_string_lossy();
+            let rel = if prefix.is_empty() {
+                name.to_string()
+            } else {
+                format!("{prefix}\\{name}")
+            };
+            let p = e.path();
+            if e.file_type().is_ok_and(|t| t.is_dir()) {
+                if left > 0 && !backstage(&name) {
+                    walk(&p, &rel, left - 1, deep, out);
+                }
+            } else if fits(&rel, deep) {
+                out.push(p);
+            }
+        }
+    }
+    let mut out = vec![];
+    walk(dir, "", deep, deep, &mut out);
+    out
+}
+#[cfg(windows)]
+fn hold(open: &mut Vec<PathBuf>, tapes: &mut Vec<PathBuf>, shown: &[PathBuf], p: PathBuf) {
+    if partial(&low(&p)) || shown.iter().any(|s| same(s, &p)) {
+        return;
+    }
+    if !open.iter().any(|o| same(o, &p)) {
+        open.push(p.clone());
+        let k = open.len().saturating_sub(64);
+        open.drain(..k);
+    }
+    if tape(&p) && !tapes.iter().any(|t| same(t, &p)) {
+        tapes.push(p);
+    }
+}
+/// Windows ne distingue pas la casse : le même fichier peut arriver sous deux écritures.
+#[cfg(windows)]
+fn same(a: &Path, b: &Path) -> bool {
+    a.to_string_lossy()
+        .replace('/', "\\")
+        .eq_ignore_ascii_case(&b.to_string_lossy().replace('/', "\\"))
+}
+#[cfg(windows)]
+fn remember(known: &mut Vec<PathBuf>, p: &Path) {
+    if !known.iter().any(|k| same(k, p)) {
+        known.push(p.to_owned());
+    }
+}
+#[cfg(windows)]
+fn under(p: &Path, root: &Path) -> bool {
+    let p = p.to_string_lossy().replace('/', "\\");
+    let root = root.to_string_lossy().replace('/', "\\");
+    p.eq_ignore_ascii_case(&root)
+        || p.len() > root.len()
+            && p.as_bytes().get(root.len()) == Some(&b'\\')
+            && p[..root.len()].eq_ignore_ascii_case(&root)
+}
+#[cfg(windows)]
+fn rebase_path(p: &mut PathBuf, from: &Path, to: &Path) {
+    if !under(p, from) {
+        return;
+    }
+    let path = p.to_string_lossy().replace('/', "\\");
+    let root = from.to_string_lossy().replace('/', "\\");
+    let rest = path.get(root.len()..).unwrap_or("");
+    *p = to.join(rest.trim_start_matches('\\'));
+}
+/// Un dossier renommé : le fichier déjà proposé ne se remontre pas sous son nouveau chemin.
+#[cfg(windows)]
+fn moved_shown(shown: &mut [PathBuf], p: &Path) -> bool {
+    let Some(name) = p.file_name() else {
+        return false;
+    };
+    if let Some(old) = shown
+        .iter_mut()
+        .find(|s| !s.exists() && s.file_name() == Some(name))
+    {
+        *old = p.to_owned();
+        true
+    } else {
+        shown.iter().any(|s| same(s, p))
+    }
+}
+/// Un fichier né pendant qu'on traitait le lot d'avant : Windows ne le redit pas.
+#[cfg(windows)]
+fn catch_up(
+    dir: &Path,
+    deep: u8,
+    known: &mut Vec<PathBuf>,
+    open: &mut Vec<PathBuf>,
+    tapes: &mut Vec<PathBuf>,
+    shown: &mut [PathBuf],
+) -> bool {
+    let mut found = false;
+    for p in beneath(dir, deep) {
+        if !known.iter().any(|k| same(k, &p)) {
+            known.push(p.clone());
+            if !moved_shown(shown, &p) {
+                hold(open, tapes, shown, p);
+                found = true;
+            }
+        }
+    }
+    known.retain(|p| p.exists());
+    found
+}
 #[cfg(windows)]
 fn one(
     dir: &Path,
@@ -749,6 +866,14 @@ fn one(
     let Some(mut seen) = crate::sys::DirWatch::open(dir, deep > 0) else {
         return;
     };
+    // Armer la lecture avant de photographier le dossier : sinon un fichier né entre les deux est déjà « connu » et jamais proposé.
+    let _ = seen.wait(Some(Duration::ZERO));
+    // Déjà là au départ : on ne les propose pas. Un fichier né pendant qu'on traitait le lot d'avant, si.
+    let mut known = beneath(dir, deep);
+    #[cfg(test)]
+    WATCH_READY.store(true, std::sync::atomic::Ordering::Relaxed);
+    let mut told: Vec<PathBuf> = vec![];
+    let mut shown: Vec<PathBuf> = vec![];
     loop {
         // Fermer un film ne prévient pas toujours : tant qu'il s'écrit, on revérifie.
         let nap = (!tapes.is_empty() || !open.is_empty()).then_some(Duration::from_secs(1));
@@ -757,6 +882,10 @@ fn one(
             Err(()) => return,
             Ok(None) => {
                 let mut ready = vec![];
+                let found = catch_up(dir, deep, &mut known, &mut open, &mut tapes, &mut shown);
+                if found && !open.is_empty() {
+                    std::thread::sleep(Duration::from_millis(400));
+                }
                 open.retain(|p| {
                     if settled(p) {
                         ready.push(p.clone());
@@ -766,11 +895,19 @@ fn one(
                     }
                 });
                 tapes.retain(|p| p.exists() && busy(p));
-                rolls(&tapes);
+                // La place qui reste se relit tant que ça s'écrit, même si la liste n'a pas bougé.
+                if tapes != told || !tapes.is_empty() {
+                    rolls(&tapes);
+                    told = tapes.clone();
+                }
                 if !ready.is_empty() {
                     ready.sort();
                     ready.dedup();
-                    f(ready);
+                    ready.retain(|p| !shown.iter().any(|s| same(s, p)));
+                    shown.extend(ready.iter().cloned());
+                    if !ready.is_empty() {
+                        f(ready);
+                    }
                 }
                 continue;
             }
@@ -778,19 +915,6 @@ fn one(
         let mut ready = vec![];
         // Trop de changements d'un coup, Windows en a perdu : ce qu'on attendait est peut-être fini.
         let mut look = v.is_empty();
-        let watch = |open: &mut Vec<PathBuf>, tapes: &mut Vec<PathBuf>, p: PathBuf| {
-            if partial(&low(&p)) {
-                return;
-            }
-            if !open.contains(&p) {
-                open.push(p.clone());
-                let k = open.len().saturating_sub(64);
-                open.drain(..k);
-            }
-            if tape(&p) && !tapes.contains(&p) {
-                tapes.push(p);
-            }
-        };
         for (what, name) in v {
             if !fits(&name, deep) && what != 4 {
                 if what == 5 {
@@ -811,48 +935,75 @@ fn one(
                         continue;
                     }
                     let _ = j.see(Ev::New(name.clone()));
-                    watch(&mut open, &mut tapes, p);
+                    remember(&mut known, &p);
+                    hold(&mut open, &mut tapes, &shown, p);
                     look = true;
                     continue;
                 }
                 3 => {
                     let p = dir.join(&name);
-                    if open.contains(&p) || tape(&p) {
-                        watch(&mut open, &mut tapes, p);
+                    if open.iter().any(|o| same(o, &p)) || tape(&p) {
+                        remember(&mut known, &p);
+                        hold(&mut open, &mut tapes, &shown, p);
                         look = true;
                     }
                     continue;
                 }
                 _ => continue,
             };
-            if let Ev::Gone(n) | Ev::Renamed(n, _) = &e {
+            if let Ev::Gone(n) = &e {
                 let x = dir.join(n);
-                open.retain(|p| !p.starts_with(&x));
-                tapes.retain(|p| !p.starts_with(&x));
+                open.retain(|p| !under(p, &x));
+                tapes.retain(|p| !under(p, &x));
+                shown.retain(|p| !under(p, &x));
+                known.retain(|p| !under(p, &x));
                 gone(x)
             }
-            if let Ev::Renamed(_, b) = &e {
-                watch(&mut open, &mut tapes, dir.join(b));
+            if let Ev::Renamed(a, b) = &e {
+                let (from, to) = (dir.join(a), dir.join(b));
+                for p in open
+                    .iter_mut()
+                    .chain(tapes.iter_mut())
+                    .chain(shown.iter_mut())
+                    .chain(known.iter_mut())
+                {
+                    rebase_path(p, &from, &to);
+                }
+                gone(from);
+                remember(&mut known, &to);
+                if to.is_file() {
+                    hold(&mut open, &mut tapes, &shown, to);
+                }
             }
             ready.extend(j.see(e).map(|n| dir.join(n)).filter(|p| settled(p)))
+        }
+        if catch_up(dir, deep, &mut known, &mut open, &mut tapes, &mut shown) {
+            look = true;
         }
         if !ready.is_empty() || look && !open.is_empty() {
             std::thread::sleep(Duration::from_millis(400));
             open.retain(|p| {
                 if settled(p) {
                     ready.push(p.clone());
-                    tapes.retain(|t| t != p);
+                    tapes.retain(|t| !same(t, p));
                     false
                 } else {
                     p.exists()
                 }
             });
         }
-        rolls(&tapes);
+        if tapes != told {
+            rolls(&tapes);
+            told = tapes.clone();
+        }
         if !ready.is_empty() {
             ready.sort();
             ready.dedup();
-            f(ready)
+            ready.retain(|p| !shown.iter().any(|s| same(s, p)));
+            shown.extend(ready.iter().cloned());
+            if !ready.is_empty() {
+                f(ready)
+            }
         }
     }
 }
@@ -1315,10 +1466,12 @@ mod tests {
     #[test]
     fn pour_de_vrai() {
         let d = std::env::temp_dir().join(format!("lucarne-grab-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         let (tx, rx) = std::sync::mpsc::channel();
         let (roll, rolling) = std::sync::mpsc::channel();
         let at = d.clone();
+        WATCH_READY.store(false, std::sync::atomic::Ordering::Relaxed);
         std::thread::spawn(move || {
             follow(
                 &[(at, 2)],
@@ -1331,7 +1484,14 @@ mod tests {
                 },
             )
         });
-        std::thread::sleep(Duration::from_millis(200));
+        let t = Instant::now();
+        while !WATCH_READY.load(std::sync::atomic::Ordering::Relaxed) {
+            assert!(
+                t.elapsed() < Duration::from_secs(5),
+                "le dossier n'est pas suivi"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
         let film = d.join("prise.mkv");
         let mut on = std::fs::File::create(&film).unwrap();
         std::io::Write::write_all(&mut on, b"abc").unwrap();
@@ -1343,7 +1503,20 @@ mod tests {
             Some(vec![d.join("a.txt")])
         );
         drop(on);
-        assert_eq!(next(), Some(vec![]));
+        // Tant que le film s'écrit, la même liste peut être redite : on attend qu'elle se vide.
+        let t = Instant::now();
+        let mut fin = None;
+        while t.elapsed() < Duration::from_secs(8) {
+            match rolling.recv_timeout(Duration::from_secs(8).saturating_sub(t.elapsed())) {
+                Ok(v) if v.is_empty() => {
+                    fin = Some(v);
+                    break;
+                }
+                Ok(_) => {}
+                Err(_) => break,
+            }
+        }
+        assert_eq!(fin, Some(vec![]));
         assert_eq!(
             rx.recv_timeout(Duration::from_secs(8)).ok(),
             Some(vec![film.clone()])

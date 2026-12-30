@@ -1477,7 +1477,6 @@ fn save_clip_image(img: &arboard::ImageData<'_>) -> Option<(PathBuf, u32, u32)> 
     if !path.exists() {
         let rgba = image::RgbaImage::from_raw(w, h, img.bytes.to_vec())?;
         rgba.save(&path).ok()?;
-        crate::grab::ours(&path);
     }
     Some((path, w, h))
 }
