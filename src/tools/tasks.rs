@@ -294,11 +294,13 @@ impl Tasks {
         // et elle propose d'enregistrer. Sans fenêtre, il ne reste que la force : la personne le décide.
         #[cfg(windows)]
         if !force && !live.is_empty() {
-            for p in &live {
-                probe::pause(p.0, false);
-            }
             let ids: Vec<u32> = live.iter().map(|p| p.0).collect();
-            if probe::close(&ids) {
+            if crate::sys::close_windows(&ids) {
+                // En pause, il ne pourrait pas répondre.
+                for p in ids {
+                    probe::pause(p, false);
+                    self.paused.remove(&p);
+                }
                 self.say(format!("« {name} » est prié de quitter"));
                 self.asked = Some((live, name, Instant::now()))
             } else {

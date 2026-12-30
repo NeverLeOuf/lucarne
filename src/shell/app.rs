@@ -403,7 +403,11 @@ impl Panel for AppMenu {
         if tall <= r.height() + 0.5 {
             return self.rows(ui, r, cx);
         }
-        let mut u = ui.new_child(UiBuilder::new().max_rect(r).id_salt("menu-app"));
+        let mut u = ui.new_child(
+            UiBuilder::new()
+                .max_rect(r)
+                .id_salt(("menu-app", &self.key)),
+        );
         ScrollArea::vertical()
             .auto_shrink(false)
             .show(&mut u, |ui| {

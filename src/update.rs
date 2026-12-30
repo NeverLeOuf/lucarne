@@ -155,26 +155,25 @@ mod win {
         let s = s.clone();
         set(&s, Update::Busy("Téléchargement…"));
         spawn("update", move || {
+            // Un nom que personne n'attend, dans un dossier où d'autres programmes écrivent.
+            let n = std::time::UNIX_EPOCH.elapsed().map_or(0, |d| d.as_nanos());
+            let f = std::env::temp_dir().join(format!("lucarne-setup-{n:x}.exe"));
             let go = || -> Result<(), String> {
-                // Un nom que personne n'attend, dans un dossier où d'autres programmes écrivent.
-                let n = std::time::UNIX_EPOCH.elapsed().map_or(0, |d| d.as_nanos());
-                let f = std::env::temp_dir().join(format!("lucarne-setup-{n:x}.exe"));
+                let want = new
+                    .sum
+                    .as_ref()
+                    .ok_or("GitHub ne permet pas de la vérifier, réessaie plus tard")?;
                 let r = agent().get(&new.url).call().map_err(|e| e.to_string())?;
                 let mut o = std::fs::File::create_new(&f).map_err(|e| e.to_string())?;
                 let got = pour(r.into_body().into_reader(), &mut o);
                 drop(o);
                 let sum = got.map_err(|e| e.to_string())?;
-                if new
-                    .sum
-                    .as_ref()
-                    .is_some_and(|x| !x.eq_ignore_ascii_case(&sum))
-                {
-                    let _ = std::fs::remove_file(&f);
+                if !want.eq_ignore_ascii_case(&sum) {
                     return Err("le téléchargement est arrivé abîmé, réessaie".into());
                 }
                 set(&s, Update::Busy("Installation : Lucarne va se relancer."));
                 // S'il réussit, la barre est déjà fermée quand il rend la main.
-                let r = std::process::Command::new(f)
+                let r = std::process::Command::new(&f)
                     .args(["/S", "/RELANCE"])
                     .status()
                     .map_err(|e| e.to_string())?;
@@ -184,9 +183,11 @@ mod win {
                     Err("ferme les fenêtres de Lucarne, puis réessaie".into())
                 }
             };
+            let done = go();
+            let _ = std::fs::remove_file(&f);
             set(
                 &s,
-                match go() {
+                match done {
                     Ok(()) => Update::Busy("Installée. Relance Lucarne."),
                     Err(e) => Update::Failed(format!("Mise à jour impossible : {e}")),
                 },

@@ -705,6 +705,21 @@ unsafe extern "system" fn each(h: HWND, l: LPARAM) -> windows::core::BOOL {
     }
     true.into()
 }
+/// Demande à ces programmes de fermer leurs fenêtres, comme le ferait leur croix. Faux : aucun n'en a, ou aucune ne le veut.
+pub fn close_windows(ids: &[u32]) -> bool {
+    let mut v: Vec<HWND> = vec![];
+    unsafe {
+        let _ = EnumWindows(Some(each), LPARAM(&mut v as *mut _ as isize));
+    }
+    v.retain(|h| {
+        let mut pid = 0;
+        unsafe {
+            GetWindowThreadProcessId(*h, Some(&mut pid));
+            ids.contains(&pid) && PostMessageW(Some(*h), WM_CLOSE, WPARAM(0), LPARAM(0)).is_ok()
+        }
+    });
+    !v.is_empty()
+}
 fn exe_of(h: HWND) -> (String, u32) {
     let mut pid = 0;
     unsafe {

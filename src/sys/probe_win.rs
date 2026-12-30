@@ -20,34 +20,6 @@ fn text(b: &[u16]) -> String {
     String::from_utf16_lossy(&b[..b.iter().position(|c| *c == 0).unwrap_or(b.len())])
 }
 
-/// Demande à ces programmes de fermer leurs fenêtres. Faux : aucun n'en a, ou aucune n'a voulu de la demande.
-pub fn close(ids: &[u32]) -> bool {
-    use windows::{Win32::UI::WindowsAndMessaging::*, core::BOOL};
-    struct Ask<'a>(&'a [u32], bool);
-    unsafe extern "system" fn each(h: HWND, l: LPARAM) -> BOOL {
-        // La demande vit le temps de cet appel, et Windows ne parcourt les fenêtres que pendant lui.
-        let a = unsafe { &mut *(l.0 as *mut Ask) };
-        let mut pid = 0;
-        unsafe {
-            GetWindowThreadProcessId(h, Some(&mut pid));
-            // Une boîte de dialogue suit la fenêtre qui l'a ouverte.
-            if a.0.contains(&pid)
-                && IsWindowVisible(h).as_bool()
-                && GetWindow(h, GW_OWNER).is_err()
-                && PostMessageW(Some(h), WM_CLOSE, WPARAM(0), LPARAM(0)).is_ok()
-            {
-                a.1 = true
-            }
-        }
-        true.into()
-    }
-    let mut a = Ask(ids, false);
-    unsafe {
-        let _ = EnumWindows(Some(each), LPARAM(&mut a as *mut _ as isize));
-    }
-    a.1
-}
-
 /// Le Gestionnaire de redémarrage de Windows sait quels programmes tiennent un fichier.
 pub fn users_of(path: &Path) -> Vec<(u32, String)> {
     // Il ne connaît que les fichiers : pour un dossier, on interroge ce qu'il contient directement.

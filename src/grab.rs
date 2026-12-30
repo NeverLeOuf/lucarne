@@ -496,7 +496,20 @@ fn stamp(d: &Path, mark: &[u8]) {
         match e.file_type() {
             Ok(t) if t.is_dir() => stamp(&e.path(), mark),
             Ok(t) if t.is_file() => {
-                let _ = std::fs::write(marked(&e.path()), mark);
+                let f = e.path();
+                if std::fs::write(marked(&f), mark).is_ok() {
+                    continue;
+                }
+                // En lecture seule, il refuse aussi cette marque : le temps de l'écrire, il ne l'est plus.
+                let Ok(was) = f.metadata().map(|m| m.permissions()) else {
+                    continue;
+                };
+                let mut open = was.clone();
+                open.set_readonly(false);
+                if std::fs::set_permissions(&f, open).is_ok() {
+                    let _ = std::fs::write(marked(&f), mark);
+                    let _ = std::fs::set_permissions(&f, was);
+                }
             }
             _ => {}
         }

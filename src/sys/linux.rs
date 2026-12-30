@@ -681,16 +681,18 @@ fn register(s: &S) -> Option<()> {
         let free: Vec<i32> = if !own.is_empty() {
             own
         } else {
-            keys.into_iter()
-                .filter(|k| {
-                    p.call::<_, _, bool>("isGlobalShortcutAvailable", &(*k, "lucarne"))
-                        .unwrap_or(false)
-                })
-                .take(1)
-                .collect()
+            let mut free = vec![];
+            for k in keys {
+                if p.call("isGlobalShortcutAvailable", &(k, "lucarne")).ok()? {
+                    free.push(k);
+                    break;
+                }
+            }
+            free
         };
         // 2 = SetPresent, 4 = NoAutoloading
-        let _ = p.call_method("setShortcut", &(&id[..], &free, 2u32 | 4));
+        p.call_method("setShortcut", &(&id[..], &free, 2u32 | 4))
+            .ok()?;
         if let Some(n) = name
             .strip_prefix("app")
             .and_then(|n| n.parse::<usize>().ok())

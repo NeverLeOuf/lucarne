@@ -109,6 +109,8 @@ impl Panel for Hub {
         (self.day, self.month, self.memo, self.seen) = (None, None, false, None);
         (self.page, self.ink, self.pen) = (0, false, false);
         self.note.close();
+        // La phrase commencée reste, pas l'heure choisie : elle a pu passer.
+        self.note.pin = None;
         self.tick(true, cx);
         crate::agendas::look(cx.s);
         let s = cx.s.clone();
