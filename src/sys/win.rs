@@ -1924,6 +1924,7 @@ pub fn act(s: &S, a: Action) -> Result<(), String> {
             });
             Ok(())
         }
+        Action::Unbubble(_) => Ok(()), // Windows les range lui-même
         Action::Wifi(on) => set_radio(RadioKind::WiFi, on),
         Action::Bluetooth(on) => set_radio(RadioKind::Bluetooth, on),
         Action::Brightness(_) => Err("Luminosité non gérée sous Windows pour l'instant".into()),

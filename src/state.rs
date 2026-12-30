@@ -626,6 +626,13 @@ impl Notif {
     pub fn lasts(&self) -> bool {
         self.code.is_some() || self.mail.is_some()
     }
+    /// La bulle que le bureau garde à l'écran. `asked` : la personne la range ; sinon une bulle à boutons reste, eux seuls y sont.
+    fn bubble(&self, asked: bool) -> Option<u32> {
+        self.link
+            .as_ref()
+            .filter(|l| l.id != 0 && l.stays && (asked || !l.buttons))
+            .map(|l| l.id)
+    }
 }
 /// Ce que le bureau sait d'une notification affichée : de quoi la cliquer à la place de la personne.
 #[derive(PartialEq, Clone, Debug, Default)]
@@ -635,6 +642,8 @@ pub struct Origin {
     pub click: bool, // un clic mène quelque part
     pub site: String, // celui de l'onglet qui l'envoie, si c'est un navigateur
     pub done: bool, // déjà cliquée ou refermée
+    pub stays: bool, // sa bulle ne s'en va pas toute seule
+    pub buttons: bool, // d'autres choix que le clic : Lucarne ne les montre pas
     pub win: String, // la fenêtre exacte, quand c'est Lucarne qui parle d'un terminal
     pub tab: Option<[String; 3]>, // son onglet de Konsole : service, fenêtre, session
 }
@@ -784,6 +793,7 @@ pub enum Action {
     Seek(f64),           // secondes
     Awake(bool),         // ni veille ni verrouillage automatiques
     Quiet(bool),         // ne pas déranger
+    Unbubble(Vec<u32>),  // les bulles du bureau que Lucarne remplace
     Wifi(bool),
     Bluetooth(bool),
     Brightness(f32),
@@ -1164,6 +1174,19 @@ impl Shared {
         });
         if let Some((t, dated)) = twice {
             crate::twice::ask(self, t, dated)
+        }
+    }
+    /// Lucarne montre ces notifications, ou la personne les range : leur bulle ne reste pas à l'écran en double.
+    pub fn unbubble(&self, asked: bool, which: impl Fn(&Notif) -> bool) {
+        let mut v = vec![];
+        for n in self.get().notifs.iter_mut().filter(|n| which(n)) {
+            if let (Some(id), Some(l)) = (n.bubble(asked), n.link.as_mut()) {
+                l.id = 0;
+                v.push(id)
+            }
+        }
+        if !v.is_empty() {
+            self.act(Action::Unbubble(v))
         }
     }
     pub fn act(&self, a: Action) {

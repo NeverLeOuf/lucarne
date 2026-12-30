@@ -876,6 +876,9 @@ impl Pill {
             Mode::Time => self.draw_cells(ui, r, cx),
             Mode::Notif => {
                 let Some(n) = cx.v.notifs.first() else { return };
+                if !cx.v.veil {
+                    cx.s.unbubble(false, |m| m.at == n.at && m.title == n.title)
+                }
                 if let Some(c) = &n.code {
                     let left = 1.0
                         - self
