@@ -34,8 +34,14 @@ use windows::{
         },
         Storage::FileSystem::*,
         System::{
-            Com::*, DataExchange::*, LibraryLoader::GetModuleHandleW, Power::*, Registry::*,
-            Shutdown::LockWorkStation, Threading::*,
+            Com::*,
+            DataExchange::*,
+            IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED},
+            LibraryLoader::GetModuleHandleW,
+            Power::*,
+            Registry::*,
+            Shutdown::LockWorkStation,
+            Threading::*,
         },
         UI::{
             Accessibility::{HWINEVENTHOOK, SetWinEventHook},
@@ -741,6 +747,7 @@ pub fn start(s: &S) {
         ("radios", radio_loop),
         ("media", media_loop),
         ("clipboard", clip_loop),
+        ("camera", privacy_loop),
     ] {
         let s = s.clone();
         spawn(n, move || {
@@ -1426,20 +1433,80 @@ fn refused(f: u32) -> bool {
         }) {
             return true;
         }
-        let no = GetClipboardData(f).map_or(true, |h| {
-            let g = HGLOBAL(h.0);
-            let p = GlobalLock(g).cast::<u8>();
-            if p.is_null() {
-                return true;
+        let no = match GetClipboardData(f) {
+            Err(_) => true,
+            Ok(h) => {
+                let g = HGLOBAL(h.0);
+                let p = GlobalLock(g).cast::<u8>();
+                if p.is_null() {
+                    true
+                } else {
+                    let no = std::slice::from_raw_parts(p, GlobalSize(g).min(4))
+                        .iter()
+                        .all(|b| *b == 0);
+                    let _ = GlobalUnlock(g);
+                    no
+                }
             }
-            let no = std::slice::from_raw_parts(p, GlobalSize(g).min(4))
-                .iter()
-                .all(|b| *b == 0);
-            let _ = GlobalUnlock(g);
-            no
-        });
+        };
+        // Toujours rendre le presse-papiers : sinon plus personne ne peut copier.
         let _ = CloseClipboard();
         no
+    }
+}
+/// Garde l'image copiée le temps de la session, comme sous Linux.
+fn save_clip_image(img: &arboard::ImageData<'_>) -> Option<(PathBuf, u32, u32)> {
+    let (w, h) = (img.width as u32, img.height as u32);
+    if w == 0
+        || h == 0
+        || img.bytes.len() < (w as usize).saturating_mul(h as usize).saturating_mul(4)
+    {
+        return None;
+    }
+    let dir = crate::grab::session();
+    let _ = std::fs::create_dir_all(&dir);
+    crate::services::prune(
+        &dir,
+        "clip-",
+        19,
+        (160 << 20) - img.bytes.len() as u64,
+        |_| false,
+    );
+    if img.bytes.len() > 40 << 20 {
+        return None;
+    }
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    use std::hash::{Hash, Hasher};
+    img.bytes.hash(&mut hasher);
+    let path = dir.join(format!("clip-{:x}.png", hasher.finish()));
+    if !path.exists() {
+        let rgba = image::RgbaImage::from_raw(w, h, img.bytes.to_vec())?;
+        rgba.save(&path).ok()?;
+    }
+    Some((path, w, h))
+}
+/// Win+Shift+S et l'Outil Capture laissent l'image sans texte : c'est une capture, pas une photo de page.
+fn clip_shot() -> bool {
+    unsafe {
+        let owner = GetClipboardOwner().ok();
+        if let Some(h) = owner.filter(|h| !h.is_invalid()) {
+            let mut pid = 0u32;
+            GetWindowThreadProcessId(h, Some(&mut pid));
+            let exe = exe_of_pid(pid).to_lowercase();
+            if [
+                "screenclippinghost",
+                "snippingtool",
+                "screensketch",
+                "gamebar",
+            ]
+            .iter()
+            .any(|n| exe.contains(n))
+            {
+                return true;
+            }
+        }
+        IsClipboardFormatAvailable(13).is_err() // CF_UNICODETEXT absent
+            && IsClipboardFormatAvailable(1).is_err() // CF_TEXT absent
     }
 }
 fn clip_loop(s: &S) {
@@ -1475,6 +1542,23 @@ fn clip_loop(s: &S) {
                 && !files.is_empty()
             {
                 Some(ClipEntry::Files(files))
+            } else if let Ok(img) = c.get_image()
+                && let Some((path, w, h)) = save_clip_image(&img)
+            {
+                let shot = clip_shot();
+                if moved() {
+                    CLIP.ring();
+                    continue;
+                }
+                s.copied(ClipEntry::Image {
+                    path: path.clone(),
+                    w,
+                    h,
+                });
+                if shot {
+                    crate::grab::captured(s, path);
+                }
+                continue;
             } else if let Ok(t) = c.get_text()
                 && !t.trim().is_empty()
                 && t.len() < 1 << 20
@@ -1654,20 +1738,255 @@ pub fn peers(port: u16) -> Vec<u32> {
     );
     v
 }
-/// Chaque changement de nom dans ce dossier : ce qui s'est passé (2 parti, 4 ancien nom, 5 nouveau nom), et le nom.
-/// `deep` : ses dossiers aussi, avec les arrivées (1) et chaque écriture (3) ; un lot vide dit que Windows en a perdu.
-pub fn names(dir: &Path, deep: bool, mut f: impl FnMut(Vec<(u32, String)>)) {
-    let what = if deep {
-        FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_LAST_WRITE
-    } else {
-        FILE_NOTIFY_CHANGE_FILE_NAME
-    };
-    changes(dir, deep, what, if deep { 16384 } else { 4096 }, |v| {
-        if deep || !v.is_empty() {
-            f(v)
+/// Chaque changement dans ce dossier : arrivée (1), départ (2), écriture (3), ancien nom (4), nouveau nom (5).
+/// `deep` : ses sous-dossiers aussi. Un lot vide dit que Windows en a perdu.
+/// On peut rendre la main sans changement : fermer un fichier n'en produit pas toujours un.
+pub struct DirWatch {
+    dir: HANDLE,
+    event: HANDLE,
+    deep: bool,
+    buf: Vec<u32>,
+}
+impl DirWatch {
+    pub fn open(dir: &Path, deep: bool) -> Option<Self> {
+        unsafe {
+            let h = CreateFileW(
+                &HSTRING::from(dir),
+                FILE_LIST_DIRECTORY.0,
+                FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                None,
+                OPEN_EXISTING,
+                FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OVERLAPPED,
+                None,
+            )
+            .ok()?;
+            let Ok(event) = CreateEventW(None, false, false, None) else {
+                let _ = CloseHandle(h);
+                return None;
+            };
+            Some(Self {
+                dir: h,
+                event,
+                deep,
+                buf: vec![0u32; 16384],
+            })
         }
-        true
-    })
+    }
+    /// `Ok(None)` : le délai est passé, rien n'a bougé. Un lot vide : Windows en a perdu.
+    pub fn wait(&mut self, nap: Option<Duration>) -> Result<Option<Vec<(u32, String)>>, ()> {
+        let what =
+            FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_LAST_WRITE | FILE_NOTIFY_CHANGE_SIZE;
+        unsafe {
+            let mut ov = OVERLAPPED {
+                hEvent: self.event,
+                ..Default::default()
+            };
+            let (at, size) = (self.buf.as_mut_ptr().cast(), (self.buf.len() * 4) as u32);
+            let started = ReadDirectoryChangesW(
+                self.dir,
+                at,
+                size,
+                self.deep,
+                what,
+                None,
+                Some(&mut ov),
+                None,
+            );
+            if let Err(e) = started
+                && e.code() != ERROR_IO_PENDING.to_hresult()
+            {
+                return Err(());
+            }
+            let ms = nap.map_or(u32::MAX, |d| d.as_millis().min(u32::MAX as u128) as u32);
+            if WaitForSingleObject(self.event, ms) == WAIT_TIMEOUT {
+                let _ = CancelIoEx(self.dir, Some(&ov));
+                let _ = WaitForSingleObject(self.event, u32::MAX);
+                let mut n = 0;
+                if GetOverlappedResult(self.dir, &ov, &mut n, false).is_err() || n == 0 {
+                    return Ok(None);
+                }
+                return Ok(Some(Self::parse(&self.buf, n)));
+            }
+            let mut n = 0;
+            if GetOverlappedResult(self.dir, &ov, &mut n, false).is_err() {
+                return Err(());
+            }
+            Ok(Some(Self::parse(&self.buf, n)))
+        }
+    }
+    fn parse(buf: &[u32], n: u32) -> Vec<(u32, String)> {
+        let b = unsafe { std::slice::from_raw_parts(buf.as_ptr().cast::<u8>(), n as usize) };
+        let (mut at, mut v) = (0, vec![]);
+        while let Some(e) = b.get(at..at + 12) {
+            let int = |k: usize| u32::from_le_bytes([e[k], e[k + 1], e[k + 2], e[k + 3]]);
+            let end = (at + 12 + int(8) as usize).min(b.len());
+            let name: Vec<u16> = b[at + 12..end]
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|c| u16::from_le_bytes(*c))
+                .collect();
+            v.push((int(4), String::from_utf16_lossy(&name)));
+            if int(0) == 0 {
+                break;
+            }
+            at += int(0) as usize
+        }
+        v
+    }
+}
+impl Drop for DirWatch {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = CancelIoEx(self.dir, None);
+            let _ = CloseHandle(self.event);
+            let _ = CloseHandle(self.dir);
+        }
+    }
+}
+/// Qui tient la caméra ou l'écran, d'après le registre de confidentialité de Windows.
+fn privacy_loop(s: &S) {
+    let key = "Software\\Microsoft\\Windows\\CurrentVersion\\CapabilityAccessManager\\ConsentStore";
+    loop {
+        let cam = using_capability(&format!("{key}\\webcam"));
+        let mut seen = using_capability(&format!("{key}\\graphicsCaptureProgrammatic"));
+        seen.extend(using_capability(&format!(
+            "{key}\\graphicsCaptureWithoutBorder"
+        )));
+        seen.sort();
+        seen.dedup();
+        s.update(|d| {
+            let a = d.status.cam_by != cam;
+            d.status.cam_by = cam.clone();
+            d.seen_by(seen.clone()) || a
+        });
+        // Windows prévient quand une clé change ; sinon on relit sans tourner en boucle.
+        unsafe {
+            let mut h = HKEY::default();
+            if RegOpenKeyExW(
+                HKEY_CURRENT_USER,
+                &HSTRING::from(key),
+                None,
+                KEY_NOTIFY,
+                &mut h,
+            )
+            .is_ok()
+            {
+                let Ok(e) = CreateEventW(None, false, false, None) else {
+                    let _ = RegCloseKey(h);
+                    std::thread::sleep(Duration::from_secs(2));
+                    continue;
+                };
+                let _ = RegNotifyChangeKeyValue(
+                    h,
+                    true,
+                    REG_NOTIFY_CHANGE_LAST_SET | REG_NOTIFY_CHANGE_NAME,
+                    Some(e),
+                    true,
+                );
+                let _ = WaitForSingleObject(e, 2000);
+                let _ = CloseHandle(e);
+                let _ = RegCloseKey(h);
+            } else {
+                std::thread::sleep(Duration::from_secs(2));
+            }
+        }
+    }
+}
+fn using_capability(path: &str) -> Vec<String> {
+    let mut names = Vec::new();
+    unsafe {
+        let mut root = HKEY::default();
+        if RegOpenKeyExW(
+            HKEY_CURRENT_USER,
+            &HSTRING::from(path),
+            None,
+            KEY_READ,
+            &mut root,
+        )
+        .is_err()
+        {
+            return names;
+        }
+        collect_using(root, "", &mut names);
+        let mut packaged = HKEY::default();
+        if RegOpenKeyExW(root, w!("NonPackaged"), None, KEY_READ, &mut packaged).is_ok() {
+            collect_using(packaged, "", &mut names);
+            let _ = RegCloseKey(packaged);
+        }
+        let _ = RegCloseKey(root);
+    }
+    names.sort();
+    names.dedup();
+    names
+}
+fn collect_using(key: HKEY, _: &str, names: &mut Vec<String>) {
+    let mut i = 0u32;
+    loop {
+        let mut buf = [0u16; 260];
+        let mut n = buf.len() as u32;
+        let listed = unsafe {
+            RegEnumKeyExW(
+                key,
+                i,
+                Some(PWSTR(buf.as_mut_ptr())),
+                &mut n,
+                None,
+                None,
+                None,
+                None,
+            )
+        };
+        if listed.is_err() {
+            break;
+        }
+        i += 1;
+        let name = String::from_utf16_lossy(&buf[..n as usize]);
+        if name.eq_ignore_ascii_case("NonPackaged") {
+            continue;
+        }
+        let mut sub = HKEY::default();
+        if unsafe { RegOpenKeyExW(key, &HSTRING::from(name.as_str()), None, KEY_READ, &mut sub) }
+            .is_err()
+        {
+            continue;
+        }
+        let mut stop = [0u8; 8];
+        let mut size = stop.len() as u32;
+        let mut kind = REG_VALUE_TYPE::default();
+        let used = unsafe {
+            RegQueryValueExW(
+                sub,
+                w!("LastUsedTimeStop"),
+                None,
+                Some(&mut kind),
+                Some(stop.as_mut_ptr()),
+                Some(&mut size),
+            )
+        }
+        .is_ok()
+            && stop == [0; 8];
+        let _ = unsafe { RegCloseKey(sub) };
+        if used {
+            let leaf = name
+                .rsplit(['#', '\\', '/'])
+                .next()
+                .unwrap_or(&name)
+                .trim_end_matches(".exe");
+            if !leaf.is_empty() {
+                names.push(leaf.to_string());
+            }
+        }
+    }
+}
+
+/// Place encore libre sur le disque de ce chemin, en Go.
+pub fn disk_free(p: &Path) -> Option<u64> {
+    let mut free = 0u64;
+    unsafe {
+        GetDiskFreeSpaceExW(&HSTRING::from(p), Some(&mut free), None, None).ok()?;
+    }
+    Some(free / 1_000_000_000)
 }
 
 /// Ce dont dépend l'allure de la barre : thème et fond de Windows, réglages de Lucarne. Dort jusqu'à ce que l'un change.
@@ -2445,6 +2764,7 @@ pub fn autostart(set: Option<bool>) -> Result<bool, String> {
 #[cfg(test)]
 mod essais {
     use super::*;
+    static CLIPBOARD: Mutex<()> = Mutex::new(());
     /// Attend, en répondant à Windows : lire le titre d'une fenêtre de ce programme passe par le fil qui l'a créée.
     fn wait(f: impl Fn() -> bool) -> bool {
         (0..100).any(|_| {
@@ -2497,6 +2817,7 @@ mod essais {
     /// Le vrai Windows sonne : presse-papiers, souris au bord, fenêtre ouverte.
     #[test]
     fn windows_previent() {
+        let _clip = CLIPBOARD.lock().unwrap_or_else(|e| e.into_inner());
         let s = state();
         s.get().cfg.clipboard = true;
         for f in [win_loop as fn(&S), clip_loop] {
@@ -2592,5 +2913,70 @@ mod essais {
         w.wait();
         assert!(t.elapsed() < Duration::from_secs(5), "{:?}", t.elapsed());
         let _ = std::fs::remove_file(f);
+    }
+    /// Une image dans le presse-papiers entre dans l'historique ; sans texte, c'est une capture et l'encoche la propose.
+    #[test]
+    fn clip_loop_image() {
+        let _clip = CLIPBOARD.lock().unwrap_or_else(|e| e.into_inner());
+        let s = state();
+        s.get().cfg.clipboard = true;
+        s.get().clips.clear();
+        s.get().got = None;
+        let loop_s = s.clone();
+        std::thread::spawn(move || clip_loop(&loop_s));
+        std::thread::sleep(Duration::from_millis(400));
+        copy_nothing();
+        let img = arboard::ImageData {
+            width: 2,
+            height: 2,
+            bytes: std::borrow::Cow::Owned(vec![200; 16]),
+        };
+        arboard::Clipboard::new()
+            .and_then(|mut c| c.set_image(img))
+            .unwrap();
+        // Sans la fenêtre cachée, Windows ne sonne pas tout seul : l'essai prévient la boucle.
+        CLIP.ring();
+        assert!(
+            wait(|| {
+                s.get()
+                    .clips
+                    .iter()
+                    .any(|c| matches!(c, ClipEntry::Image { w: 2, h: 2, path } if path.exists()))
+            }),
+            "image copiée"
+        );
+        assert!(
+            wait(|| {
+                s.get()
+                    .got
+                    .as_ref()
+                    .is_some_and(|g| g.act == crate::grab::Do::Edit)
+            }),
+            "capture proposée"
+        );
+    }
+    /// Lire si une copie demande le silence ne doit pas laisser le presse-papiers ouvert.
+    #[test]
+    fn refused_rend_le_presse_papiers() {
+        use windows::Win32::System::Memory::*;
+        let _clip = CLIPBOARD.lock().unwrap_or_else(|e| e.into_inner());
+        let history = unsafe { RegisterClipboardFormatW(w!("CanIncludeInClipboardHistory")) };
+        unsafe {
+            assert!(OpenClipboard(None).is_ok());
+            assert!(EmptyClipboard().is_ok());
+            let h = GlobalAlloc(GMEM_MOVEABLE, 4).unwrap();
+            let p = GlobalLock(h).cast::<u8>();
+            assert!(!p.is_null());
+            std::ptr::write_bytes(p, 0, 4);
+            let _ = GlobalUnlock(h);
+            assert!(SetClipboardData(history, Some(HANDLE(h.0))).is_ok());
+            assert!(CloseClipboard().is_ok());
+        }
+        assert!(refused(history));
+        unsafe {
+            assert!(OpenClipboard(None).is_ok(), "presse-papiers encore tenu");
+            assert!(CloseClipboard().is_ok());
+        }
+        copy_nothing();
     }
 }
