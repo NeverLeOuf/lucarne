@@ -59,14 +59,14 @@ foreach ($driver in 'sain', 'opaque') {
     }
 }
 & $Exe close; Start-Sleep 2
-# Le clic sur l'heure mène aux Notifications : privées, elles emportent toute la barre hors des captures, l'heure comprise.
+# Le clic sur l'heure ouvre la Journée, qui se voit : la souris atteint bien l'encoche.
 [Dwm]::Click($r.Width / 2, 24); Start-Sleep 2
-$b = Shot "prive"; $top = Moved $rest $b 0 50; $n = Moved $rest $b 120 340
-Say ($top -gt 50 -and $n -eq 0) "les notifications restent hors des captures (l'heure : $top points, le panneau : $n)"
-# L'onglet Journée, lui, se voit : la souris a bien ouvert l'encoche.
-[Dwm]::Click($r.Width / 2 - 190, 41); Start-Sleep 2
 $n = Moved $rest (Shot "souris") 120 340
 Say ($n -gt 3000) "la souris sur l'heure ouvre l'encoche ($n points changés)"
+# L'onglet Notifications est privé : il emporte toute la barre hors des captures, l'heure comprise.
+[Dwm]::Click($r.Width / 2 + 40, 41); Start-Sleep 2
+$b = Shot "prive"; $top = Moved $rest $b 0 50; $n = Moved $rest $b 120 340
+Say ($top -gt 50 -and $n -eq 0) "les notifications restent hors des captures (l'heure : $top points, le panneau : $n)"
 [Dwm]::Move($r.Width / 2, $r.Height - 200); & $Exe close; Start-Sleep 1; & $Exe search; Start-Sleep 2
 $empty = Shot "recherche"
 [Windows.Forms.SendKeys]::SendWait('12*12'); Start-Sleep 2
