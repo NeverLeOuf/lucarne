@@ -87,13 +87,27 @@ jobs:
     runs-on: ubuntu-24.04
     permissions:
       contents: write
+      # Une preuve publique que ces fichiers sortent bien de ce dépôt.
+      id-token: write
+      attestations: write
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
         with: { path: dist, pattern: "{linux,windows}", merge-multiple: true }
-      - run: |
+      - id: neuve
+        run: |
           tag="v$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
           if gh release view "$tag" >/dev/null 2>&1; then echo "$tag est déjà publiée"; exit 0; fi
-          gh release create "$tag" dist/* --target "$GITHUB_SHA" --title "Lucarne ${tag#v}" --generate-notes
+          (cd dist && sha256sum -- * > SHA256SUMS)
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+      - uses: actions/attest@v4
+        if: steps.neuve.outputs.tag
+        with: { subject-checksums: dist/SHA256SUMS }
+      - if: steps.neuve.outputs.tag
+        env:
+          tag: ${{ steps.neuve.outputs.tag }}
+        run: |
+          gh release create "$tag" dist/* --target "$GITHUB_SHA" --title "Lucarne ${tag#v}" --generate-notes \
+            --notes "Une barre, une encoche et une recherche, dans un seul programme léger, pour Windows et Linux (KDE Plasma). Ce que fait Lucarne : [README](https://github.com/$GITHUB_REPOSITORY#readme). Vérifier un fichier : [Signature](https://github.com/$GITHUB_REPOSITORY#code-signing-policy)."
