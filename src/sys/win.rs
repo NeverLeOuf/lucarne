@@ -34,8 +34,14 @@ use windows::{
         },
         Storage::FileSystem::*,
         System::{
-            Com::*, DataExchange::*, LibraryLoader::GetModuleHandleW, Power::*, Registry::*,
-            Shutdown::LockWorkStation, Threading::*,
+            Com::*,
+            DataExchange::*,
+            IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED},
+            LibraryLoader::GetModuleHandleW,
+            Power::*,
+            Registry::*,
+            Shutdown::LockWorkStation,
+            Threading::*,
         },
         UI::{
             Accessibility::{HWINEVENTHOOK, SetWinEventHook},
@@ -1730,13 +1736,109 @@ pub fn peers(port: u16) -> Vec<u32> {
 }
 /// Chaque changement dans ce dossier : arrivée (1), départ (2), écriture (3), ancien nom (4), nouveau nom (5).
 /// `deep` : ses sous-dossiers aussi. Un lot vide dit que Windows en a perdu.
-pub fn names(dir: &Path, deep: bool, mut f: impl FnMut(Vec<(u32, String)>)) {
-    let what =
-        FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_LAST_WRITE | FILE_NOTIFY_CHANGE_SIZE;
-    changes(dir, deep, what, 16384, |v| {
-        f(v);
-        true
-    })
+/// On peut rendre la main sans changement : fermer un fichier n'en produit pas toujours un.
+pub struct DirWatch {
+    dir: HANDLE,
+    event: HANDLE,
+    deep: bool,
+    buf: Vec<u32>,
+}
+impl DirWatch {
+    pub fn open(dir: &Path, deep: bool) -> Option<Self> {
+        unsafe {
+            let h = CreateFileW(
+                &HSTRING::from(dir),
+                FILE_LIST_DIRECTORY.0,
+                FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                None,
+                OPEN_EXISTING,
+                FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OVERLAPPED,
+                None,
+            )
+            .ok()?;
+            let Ok(event) = CreateEventW(None, false, false, None) else {
+                let _ = CloseHandle(h);
+                return None;
+            };
+            Some(Self {
+                dir: h,
+                event,
+                deep,
+                buf: vec![0u32; 16384],
+            })
+        }
+    }
+    /// `Ok(None)` : le délai est passé, rien n'a bougé. Un lot vide : Windows en a perdu.
+    pub fn wait(&mut self, nap: Option<Duration>) -> Result<Option<Vec<(u32, String)>>, ()> {
+        let what =
+            FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_LAST_WRITE | FILE_NOTIFY_CHANGE_SIZE;
+        unsafe {
+            let mut ov = OVERLAPPED {
+                hEvent: self.event,
+                ..Default::default()
+            };
+            let (at, size) = (self.buf.as_mut_ptr().cast(), (self.buf.len() * 4) as u32);
+            let started = ReadDirectoryChangesW(
+                self.dir,
+                at,
+                size,
+                self.deep,
+                what,
+                None,
+                Some(&mut ov),
+                None,
+            );
+            if let Err(e) = started
+                && e.code() != ERROR_IO_PENDING.to_hresult()
+            {
+                return Err(());
+            }
+            let ms = nap.map_or(u32::MAX, |d| d.as_millis().min(u32::MAX as u128) as u32);
+            if WaitForSingleObject(self.event, ms) == WAIT_TIMEOUT {
+                let _ = CancelIoEx(self.dir, Some(&ov));
+                let _ = WaitForSingleObject(self.event, u32::MAX);
+                let mut n = 0;
+                if GetOverlappedResult(self.dir, &ov, &mut n, false).is_err() || n == 0 {
+                    return Ok(None);
+                }
+                return Ok(Some(Self::parse(&self.buf, n)));
+            }
+            let mut n = 0;
+            if GetOverlappedResult(self.dir, &ov, &mut n, false).is_err() {
+                return Err(());
+            }
+            Ok(Some(Self::parse(&self.buf, n)))
+        }
+    }
+    fn parse(buf: &[u32], n: u32) -> Vec<(u32, String)> {
+        let b = unsafe { std::slice::from_raw_parts(buf.as_ptr().cast::<u8>(), n as usize) };
+        let (mut at, mut v) = (0, vec![]);
+        while let Some(e) = b.get(at..at + 12) {
+            let int = |k: usize| u32::from_le_bytes([e[k], e[k + 1], e[k + 2], e[k + 3]]);
+            let end = (at + 12 + int(8) as usize).min(b.len());
+            let name: Vec<u16> = b[at + 12..end]
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|c| u16::from_le_bytes(*c))
+                .collect();
+            v.push((int(4), String::from_utf16_lossy(&name)));
+            if int(0) == 0 {
+                break;
+            }
+            at += int(0) as usize
+        }
+        v
+    }
+}
+impl Drop for DirWatch {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = CancelIoEx(self.dir, None);
+            let _ = CloseHandle(self.event);
+            let _ = CloseHandle(self.dir);
+        }
+    }
 }
 /// Qui tient la caméra ou l'écran, d'après le registre de confidentialité de Windows.
 fn privacy_loop(s: &S) {
@@ -2828,6 +2930,8 @@ mod essais {
         arboard::Clipboard::new()
             .and_then(|mut c| c.set_image(img))
             .unwrap();
+        // Sans la fenêtre cachée, Windows ne sonne pas tout seul : l'essai prévient la boucle.
+        CLIP.ring();
         assert!(
             wait(|| {
                 s.get()

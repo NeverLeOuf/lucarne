@@ -746,7 +746,35 @@ fn one(
     let mut old = String::new();
     let mut open: Vec<PathBuf> = vec![]; // apparus, encore en écriture
     let mut tapes: Vec<PathBuf> = vec![];
-    crate::sys::names(dir, deep > 0, |v| {
+    let Some(mut seen) = crate::sys::DirWatch::open(dir, deep > 0) else {
+        return;
+    };
+    loop {
+        // Fermer un film ne prévient pas toujours : tant qu'il s'écrit, on revérifie.
+        let nap = (!tapes.is_empty() || !open.is_empty()).then_some(Duration::from_secs(1));
+        let v = match seen.wait(nap) {
+            Ok(Some(v)) => v,
+            Err(()) => return,
+            Ok(None) => {
+                let mut ready = vec![];
+                open.retain(|p| {
+                    if settled(p) {
+                        ready.push(p.clone());
+                        false
+                    } else {
+                        p.exists()
+                    }
+                });
+                tapes.retain(|p| p.exists() && busy(p));
+                rolls(&tapes);
+                if !ready.is_empty() {
+                    ready.sort();
+                    ready.dedup();
+                    f(ready);
+                }
+                continue;
+            }
+        };
         let mut ready = vec![];
         // Trop de changements d'un coup, Windows en a perdu : ce qu'on attendait est peut-être fini.
         let mut look = v.is_empty();
@@ -826,7 +854,7 @@ fn one(
             ready.dedup();
             f(ready)
         }
-    })
+    }
 }
 
 /// Déplie l'archive à côté d'elle, dans un dossier neuf à son nom. Elle-même ne bouge pas.
