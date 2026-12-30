@@ -6816,4 +6816,82 @@ mod essais {
         b.clic(at);
         assert_eq!(urls(), [url]);
     }
+    /// « Épingler » se montre sur l'annonce d'une capture, dans l'étagère et sur une image du presse-papiers.
+    #[test]
+    fn epingler_aux_entrees() {
+        let mut b = Banc::au_calme();
+        let (tx, rx) = std::sync::mpsc::channel();
+        *b.s.tx.lock().unwrap() = Some(tx);
+        let img = std::path::PathBuf::from("/tmp/lucarne-capture-test.png");
+        let pinned = || {
+            rx.try_iter()
+                .filter_map(|a| match a {
+                    Action::Pin(p) => Some(p),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+
+        // 1. Annonce d'une capture dans la pilule.
+        b.s.get().got = Some(Arc::new(crate::grab::Got::sample(&[
+            "/tmp/lucarne-capture-test.png",
+        ])));
+        b.images(20, vec![]);
+        let at = b
+            .texts
+            .iter()
+            .find(|t| t.0 == "Épingler")
+            .map(|t| t.1)
+            .expect("Épingler dans l'annonce");
+        b.clic(at);
+        assert_eq!(pinned().as_slice(), std::slice::from_ref(&img));
+
+        // 2. Étagère de l'encoche.
+        crate::shelf::put(&b.s, &mut b.s.get(), vec![img.clone()], None);
+        b.shell.set_open(Open::Shelf);
+        b.images(40, vec![]);
+        let at = b
+            .texts
+            .iter()
+            .find(|t| t.0 == "Épingler")
+            .map(|t| t.1)
+            .expect("Épingler dans l'étagère");
+        b.clic(at);
+        assert_eq!(pinned().as_slice(), std::slice::from_ref(&img));
+
+        // 3. Presse-papiers (Open::Clip) au survol d'une image copiée.
+        b.s.get().clips = [ClipEntry::Image {
+            path: img.clone(),
+            w: 400,
+            h: 300,
+        }]
+        .into();
+        b.shell.set_open(Open::Clip);
+        b.images(40, vec![]);
+        let row_pos = b
+            .texts
+            .iter()
+            .find(|t| t.0 == "Image copiée")
+            .map(|t| t.1)
+            .unwrap();
+        b.images(10, vec![egui::Event::PointerMoved(row_pos)]);
+        let at = b
+            .texts
+            .iter()
+            .find(|t| t.0 == "Épingler")
+            .map(|t| t.1)
+            .expect("Épingler dans le presse-papiers");
+        b.clic(at);
+        assert_eq!(pinned().as_slice(), std::slice::from_ref(&img));
+
+        // 4. Recherche (Open::Search) sur une image copiée.
+        b.shell.set_open(Open::Search);
+        b.images(30, vec![]);
+        b.shell.pieces.search.fill("image".into());
+        b.images(10, vec![]);
+        assert!(
+            b.texts.iter().any(|t| t.0 == "Épingler"),
+            "Épingler dans la recherche"
+        );
+    }
 }

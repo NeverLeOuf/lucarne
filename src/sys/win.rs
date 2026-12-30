@@ -410,12 +410,15 @@ pub fn shield(f: &eframe::Frame, on: bool) -> bool {
 pub(super) fn secret(on: bool) -> bool {
     let new = SECRET.swap(on, Relaxed) != on;
     let h = HWND_SHEET.load(Relaxed);
-    if new && h != 0 {
-        cover(hw(h));
+    if new {
+        if h != 0 {
+            cover(hw(h));
+        }
+        super::pin_win::veil();
     }
     new
 }
-fn cover(h: HWND) -> bool {
+pub(super) fn cover(h: HWND) -> bool {
     let how = if SECRET.load(Relaxed) {
         WDA_EXCLUDEFROMCAPTURE
     } else {
@@ -2022,6 +2025,7 @@ pub fn act(s: &S, a: Action) -> Result<(), String> {
         | Action::Note(_)
         | Action::Copy(_)
         | Action::CopyImage(_)
+        | Action::Pin(_)
         | Action::Secret(_)
         | Action::Paste(..)
         | Action::CopyFiles(_) => Err("Action mal aiguillée".into()),

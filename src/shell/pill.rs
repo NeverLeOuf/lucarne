@@ -133,6 +133,7 @@ pub(super) struct Pill {
     paired: Option<Instant>,     // la double copie déjà traitée
     got: (u64, Option<Instant>), // le dernier téléchargement, et quand il s'est montré
     got_due: Option<Instant>,    // il attend son tour
+    got_pin: Option<Rect>,       // zone cliquable « Épingler » sur l'annonce d'une image
     held: bool,                  // il est au bout de la souris
     dated: Option<Instant>,      // la proposition de rendez-vous déjà traitée
     over: Option<Instant>,       // la dernière image où la souris était sur l'annonce
@@ -171,6 +172,7 @@ impl Default for Pill {
             paired: None,
             got: (0, None),
             got_due: None,
+            got_pin: None,
             held: false,
             dated: None,
             over: None,
@@ -608,7 +610,12 @@ impl Pill {
                 Twice::Link(..) => 0.0,
             },
             Mode::Got(g) => {
-                w(&g.name()).min(220.0) + width(p, DRAG_IT, regular(12.0)) + w(todo(g)) + 86.0
+                let pin = if !cx.v.veil && !g.busy && g.image().is_some() {
+                    w("Épingler") + 24.0
+                } else {
+                    0.0
+                };
+                w(&g.name()).min(220.0) + width(p, DRAG_IT, regular(12.0)) + w(todo(g)) + pin + 86.0
             }
             Mode::Volume | Mode::Light => 220.0,
             Mode::Flash(_, s) => w(s) + 58.0,
@@ -666,6 +673,7 @@ impl Island for Pill {
             );
         }
         ui.set_opacity(base * e);
+        self.got_pin = None;
         self.show(
             ui,
             band.translate(vec2(0.0, far * (1.0 - e))),
@@ -772,24 +780,34 @@ impl Island for Pill {
                     }
                 }
                 Mode::Got(g) if g.busy => {}
-                Mode::Got(g) => match (g.act, g.files.first()) {
-                    (grab::Do::Extract, _) => grab::extract(cx.s, &g),
-                    // La réserve montre l'image avec ce qu'on peut en faire : flouter, alléger, copier le texte.
-                    (grab::Do::Edit, _) => {
+                Mode::Got(g) => {
+                    let pin_hit = resp
+                        .interact_pointer_pos()
+                        .is_some_and(|pt| self.got_pin.is_some_and(|q| q.contains(pt)));
+                    if pin_hit && let Some(f) = g.image() {
                         self.got.1 = None;
-                        crate::shelf::put(cx.s, &mut cx.s.get(), g.files.clone(), None);
-                        cx.go(Open::Shelf)
+                        cx.s.act(Action::Pin(f.clone()));
+                    } else {
+                        match (g.act, g.files.first()) {
+                            (grab::Do::Extract, _) => grab::extract(cx.s, &g),
+                            // La réserve montre l'image avec ce qu'on peut en faire : flouter, alléger, copier le texte.
+                            (grab::Do::Edit, _) => {
+                                self.got.1 = None;
+                                crate::shelf::put(cx.s, &mut cx.s.get(), g.files.clone(), None);
+                                cx.go(Open::Shelf)
+                            }
+                            (a, Some(f)) => {
+                                self.got.1 = None;
+                                cx.s.act(if a == grab::Do::Open {
+                                    Action::Open(f.clone())
+                                } else {
+                                    Action::Reveal(f.clone())
+                                })
+                            }
+                            _ => {}
+                        }
                     }
-                    (a, Some(f)) => {
-                        self.got.1 = None;
-                        cx.s.act(if a == grab::Do::Open {
-                            Action::Open(f.clone())
-                        } else {
-                            Action::Reveal(f.clone())
-                        })
-                    }
-                    _ => {}
-                },
+                }
                 Mode::Plan(_) => {
                     if let Some((p, at)) = cx.v.plan.clone() {
                         self.dated = Some(at);
@@ -1092,12 +1110,33 @@ impl Pill {
                     semi(13.0),
                     if g.busy { t.dim } else { t.accent },
                 );
+                let mut right_edge = b.left();
+                if !cx.v.veil && !g.busy && g.image().is_some() {
+                    let pw = width(&p, "Épingler", semi(12.0)) + 16.0;
+                    let pin_r =
+                        Rect::from_min_size(pos2(b.left() - 12.0 - pw, y - 12.0), vec2(pw, 24.0));
+                    let over = ui
+                        .input(|i| i.pointer.hover_pos())
+                        .is_some_and(|m| pin_r.contains(m));
+                    let h = fade(ui.ctx(), ui.scope_id().with("got-pin"), over, 0.12);
+                    rr(&p, pin_r, FULL, t.surface.lerp_to_gamma(t.raised, h));
+                    text(
+                        &p,
+                        pin_r.center(),
+                        Align2::CENTER_CENTER,
+                        "Épingler",
+                        semi(12.0),
+                        t.text.lerp_to_gamma(t.accent, h),
+                    );
+                    self.got_pin = Some(pin_r);
+                    right_edge = pin_r.left();
+                }
                 let name = if cx.v.veil {
                     "Un fichier est prêt".to_owned()
                 } else {
                     g.name()
                 };
-                let room = b.left() - 16.0 - tx;
+                let room = right_edge - 16.0 - tx;
                 let a = text_clip(
                     &p,
                     pos2(tx, y),

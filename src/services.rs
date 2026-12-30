@@ -232,6 +232,14 @@ fn run(s: &S, a: Action) {
         }
         Action::Paste(x, to) => crate::paste::run(s, x, to),
         Action::CopyImage(p) => sys::copy_image(&p),
+        Action::Pin(p) => {
+            let s = s.clone();
+            spawn("epingle", move || match crate::pin::load(&p) {
+                Ok(pin) => s.pin(pin),
+                Err(why) => s.toast(why),
+            });
+            Ok(())
+        }
         Action::Secret(t) => crate::vault::copy(t),
         Action::CopyFiles(v) => sys::copy_files(&v).map(|_| {
             s.toast(if v.len() > 1 {

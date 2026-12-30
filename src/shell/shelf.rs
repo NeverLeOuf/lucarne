@@ -514,16 +514,26 @@ impl Shelf {
             let alone = x.files.len() == 1
                 && desk::previewable(f)
                 && !f.extension().is_some_and(|e| e == "svg" || e == "ico");
+            let pin = x.files.len() == 1 && desk::pinnable(f);
             let copy = if alone { "Copier l'image" } else { "Copier" };
-            match acts(ui, row(y), &[copy, "Ouvrir", "Montrer"], false, cx) {
+            let mut names = vec![copy];
+            if pin {
+                names.push("Épingler");
+            }
+            names.extend(["Ouvrir", "Montrer"]);
+            match acts(ui, row(y), &names, false, cx) {
                 Some(0) if alone => {
                     cx.s.act(Action::CopyImage(f.clone()));
                     cx.s.toast("Image copiée, prête à coller");
                     cx.go(Open::None)
                 }
                 Some(0) => copy_files(&x.files, cx),
-                Some(1) => cx.s.act(Action::Open(f.clone())),
-                Some(2) => cx.s.act(Action::Reveal(f.clone())),
+                Some(1) if pin => {
+                    cx.s.act(Action::Pin(f.clone()));
+                    cx.go(Open::None)
+                }
+                Some(i) if i == 1 + pin as usize => cx.s.act(Action::Open(f.clone())),
+                Some(i) if i == 2 + pin as usize => cx.s.act(Action::Reveal(f.clone())),
                 _ => {}
             }
         } else if let Some(s) = &x.text
@@ -723,20 +733,24 @@ impl Shelf {
                     t.text,
                     w.left() - b.left() - 40.0,
                 );
-                match acts(
-                    ui,
-                    row(y + 40.0),
-                    &["Copier le résultat", "Ouvrir", "Montrer"],
-                    true,
-                    cx,
-                ) {
+                let pin = v.len() == 1 && desk::pinnable(&v[0]);
+                let mut names = vec![if pin { "Copier" } else { "Copier le résultat" }];
+                if pin {
+                    names.push("Épingler");
+                }
+                names.extend(["Ouvrir", "Montrer"]);
+                match acts(ui, row(y + 40.0), &names, true, cx) {
                     Some(0) => copy_files(v, cx),
-                    Some(1) => {
+                    Some(1) if pin => {
+                        cx.s.act(Action::Pin(v[0].clone()));
+                        cx.go(Open::None);
+                    }
+                    Some(i) if i == 1 + pin as usize => {
                         if let Some(f) = v.first() {
                             cx.s.act(Action::Open(f.clone()))
                         }
                     }
-                    Some(2) => {
+                    Some(i) if i == 2 + pin as usize => {
                         if let Some(f) = v.first() {
                             cx.s.act(Action::Reveal(f.clone()))
                         }

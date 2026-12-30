@@ -439,11 +439,19 @@ impl Panel for Clip {
                 ClipEntry::Files(v) => v,
                 ClipEntry::Text(_) => &[],
             };
-            let grip = q_rect.with_max_x(q_rect.right() - 32.0);
+            let pin_img = match entry {
+                ClipEntry::Image { path, .. } if crate::pin::supported(path) => Some(path.clone()),
+                ClipEntry::Files(v) if v.len() == 1 && crate::pin::supported(&v[0]) => {
+                    Some(v[0].clone())
+                }
+                _ => None,
+            };
+            let show_pin = hovered_row && pin_img.is_some();
+            let grip = q_rect.with_max_x(q_rect.right() - if show_pin { 104.0 } else { 32.0 });
             if !files.is_empty() && self.due.is_none() {
                 cx.carry_from(ui, grip, files)
             }
-            let sub_s = if hovered_row && !files.is_empty() {
+            let sub_s = if hovered_row && !files.is_empty() && !show_pin {
                 "à glisser".to_owned()
             } else {
                 sub_s
@@ -453,9 +461,9 @@ impl Panel for Clip {
             let site = entry.as_text().and_then(link);
             let show_plain = hovered_row && is_text;
             let text_left = thumb_r.right() + 12.0;
-            // Au survol d'un texte, le détail laisse place à ce qu'on peut en faire.
+            // Au survol d'un texte ou d'une image, le détail laisse place à ce qu'on peut en faire.
             let words = entry.as_text().filter(|_| hovered_row);
-            let sub_s = if words.is_some() {
+            let sub_s = if words.is_some() || show_pin {
                 String::new()
             } else {
                 sub_s
@@ -464,6 +472,8 @@ impl Panel for Clip {
                 52.0
             } else if show_plain {
                 92.0 + NOTE
+            } else if show_pin {
+                112.0
             } else if hovered_row {
                 40.0
             } else {
@@ -576,6 +586,41 @@ impl Panel for Clip {
             if rx.clicked() {
                 remove = Some(entry.clone());
                 go = None;
+            }
+            if let Some(p_img) = pin_img {
+                let p_r = Rect::from_center_size(
+                    pos2(q_rect.right() - 68.0, q_rect.center().y),
+                    vec2(64.0, 24.0),
+                );
+                let (rp, hp) = hot(ui, p_r, ("clip-pin", row));
+                let pvis = if show_pin {
+                    1.0
+                } else if numbers {
+                    0.0
+                } else {
+                    hp
+                };
+                if pvis > 0.01 {
+                    rr(
+                        &p,
+                        p_r,
+                        FULL,
+                        t.surface.lerp_to_gamma(t.raised, hp).gamma_multiply(pvis),
+                    );
+                    text(
+                        &p,
+                        p_r.center(),
+                        Align2::CENTER_CENTER,
+                        "Épingler",
+                        semi(12.0),
+                        t.dim.lerp_to_gamma(t.accent, hp).gamma_multiply(pvis),
+                    );
+                }
+                if rp.clicked() {
+                    cx.s.act(Action::Pin(p_img));
+                    cx.go(Open::None);
+                    return;
+                }
             }
             if let Some(s) = words {
                 let q = Rect::from_center_size(

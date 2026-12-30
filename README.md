@@ -146,11 +146,13 @@ Pour un lien seul dont le nom ne dit rien, Lucarne demande au site si c'est une 
 
 ![L'encoche qui s'ouvre](docs/aimant.png)
 
-- **Une image** : alléger, convertir, lire le texte, flouter une zone. Le résultat se tire aussitôt vers une autre application.
+- **Une image** : alléger, convertir, lire le texte, flouter une zone, **épingler** devant tes fenêtres. Le résultat se tire aussitôt vers une autre application.
 - **Un agenda** (`.ics`, `.zip`) : l'ajouter à tes rendez-vous.
 - **Un QR code 2FA**, ou l'export d'une autre application : « Ajouter le code 2FA », puis « Supprimer l'image ».
 - **Tout le reste** est gardé sous la main dans la Journée, et se tire vers une autre application.
 - **Lâché sur un téléphone à portée**, il y part.
+
+**Épingler une image.** Sur l'annonce d'une capture ou d'un export, dans l'étagère de l'encoche ou sur une image du presse-papiers dans la recherche, clique « Épingler » pour la garder flottante au-dessus de tes fenêtres (jusqu'à quatre à la fois). Glisser la déplace, la molette ajuste sa taille, double-clic, Échap ou la croix au survol la ferment. Rien n'est gardé à la fermeture de Lucarne, et elle se cache au partage d'écran si le reste de Lucarne l'est déjà.
 
 ## Codes de connexion (2FA)
 
@@ -263,6 +265,8 @@ Free code signing provided by [SignPath.io](https://about.signpath.io), certific
 **Ton antivirus bloque Lucarne ?** Vérifie d'abord le fichier comme ci-dessus, puis envoie-le à [Microsoft](https://www.microsoft.com/wdsi/filesubmission) (« Software developer », « Incorrectly detected ») ; ouvre aussi une [demande ici](https://github.com/NeverLeOuf/lucarne/issues) avec le nom donné par l'antivirus.
 
 ## Limites connues
+
+**0.39.0** (épingler) : pas encore publiée. Épingle jusqu'à quatre images flottantes (capture, export, étagère, presse-papiers dans la recherche) sans rien garder après la fermeture. Vérifiée par des tests unitaires et la compilation Linux et Windows ; jamais essayée en direct sur un bureau Plasma ni sur un vrai PC Windows.
 
 **0.38.0** (rejoindre) : pas encore publiée. Reconnaît les liens `https` de Google Meet, Zoom, Microsoft Teams et Jitsi (`meet.jit.si`) dans les agendas `.ics`, CalDAV et Google ; vérifiée par des tests automatiques (aucun essai en direct sur un vrai agenda ni sous Windows).
 

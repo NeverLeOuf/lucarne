@@ -302,8 +302,39 @@ struct Bar {
     gauge: Option<Gauge>,
     room: Option<u32>, // hauteur libre, notre propre réserve comprise
 }
+/// Une image flottante épinglée, avec sa propre surface layer-shell.
+struct PinWin {
+    pin: crate::pin::Pin,
+    state: crate::pin::PinState,
+    tex: Option<egui::TextureHandle>,
+    on: Option<WlOutput>,
+    out: Option<WlOutput>,
+    fine: Option<Fine>,
+    layer: LayerSurface,
+    ctx: egui::Context,
+    window: Option<(wayland_egl::WlEglSurface, egl::Surface)>,
+    painter: Option<egui_glow::Painter>,
+    last: Vec<egui::ClippedPrimitive>,
+    full: u8,
+    events: Vec<Event>,
+    mouse: egui::Pos2,
+    size: (u32, u32),
+    fresh: bool,
+    scale: f32,
+    dirty: bool,
+    waiting: bool,
+    drawn: Instant,
+    hurry: Instant,
+    next: Option<Instant>,
+    focused: bool,
+    region: Option<egui::Rect>,
+    cursor: egui::CursorIcon,
+}
 struct Host {
     bars: Vec<Bar>,
+    pins: Vec<PinWin>,
+    pins_rev: u64,
+    pins_veil: bool,
     count: usize, // barres créées depuis le lancement : leur numéro ne ressert pas
     multi: bool,  // une barre par écran
     sync: Option<Instant>, // quand revoir quelles barres il faut
@@ -372,6 +403,9 @@ pub fn run(s: S) -> Result<(), String> {
     let multi = s.get().cfg.screens;
     let mut h = Host {
         bars: vec![],
+        pins: vec![],
+        pins_rev: 0,
+        pins_veil: false,
         count: 0,
         multi,
         sync: Some(Instant::now()),
@@ -424,15 +458,18 @@ fn turn(h: &mut Host, el: &mut EventLoop<Host>, qh: &QueueHandle<Host>) -> Resul
         if h.sync.is_some_and(|t| t <= Instant::now()) {
             h.arrange(qh)
         }
+        h.sync_pins(qh);
         let now = Instant::now();
         let t = h
             .bars
             .iter()
             .filter_map(|b| b.next)
+            .chain(h.pins.iter().filter_map(|p| p.next))
             .chain(h.sync)
             .min()
             .map(|n| n.saturating_duration_since(now));
         el.dispatch(t, h).map_err(|x| x.to_string())?;
+        h.sync_pins(qh);
         let orders = {
             let d = h.s.get();
             (
@@ -476,6 +513,33 @@ fn turn(h: &mut Host, el: &mut EventLoop<Host>, qh: &QueueHandle<Host>) -> Resul
                     }
                 }
             }
+        }
+        let mut i = 0;
+        while i < h.pins.len() {
+            let p = &mut h.pins[i];
+            if p.next.is_some_and(|n| n <= Instant::now()) {
+                p.next = None;
+                p.dirty = true;
+            }
+            if p.waiting && p.dirty {
+                if !p.events.is_empty() {
+                    p.hurry = Instant::now() + Duration::from_secs(1);
+                }
+                match patience(p.drawn, p.hurry, Instant::now()) {
+                    None => p.waiting = false,
+                    Some(late) => p.next = Some(p.next.map_or(late, |n| n.min(late))),
+                }
+            }
+            if p.dirty && !p.waiting && (p.fresh || p.window.is_some()) {
+                p.drawn = Instant::now();
+                if h.draw_pin(i, qh)? {
+                    let id = h.pins[i].pin.id;
+                    h.remove_pin(i);
+                    h.s.unpin(id);
+                    continue;
+                }
+            }
+            i += 1;
         }
     }
     Ok(())
@@ -542,11 +606,19 @@ impl Host {
         }
     }
     fn rescale(&mut self, s: &WlSurface, f: f32) {
-        let Some(b) = self.of(s).filter(|b| f != b.scale && f > 0.0) else {
+        if let Some(b) = self.of(s).filter(|b| f != b.scale && f > 0.0) {
+            b.scale = f;
+            (b.fresh, b.dirty) = (b.size.0 > 0, true);
             return;
-        };
-        b.scale = f;
-        (b.fresh, b.dirty) = (b.size.0 > 0, true);
+        }
+        if let Some(p) = self
+            .pins
+            .iter_mut()
+            .find(|p| p.layer.wl_surface() == s && f != p.scale && f > 0.0)
+        {
+            p.scale = f;
+            (p.fresh, p.dirty) = (p.size.0 > 0, true);
+        }
     }
     fn of(&mut self, s: &WlSurface) -> Option<&mut Bar> {
         self.bars.iter_mut().find(|b| b.layer.wl_surface() == s)
@@ -678,14 +750,224 @@ impl Host {
             f.port.destroy()
         }
         if let Some((_win, es)) = b.window.take() {
-            let g = &self.gfx;
-            let _ = g.egl.make_current(g.dpy, Some(es), Some(es), Some(g.ctx));
-            if let Some(mut p) = b.painter.take() {
-                p.destroy()
-            }
-            let _ = g.egl.make_current(g.dpy, None, None, None);
-            let _ = g.egl.destroy_surface(g.dpy, es);
+            destroy_egl(&self.gfx, b.painter.take(), es);
         }
+    }
+    /// Aligne les surfaces épinglées sur l'état partagé, et réveille si le voile change.
+    fn sync_pins(&mut self, qh: &QueueHandle<Host>) {
+        let (rev, veil, wanted) = {
+            let d = self.s.get();
+            (d.pins_rev, d.veiled(), d.pins.clone())
+        };
+        if veil != self.pins_veil {
+            self.pins_veil = veil;
+            for p in &mut self.pins {
+                p.dirty = true;
+            }
+        }
+        if rev == self.pins_rev && self.pins.len() == wanted.len() {
+            return;
+        }
+        self.pins_rev = rev;
+        for i in (0..self.pins.len()).rev() {
+            if !wanted.iter().any(|w| w.id == self.pins[i].pin.id) {
+                self.remove_pin(i);
+            }
+        }
+        if self.outputs.outputs().next().is_none() {
+            return;
+        }
+        for (idx, pin) in wanted.into_iter().enumerate() {
+            if !self.pins.iter().any(|p| p.pin.id == pin.id) {
+                self.add_pin(pin, idx, qh);
+            }
+        }
+    }
+    fn add_pin(&mut self, pin: crate::pin::Pin, index: usize, qh: &QueueHandle<Host>) {
+        let on = self
+            .bars
+            .get(self.lead())
+            .and_then(|b| b.out.clone())
+            .or_else(|| self.outputs.outputs().next());
+        let layer = self.layers.create_layer_surface(
+            qh,
+            self.compositor.create_surface(qh),
+            Layer::Top,
+            Some("lucarne-pin"),
+            on.as_ref(),
+        );
+        layer.set_anchor(Anchor::TOP | Anchor::BOTTOM | Anchor::LEFT | Anchor::RIGHT);
+        layer.set_size(0, 0);
+        layer.set_exclusive_zone(0);
+        layer.set_keyboard_interactivity(KeyboardInteractivity::OnDemand);
+        if let Ok(r) = Region::new(&self.compositor) {
+            layer.wl_surface().set_input_region(Some(r.wl_region()));
+        }
+        let fine = self.fine.as_ref().map(|(m, v)| {
+            let s = layer.wl_surface();
+            Fine {
+                scale: m.get_fractional_scale(s, qh, On(s.clone())),
+                port: v.get_viewport(s, qh, ()),
+            }
+        });
+        layer.commit();
+        let ctx = egui::Context::default();
+        let (ping, ui_thread) = (self.ping.clone(), std::thread::current().id());
+        ctx.set_request_repaint_callback(move |i| {
+            if i.delay.is_zero() && std::thread::current().id() != ui_thread {
+                ping.ping()
+            }
+        });
+        self.pins.push(PinWin {
+            pin,
+            state: crate::pin::PinState::new(index),
+            tex: None,
+            on,
+            out: None,
+            fine,
+            layer,
+            ctx,
+            window: None,
+            painter: None,
+            last: vec![],
+            full: FRESH,
+            events: vec![],
+            mouse: pos2(-1.0, -1.0),
+            size: (0, 0),
+            fresh: false,
+            scale: 1.0,
+            dirty: true,
+            waiting: false,
+            drawn: Instant::now(),
+            hurry: Instant::now(),
+            next: None,
+            focused: false,
+            region: None,
+            cursor: Default::default(),
+        });
+    }
+    fn remove_pin(&mut self, i: usize) {
+        let mut p = self.pins.remove(i);
+        p.tex = None;
+        if let Some(f) = p.fine.take() {
+            f.scale.destroy();
+            f.port.destroy();
+        }
+        if let Some((_win, es)) = p.window.take() {
+            destroy_egl(&self.gfx, p.painter.take(), es);
+        }
+    }
+    fn draw_pin(&mut self, i: usize, qh: &QueueHandle<Host>) -> Result<bool, String> {
+        let (veil, still, theme) = {
+            let d = self.s.get();
+            (d.veiled(), d.still, crate::tools::theme(&self.s))
+        };
+        crate::ui::set_pace(crate::config::Config::pace(still));
+        let p = &mut self.pins[i];
+        if p.fresh {
+            p.fresh = false;
+            p.full = FRESH;
+            resize_egl(
+                &self.gfx,
+                &p.layer,
+                &p.fine,
+                p.size,
+                p.scale,
+                &mut p.window,
+                &mut p.painter,
+            )?;
+        }
+        p.dirty = false;
+        let px = px_of(p.size, p.scale);
+        let mut raw = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                pos2(0.0, 0.0),
+                vec2(p.size.0 as f32, p.size.1 as f32),
+            )),
+            time: Some(self.start.elapsed().as_secs_f64()),
+            events: std::mem::take(&mut p.events),
+            focused: p.focused,
+            max_texture_side: p.painter.as_ref().map(|x| x.max_texture_side()),
+            ..Default::default()
+        };
+        raw.viewports
+            .entry(egui::ViewportId::ROOT)
+            .or_default()
+            .native_pixels_per_point = Some(p.scale);
+        let ctx = p.ctx.clone();
+        let mut pin_out = crate::pin::PinOut {
+            rect: egui::Rect::ZERO,
+            close: false,
+        };
+        let mut out = ctx.run_ui(raw, |ui| {
+            pin_out = crate::pin::draw_pin(ui, &p.pin, &mut p.state, &mut p.tex, &theme, veil);
+        });
+        if pin_out.close {
+            return Ok(true);
+        }
+        if out.platform_output.cursor_icon != p.cursor {
+            p.cursor = out.platform_output.cursor_icon;
+            set_cursor(&self.pointer, &self.conn, p.cursor);
+        }
+        let mut told = false;
+        if p.region != Some(pin_out.rect)
+            && let Ok(r) = Region::new(&self.compositor)
+        {
+            for [x, y, w, h] in bands(pin_out.rect, crate::pin::RADIUS) {
+                r.add(x, y, w, h);
+            }
+            p.layer.wl_surface().set_input_region(Some(r.wl_region()));
+            p.region = Some(pin_out.rect);
+            told = true;
+        }
+        let delay = out
+            .viewport_output
+            .values()
+            .map(|v| v.repaint_delay)
+            .min()
+            .unwrap_or(Duration::MAX);
+        p.next = Instant::now()
+            .checked_add(delay)
+            .filter(|_| delay < Duration::from_secs(3600));
+        if delay.is_zero() {
+            p.dirty = true;
+            p.next = None;
+        }
+        let prims = ctx.tessellate(out.shapes, out.pixels_per_point);
+        let now = super::damage::damage(&p.last, &prims, &out.textures_delta);
+        if p.full == 0 && now.is_empty() && out.textures_delta.is_empty() {
+            if told {
+                p.layer.commit();
+            }
+            return Ok(false);
+        }
+        let Some((_, es)) = p.window.as_ref() else {
+            return Ok(false);
+        };
+        let Some(painter) = p.painter.as_mut() else {
+            return Ok(false);
+        };
+        paint_egl(
+            &self.gfx,
+            self.swap,
+            qh,
+            &p.layer,
+            p.fine.is_none(),
+            *es,
+            painter,
+            px,
+            p.scale,
+            p.scale,
+            out.pixels_per_point,
+            &prims,
+            &mut out.textures_delta,
+            &now,
+            &mut p.full,
+            &mut p.waiting,
+            &mut p.dirty,
+        )?;
+        p.last = prims;
+        Ok(false)
     }
     /// Chaque barre connaît le nom de son écran ; KWin aussi, pour n'y surveiller que ceux-là.
     fn name(&mut self) {
@@ -920,65 +1202,31 @@ impl Host {
             }
             return Ok(());
         }
-        let (_, es) = b.window.as_ref().unwrap();
-        let es = *es;
-        // Un seul contexte pour toutes les barres : il change de surface avec elles.
-        self.gfx
-            .egl
-            .make_current(self.gfx.dpy, Some(es), Some(es), Some(self.gfx.ctx))
-            .map_err(|e| format!("EGL : {e}"))?;
-        let p = b.painter.as_mut().unwrap();
-        p.clear(px, [0.0; 4]);
-        p.paint_and_update_textures(px, out.pixels_per_point, &prims, &mut out.textures_delta);
-        let surf = b.layer.wl_surface();
-        if b.fine.is_none() {
-            surf.set_buffer_scale(b.scale as i32)
-        }
-        surf.frame(qh, FrameCallbackData(surf.clone()));
-        b.waiting = true;
-        // Seul ce qui a changé : le compositeur n'a pas à recomposer tout l'écran.
-        let fast = b.full == 0
-            && self.swap.is_some_and(|f| {
-                let (w, h) = (px[0] as f32, px[1] as f32);
-                // EGL compte depuis le bas.
-                let mut v: Vec<i32> = vec![];
-                for r in &now {
-                    let r = (*r * scale)
-                        .expand(1.0)
-                        .intersect(egui::Rect::from_min_size(egui::Pos2::ZERO, vec2(w, h)));
-                    if r.width() < 1.0 || r.height() < 1.0 {
-                        continue;
-                    }
-                    let (a, b) = (r.left().floor() as i32, (h - r.bottom()).floor() as i32);
-                    v.extend([
-                        a,
-                        b,
-                        r.right().ceil() as i32 - a,
-                        (h - r.top()).ceil() as i32 - b,
-                    ]);
-                }
-                if v.is_empty() {
-                    v.extend([0, 0, 1, 1])
-                }
-                unsafe {
-                    f(
-                        self.gfx.dpy.as_ptr(),
-                        es.as_ptr(),
-                        v.as_ptr(),
-                        v.len() as i32 / 4,
-                    ) != 0
-                }
-            });
-        if !fast {
-            self.gfx
-                .egl
-                .swap_buffers(self.gfx.dpy, es)
-                .map_err(|e| format!("EGL : {e}"))?;
-        }
-        b.full = b.full.saturating_sub(1);
-        if b.full > 0 {
-            b.dirty = true
-        }
+        let Some((_, es)) = b.window.as_ref() else {
+            return Ok(());
+        };
+        let Some(p) = b.painter.as_mut() else {
+            return Ok(());
+        };
+        paint_egl(
+            &self.gfx,
+            self.swap,
+            qh,
+            &b.layer,
+            b.fine.is_none(),
+            *es,
+            p,
+            px,
+            b.scale,
+            scale,
+            out.pixels_per_point,
+            &prims,
+            &mut out.textures_delta,
+            &now,
+            &mut b.full,
+            &mut b.waiting,
+            &mut b.dirty,
+        )?;
         b.last = prims;
         Ok(())
     }
@@ -1013,9 +1261,6 @@ impl Host {
     }
     fn key(&mut self, e: KeyEvent, pressed: bool, repeat: bool) {
         let (mods, ctrl) = (self.mods, self.mods.ctrl);
-        let Some(b) = self.bars.iter_mut().find(|b| b.focused) else {
-            return;
-        };
         let k = match e.keysym {
             Keysym::Return | Keysym::KP_Enter => Some(Key::Enter),
             Keysym::Escape => Some(Key::Escape),
@@ -1052,6 +1297,22 @@ impl Host {
         } else {
             k
         };
+        if let Some(p) = self.pins.iter_mut().find(|p| p.focused) {
+            if let Some(key) = k {
+                p.events.push(Event::Key {
+                    key,
+                    physical_key: None,
+                    pressed,
+                    repeat,
+                    modifiers: mods,
+                });
+                p.dirty = true;
+            }
+            return;
+        }
+        let Some(b) = self.bars.iter_mut().find(|b| b.focused) else {
+            return;
+        };
         if pressed && ctrl {
             match k {
                 Some(Key::C) => b.events.push(Event::Copy),
@@ -1082,38 +1343,142 @@ impl Host {
         b.dirty = true;
     }
 }
+fn px_of(size: (u32, u32), scale: f32) -> [u32; 2] {
+    [size.0, size.1].map(|n| ((n as f32 * scale).round() as u32).max(1))
+}
+fn destroy_egl(gfx: &Gfx, painter: Option<egui_glow::Painter>, es: egl::Surface) {
+    let _ = gfx
+        .egl
+        .make_current(gfx.dpy, Some(es), Some(es), Some(gfx.ctx));
+    if let Some(mut p) = painter {
+        p.destroy();
+    }
+    let _ = gfx.egl.make_current(gfx.dpy, None, None, None);
+    let _ = gfx.egl.destroy_surface(gfx.dpy, es);
+}
+fn resize_egl(
+    gfx: &Gfx,
+    layer: &LayerSurface,
+    fine: &Option<Fine>,
+    size: (u32, u32),
+    scale: f32,
+    window: &mut Option<(wayland_egl::WlEglSurface, egl::Surface)>,
+    painter: &mut Option<egui_glow::Painter>,
+) -> Result<(), String> {
+    let [w, h] = px_of(size, scale).map(|n| n as i32);
+    if let Some(f) = fine {
+        f.port.set_destination(size.0 as i32, size.1 as i32);
+    }
+    if let Some((win, _)) = window {
+        win.resize(w, h, 0, 0);
+        return Ok(());
+    }
+    let win =
+        wayland_egl::WlEglSurface::new(layer.wl_surface().id(), w, h).map_err(|e| e.to_string())?;
+    let s = unsafe {
+        gfx.egl
+            .create_window_surface(gfx.dpy, gfx.cfg, win.ptr() as *mut c_void, None)
+    }
+    .map_err(|e| e.to_string())?;
+    gfx.egl
+        .make_current(gfx.dpy, Some(s), Some(s), Some(gfx.ctx))
+        .map_err(|e| e.to_string())?;
+    let _ = gfx.egl.swap_interval(gfx.dpy, 0);
+    *painter = Some(gfx.painter()?);
+    *window = Some((win, s));
+    Ok(())
+}
+#[allow(clippy::too_many_arguments)]
+fn paint_egl(
+    gfx: &Gfx,
+    swap: Option<SwapDamage>,
+    qh: &QueueHandle<Host>,
+    layer: &LayerSurface,
+    set_buf_scale: bool,
+    es: egl::Surface,
+    painter: &mut egui_glow::Painter,
+    px: [u32; 2],
+    buf_scale: f32,
+    damage_scale: f32,
+    ppp: f32,
+    prims: &[egui::ClippedPrimitive],
+    delta: &mut egui::TexturesDelta,
+    now: &[egui::Rect],
+    full: &mut u8,
+    waiting: &mut bool,
+    dirty: &mut bool,
+) -> Result<(), String> {
+    gfx.egl
+        .make_current(gfx.dpy, Some(es), Some(es), Some(gfx.ctx))
+        .map_err(|e| format!("EGL : {e}"))?;
+    painter.clear(px, [0.0; 4]);
+    painter.paint_and_update_textures(px, ppp, prims, delta);
+    let surf = layer.wl_surface();
+    if set_buf_scale {
+        surf.set_buffer_scale(buf_scale as i32);
+    }
+    surf.frame(qh, FrameCallbackData(surf.clone()));
+    *waiting = true;
+    let fast = *full == 0
+        && swap.is_some_and(|f| {
+            let (w, h) = (px[0] as f32, px[1] as f32);
+            let mut v: Vec<i32> = vec![];
+            for r in now {
+                let r = (*r * damage_scale)
+                    .expand(1.0)
+                    .intersect(egui::Rect::from_min_size(egui::Pos2::ZERO, vec2(w, h)));
+                if r.width() < 1.0 || r.height() < 1.0 {
+                    continue;
+                }
+                let (a, b) = (r.left().floor() as i32, (h - r.bottom()).floor() as i32);
+                v.extend([
+                    a,
+                    b,
+                    r.right().ceil() as i32 - a,
+                    (h - r.top()).ceil() as i32 - b,
+                ]);
+            }
+            if v.is_empty() {
+                v.extend([0, 0, 1, 1]);
+            }
+            unsafe {
+                f(
+                    gfx.dpy.as_ptr(),
+                    es.as_ptr(),
+                    v.as_ptr(),
+                    v.len() as i32 / 4,
+                ) != 0
+            }
+        });
+    if !fast {
+        gfx.egl
+            .swap_buffers(gfx.dpy, es)
+            .map_err(|e| format!("EGL : {e}"))?;
+    }
+    *full = full.saturating_sub(1);
+    if *full > 0 {
+        *dirty = true;
+    }
+    Ok(())
+}
 impl Bar {
     /// Taille de l'image en vrais points. Le protocole veut l'arrondi au plus proche.
     fn px(&self) -> [u32; 2] {
-        [self.size.0, self.size.1].map(|n| ((n as f32 * self.scale).round() as u32).max(1))
+        px_of(self.size, self.scale)
     }
     /// Au moment de dessiner, quand la taille est arrêtée : l'écran en annonce souvent plusieurs d'affilée.
     fn resize(&mut self, gfx: &Gfx) -> Result<(), String> {
         self.fresh = false;
         self.full = FRESH;
-        let [w, h] = self.px().map(|n| n as i32);
-        if let Some(f) = &self.fine {
-            f.port
-                .set_destination(self.size.0 as i32, self.size.1 as i32)
-        }
-        if let Some((win, _)) = &self.window {
-            win.resize(w, h, 0, 0);
-            return Ok(());
-        }
-        let win = wayland_egl::WlEglSurface::new(self.layer.wl_surface().id(), w, h)
-            .map_err(|e| e.to_string())?;
-        let s = unsafe {
-            gfx.egl
-                .create_window_surface(gfx.dpy, gfx.cfg, win.ptr() as *mut c_void, None)
-        }
-        .map_err(|e| e.to_string())?;
-        gfx.egl
-            .make_current(gfx.dpy, Some(s), Some(s), Some(gfx.ctx))
-            .map_err(|e| e.to_string())?;
-        let _ = gfx.egl.swap_interval(gfx.dpy, 0);
-        self.painter = Some(gfx.painter()?);
-        self.window = Some((win, s));
-        Ok(())
+        resize_egl(
+            gfx,
+            &self.layer,
+            &self.fine,
+            self.size,
+            self.scale,
+            &mut self.window,
+            &mut self.painter,
+        )
     }
 }
 fn set_cursor(p: &Option<ThemedPointer>, conn: &Connection, c: egui::CursorIcon) {
@@ -1154,7 +1519,9 @@ impl CompositorHandler for Host {
     }
     fn frame(&mut self, _: &Connection, _: &QueueHandle<Self>, s: &WlSurface, _: u32) {
         if let Some(b) = self.of(s) {
-            b.waiting = false
+            b.waiting = false;
+        } else if let Some(p) = self.pins.iter_mut().find(|p| p.layer.wl_surface() == s) {
+            p.waiting = false;
         }
     }
     fn surface_enter(
@@ -1164,10 +1531,13 @@ impl CompositorHandler for Host {
         s: &WlSurface,
         o: &WlOutput,
     ) {
-        let Some(b) = self.of(s) else { return };
-        b.out = Some(o.clone());
-        self.fit();
-        self.name();
+        if let Some(b) = self.of(s) {
+            b.out = Some(o.clone());
+            self.fit();
+            self.name();
+        } else if let Some(p) = self.pins.iter_mut().find(|p| p.layer.wl_surface() == s) {
+            p.out = Some(o.clone());
+        }
     }
     fn surface_leave(
         &mut self,
@@ -1188,7 +1558,7 @@ impl OutputHandler for Host {
     fn update_output(&mut self, _: &Connection, _: &QueueHandle<Self>, _: WlOutput) {
         self.sync = Some(Instant::now())
     }
-    fn output_destroyed(&mut self, _: &Connection, _: &QueueHandle<Self>, o: WlOutput) {
+    fn output_destroyed(&mut self, _: &Connection, qh: &QueueHandle<Self>, o: WlOutput) {
         for b in &mut self.bars {
             if b.out.as_ref() == Some(&o) {
                 b.out = None
@@ -1197,14 +1567,36 @@ impl OutputHandler for Host {
         if let Some(i) = self.bars.iter().position(|b| b.on.as_ref() == Some(&o)) {
             self.remove(i)
         }
+        let next_out = self.outputs.outputs().find(|x| x != &o);
+        for i in (0..self.pins.len()).rev() {
+            let hit = self.pins[i].on.as_ref() == Some(&o) || self.pins[i].out.as_ref() == Some(&o);
+            if hit {
+                let pin = self.pins[i].pin.clone();
+                self.remove_pin(i);
+                if next_out.is_some() {
+                    self.add_pin(pin, i, qh);
+                }
+            }
+        }
         self.sync = Some(Instant::now());
     }
 }
 impl LayerShellHandler for Host {
     /// L'écran est parti, ou le compositeur ne veut plus de cette barre : elle revient dès qu'elle a où se poser.
-    fn closed(&mut self, _: &Connection, _: &QueueHandle<Self>, l: &LayerSurface) {
+    fn closed(&mut self, _: &Connection, qh: &QueueHandle<Self>, l: &LayerSurface) {
         if let Some(i) = self.bars.iter().position(|b| &b.layer == l) {
             self.remove(i)
+        }
+        if let Some(i) = self.pins.iter().position(|p| &p.layer == l) {
+            let pin = self.pins[i].pin.clone();
+            let other = self
+                .outputs
+                .outputs()
+                .any(|x| Some(&x) != self.pins[i].on.as_ref());
+            self.remove_pin(i);
+            if other {
+                self.add_pin(pin, i, qh);
+            }
         }
         for b in &mut self.bars {
             if b.strut.as_ref().is_some_and(|s| &s.layer == l) {
@@ -1226,6 +1618,14 @@ impl LayerShellHandler for Host {
         c: LayerSurfaceConfigure,
         _: u32,
     ) {
+        if let Some(p) = self.pins.iter_mut().find(|p| &p.layer == l) {
+            let n = (c.new_size.0.max(80), c.new_size.1.max(80));
+            if n != p.size || p.window.is_none() {
+                p.size = n;
+                (p.fresh, p.dirty) = (true, true);
+            }
+            return;
+        }
         let Some(b) = self.bars.iter_mut().find(|b| &b.layer == l) else {
             self.fill(l);
             if let Some(b) = self
@@ -1314,6 +1714,10 @@ impl SeatHandler for Host {
                 b.events.push(Event::PointerGone);
                 b.dirty = true
             }
+            for p in &mut self.pins {
+                p.events.push(Event::PointerGone);
+                p.dirty = true;
+            }
         }
     }
     fn remove_seat(&mut self, _: &Connection, _: &QueueHandle<Self>, _: WlSeat) {}
@@ -1329,10 +1733,15 @@ impl KeyboardHandler for Host {
         _: &[u32],
         _: &[Keysym],
     ) {
-        let Some(b) = self.of(s) else { return };
-        b.focused = true;
-        b.events.push(Event::WindowFocused(true));
-        b.dirty = true;
+        if let Some(b) = self.of(s) {
+            b.focused = true;
+            b.events.push(Event::WindowFocused(true));
+            b.dirty = true;
+        } else if let Some(p) = self.pins.iter_mut().find(|p| p.layer.wl_surface() == s) {
+            p.focused = true;
+            p.events.push(Event::WindowFocused(true));
+            p.dirty = true;
+        }
     }
     fn leave(
         &mut self,
@@ -1343,12 +1752,18 @@ impl KeyboardHandler for Host {
         _: u32,
     ) {
         self.mods = Default::default();
-        let Some(b) = self.of(s) else { return };
-        b.focused = false;
-        // Le relâchement ne nous parviendra pas.
-        b.events.push(Event::ModifiersChanged(Default::default()));
-        b.events.push(Event::WindowFocused(false));
-        b.dirty = true;
+        if let Some(b) = self.of(s) {
+            b.focused = false;
+            // Le relâchement ne nous parviendra pas.
+            b.events.push(Event::ModifiersChanged(Default::default()));
+            b.events.push(Event::WindowFocused(false));
+            b.dirty = true;
+        } else if let Some(p) = self.pins.iter_mut().find(|p| p.layer.wl_surface() == s) {
+            p.focused = false;
+            p.events.push(Event::ModifiersChanged(Default::default()));
+            p.events.push(Event::WindowFocused(false));
+            p.dirty = true;
+        }
     }
     fn press_key(
         &mut self,
@@ -1412,29 +1827,48 @@ impl PointerHandler for Host {
         ev: &[PointerEvent],
     ) {
         for e in ev {
-            let Some(b) = self
+            let (events, mouse, over, cursor, zoom) = if let Some(b) = self
                 .bars
                 .iter_mut()
                 .find(|b| b.layer.wl_surface() == &e.surface)
-            else {
+            {
+                b.dirty = true;
+                (
+                    &mut b.events,
+                    &mut b.mouse,
+                    Some(&mut b.over),
+                    b.cursor,
+                    b.zoom,
+                )
+            } else if let Some(p) = self
+                .pins
+                .iter_mut()
+                .find(|p| p.layer.wl_surface() == &e.surface)
+            {
+                p.dirty = true;
+                (&mut p.events, &mut p.mouse, None, p.cursor, 1.0)
+            } else {
                 continue;
             };
-            b.dirty = true;
-            b.mouse = pos2(e.position.0 as f32, e.position.1 as f32) / b.zoom;
+            *mouse = pos2(e.position.0 as f32, e.position.1 as f32) / zoom;
             let modifiers = self.mods;
             if let PointerEventKind::Press { serial, .. } = &e.kind {
                 self.press = *serial
             }
             match &e.kind {
                 PointerEventKind::Enter { .. } => {
-                    b.events.push(Event::PointerMoved(b.mouse));
-                    b.over = true;
-                    set_cursor(&self.pointer, &self.conn, b.cursor)
+                    events.push(Event::PointerMoved(*mouse));
+                    if let Some(o) = over {
+                        *o = true;
+                    }
+                    set_cursor(&self.pointer, &self.conn, cursor);
                 }
-                PointerEventKind::Motion { .. } => b.events.push(Event::PointerMoved(b.mouse)),
+                PointerEventKind::Motion { .. } => events.push(Event::PointerMoved(*mouse)),
                 PointerEventKind::Leave { .. } => {
-                    b.over = false;
-                    b.events.push(Event::PointerGone)
+                    if let Some(o) = over {
+                        *o = false;
+                    }
+                    events.push(Event::PointerGone);
                 }
                 k @ (PointerEventKind::Press { button, .. }
                 | PointerEventKind::Release { button, .. }) => {
@@ -1444,8 +1878,8 @@ impl PointerHandler for Host {
                         0x112 => PointerButton::Middle,
                         _ => continue,
                     };
-                    b.events.push(Event::PointerButton {
-                        pos: b.mouse,
+                    events.push(Event::PointerButton {
+                        pos: *mouse,
                         button,
                         pressed: matches!(k, PointerEventKind::Press { .. }),
                         modifiers,
@@ -1463,7 +1897,7 @@ impl PointerHandler for Host {
                             a.absolute as f32
                         }
                     };
-                    b.events.push(Event::MouseWheel {
+                    events.push(Event::MouseWheel {
                         unit: egui::MouseWheelUnit::Point,
                         delta: -vec2(f(horizontal), f(vertical)),
                         phase: egui::TouchPhase::Move,
