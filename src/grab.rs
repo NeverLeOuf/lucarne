@@ -150,7 +150,12 @@ fn capture(p: &Path) -> bool {
             .any(|w| s.contains(w))
     };
     crate::shelf::picture(p)
-        && (copied(p) || is(&low(p)) || p.parent().is_some_and(|d| is(&low(d))))
+        && (copied(p)
+            || is(&low(p))
+            || p.parent().is_some_and(|d| {
+                let n = low(d);
+                is(&n) || n == "captures"
+            }))
 }
 fn film(p: &Path) -> bool {
     [".mp4", ".mkv", ".mov", ".webm", ".avi", ".m4v"]
@@ -158,7 +163,7 @@ fn film(p: &Path) -> bool {
         .any(|e| low(p).ends_with(e))
 }
 /// Ce qui s'enregistre au fil du temps : un film ou un son, jamais une image.
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 fn tape(p: &Path) -> bool {
     film(p)
         || [".wav", ".flac", ".mp3", ".ogg", ".opus", ".m4a", ".aiff"]
@@ -174,22 +179,26 @@ fn free(p: &Path) -> Option<u64> {
     (unsafe { libc::statvfs(c.as_ptr(), &mut v) } == 0)
         .then(|| v.f_bavail * v.f_frsize / 1_000_000_000)
 }
+#[cfg(windows)]
+fn free(p: &Path) -> Option<u64> {
+    crate::sys::disk_free(p)
+}
 /// En dessous, un enregistrement peut s'arrêter avant la fin.
-#[cfg(any(target_os = "linux", test))]
+#[cfg(any(target_os = "linux", windows, test))]
 const TIGHT: u64 = 5;
 /// Ce qui s'écrit en ce moment, et la place qu'il lui reste. Dit une fois, quand elle vient à manquer pendant une prise.
-#[cfg(any(target_os = "linux", test))]
-fn rolls(s: &S, v: &[PathBuf], left: Option<u64>, told: &std::cell::Cell<bool>) {
+#[cfg(any(target_os = "linux", windows, test))]
+fn rolls(s: &S, v: &[PathBuf], left: Option<u64>, told: &std::sync::atomic::AtomicBool) {
     let mut say = None;
     if v.is_empty() {
-        told.set(false)
+        told.store(false, std::sync::atomic::Ordering::Relaxed)
     }
     s.update(|d| {
         let low = left.filter(|n| *n < TIGHT);
         let c = d.rolling != v || d.low != low;
         (d.rolling, d.low) = (v.to_vec(), low);
         // Le micro peut s'ouvrir après le film : c'est à la prise qu'on le dit.
-        if low.is_some() && d.take() && !told.replace(true) {
+        if low.is_some() && d.take() && !told.swap(true, std::sync::atomic::Ordering::Relaxed) {
             say = low
         }
         c
@@ -246,7 +255,7 @@ fn worth(v: Vec<PathBuf>, last: &mut Option<(PathBuf, u64)>) -> Vec<PathBuf> {
         .collect()
 }
 /// Une capture vient d'être copiée, par un outil de capture et pas depuis une page.
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 pub fn captured(s: &S, p: PathBuf) {
     // Enregistrée aussi dans un dossier, elle s'annonce par là.
     std::thread::sleep(Duration::from_millis(600));
@@ -355,20 +364,18 @@ pub fn run(s: &S) {
         ));
         landed(s, a)
     };
-    #[cfg(target_os = "linux")]
-    let told = std::cell::Cell::new(false);
+    #[cfg(any(target_os = "linux", windows))]
+    let told = std::sync::atomic::AtomicBool::new(false);
     // Dossier déplacé, effacé ou sur un disque débranché : il est repris à son retour.
     loop {
         let t = Instant::now();
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", windows))]
         {
             follow(&places(), &done, &|p| gone(s, &p), &|v| {
                 rolls(s, v, v.first().and_then(|p| free(p)), &told)
             });
             rolls(s, &[], None, &told)
         }
-        #[cfg(windows)]
-        follow(&places(), &done, &|p| gone(s, &p));
         std::thread::sleep(again(t))
     }
 }
@@ -383,7 +390,6 @@ fn again(since: Instant) -> Duration {
 
 /// Un changement dans le dossier, tel que le système le dit.
 #[derive(Clone, Debug, PartialEq)]
-#[cfg_attr(windows, allow(dead_code))] // Windows ne dit que les changements de nom
 enum Ev {
     New(String),
     Written(String),
@@ -677,18 +683,45 @@ fn follow(
     dirs: &[(PathBuf, u8)],
     f: &(dyn Fn(Vec<PathBuf>) + Sync),
     gone: &(dyn Fn(PathBuf) + Sync),
+    rolls: &(dyn Fn(&[PathBuf]) + Sync),
 ) {
     std::thread::scope(|t| {
         for (d, deep) in dirs {
             t.spawn(move || {
                 loop {
                     let t = Instant::now();
-                    let _ = crate::guard::catch(|| one(d, *deep, f, gone));
+                    let _ = crate::guard::catch(|| one(d, *deep, f, gone, rolls));
                     std::thread::sleep(again(t))
                 }
             });
         }
     })
+}
+/// Un fichier encore tenu, ou dont la taille vient de bouger, n'est pas fini.
+#[cfg(windows)]
+fn busy(p: &Path) -> bool {
+    use std::os::windows::fs::OpenOptionsExt;
+    const TAKEN: i32 = 32; // ERROR_SHARING_VIOLATION
+    match std::fs::OpenOptions::new().read(true).share_mode(0).open(p) {
+        Ok(_) => false,
+        Err(e) => e.raw_os_error() == Some(TAKEN) || p.exists(),
+    }
+}
+#[cfg(windows)]
+fn settled(p: &Path) -> bool {
+    if partial(&low(p)) || busy(p) {
+        return false;
+    }
+    let Ok(a) = p.metadata() else {
+        return false;
+    };
+    if !a.is_file() || a.len() == 0 {
+        return false;
+    }
+    std::thread::sleep(Duration::from_millis(200));
+    p.metadata()
+        .is_ok_and(|b| b.is_file() && b.len() == a.len() && b.len() > 0)
+        && !busy(p)
 }
 /// Assez près du dossier suivi, et pas dans les coulisses d'un logiciel. `name` : son chemin depuis ce dossier.
 #[cfg(any(windows, test))]
@@ -702,35 +735,64 @@ fn fits(name: &str, deep: u8) -> bool {
     })
 }
 #[cfg(windows)]
-fn one(dir: &Path, deep: u8, f: &dyn Fn(Vec<PathBuf>), gone: &dyn Fn(PathBuf)) {
+fn one(
+    dir: &Path,
+    deep: u8,
+    f: &dyn Fn(Vec<PathBuf>),
+    gone: &dyn Fn(PathBuf),
+    rolls: &dyn Fn(&[PathBuf]),
+) {
     let mut j = Judge::default();
     let mut old = String::new();
     let mut open: Vec<PathBuf> = vec![]; // apparus, encore en écriture
+    let mut tapes: Vec<PathBuf> = vec![];
     crate::sys::names(dir, deep > 0, |v| {
         let mut ready = vec![];
         // Trop de changements d'un coup, Windows en a perdu : ce qu'on attendait est peut-être fini.
         let mut look = v.is_empty();
+        let watch = |open: &mut Vec<PathBuf>, tapes: &mut Vec<PathBuf>, p: PathBuf| {
+            if partial(&low(&p)) {
+                return;
+            }
+            if !open.contains(&p) {
+                open.push(p.clone());
+                let k = open.len().saturating_sub(64);
+                open.drain(..k);
+            }
+            if tape(&p) && !tapes.contains(&p) {
+                tapes.push(p);
+            }
+        };
         for (what, name) in v {
+            if !fits(&name, deep) && what != 4 {
+                if what == 5 {
+                    let _ = std::mem::take(&mut old);
+                }
+                continue;
+            }
             let e = match what {
                 4 => {
                     old = name;
                     continue;
                 }
-                5 if fits(&name, deep) => Ev::Renamed(std::mem::take(&mut old), name),
-                5 => Ev::Gone(std::mem::take(&mut old)),
+                5 => Ev::Renamed(std::mem::take(&mut old), name),
                 2 => Ev::Gone(name),
-                1 if deep > 0 && fits(&name, deep) => {
-                    let p = dir.join(name);
-                    if made(&p) && !open.contains(&p) {
-                        open.push(p);
-                        let k = open.len().saturating_sub(64);
-                        open.drain(..k);
-                        look = true
+                1 => {
+                    let p = dir.join(&name);
+                    if p.is_dir() {
+                        continue;
                     }
+                    let _ = j.see(Ev::New(name.clone()));
+                    watch(&mut open, &mut tapes, p);
+                    look = true;
                     continue;
                 }
                 3 => {
-                    look |= !open.is_empty() && open.contains(&dir.join(name));
+                    let p = dir.join(&name);
+                    if open.contains(&p) || tape(&p) {
+                        watch(&mut open, &mut tapes, p);
+                        look = true;
+                    }
                     continue;
                 }
                 _ => continue,
@@ -738,25 +800,30 @@ fn one(dir: &Path, deep: u8, f: &dyn Fn(Vec<PathBuf>), gone: &dyn Fn(PathBuf)) {
             if let Ev::Gone(n) | Ev::Renamed(n, _) = &e {
                 let x = dir.join(n);
                 open.retain(|p| !p.starts_with(&x));
+                tapes.retain(|p| !p.starts_with(&x));
                 gone(x)
             }
-            ready.extend(j.see(e).map(|n| dir.join(n)))
+            if let Ev::Renamed(_, b) = &e {
+                watch(&mut open, &mut tapes, dir.join(b));
+            }
+            ready.extend(j.see(e).map(|n| dir.join(n)).filter(|p| settled(p)))
         }
         if !ready.is_empty() || look && !open.is_empty() {
             std::thread::sleep(Duration::from_millis(400));
-            // Windows ne dit pas quand une écriture finit : tant qu'un logiciel tient le fichier, on ne peut pas l'ouvrir seul.
-            // Il annonce un dernier changement en le lâchant, et on revient ici.
             open.retain(|p| {
-                use std::os::windows::fs::OpenOptionsExt;
-                const TAKEN: i32 = 32; // ERROR_SHARING_VIOLATION
-                match std::fs::OpenOptions::new().read(true).share_mode(1).open(p) {
-                    Ok(_) => ready.push(p.clone()),
-                    Err(e) => return e.raw_os_error() == Some(TAKEN),
+                if settled(p) {
+                    ready.push(p.clone());
+                    tapes.retain(|t| t != p);
+                    false
+                } else {
+                    p.exists()
                 }
-                false
             });
         }
+        rolls(&tapes);
         if !ready.is_empty() {
+            ready.sort();
+            ready.dedup();
             f(ready)
         }
     })
@@ -921,7 +988,22 @@ fn tools(f: &Path, to: &Path) -> Vec<Command> {
     // Un faux mot de passe : protégée, l'archive échoue tout de suite au lieu d'attendre qu'on le tape.
     let bsd = |n: &str| tar(n, &["--passphrase", "lucarne"]);
     if cfg!(windows) {
-        return vec![bsd("tar.exe")];
+        let mut v = vec![bsd("tar.exe")];
+        let n = low(f);
+        if [".7z", ".rar"].iter().any(|e| n.ends_with(e)) {
+            for exe in [
+                "7z",
+                r"C:\Program Files\7-Zip\7z.exe",
+                r"C:\Program Files (x86)\7-Zip\7z.exe",
+            ] {
+                let mut c = Command::new(exe);
+                let mut out = std::ffi::OsString::from("-o");
+                out.push(to);
+                c.args(["x", "-y", "-plucarne"]).arg(out).arg(f);
+                v.push(c);
+            }
+        }
+        return v;
     }
     let n = low(f);
     let zipped = [".zip", ".7z", ".rar"].iter().any(|e| n.ends_with(e));
@@ -1070,7 +1152,7 @@ mod tests {
     fn place_qui_manque() {
         let s = Shared::demo();
         s.get().toast = None;
-        let told = std::cell::Cell::new(false);
+        let told = std::sync::atomic::AtomicBool::new(false);
         let v = [PathBuf::from("/v/prise.mkv")];
         rolls(&s, &v, Some(3), &told);
         assert!(s.get().toast.is_none() && !s.get().take() && !s.get().calm());
@@ -1081,7 +1163,11 @@ mod tests {
         rolls(&s, &v, Some(2), &told);
         assert!(s.get().toast.is_none() && s.get().low == Some(2));
         rolls(&s, &[], None, &told);
-        assert!(!s.get().take() && s.get().low.is_none() && !told.get());
+        assert!(
+            !s.get().take()
+                && s.get().low.is_none()
+                && !told.load(std::sync::atomic::Ordering::Relaxed)
+        );
         rolls(&s, &v, Some(80), &told);
         assert!(s.get().take() && s.get().low.is_none());
     }
@@ -1195,5 +1281,107 @@ mod tests {
             assert!(unpack(&d.join("faux.tar")).is_err() && !d.join("faux").exists());
         }
         let _ = std::fs::remove_dir_all(&d);
+    }
+    /// Windows dit les naissances, les écritures et les renommages : un fichier fini se propose, un film encore ouvert attend.
+    #[cfg(windows)]
+    #[test]
+    fn pour_de_vrai() {
+        let d = std::env::temp_dir().join(format!("lucarne-grab-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let (roll, rolling) = std::sync::mpsc::channel();
+        let at = d.clone();
+        std::thread::spawn(move || {
+            follow(
+                &[(at, 2)],
+                &|v| {
+                    let _ = tx.send(v);
+                },
+                &|_| {},
+                &|v| {
+                    let _ = roll.send(v.to_vec());
+                },
+            )
+        });
+        std::thread::sleep(Duration::from_millis(200));
+        let film = d.join("prise.mkv");
+        let mut on = std::fs::File::create(&film).unwrap();
+        std::io::Write::write_all(&mut on, b"abc").unwrap();
+        std::fs::write(d.join("a.txt"), "abc").unwrap();
+        let next = || rolling.recv_timeout(Duration::from_secs(8)).ok();
+        assert_eq!(next(), Some(vec![film.clone()]));
+        assert_eq!(
+            rx.recv_timeout(Duration::from_secs(8)).ok(),
+            Some(vec![d.join("a.txt")])
+        );
+        drop(on);
+        assert_eq!(next(), Some(vec![]));
+        assert_eq!(
+            rx.recv_timeout(Duration::from_secs(8)).ok(),
+            Some(vec![film.clone()])
+        );
+        std::fs::write(d.join("x.crdownload"), "abc").unwrap();
+        std::fs::rename(d.join("x.crdownload"), d.join("x.txt")).unwrap();
+        assert_eq!(
+            rx.recv_timeout(Duration::from_secs(8)).ok(),
+            Some(vec![d.join("x.txt")])
+        );
+        for x in ["projet", "projet/rendu", "CacheClip"] {
+            std::fs::create_dir(d.join(x)).unwrap();
+            std::thread::sleep(Duration::from_millis(150));
+        }
+        std::fs::write(d.join("CacheClip/a.mov"), "abc").unwrap();
+        std::fs::write(d.join("projet/rendu/film.mp4"), "abc").unwrap();
+        assert_eq!(
+            rx.recv_timeout(Duration::from_secs(8)).ok(),
+            Some(vec![d.join("projet/rendu/film.mp4")])
+        );
+        std::fs::rename(d.join("projet"), d.join("clip")).unwrap();
+        std::thread::sleep(Duration::from_millis(200));
+        std::fs::write(d.join("clip/rendu/fin.mp4"), "abc").unwrap();
+        assert_eq!(
+            rx.recv_timeout(Duration::from_secs(8)).ok(),
+            Some(vec![d.join("clip/rendu/fin.mp4")])
+        );
+        std::fs::remove_dir_all(d.join("clip")).unwrap();
+        if Command::new("tar.exe").arg("--version").output().is_ok() {
+            let zip = d.join("p.zip");
+            let ok = Command::new("tar.exe")
+                .args(["-a", "-cf"])
+                .arg(&zip)
+                .arg("-C")
+                .arg(&d)
+                .arg("x.txt")
+                .status();
+            assert!(ok.unwrap().success());
+            assert_eq!(unpack(&zip), Ok(d.join("p")));
+            assert_eq!(unpack(&zip), Ok(d.join("p (2)")));
+            assert!(d.join("p/x.txt").is_file());
+            std::fs::write(d.join("faux.zip"), "rien").unwrap();
+            assert!(unpack(&d.join("faux.zip")).is_err() && !d.join("faux").exists());
+        }
+        let shot = d.join("Captures").join("jeu.png");
+        std::fs::create_dir_all(shot.parent().unwrap()).unwrap();
+        std::fs::write(&shot, "abc").unwrap();
+        assert_eq!(best(std::slice::from_ref(&shot)), Do::Edit);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+    /// Un film qui s'écrit pendant que la caméra, le micro ou l'écran est pris : c'est une prise.
+    #[cfg(windows)]
+    #[test]
+    fn take() {
+        let s = Shared::demo();
+        s.get().rolling = vec![PathBuf::from(r"C:\Videos\prise.mkv")];
+        assert!(!s.get().take());
+        s.get().status.mic_by = vec!["Teams".into()];
+        assert!(s.get().take() && s.get().calm());
+        s.get().status.mic_by.clear();
+        s.get().status.cam_by = vec!["Camera".into()];
+        assert!(s.get().take());
+        s.get().status.cam_by.clear();
+        s.get().status.seen_by = vec!["obs".into()];
+        assert!(s.get().take() && s.get().veiled());
+        s.get().rolling.clear();
+        assert!(!s.get().take());
     }
 }

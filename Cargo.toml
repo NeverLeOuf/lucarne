@@ -6,7 +6,7 @@ description = "Un bureau vivant : barre, pilule, recherche instantanée et outil
 license = "MIT"
 
 [dependencies]
-arboard = { version = "3", default-features = false }
+arboard = { version = "3", default-features = false, features = ["image-data"] }
 raw-window-handle = "0.6"
 egui = "0.38"
 eframe = { version = "0.38", default-features = false, features = ["glow", "wayland", "x11"] }
