@@ -235,20 +235,14 @@ impl View {
             .filter(|e| !e.all_day)
             .map(|e| (e, (e.at - now).num_seconds()))
             .filter(|(e, s)| {
-                let min = if !self.calm && e.join.is_some() {
-                    -600
-                } else {
-                    -300
-                };
+                let min = if e.join.is_some() { -600 } else { -300 };
                 (min..=1800).contains(s)
             })
             .min_by_key(|e| e.1.abs())
     }
-    /// Lien de visio du prochain rendez-vous, hors prise ou Focus.
+    /// Lien de visio du prochain rendez-vous, s'il est prêt à rejoindre (y compris en prise ou Focus).
     pub fn join_soon(&self, now: DateTime<Local>) -> Option<(&Event, &str)> {
-        (!self.calm)
-            .then(|| self.soon(now))
-            .flatten()
+        self.soon(now)
             .and_then(|(e, _)| e.join_now(now).map(|u| (e, u)))
     }
     /// Sous le titre d'un direct : qui parle, ou ce qui retient la reprise.

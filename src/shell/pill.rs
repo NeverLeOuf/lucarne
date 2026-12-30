@@ -639,7 +639,13 @@ impl Island for Pill {
             r
         };
         let id = ui.scope_id().with("pilule");
-        let resp = ui.interact(cx.reach(r, Slot::Pill), id, Sense::click());
+        let hit = cx.reach(r, Slot::Pill);
+        let resp = ui.interact(hit, id, Sense::click());
+        let ptr = ui.input(|i| i.pointer.hover_pos()).or_else(|| {
+            resp.clicked()
+                .then(|| resp.interact_pointer_pos())
+                .flatten()
+        });
         let k = self.mix;
         let (out, e) = (
             (k * SWAP / OUT).min(1.0),
@@ -651,12 +657,19 @@ impl Island for Pill {
             && out < 1.0
         {
             ui.set_opacity(base * (1.0 - out));
-            self.show(ui, band.translate(vec2(0.0, -far * out)), &m, cx);
+            self.show(
+                ui,
+                band.translate(vec2(0.0, -far * out)),
+                (hit, ptr),
+                &m,
+                cx,
+            );
         }
         ui.set_opacity(base * e);
         self.show(
             ui,
             band.translate(vec2(0.0, far * (1.0 - e))),
+            (hit, ptr),
             &self.mode.clone(),
             cx,
         );
@@ -886,7 +899,7 @@ impl Pill {
         }
         self.over = None
     }
-    fn show(&mut self, ui: &mut Ui, r: Rect, m: &Mode, cx: &mut Cx) {
+    fn show(&mut self, ui: &mut Ui, r: Rect, reach: (Rect, Option<Pos2>), m: &Mode, cx: &mut Cx) {
         let t = cx.t;
         let p = ui.painter().clone();
         let y = r.center().y;
@@ -897,7 +910,7 @@ impl Pill {
         let tx = r.left() + 38.0;
         let room = r.right() - 16.0 - tx;
         match m {
-            Mode::Time => self.draw_cells(ui, r, cx),
+            Mode::Time => self.draw_cells(ui, r, reach, cx),
             Mode::Notif => {
                 let Some(n) = cx.v.notifs.first() else { return };
                 if !cx.v.veil {
@@ -1307,15 +1320,13 @@ impl Pill {
             }
         }
     }
-    fn draw_cells(&mut self, ui: &mut Ui, r: Rect, cx: &mut Cx) {
+    fn draw_cells(&mut self, ui: &mut Ui, r: Rect, (hit, ptr): (Rect, Option<Pos2>), cx: &mut Cx) {
         let now = cx.clock;
         let t = cx.t;
         let p = ui.painter().clone();
         let y = r.center().y;
         let cells = cells(&p, cx, &self.seen);
-        let mouse = ui
-            .input(|i| i.pointer.hover_pos())
-            .filter(|m| cx.reach(r, Slot::Pill).contains(*m));
+        let mouse = ptr.filter(|m| hit.contains(*m));
         self.cell = None;
         let mut x = r.center().x - cells.iter().map(|c| c.1).sum::<f32>() / 2.0;
         // Un compartiment arrive ou s'en va : les autres glissent jusqu'à leur nouvelle place, l'heure comprise.

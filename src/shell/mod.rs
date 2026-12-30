@@ -6665,7 +6665,7 @@ mod essais {
         assert_eq!(b.shell.pieces.clip.copies("webp", &b.s).len(), 1);
         assert_eq!(b.shell.pieces.clip.copies("1920", &b.s).len(), 1);
     }
-    /// Un rendez-vous avec visio propose « Rejoindre » de -5 à +10 min (sauf en calme), et le garde dans la Journée.
+    /// Un rendez-vous avec visio propose « Rejoindre » de -5 à +10 min (y compris en Focus), et le garde dans la Journée.
     #[test]
     fn rejoindre_une_visio() {
         let mut b = Banc::au_calme();
@@ -6728,20 +6728,67 @@ mod essais {
         assert_eq!(urls(), [url]);
         assert_eq!(b.shell.open, Open::None);
 
-        // Pendant un Focus (`calm`) : l'heure reste visible, le clic ouvre la Journée.
+        // Sortie du pointeur : le compartiment visé est oublié.
+        b.images(2, vec![egui::Event::PointerGone]);
+        assert!(!b.shell.pieces.pill.on_soon());
+
+        // Relâchement + sortie du pointeur dans la même image : le clic ne perd pas le compartiment.
+        b.images(4, vec![egui::Event::PointerMoved(p)]);
+        b.images(
+            2,
+            vec![egui::Event::PointerButton {
+                pos: p,
+                button: PointerButton::Primary,
+                pressed: true,
+                modifiers: Modifiers::NONE,
+            }],
+        );
+        b.images(
+            2,
+            vec![
+                egui::Event::PointerButton {
+                    pos: p,
+                    button: PointerButton::Primary,
+                    pressed: false,
+                    modifiers: Modifiers::NONE,
+                },
+                egui::Event::PointerGone,
+            ],
+        );
+        assert_eq!(urls(), [url]);
+        assert_eq!(b.shell.open, Open::None);
+
+        // Pendant un Focus (`calm`) : « Rejoindre » reste affiché et ouvre le lien.
         b.s.get().store.timer = Some(Timer {
             end: now + chrono::Duration::minutes(20),
             total: 1200,
             focus: true,
         });
         b.images(20, vec![]);
-        assert!(b.shell.v.calm && !has_text(&b, "Rejoindre"));
+        assert!(b.shell.v.calm && has_text(&b, "Rejoindre"));
         let p = find_cell(&mut b).unwrap();
+        b.images(30, vec![egui::Event::PointerMoved(p)]);
+        assert_eq!(b.shell.open, Open::None);
         b.clic(p);
-        assert!(urls().is_empty() && b.shell.open == Open::Hub);
+        assert_eq!(urls(), [url]);
+        assert_eq!(b.shell.open, Open::None);
         b.s.get().store.timer = None;
-        b.shell.set_open(Open::None);
         b.images(40, vec![]);
+
+        // En mode Mac (encoche soudée avec marge haute au-dessus de la bande) : le survol et le clic restent sur « Rejoindre ».
+        b.s.get().cfg.style = Style::Mac;
+        b.images(40, vec![]);
+        let r = b.shell.seen(Slot::Pill);
+        let p = find_cell(&mut b).unwrap();
+        let top = pos2(p.x, r.top() + 2.0);
+        b.images(30, vec![egui::Event::PointerMoved(top)]);
+        assert!(b.shell.notched() && b.shell.pieces.pill.on_soon());
+        assert_eq!(b.shell.open, Open::None);
+        b.clic(top);
+        assert_eq!(urls(), [url]);
+        assert_eq!(b.shell.open, Open::None);
+        b.s.get().cfg.style = Style::Lucarne;
+        b.images(40, vec![egui::Event::PointerGone]);
 
         // 8 min après le début : encore « Rejoindre » ; 11 min après : parti de l'encoche.
         set_ev(&mut b, -8, Some(url));
