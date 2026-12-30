@@ -1107,6 +1107,7 @@ impl Hub {
         }
         let base = ui.opacity();
         let all = cx.v.notifs.clone();
+        cx.s.unbubble(false, |_| true);
         let list = b.with_max_y(b.bottom() - 40.0);
         let mut u = ui.new_child(UiBuilder::new().max_rect(list).id_salt("notifs"));
         u.spacing_mut().item_spacing.y = 0.0;
@@ -1218,6 +1219,7 @@ impl Hub {
                         );
                     }
                     if rx.clicked() {
+                        cx.s.unbubble(true, |m| m.at == n.at && m.title == n.title);
                         let old = {
                             let mut d = cx.s.get();
                             let old = d.notifs.clone();
@@ -1251,6 +1253,7 @@ impl Hub {
             "Tout effacer",
             "vider",
         ) {
+            cx.s.unbubble(true, |_| true);
             let old = std::mem::take(&mut cx.s.get().notifs);
             cx.s.offer("Notifications effacées", Back::Notifs(old))
         }

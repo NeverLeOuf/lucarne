@@ -62,6 +62,7 @@ déposé, « Garder en note » après une double copie, ou `Ctrl+N` sur une copi
 
 Une notification descend même quand la barre est cachée. Devant un plein écran, ou quand l'encoche est déjà ouverte, elle attend jusqu'à trois minutes. Un jeu laissé ouvert derrière une autre fenêtre ne la retient pas. Un clic mène à l'application qui l'envoie (ou l'ouvre), dans l'encoche comme dans la liste, où « Copier » apparaît au survol. Tant que la souris est dessus, elle reste, et un message trop long se lit en entier juste
 dessous. Un clic du milieu la range, sans toucher à la musique. Si elle vient d'un programme sans fenêtre, la liste copie le message et le dit.
+Une notification urgente, que KDE garde à l'écran jusqu'à ce qu'on la ferme, quitte l'écran dès que Lucarne l'a montrée ; elle reste dans la liste. Si elle a des boutons, sa bulle reste, parce que Lucarne ne les montre pas : la ranger dans la liste la ferme aussi.
 
 **Pendant ton absence.** Après une partie, un film ou une session verrouillée d'au moins une minute, une phrase résume : « 2 livrables prêts, 1 notification, rendez-vous dans
 40 min ». Un clic mène au plus pressé. S'il n'y a rien à dire, rien ne s'affiche.
@@ -254,6 +255,8 @@ Free code signing provided by [SignPath.io](https://about.signpath.io), certific
 **Ton antivirus bloque Lucarne ?** Vérifie d'abord le fichier comme ci-dessus, puis envoie-le à [Microsoft](https://www.microsoft.com/wdsi/filesubmission) (« Software developer », « Incorrectly detected ») ; ouvre aussi une [demande ici](https://github.com/NeverLeOuf/lucarne/issues) avec le nom donné par l'antivirus.
 
 ## Limites connues
+
+**0.36.1** : la bulle d'une notification urgente ne reste plus à l'écran en double. Essayée dans un vrai Plasma à part avec la notification de redémarrage de CachyOS. Pas encore publiée. Windows : rien ne change.
 
 **0.36.0** (c'est fini) : pas encore publiée. Essayée dans un vrai Plasma à part avec Konsole ; les autres terminaux sont reconnus à leur nom, sans avoir été essayés. Windows : rien de nouveau.
 

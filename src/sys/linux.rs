@@ -1496,7 +1496,7 @@ fn notif_loop(s: &S) -> zbus::Result<()> {
             HashMap<String, OwnedValue>,
             i32,
         );
-        let Ok((app, old, _, title, body, acts, hints, _)) = m.body().deserialize::<N>() else {
+        let Ok((app, old, _, title, body, acts, hints, life)) = m.body().deserialize::<N>() else {
             continue;
         };
         calls += 1;
@@ -1517,6 +1517,10 @@ fn notif_loop(s: &S) -> zbus::Result<()> {
             call: calls,
             click: acts.iter().step_by(2).any(|a| a == "default"),
             site: site(&body),
+            // Plasma garde une urgence à l'écran, même si on lui demande de la retirer.
+            stays: life == 0
+                || (hints.get("urgency")).is_some_and(|v| u8::try_from(v).is_ok_and(|u| u >= 2)),
+            buttons: acts.iter().step_by(2).any(|a| a != "default"),
             ..Default::default()
         };
         let (title, body) = (strip_tags(&title), strip_tags(&body));
@@ -1872,6 +1876,15 @@ pub fn act(s: &S, a: Action) -> Result<(), String> {
                 d.quiet = on;
                 true
             });
+            Ok(())
+        }
+        Action::Unbubble(ids) => {
+            let c = session().ok_or("Le bureau ne répond pas")?;
+            let n = "org.freedesktop.Notifications";
+            for id in ids {
+                let at = "/org/freedesktop/Notifications";
+                let _ = c.call_method(Some(n), at, Some(n), "CloseNotification", &(id,));
+            }
             Ok(())
         }
         Action::Wifi(on) => nm()
@@ -3355,7 +3368,7 @@ mod tests {
         drop(t.join())
     }
     #[derive(Default)]
-    struct Bulles(u32);
+    struct Bulles(u32, Told);
     #[zbus::interface(name = "org.freedesktop.Notifications")]
     impl Bulles {
         #[allow(clippy::too_many_arguments)]
@@ -3375,6 +3388,9 @@ mod tests {
             }
             self.0 += 1;
             self.0
+        }
+        fn close_notification(&self, id: u32) {
+            self.1.lock().unwrap().push(format!("ferme {id}"))
         }
     }
     type Told = std::sync::Arc<std::sync::Mutex<Vec<String>>>;
@@ -3435,7 +3451,7 @@ mod tests {
         const AT: &str = "/org/freedesktop/Notifications";
         let desk = zbus::blocking::connection::Builder::session()
             .and_then(|b| b.name(N))
-            .and_then(|b| b.serve_at(AT, Bulles::default()))
+            .and_then(|b| b.serve_at(AT, Bulles(0, told.clone())))
             .and_then(|b| b.serve_at(AT, Clics(told.clone())))
             .and_then(|b| b.build())
             .unwrap();
@@ -3446,27 +3462,22 @@ mod tests {
         std::thread::spawn(move || notif_loop(&s2).unwrap());
         std::thread::sleep(Duration::from_millis(400));
         let web = Connection::session().unwrap();
-        let send = |title: &str, body: &str, old: u32| -> u32 {
+        let post = |title: &str, body: &str, old: u32, acts: &[&str], urgency: u8| -> u32 {
+            let hints = HashMap::from([("urgency", zbus::zvariant::Value::from(urgency))]);
             web.call_method(
                 Some(N),
                 AT,
                 Some(N),
                 "Notify",
-                &(
-                    "Helium",
-                    old,
-                    "",
-                    title,
-                    body,
-                    &["default", "Ouvrir"][..],
-                    HashMap::<String, OwnedValue>::new(),
-                    -1i32,
-                ),
+                &("Helium", old, "", title, body, acts, hints, 10_000i32),
             )
             .unwrap()
             .body()
             .deserialize()
             .unwrap()
+        };
+        let send = |title: &str, body: &str, old: u32| -> u32 {
+            post(title, body, old, &["default", "Ouvrir"], 1)
         };
         let wait = |f: &dyn Fn() -> bool, what: &str| {
             assert!(
@@ -3548,5 +3559,33 @@ mod tests {
         );
         say(id, 2);
         wait(&|| link("Paul bis").done, "refermée");
+
+        // Une urgence ne quitte pas l'écran d'elle-même : montrée par Lucarne, sa bulle se referme, une seule fois.
+        let (tx, rx) = std::sync::mpsc::channel();
+        *s.tx.lock().unwrap() = Some(tx);
+        let (urgent, plain) = (post("Redémarrer", "", 0, &[], 2), send("Léa", "Coucou", 0));
+        let choice = post("Appareil", "", 0, &["oui", "Accepter"], 2);
+        for (t, id) in [("Redémarrer", urgent), ("Léa", plain), ("Appareil", choice)] {
+            wait(&|| link(t).id == id, t)
+        }
+        s.unbubble(false, |_| true);
+        s.unbubble(false, |_| true);
+        for a in rx.try_iter() {
+            act(&s, a).unwrap()
+        }
+        let shut = || -> Vec<String> {
+            let v = told.lock().unwrap();
+            v.iter()
+                .filter(|x| x.starts_with("ferme"))
+                .cloned()
+                .collect()
+        };
+        assert_eq!(shut(), [format!("ferme {urgent}")]);
+        assert!(link("Appareil").id == choice, "ses boutons ne sont que là");
+        s.unbubble(true, |n| n.title == "Appareil");
+        for a in rx.try_iter() {
+            act(&s, a).unwrap()
+        }
+        assert_eq!(shut().len(), 2, "rangée par la personne");
     }
 }
