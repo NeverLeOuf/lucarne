@@ -47,7 +47,6 @@ lucarne search|launcher|hub|quick|calendar|clip|desks|agents|codes|phone|prefs
 lucarne tasks               moniteur (« tasks carte:memoire » : à cette page)
 lucarne settings            réglages
 lucarne agent …             suit un agent IA (détail : lucarne agent)
-lucarne hotkey [restore]    donne Alt+Espace à Lucarne, ou le rend
 lucarne remove              retire ce que l'AppImage a posé, garde notes et réglages
 lucarne --version           version
 lucarne restore             remet la barre du système, si Lucarne s'est arrêtée brutalement";

@@ -382,9 +382,6 @@ use windows::Win32::UI::WindowsAndMessaging::MSG as MSG_;
 pub fn alt_space(_: bool) -> Result<(), String> {
     Ok(())
 }
-pub fn search_key() -> String {
-    "Alt+Espace".into()
-}
 /// Ce qui est à l'écran est privé.
 static SECRET: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 /// La fenêtre où Windows reçoit l'image finie (`sheet_win.rs`) : c'est elle qu'on voit, et qu'un partage filmerait.
@@ -486,7 +483,8 @@ pub(super) fn polite(h: HWND) {
 }
 /// Réserve une bande d'écran, comme la barre des tâches, ou la rend. Les fenêtres agrandies suivent aussitôt.
 fn reserve(h: isize, done: &AtomicIsize, bottom: bool, keep: bool, px: i32) {
-    let key = px as isize * 4 + keep as isize * 2 + bottom as isize;
+    let floor = if bottom { FLOOR.load(Relaxed) } else { 0 };
+    let key = (px as isize * 4 + keep as isize * 2 + bottom as isize) + ((floor as isize) << 20);
     if done.swap(key, Relaxed) == key {
         return;
     }
@@ -506,9 +504,9 @@ fn reserve(h: isize, done: &AtomicIsize, bottom: bool, keep: bool, px: i32) {
         let (w, hh) = (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN));
         a.rc = RECT {
             left: 0,
-            top: if bottom { hh - px } else { 0 },
+            top: if bottom { hh - floor - px } else { 0 },
             right: w,
-            bottom: if bottom { hh } else { px },
+            bottom: if bottom { hh - floor } else { px },
         };
         SHAppBarMessage(ABM_SETPOS, &mut a);
     }
@@ -522,6 +520,11 @@ pub fn shape(v: &[(egui::Rect, f32)], ppp: f32) {
         return;
     }
     let m = if super::sheet::live() { 26.0 } else { 0.0 };
+    // La barre des tâches restée en place garde tous ses clics.
+    let end = match FLOOR.load(Relaxed) {
+        0 => i32::MAX,
+        f => unsafe { GetSystemMetrics(SM_CYSCREEN) - f },
+    };
     let q: Vec<[i32; 5]> = v
         .iter()
         .map(|(r, c)| {
@@ -530,7 +533,7 @@ pub fn shape(v: &[(egui::Rect, f32)], ppp: f32) {
                 (r.left() * ppp).floor() as i32,
                 (r.top() * ppp).floor() as i32,
                 (r.right() * ppp).ceil() as i32 + 1,
-                (r.bottom() * ppp).ceil() as i32 + 1,
+                ((r.bottom() * ppp).ceil() as i32 + 1).min(end),
                 ((c + m) * 2.0 * ppp) as i32,
             ]
         })
@@ -596,6 +599,34 @@ fn beyond(c: SHOW_WINDOW_CMD) {
         }
     }
 }
+/// Ce que la barre des tâches occupe en bas de l'écran, en pixels, quand on ne la remplace pas. Rien si elle se cache seule.
+fn floor(s: &Screen) -> i32 {
+    let mut a = APPBARDATA {
+        cbSize: size_of::<APPBARDATA>() as u32,
+        ..Default::default()
+    };
+    let mut r = RECT::default();
+    let px = unsafe {
+        let Some(h) = hw_real().filter(|h| IsWindowVisible(*h).as_bool()) else {
+            FLOOR.store(0, Relaxed);
+            return 0;
+        };
+        if HIDDEN.load(Relaxed)
+            || SHAppBarMessage(ABM_GETSTATE, &mut a) as u32 & ABS_AUTOHIDE != 0
+            || GetWindowRect(h, &mut r).is_err()
+        {
+            0
+        } else {
+            s.area.bottom - r.top
+        }
+    };
+    // En haut ou sur un côté, comme Windows 10 le permet, elle ne nous gêne pas en bas.
+    let half = (s.area.bottom - s.area.top) / 2;
+    let px = if (0..half).contains(&px) { px } else { 0 };
+    FLOOR.store(px, Relaxed);
+    px
+}
+static FLOOR: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
 fn force_restore_taskbar() {
     let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
     HIDDEN.store(false, Relaxed);
@@ -978,6 +1009,7 @@ fn win_loop(s: &S) {
         };
         let (bt, bb) = ((bt * main.dpi) as i32, (bb * main.dpi) as i32);
         exes.retain(|k, _| v.iter().any(|h| h.0 as isize == *k));
+        let floor = floor(&main);
         let list: Vec<Win> = v
             .into_iter()
             .map(|h| {
@@ -1011,7 +1043,7 @@ fn win_loop(s: &S) {
                     active: h == fg,
                     pid,
                     top: here && r.top < bt && r.bottom > 0,
-                    low: here && r.bottom > sh - bb && r.top < sh,
+                    low: here && r.bottom > sh - bb - floor && r.top < sh,
                     urgent: h != fg && asking.contains(&id),
                     desks: vec![],
                     bare: false,
@@ -1022,7 +1054,9 @@ fn win_loop(s: &S) {
             })
             .collect();
         s.update(|d| {
-            let c = d.windows != list || d.screens.first() != Some(&main.name);
+            let under = floor as f32 / main.dpi;
+            let c = d.windows != list || d.screens.first() != Some(&main.name) || d.floor != under;
+            d.floor = under;
             d.windows = list;
             d.screens = vec![main.name.clone()];
             c
@@ -1048,6 +1082,10 @@ fn win_loop(s: &S) {
     }
 }
 
+/// La place de la barre des tâches vient de changer de main : c'est à faire tout de suite.
+pub fn hurry() {
+    STIR.ring()
+}
 /// Curseur collé au bord de l'écran de la barre : rappelle la barre cachée. Appelée à chaque mouvement de la souris.
 fn edge() {
     // Deux fils passent ici : sans ce verrou, une place lue avant un mouvement pouvait s'écrire après lui et rester.

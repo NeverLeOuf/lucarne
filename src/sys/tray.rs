@@ -89,11 +89,10 @@ pub fn start(s: &S) {
         let key = |g: &Config, zen: bool, on: &[String]| {
             (
                 format!(
-                    "{} {:?} {:?} {} {:?} {:?}",
+                    "{} {:?} {:?} {:?} {:?}",
                     g.zoom(),
                     g.style,
                     g.edge,
-                    g.corner,
                     g.mode,
                     g.pill_mode
                 ),
@@ -679,6 +678,17 @@ struct Saved {
     #[serde(default)]
     shapes: Vec<(i64, String, String, i64, i64, i64)>,
     keys: Vec<(String, Vec<i32>)>,
+    /// Alt+Espace a été emprunté à KRunner.
+    #[serde(default)]
+    alt_space: bool,
+}
+/// Écrit d'un coup : une coupure ne laisse jamais la moitié d'un souvenir.
+fn keep(sv: &Saved) -> Result<(), String> {
+    let f = saved_path();
+    let tmp = f.with_extension("json.tmp");
+    std::fs::write(&tmp, serde_json::to_vec(sv).map_err(|e| e.to_string())?)
+        .and_then(|_| std::fs::rename(&tmp, &f))
+        .map_err(|e| e.to_string())
 }
 /// La barre de KDE est rangée, par cette Lucarne ou par une autre.
 pub(super) fn away() -> bool {
@@ -796,7 +806,7 @@ pub(super) fn replace_panel_if(on: bool, ok: impl Fn() -> bool) -> Result<(), St
         let a = accel().ok_or("Les raccourcis du bureau ne répondent pas")?;
         if !f.exists() {
             let mut sv = Saved { panels: serde_json::from_str(&plasma("print(JSON.stringify(panels().filter(p => p.location == 'bottom').map(p => [p.id, p.hiding])))")?).map_err(|e| e.to_string())?,
-                shapes: serde_json::from_str(&plasma("print(JSON.stringify(panels().filter(p => p.location == 'bottom').map(p => [p.id, String(p.lengthMode), String(p.alignment), p.offset, p.minimumLength, p.maximumLength])))")?).unwrap_or_default(), keys: vec![] };
+                shapes: serde_json::from_str(&plasma("print(JSON.stringify(panels().filter(p => p.location == 'bottom').map(p => [p.id, String(p.lengthMode), String(p.alignment), p.offset, p.minimumLength, p.maximumLength])))")?).unwrap_or_default(), keys: vec![], alt_space: false };
             for (from, _, _) in moves() {
                 sv.keys.push((
                     from.clone(),
@@ -804,10 +814,7 @@ pub(super) fn replace_panel_if(on: bool, ok: impl Fn() -> bool) -> Result<(), St
                 ))
             }
             let _ = std::fs::create_dir_all(data_dir());
-            let tmp = f.with_extension("json.tmp");
-            std::fs::write(&tmp, serde_json::to_vec(&sv).map_err(|e| e.to_string())?)
-                .map_err(|e| e.to_string())?;
-            std::fs::rename(&tmp, &f).map_err(|e| e.to_string())?;
+            keep(&sv)?;
         }
         if STOPPING.load(std::sync::atomic::Ordering::SeqCst) {
             return Ok(());
@@ -848,6 +855,18 @@ pub(super) fn replace_panel_if(on: bool, ok: impl Fn() -> bool) -> Result<(), St
             let _ = a.call_method("doRegister", &(&grid[..],));
             set(&a, &grid, &[META_KEY])?;
         }
+        // Noté avant d'être pris, comme le reste.
+        if super::linux::may_take_alt_space()
+            && let Some(mut sv) = std::fs::read(&f)
+                .ok()
+                .and_then(|b| serde_json::from_slice::<Saved>(&b).ok())
+        {
+            sv.alt_space = true;
+            keep(&sv)?;
+            if let Err(e) = super::linux::alt_space(true) {
+                eprintln!("lucarne : Alt+Espace : {e}")
+            }
+        }
         return Ok(());
     }
     let sv: Option<Saved> = std::fs::read(&f)
@@ -862,6 +881,7 @@ pub(super) fn replace_panel_if(on: bool, ok: impl Fn() -> bool) -> Result<(), St
     // Toujours restaurer la barre Plasma en premier, même si kglobalaccel est déjà coupé lors d'un arrêt système.
     // S'il ne répond plus (fin de session), les touches reviennent quand même ; le fichier reste, pour réessayer.
     let bar = plasma(&js);
+    let lent = sv.as_ref().is_some_and(|s| s.alt_space);
     if let (Some(sv), Some(a)) = (sv, accel()) {
         // Meta a pu rester à la recherche, si une version d'avant l'y avait mise.
         let find = ["lucarne", "search", "Lucarne", "Rechercher"];
@@ -884,6 +904,9 @@ pub(super) fn replace_panel_if(on: bool, ok: impl Fn() -> bool) -> Result<(), St
             let _ = set(&a, &dst, &mine);
             let _ = set(&a, &["plasmashell", from, "plasmashell", from], old);
         }
+    }
+    if lent {
+        super::linux::give_alt_space_back()
     }
     bar?;
     if f.exists() {
@@ -931,6 +954,7 @@ mod tests {
             panels: vec![(2, "none".into())],
             shapes: vec![(2, "fill".into(), "center".into(), 0, 1920, 1920)],
             keys: vec![],
+            alt_space: false,
         };
         let js = restore_js(Some(&sv));
         assert!(js.contains("panelById(2)"));
@@ -960,6 +984,7 @@ mod tests {
             panels: vec![(2, "none".into())],
             shapes: vec![(2, "fill".into(), "center".into(), 0, 1920, 1920)],
             keys: vec![],
+            alt_space: false,
         };
         let stuck = |id: i32| {
             format!(
@@ -1039,5 +1064,37 @@ mod tests {
         let g = t.0.lock().unwrap();
         assert_eq!(g[from], [77]);
         assert!(!g[to].contains(&77));
+    }
+    /// Alt+Espace vient avec la barre et repart avec elle ; un raccourci choisi à la main ne bouge pas.
+    #[test]
+    fn alt_espace_suit_la_barre() {
+        use super::super::{
+            essai::{Bureau, Touches, ailleurs, serve},
+            linux::{alt_space, give_alt_space_back, may_take_alt_space},
+        };
+        if ailleurs("sys::tray::tests::alt_espace_suit_la_barre") {
+            return;
+        }
+        let _b = Bureau::new(false);
+        let t = Touches::default();
+        let (alt, meta, other) = (0x0800_0020, 0x1000_0020, 0x0100_0031);
+        let _bus = serve("org.kde.kglobalaccel", "/kglobalaccel", t.clone());
+        let put = |k: &str, v: Vec<i32>| t.0.lock().unwrap().insert(k.into(), v);
+        let at = |k: &str| t.0.lock().unwrap()[k].clone();
+        put("_launch", vec![alt, other]);
+        put("search", vec![meta]);
+        put("guide", vec![]);
+        assert!(may_take_alt_space() && alt_space(true).is_ok());
+        assert!(at("_launch") == [other] && at("search") == [alt]);
+        assert!(!may_take_alt_space(), "déjà prise");
+        // L'aide d'une ancienne version s'était servie entre-temps.
+        put("guide", vec![meta]);
+        give_alt_space_back();
+        assert!(at("_launch") == [alt, other] && at("search") == [meta]);
+        assert!(at("guide") == [0x1800_0020]);
+        put("search", vec![other]);
+        assert!(!may_take_alt_space());
+        give_alt_space_back();
+        assert!(at("_launch") == [alt, other] && at("search") == [other]);
     }
 }

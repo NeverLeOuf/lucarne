@@ -6,7 +6,6 @@ use crate::twice::Twice;
 use crate::vault::{self, Hush, Wanted};
 
 /// Un rappel laisse le temps de le lire et d'y aller.
-const REMIND: Duration = Duration::from_secs(12);
 /// Ce que dure une notification à l'écran, et le temps qu'elle peut attendre qu'il se libère.
 const HOLD: f32 = 7.0;
 /// Quittée des yeux, une annonce reste au moins ce temps-là.
@@ -38,9 +37,8 @@ enum Mode {
     Done(bool),
     Agent(Box<News>),
     Code(Wanted),
-    Key(String),    // un lien pour le coffre vient d'être copié
-    Remind(String), // ce qu'on avait remis à plus tard
-    Back(String),   // ce qui s'est passé pendant une absence
+    Key(String),  // un lien pour le coffre vient d'être copié
+    Back(String), // ce qui s'est passé pendant une absence
     Twice(Box<Twice>),
     Got(Arc<Got>),
     Plan(Box<(String, String)>), // un rendez-vous copié : quoi, et quand
@@ -72,19 +70,6 @@ fn live_words(v: &View) -> Option<String> {
         None => Some(s),
         Some(_) if v.st.seen_by.is_empty() => Some(String::new()),
         Some(_) => Some("Écran partagé".into()),
-    }
-}
-impl Cell {
-    /// Un clic y fait quelque chose de précis : le survol n'ouvre pas le panneau central à sa place.
-    pub fn direct(self) -> bool {
-        matches!(self, Cell::Agent | Cell::Mic)
-    }
-    /// Onglet du panneau central qui détaille ce compartiment.
-    pub fn tab(self) -> usize {
-        match self {
-            Cell::Quiet | Cell::Clock | Cell::Soon | Cell::Media | Cell::Timer => hub::DAY,
-            _ => hub::CONTROLS,
-        }
     }
 }
 /// Un contenu sort, puis l'autre entre : jamais deux textes l'un sur l'autre.
@@ -133,7 +118,6 @@ pub(super) struct Pill {
     here: Vec<Cell>, // compartiments déjà montrés : un nouveau se glisse parmi eux
     pub hinge: Vec2, // l'heure dans la pilule, depuis le milieu de son bord
     code_for: (String, Wanted), // la page qui demande un code, et lequel
-    later: Option<(String, Instant)>, // rappel de l'accueil
     code_at: Option<Instant>,
     trip: away::Away,
     paired: Option<Instant>,     // la double copie déjà traitée
@@ -173,7 +157,6 @@ impl Default for Pill {
             hinge: vec2(0.0, H / 2.0),
             code_for: Default::default(),
             code_at: None,
-            later: None,
             trip: Default::default(),
             paired: None,
             got: (0, None),
@@ -205,7 +188,6 @@ impl Pill {
                     | Mode::Agent(_)
                     | Mode::Code(_)
                     | Mode::Key(_)
-                    | Mode::Remind(_)
                     | Mode::Back(_)
                     | Mode::Plan(_)
                     | Mode::Twice(_)
@@ -219,22 +201,6 @@ impl Pill {
     /// L'heure est là, et rien ne la remplace.
     pub fn idle(&self) -> bool {
         self.mode == Mode::Time && self.prev.is_none()
-    }
-    pub fn hoverable(&self) -> bool {
-        !matches!(
-            self.mode,
-            Mode::Notif
-                | Mode::Done(_)
-                | Mode::Agent(_)
-                | Mode::Code(_)
-                | Mode::Key(_)
-                | Mode::Remind(_)
-                | Mode::Back(_)
-                | Mode::Plan(_)
-                | Mode::Twice(_)
-                | Mode::Got(_)
-                | Mode::Toast(_, true)
-        )
     }
 
     #[cfg(test)]
@@ -261,10 +227,6 @@ impl Pill {
     /// On est allé voir le message.
     pub fn heard(&mut self) {
         (self.notif_at, self.notif_due) = (None, None)
-    }
-    /// Dit une fois ce qui attend encore.
-    pub fn remind(&mut self, s: String) {
-        self.later = Some((s, Instant::now()))
     }
     pub fn update(
         &mut self,
@@ -450,8 +412,6 @@ impl Pill {
             Mode::Toast(s.into(), undo)
         } else if let Some(g) = got {
             Mode::Got(g.clone())
-        } else if let Some((s, _)) = self.later.as_ref().filter(|l| l.1.elapsed() < REMIND) {
-            Mode::Remind(s.clone())
         } else if let Some((s, _)) = v
             .caught
             .as_ref()
@@ -586,7 +546,7 @@ impl Pill {
                 }
             }
             Mode::Toast(s, true) => w(s) + 58.0 + w(UNDO) + 16.0,
-            Mode::Toast(s, _) | Mode::Remind(s) | Mode::Back(s) => w(s) + 58.0,
+            Mode::Toast(s, _) | Mode::Back(s) => w(s) + 58.0,
             Mode::Plan(x) => w(&x.0).min(170.0) + width(p, &x.1, regular(12.0)) + w(NOTE_IT) + 86.0,
             Mode::Twice(x) => match &**x {
                 Twice::Sum { ask, say, .. } => {
@@ -637,11 +597,7 @@ impl Island for Pill {
             (k * SWAP / OUT).min(1.0),
             ease((k * SWAP - OUT) / (SWAP - OUT)),
         );
-        let far = if pace().kind == Motion::Calm {
-            0.0
-        } else {
-            8.0
-        };
+        let far = 8.0;
         let base = ui.opacity();
         if let Some(m) = self.prev.clone()
             && out < 1.0
@@ -793,10 +749,6 @@ impl Island for Pill {
                     }
                 }
                 Mode::Key(_) => vault::accept(cx.s),
-                Mode::Remind(_) => {
-                    self.later = None;
-                    cx.ask(Ask::Setup)
-                }
                 _ => match self.cell {
                     Some(Cell::Agent) => match self.seen.say(cx.v).and_then(|s| s.one) {
                         Some(id) => self.seen.go(&id, cx),
@@ -866,7 +818,6 @@ impl Pill {
             Mode::Got(_) => self.got.1 = None,
             Mode::Plan(_) => self.dated = cx.v.plan.as_ref().map(|p| p.1),
             Mode::Key(_) => cx.s.get().caught = None,
-            Mode::Remind(_) => self.later = None,
             Mode::Code(_) => self.code_at = None,
             Mode::Done(_) => self.done = None,
             Mode::Volume => self.vol_at = None,
@@ -1097,7 +1048,7 @@ impl Pill {
                     );
                 }
             }
-            Mode::Toast(s, _) | Mode::Remind(s) | Mode::Back(s) => {
+            Mode::Toast(s, _) | Mode::Back(s) => {
                 ico(
                     if matches!(m, Mode::Back(_)) {
                         ic::BELL
@@ -1805,10 +1756,6 @@ fn cells(p: &Painter, cx: &Look, seen: &agents::Seen) -> Vec<(Cell, f32)> {
                 + 16.0,
         ))
     }
-    // Réseau et son dans l'encoche seulement si tous les boutons y vivent.
-    if !c.corners() {
-        v.push((Cell::Controls, 72.0))
-    }
     let playing = cx.v.media.as_ref().is_some_and(|m| m.playing);
     let all = cx.v.room.unwrap_or(f32::INFINITY);
     let wide = all.min(WIDE);
@@ -1888,16 +1835,9 @@ impl Beat {
             (self.x, self.glow) = (to, glow);
             return;
         }
-        let (dt, slow) = (
-            ctx.input(|i| i.stable_dt).min(0.05),
-            if pace().kind == Motion::Calm {
-                2.0
-            } else {
-                1.0
-            },
-        );
+        let dt = ctx.input(|i| i.stable_dt).min(0.05);
         let near = |x: &mut f32, to: f32, secs: f32| {
-            *x += (to - *x) * (1.0 - (-dt / (secs * slow)).exp());
+            *x += (to - *x) * (1.0 - (-dt / secs).exp());
             if (to - *x).abs() < 0.005 {
                 *x = to
             }

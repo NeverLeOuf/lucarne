@@ -22,7 +22,7 @@ fn words(t: Tip) -> &'static str {
         Tip::Hub => "Fais tourner la molette sur les onglets pour passer de l'un à l'autre.",
         Tip::Quick => "La molette sur l'icône du son règle le volume, sans rien ouvrir.",
         Tip::Edge => "Pousse la souris contre le bas de l'écran pour revoir la barre",
-        Tip::Pill => "Passe la souris ici : journée, notifications, contrôles",
+        Tip::Pill => "Clique ici : journée, notifications, contrôles",
     }
 }
 
@@ -93,7 +93,6 @@ impl Shell {
             (0, Tip::Edge)
         } else if self.now > 20.0
             && !self.tips.said[1]
-            && c.hub_hover
             && !self.vis_of(Slot::Pill).hidden
             && c.tip_due(Tip::Pill)
         {

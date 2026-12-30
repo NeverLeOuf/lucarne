@@ -11,9 +11,14 @@ impl Default for BarMenu {
 }
 
 impl Panel for BarMenu {
-    fn size(&self, _: &Look) -> Vec2 {
+    fn size(&self, cx: &Look) -> Vec2 {
         // 3 actions (3×36) + filet (12) + 2 bascules (2×40) + filet (12) + Quitter (48) + marges (24)
-        vec2(272.0, 284.0)
+        let offer = if welcome::beside(&cx.v.cfg) {
+            36.0
+        } else {
+            0.0
+        };
+        vec2(272.0, 284.0 + offer)
     }
     fn from(&self) -> Option<Slot> {
         Some(self.anchor)
@@ -29,7 +34,9 @@ impl Panel for BarMenu {
             (ic::SLIDERS_HORIZONTAL, "Contrôles"),
             (ic::GEAR_SIX, "Réglages"),
         ];
-        for (i, (g, label)) in actions.into_iter().enumerate() {
+        // Encore à côté de la barre du système : la porte reste ouverte, sans que rien ne la rappelle.
+        let offer = welcome::beside(&cx.v.cfg).then_some((ic::LAYOUT, crate::knobs::TASKBAR));
+        for (i, (g, label)) in actions.into_iter().chain(offer).enumerate() {
             let mut row = Rect::from_min_size(pos2(l, y), vec2(w, 36.0));
             let (resp, h) = tap(ui, &mut row, label);
             rr(&p, row, R_CTRL, t.raised.gamma_multiply(0.7 * h));
@@ -53,7 +60,11 @@ impl Panel for BarMenu {
                 match i {
                     0 => cx.ask(Ask::Apps),
                     1 => cx.ask(Ask::Hub(hub::CONTROLS)),
-                    _ => cx.go(Open::Prefs),
+                    2 => cx.go(Open::Prefs),
+                    _ => {
+                        cx.s.set(|c| c.hide_taskbar = true);
+                        cx.go(Open::None)
+                    }
                 }
             }
             y += 36.0;
@@ -126,7 +137,11 @@ impl Panel for BarMenu {
             &p,
             pos2(quit_row.left() + 38.0, quit_row.center().y + 10.0),
             Align2::LEFT_CENTER,
-            "Restaure la barre du système",
+            if cx.v.cfg.hide_taskbar {
+                "Restaure la barre du système"
+            } else {
+                "Ta barre habituelle reste là"
+            },
             regular(12.0),
             t.dim,
         );

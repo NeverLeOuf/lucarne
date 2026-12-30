@@ -20,14 +20,7 @@ impl Spring {
             (self.x, self.v) = (self.to, 0.0);
             return self.x;
         }
-        let (dt, z) = (
-            dt * pace.speed,
-            if pace.kind == Motion::Calm {
-                z.max(1.0)
-            } else {
-                z
-            },
-        );
+        let dt = dt * pace.speed;
         let d = self.x - self.to;
         if d.abs() < 0.02 && self.v.abs() < 0.5 {
             self.x = self.to;
@@ -67,7 +60,6 @@ impl Spring {
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Motion {
     Lively,
-    Calm,
     Off,
 }
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -1294,7 +1286,6 @@ mod tests {
             run(Motion::Lively, 1.5),
         );
         assert!(vive.0 > 105.0 && lente.1 > vive.1 && vite.1 < vive.1);
-        assert!(run(Motion::Calm, 1.0).0 <= 100.0, "calme : aucun rebond");
         assert_eq!(run(Motion::Off, 1.0).1, 1, "coupées : arrivé tout de suite");
         set_pace(Pace {
             kind: Motion::Lively,
@@ -1444,7 +1435,7 @@ mod tests {
     #[test]
     fn chiffres_fixes() {
         let ctx = Context::default();
-        crate::fonts::wear_now(&ctx, Default::default());
+        crate::fonts::wear(&ctx);
         ctx.run_ui(Default::default(), |ui| {
             for f in [regular(13.0), semi(13.0), display(20.0)] {
                 let w: Vec<f32> = (0..10)

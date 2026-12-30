@@ -117,6 +117,8 @@ impl Touches {
         let g = self.0.lock().unwrap();
         g.get(&id[1]).cloned().unwrap_or_default()
     }
+    #[zbus(name = "doRegister")]
+    fn register(&self, _id: Vec<String>) {}
     #[zbus(name = "setForeignShortcut")]
     fn set(&self, id: Vec<String>, keys: Vec<i32>) {
         self.0.lock().unwrap().insert(id[1].clone(), keys);

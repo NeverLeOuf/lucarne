@@ -257,6 +257,12 @@ struct Strut {
     band: i32,
     out: Option<WlOutput>,
 }
+/// Mesure la place que les autres barres laissent. Ancrée en bas, la nôtre monte de la hauteur de celle de KDE : à la taille de
+/// l'écran, l'encoche en sortirait par le haut. Un point transparent, tendu du haut en bas derrière tout le reste, dit ce qui est libre.
+struct Gauge {
+    layer: LayerSurface,
+    out: Option<WlOutput>,
+}
 /// Une barre, sur un écran.
 struct Bar {
     id: usize,
@@ -293,6 +299,8 @@ struct Bar {
     zoom: f32,
     band: i32,
     strut: Option<Strut>,
+    gauge: Option<Gauge>,
+    room: Option<u32>, // hauteur libre, notre propre réserve comprise
 }
 struct Host {
     bars: Vec<Bar>,
@@ -656,6 +664,8 @@ impl Host {
             zoom,
             band,
             strut: None,
+            gauge: None,
+            room: None,
         });
     }
     fn remove(&mut self, i: usize) {
@@ -809,6 +819,27 @@ impl Host {
                 }
                 (s, None) => *s = None,
             }
+        }
+        if b.out.is_some() && b.gauge.as_ref().is_none_or(|g| g.out != b.out) {
+            let layer = self.layers.create_layer_surface(
+                qh,
+                self.compositor.create_surface(qh),
+                Layer::Background,
+                Some("dock"),
+                b.out.as_ref(),
+            );
+            layer.set_anchor(Anchor::TOP | Anchor::BOTTOM | Anchor::LEFT);
+            layer.set_size(1, 0);
+            layer.set_keyboard_interactivity(KeyboardInteractivity::None);
+            if let Ok(r) = Region::new(&self.compositor) {
+                layer.wl_surface().set_input_region(Some(r.wl_region()))
+            }
+            layer.commit();
+            b.gauge = Some(Gauge {
+                layer,
+                out: b.out.clone(),
+            });
+            b.room = None
         }
         let kb = b.shell.keyboard();
         // Un panneau appelé au clavier passe aussi devant une application en plein écran ; le volume qu'on règle aussi.
@@ -973,6 +1004,7 @@ impl Host {
         let most = self.outputs.outputs().filter_map(|o| high(&o)).max();
         for b in &self.bars {
             let h = b.out.as_ref().and_then(high).or(most).unwrap_or(0);
+            let h = b.room.map_or(h, |r| h.min(r as i32));
             if h >= 480 && h as u32 != b.size.1 {
                 b.layer.set_size(0, h as u32);
                 b.layer.commit()
@@ -1178,6 +1210,9 @@ impl LayerShellHandler for Host {
             if b.strut.as_ref().is_some_and(|s| &s.layer == l) {
                 (b.strut, b.dirty) = (None, true)
             }
+            if b.gauge.as_ref().is_some_and(|g| &g.layer == l) {
+                (b.gauge, b.room, b.dirty) = (None, None, true)
+            }
         }
         if self.outputs.outputs().next().is_some() {
             self.sync = Some(Instant::now() + Duration::from_millis(500))
@@ -1193,6 +1228,15 @@ impl LayerShellHandler for Host {
     ) {
         let Some(b) = self.bars.iter_mut().find(|b| &b.layer == l) else {
             self.fill(l);
+            if let Some(b) = self
+                .bars
+                .iter_mut()
+                .find(|b| b.gauge.as_ref().is_some_and(|g| &g.layer == l))
+            {
+                let own = if b.fixed { b.band } else { 0 } + b.strut.as_ref().map_or(0, |s| s.band);
+                b.room = Some(c.new_size.1 + own.max(0) as u32);
+                self.fit()
+            }
             return;
         };
         let n = (

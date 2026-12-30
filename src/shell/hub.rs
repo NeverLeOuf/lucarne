@@ -147,14 +147,7 @@ impl Panel for Hub {
                 let was = b
                     .with_min_x(b.right() - size.x + 32.0)
                     .with_max_y(r.top() + size.y - 16.0)
-                    .translate(vec2(
-                        if pace().kind == Motion::Calm {
-                            0.0
-                        } else {
-                            -16.0 * side * out
-                        },
-                        0.0,
-                    ));
+                    .translate(vec2(-16.0 * side * out, 0.0));
                 let mut u = ui.new_child(UiBuilder::new().max_rect(was).id_salt("onglet quitté"));
                 u.set_opacity(ui.opacity() * (1.0 - out).powi(2));
                 u.disable();

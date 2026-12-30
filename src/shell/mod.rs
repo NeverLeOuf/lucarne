@@ -36,7 +36,6 @@ mod picker;
 mod prefs;
 mod rdv;
 pub(crate) mod search;
-mod setup;
 mod shelf;
 mod sound;
 mod tray;
@@ -60,6 +59,7 @@ use std::{
     sync::Arc,
     time::{Duration, Instant},
 };
+pub use welcome::beside;
 use {
     picker::Picker,
     piece::{Anchor, Ask, Cx, Island, Look, Panel, Pieces, Scene, pressed, title},
@@ -160,6 +160,7 @@ enum Word {
 /// Instantané de l'état partagé, pris une fois par image.
 #[derive(Default)]
 pub(crate) struct View {
+    floor: f32, // hauteur de la barre des tâches restée en place
     veil: bool, // l'écran est partagé : ce qui est privé se cache
     cfg: Config,
     st: Status,
@@ -230,7 +231,6 @@ pub(crate) struct View {
 
 pub struct Shell {
     pub(crate) s: S,
-    worn: crate::fonts::Worn,
     img: Images,
     pub(crate) t: Theme,
     from: Theme,
@@ -241,9 +241,8 @@ pub struct Shell {
     body: Slots<Body>,
     first: bool,
     landed: (u64, u64), // le dernier fichier déposé, le dernier téléchargement
-    hover_since: Option<f64>,
-    visited: bool, // la souris est venue dans le panneau : la voir repartir peut le fermer
-    shut: bool, // panneau fermé sous la souris : elle doit s'éloigner avant de le rouvrir au survol
+    visited: bool,      // la souris est venue dans le panneau : la voir repartir peut le fermer
+    near: bool,         // la souris est sur l'encoche fermée
     leave_since: Option<f64>,
     pieces: Pieces,
     typing: bool, // un champ de l'encoche a le clavier
@@ -308,12 +307,10 @@ fn follow<T: Clone + PartialEq>(to: &mut T, from: &T) {
 }
 impl Shell {
     pub fn new(ctx: &Context, s: S) -> Shell {
-        let mut worn = crate::fonts::Worn::default();
-        worn.follow(ctx, s.get().cfg.font);
+        crate::fonts::wear(ctx);
         let t = Self::target(&s);
         t.apply(ctx);
         Shell {
-            worn,
             img: Images::new(ctx),
             s,
             t,
@@ -325,9 +322,8 @@ impl Shell {
             body: Slots(std::array::from_fn(|_| Body::new())),
             first: true,
             landed: (0, 0),
-            hover_since: None,
             visited: false,
-            shut: false,
+            near: false,
             leave_since: None,
             pieces: Default::default(),
             typing: false,
@@ -473,8 +469,7 @@ impl Shell {
         if self.aside(o) {
             return Slot::Status;
         }
-        let from = self
-            .pieces
+        self.pieces
             .panel(o)
             .and_then(|p| p.from())
             .or(if let Some(Anchor::Under(i)) = o.from() {
@@ -482,12 +477,7 @@ impl Shell {
             } else {
                 None
             })
-            .unwrap_or(Slot::Status);
-        if from == Slot::Status && !self.v.cfg.corners() {
-            Slot::Pill
-        } else {
-            from
-        }
+            .unwrap_or(Slot::Status)
     }
     /// Groupe de présence d'un bord.
     fn side(&self, low: bool) -> Band {
@@ -668,9 +658,7 @@ impl Shell {
         self.by_key = false;
         self.focus_seen = false;
         self.leave_since = None;
-        self.hover_since = None;
         self.visited = false;
-        self.shut = o == Open::None;
         self.typing = false;
         if o != Open::None {
             self.greet(o)
@@ -920,7 +908,6 @@ impl Shell {
             Ask::Key(c) => self.key_do(c),
             Ask::Learn(t) => self.learn(t),
             Ask::Welcomed => self.welcome_end(),
-            Ask::Setup => self.setup_again(),
             Ask::Reply(n, list) => self.reply(&n, list),
             Ask::Hop => self.way.leave(&self.v.front),
         }
@@ -947,7 +934,7 @@ impl Shell {
         }
         let v = &mut self.v;
         v.alert = d.stats.alert;
-        set_pace(d.cfg.pace(d.still));
+        set_pace(Config::pace(d.still));
         let turned = v.cfg != d.cfg || v.zen != d.zen;
         if v.cfg != d.cfg {
             v.cfg = d.cfg.clone()
@@ -1010,6 +997,7 @@ impl Shell {
         (v.lyrics, v.lyric_state) = (d.lyrics.clone(), d.lyric_state);
         v.lyric = (i > 0).then(|| d.lyrics[i - 1].1.clone());
         v.veil = d.veiled();
+        v.floor = d.floor;
         let same = |a: &Notif, b: &Notif| a.link == b.link;
         if v.notif_seq != d.notif_seq
             || v.notifs.len() != d.notifs.len()
@@ -1282,9 +1270,6 @@ impl Shell {
         {
             let d = self.s.get();
             crate::haptic::follow(&d);
-            let f = d.cfg.font;
-            drop(d);
-            self.worn.follow(&ctx, f)
         }
         let tgt = Self::target(&self.s);
         if tgt != self.to {
@@ -1383,7 +1368,9 @@ impl Shell {
         let p = root.painter().clone();
         let hb = self.v.bar_h();
         self.width = screen.width();
-        self.high = screen.height();
+        // À côté de la barre des tâches, le bas de l'écran s'arrête à elle.
+        let floor = self.v.floor / self.v.cfg.zoom();
+        self.high = screen.height() - floor;
         self.headset_tick(&ctx);
         self.beam_tick(&ctx);
         let full = self.fullscreen_here();
@@ -1431,9 +1418,11 @@ impl Shell {
             self.pieces.pill.alert()
         };
         let leaves = Slot::ALL.map(|i| self.vis_of(i).hidden && !(i == Slot::Pill && keep));
-        for (r, away) in closed.0.iter_mut().zip(leaves) {
+        for (i, away) in Slot::ALL.into_iter().zip(leaves) {
             if away {
-                *r = r.translate(vec2(0.0, -(Y + r.height().max(hb) + 14.0)))
+                let r = &mut closed[i];
+                let out = Y + r.height().max(hb) + 14.0 + if self.low(i) { floor } else { 0.0 };
+                *r = r.translate(vec2(0.0, -out))
             }
         }
         // Devant un navigateur, l'alerte flotte sous les onglets et l'adresse au lieu de les couvrir.
@@ -1442,8 +1431,8 @@ impl Shell {
                 mk(plan.pill, (Y, H)).translate(vec2(0.0, 96.0 / self.v.cfg.zoom()))
         }
         let mut targets = Slots(closed.0);
-        // Dès que la souris arrive, l'encoche s'étire vers elle : on sent qu'elle va s'ouvrir.
-        if self.hover_since.is_some() && self.open == Open::None && pace().kind != Motion::Off {
+        // La souris arrive : l'encoche s'étire à peine vers elle, un clic l'ouvrira.
+        if self.near && self.open == Open::None && pace().kind != Motion::Off {
             let r = &mut targets[Slot::Pill];
             *r = Rect::from_min_max(r.min - vec2(9.0, 0.0), r.max + vec2(9.0, 5.0))
         }
@@ -1591,7 +1580,7 @@ impl Shell {
         self.first = false;
         self.rest(&ctx);
 
-        self.welcome_tick();
+        self.welcome_tick(&ctx);
         self.shelf_tick(&ctx);
         self.hover_logic(&ctx, now);
         // L'îlot ouvert (encoche centrale / bulle) passe strictement au-dessus des îlots latéraux.
@@ -1851,32 +1840,9 @@ impl Shell {
                 .reach(self.seen(Slot::Pill).expand(margin), Slot::Pill)
                 .contains(m)
         });
-        if over {
-            self.visited = true
-        } else {
-            self.shut = false
-        }
+        self.visited |= over;
+        self.near = over && self.open == Open::None && !self.v.drag.over;
         match self.open {
-            Open::None
-                if self.v.cfg.hub_hover
-                    && over
-                    && !self.shut
-                    && !ctx.input(|i| i.pointer.any_down())
-                    && !self.v.drag.over
-                    && self.pieces.pill.hoverable()
-                    && !self.pieces.pill.cell.is_some_and(pill::Cell::direct) =>
-            {
-                let st = *self.hover_since.get_or_insert(t);
-                if t - st > 0.34 {
-                    if let Some(c) = self.pieces.pill.cell {
-                        self.pieces.hub.tab = c.tab()
-                    }
-                    self.set_open(Open::Hub);
-                    ctx.request_repaint()
-                } else {
-                    ctx.request_repaint_after_secs((0.35 - (t - st) as f32).max(0.0))
-                }
-            }
             // Un texte commencé retient le panneau ; un champ vide ou une lecture au survol garde une marge confortable.
             Open::Hub
                 if !self.aside(Open::Hub)
@@ -1894,10 +1860,7 @@ impl Shell {
                     ctx.request_repaint_after_secs((wait - (t - st)) as f32 + 0.01)
                 }
             }
-            _ => {
-                self.hover_since = None;
-                self.leave_since = None
-            }
+            _ => self.leave_since = None,
         }
     }
 
@@ -2167,12 +2130,7 @@ impl Shell {
             s.transform(emath::TSTransform::from_scaling(zoom))
         }
         s.pos = at - size / 2.0;
-        s.opacity_factor = alpha
-            * if pace().kind == Motion::Calm {
-                (2.0 * k - 1.0).abs()
-            } else {
-                1.0
-            };
+        s.opacity_factor = alpha;
         p.add(s);
     }
     /// Son milieu, sa taille et son texte à ce point du trajet.
@@ -2197,11 +2155,7 @@ impl Shell {
         if self.v.cfg.clock_in_status() {
             return (to, g.size(), g);
         }
-        let (at, size) = if pace().kind == Motion::Calm && k < 1.0 {
-            (if k < 0.5 { from } else { to }, k.round())
-        } else {
-            (from + (to - from) * k, k)
-        };
+        let (at, size) = (from + (to - from) * k, k);
         (at, g.size() * lerp(13.0 / 20.0..=1.0, size), g)
     }
     /// Contenu d'un panneau. `brim` : bas du verre à cet instant.
@@ -2565,78 +2519,68 @@ mod tests {
             let size = vec2(w, 800.0);
             let screen = Rect::from_min_size(Pos2::ZERO, size).expand(0.5);
             for (style, name, _) in Style::ALL {
-                for corner in [true, false] {
-                    {
-                        {
-                            let mut c = Config {
-                                corner,
-                                notch: true,
-                                ..Default::default()
-                            };
-                            c.wear(style);
-                            let ctx = format!("largeur {w}, {name}, coin {corner}");
-                            let sh = run(c, size, Open::None);
-                            places += &format!("{w} {style:?} {corner}");
-                            // La largeur de l'encoche dépend de l'heure qu'il est : seuls son centre et sa hauteur comptent.
-                            for i in Slot::FIXED {
-                                let r = sh.seen(i);
-                                places += &if i == Slot::Pill {
-                                    format!(" {:.1}/{:.1}/{:.1}", r.center().x, r.top(), r.height())
-                                } else {
-                                    format!(
-                                        " {:.1}/{:.1}/{:.1}/{:.1}",
-                                        r.left(),
-                                        r.top(),
-                                        r.width(),
-                                        r.height()
-                                    )
-                                }
-                            }
-                            places += "\n";
-                            let v: Vec<Rect> = Slot::FIXED
-                                .into_iter()
-                                .map(|i| sh.seen(i))
-                                .filter(|r| r.width() > 2.0)
-                                .collect();
-                            for (i, a) in v.iter().enumerate() {
-                                assert!(screen.contains_rect(*a), "{a:?} sort de l'écran : {ctx}");
-                                for b in &v[i + 1..] {
-                                    assert!(
-                                        !a.shrink(0.5).intersects(b.shrink(0.5)),
-                                        "{a:?} et {b:?} se chevauchent : {ctx}"
-                                    )
-                                }
-                            }
-                            // Chaque bulle s'ouvre du côté de son bouton, sans sortir de l'écran ; les réglages, au centre.
-                            for o in [Open::Sound, Open::Prefs] {
-                                let sh = run(sh.v.cfg.clone(), size, o);
-                                let r = sh.seen(Slot::Bubble);
-                                places += &format!(
-                                    "{o:?} {:.1}/{:.1}/{:.1}/{:.1}\n",
-                                    r.left(),
-                                    r.top(),
-                                    r.width(),
-                                    r.height()
-                                );
-                                assert!(
-                                    screen.contains_rect(r) && r.height() > 100.0,
-                                    "{o:?} {r:?} : {ctx}"
-                                );
-                                if o == Open::Prefs {
-                                    assert!(
-                                        (r.center() - screen.center()).length() < 1.0,
-                                        "réglages hors du centre : {ctx}"
-                                    );
-                                    continue;
-                                }
-                                assert_eq!(
-                                    r.center().y > 400.0,
-                                    sh.low(sh.anchor(o)),
-                                    "{o:?} du mauvais côté : {ctx}"
-                                );
-                            }
-                        }
+                let mut c = Config::default();
+                c.wear(style);
+                let ctx = format!("largeur {w}, {name}");
+                let sh = run(c, size, Open::None);
+                places += &format!("{w} {style:?}");
+                // La largeur de l'encoche dépend de l'heure qu'il est : seuls son centre et sa hauteur comptent.
+                for i in Slot::FIXED {
+                    let r = sh.seen(i);
+                    places += &if i == Slot::Pill {
+                        format!(" {:.1}/{:.1}/{:.1}", r.center().x, r.top(), r.height())
+                    } else {
+                        format!(
+                            " {:.1}/{:.1}/{:.1}/{:.1}",
+                            r.left(),
+                            r.top(),
+                            r.width(),
+                            r.height()
+                        )
                     }
+                }
+                places += "\n";
+                let v: Vec<Rect> = Slot::FIXED
+                    .into_iter()
+                    .map(|i| sh.seen(i))
+                    .filter(|r| r.width() > 2.0)
+                    .collect();
+                for (i, a) in v.iter().enumerate() {
+                    assert!(screen.contains_rect(*a), "{a:?} sort de l'écran : {ctx}");
+                    for b in &v[i + 1..] {
+                        assert!(
+                            !a.shrink(0.5).intersects(b.shrink(0.5)),
+                            "{a:?} et {b:?} se chevauchent : {ctx}"
+                        )
+                    }
+                }
+                // Chaque bulle s'ouvre du côté de son bouton, sans sortir de l'écran ; les réglages, au centre.
+                for o in [Open::Sound, Open::Prefs] {
+                    let sh = run(sh.v.cfg.clone(), size, o);
+                    let r = sh.seen(Slot::Bubble);
+                    places += &format!(
+                        "{o:?} {:.1}/{:.1}/{:.1}/{:.1}\n",
+                        r.left(),
+                        r.top(),
+                        r.width(),
+                        r.height()
+                    );
+                    assert!(
+                        screen.contains_rect(r) && r.height() > 100.0,
+                        "{o:?} {r:?} : {ctx}"
+                    );
+                    if o == Open::Prefs {
+                        assert!(
+                            (r.center() - screen.center()).length() < 1.0,
+                            "réglages hors du centre : {ctx}"
+                        );
+                        continue;
+                    }
+                    assert_eq!(
+                        r.center().y > 400.0,
+                        sh.low(sh.anchor(o)),
+                        "{o:?} du mauvais côté : {ctx}"
+                    );
                 }
             }
         }
@@ -2697,13 +2641,11 @@ mod mouvement {
         }
     }
     impl Film {
-        fn new(motion: Moves) -> Film {
+        fn new(still: bool) -> Film {
             let (ctx, s) = (Context::default(), Shared::demo());
+            s.get().still = still;
             s.get().cfg = Config {
                 welcomed: true,
-                hub_hover: true,
-                corner: false,
-                motion,
                 ..Config::default()
             };
             s.get().store.todos = vec![Todo {
@@ -2746,7 +2688,7 @@ mod mouvement {
     /// De la pilule au coin du panneau et retour, on lit toujours l'heure, une seule fois, et elle ne saute pas.
     #[test]
     fn heure_charniere() {
-        let mut f = Film::new(Moves::Lively);
+        let mut f = Film::new(false);
         let mut at = clock(&f.next())[0].1;
         for step in 0..120 {
             if step == 1 {
@@ -2759,7 +2701,7 @@ mod mouvement {
             let c = clock(&v);
             assert!(c.len() == 1 && c[0].2 > 0.8, "image {step} : {c:?}");
             assert!(
-                c[0].1.distance(at) < 80.0,
+                c[0].1.distance(at) < 90.0,
                 "image {step} : de {at:?} à {:?}",
                 c[0].1
             );
@@ -2774,7 +2716,7 @@ mod mouvement {
     #[test]
     fn jamais_vide() {
         for to in 0..4 {
-            let mut f = Film::new(Moves::Lively);
+            let mut f = Film::new(false);
             f.sh.hub_at(0);
             for _ in 0..60 {
                 f.next();
@@ -2801,7 +2743,7 @@ mod mouvement {
     /// Une alerte attend que l'heure soit sortie : deux textes ne se lisent jamais l'un sur l'autre.
     #[test]
     fn alerte_sans_superposition() {
-        let mut f = Film::new(Moves::Lively);
+        let mut f = Film::new(false);
         f.sh.s.toast("Copié, prêt à coller");
         let mut seen = false;
         for step in 0..60 {
@@ -2821,7 +2763,7 @@ mod mouvement {
     /// Animations coupées : tout est en place dès la deuxième image.
     #[test]
     fn animations_coupees() {
-        let mut f = Film::new(Moves::Off);
+        let mut f = Film::new(true);
         for act in 0..4 {
             match act {
                 0 => f.sh.hub_at(0),
@@ -2866,7 +2808,6 @@ mod essais {
                 let mut d = s.get();
                 d.cfg = Config {
                     welcomed: true,
-                    hub_hover: false,
                     ..Config::default()
                 };
                 d.windows = ["a", "b"]
@@ -3123,23 +3064,28 @@ mod essais {
         assert!((r.center().x - 800.0).abs() < 1.0 && r.height() > 200.0);
         b.images(120, vec![egui::Event::PointerMoved(pos2(20.0, 500.0))]);
         assert_eq!(b.shell.open, Open::Welcome);
-        // Le raccourci ouvre la recherche du premier coup, puis l'accueil revient, le geste coché.
+        // La recherche passe devant, puis l'accueil revient.
         b.s.get().cmds.push(Cmd::Search);
         b.images(30, vec![]);
         assert_eq!(b.shell.open, Open::Search);
         b.s.get().cmds.push(Cmd::Close);
         b.images(60, vec![]);
-        assert!(b.shell.open == Open::Welcome && b.shell.pieces.welcome.found);
-        // Au clic aussi, pour la journée puis la recherche.
-        for (y, o) in [(120.0, Open::Hub), (168.0, Open::Search)] {
+        assert!(b.shell.open == Open::Welcome && !b.shell.pieces.welcome.kept);
+        // Un fichier déposé : l'aimant le prend, et l'accueil revient le dire.
+        b.s.get().drag.land(vec![std::env::temp_dir()], None);
+        b.images(5, vec![]);
+        assert_eq!(b.shell.open, Open::Shelf);
+        b.s.get().cmds.push(Cmd::Close);
+        b.images(60, vec![]);
+        assert!(b.shell.open == Open::Welcome && b.shell.pieces.welcome.kept);
+        // La barre du système n'a pas bougé ; un clic la remplace, un autre la rend.
+        for on in [true, false] {
+            assert_ne!(b.s.get().cfg.hide_taskbar, on);
             let r = b.shell.seen(Slot::Pill);
-            clic(&mut b, r.left_top() + vec2(200.0, y));
-            b.images(30, vec![]);
-            assert_eq!(b.shell.open, o);
-            b.s.get().cmds.push(Cmd::Close);
-            b.images(60, vec![]);
+            clic(&mut b, r.right_bottom() - vec2(90.0, 96.0));
+            b.images(10, vec![]);
+            assert_eq!(b.s.get().cfg.hide_taskbar, on);
         }
-        assert!(b.shell.open == Open::Welcome && b.shell.pieces.welcome.day);
         // Échap le ferme pour de bon. Pas « Commencer » : il règle le démarrage de la vraie session.
         b.image(vec![egui::Event::Key {
             key: Key::Escape,
@@ -3157,77 +3103,22 @@ mod essais {
         b.images(10, vec![]);
         assert_eq!(b.shell.open, Open::Welcome);
     }
-    /// La suite de l'accueil : remise à plus tard, elle revient une fois, le lendemain ; écartée, jamais.
+    /// À côté de la barre des tâches de Windows : Lucarne se pose au-dessus d'elle, et disparaît quand même tout entière.
     #[test]
-    fn configuration_en_une_passe() {
-        use crate::config::{Answer, Step};
+    fn a_cote_de_la_barre_du_systeme() {
         let mut b = Banc::new();
         {
             let mut d = b.s.get();
-            (d.cfg.vault, d.cfg.share) = (false, false);
-            (d.feeds, d.share, d.agents) = Default::default();
-            d.cfg.city.clear();
-            d.cfg.setup.clear();
+            d.floor = 48.0;
+            d.windows.clear();
         }
-        let clic = |b: &mut Banc, m: Pos2| {
-            for pressed in [true, false] {
-                b.image(vec![
-                    egui::Event::PointerMoved(m),
-                    egui::Event::PointerButton {
-                        pos: m,
-                        button: PointerButton::Primary,
-                        pressed,
-                        modifiers: Default::default(),
-                    },
-                ]);
-            }
-            b.images(30, vec![]);
-        };
-        let open = |b: &mut Banc| {
-            b.shell.pieces.welcome = welcome::Welcome::resume(Step::ALL.to_vec());
-            b.shell.set_open(Open::Welcome);
-            b.images(60, vec![]);
-        };
-        let of = |b: &Banc, s| b.s.get().cfg.setup.get(&s).copied();
-        let foot = |b: &Banc, x: f32| b.shell.seen(Slot::Pill).right_bottom() - vec2(x, 42.0);
-        open(&mut b);
-        // On écrit sa ville, Entrée : la météo est réglée et l'étape suivante arrive.
-        let r = b.shell.seen(Slot::Pill);
-        clic(&mut b, r.left_top() + vec2(240.0, 120.0));
-        assert!(b.shell.keyboard(), "le champ prend le clavier");
-        b.images(4, vec![egui::Event::Text("Lyon".into())]);
-        b.image(vec![egui::Event::Key {
-            key: Key::Enter,
-            physical_key: None,
-            pressed: true,
-            repeat: false,
-            modifiers: Default::default(),
-        }]);
-        b.images(30, vec![]);
-        assert_eq!(of(&b, Step::Day), Some(Answer::Done));
-        assert!(b.s.get().cfg.weather && b.s.get().cfg.city == "Lyon");
-        // Téléphone : plus tard. IA : « Configurer plus tard » passe tout le reste.
-        let m = foot(&b, 170.0);
-        clic(&mut b, m);
-        assert!(matches!(of(&b, Step::Phone), Some(Answer::Later(_))));
-        let r = b.shell.seen(Slot::Pill);
-        clic(&mut b, r.right_top() + vec2(-70.0, 40.0));
-        b.images(40, vec![]);
-        assert!(matches!(of(&b, Step::Ai), Some(Answer::Later(_))));
-        assert_eq!(b.shell.open, Open::None);
-        // Pas avant un jour ; ensuite une seule fois.
-        b.images(1300, vec![]);
-        assert!(matches!(of(&b, Step::Phone), Some(Answer::Later(_))));
-        b.s.set(|c| {
-            c.answer(Step::Ai, Answer::Never);
-            c.setup.insert(Step::Phone, Answer::Later(0));
-        });
-        b.images(60, vec![]);
-        assert_eq!(of(&b, Step::Phone), Some(Answer::Reminded));
-        let r = b.shell.seen(Slot::Pill);
-        clic(&mut b, r.center());
-        assert_eq!(b.shell.open, Open::Welcome);
-        assert_eq!(b.shell.pieces.welcome.setup.plan, [Step::Phone]);
+        b.images(90, vec![]);
+        let edge = 900.0 - 48.0 / b.s.get().cfg.zoom();
+        let r = b.shell.seen(Slot::Dock);
+        assert!((r.bottom() + 6.0 - edge).abs() < 1.0, "{r:?}");
+        b.s.get().zen = true;
+        b.images(90, vec![]);
+        assert!(b.shell.seen(Slot::Dock).top() >= 900.0);
     }
     /// Les onglets tiennent toujours, avec cent notifications et la date devant.
     #[test]
@@ -3410,9 +3301,9 @@ mod essais {
         b.images(30, vec![]);
         b.s.get().cmds.push(Cmd::Search);
         b.images(40, vec![]);
-        tape(&mut b, "animations calmes");
+        tape(&mut b, "sons");
         touche(&mut b, Key::Enter);
-        assert!(b.s.get().cfg.motion == crate::config::Moves::Calm);
+        assert!(!b.s.get().cfg.sounds);
     }
     /// Les mots se lisent à travers le verre, dans chaque thème, sur un fond d'écran tout noir comme tout blanc.
     #[test]
@@ -3712,19 +3603,6 @@ mod essais {
         assert_eq!(b.shell.open, Open::Phone);
         assert!(b.s.get().cfg.share && b.s.get().store.stash.is_empty());
         assert_eq!(b.shell.pieces.phone.picked(&b.shell.v).len(), 1);
-        // « Ne m'intéresse pas » : plus un mot.
-        let mut b = Banc::new();
-        b.s.get().share = Default::default();
-        b.s.set(|c| {
-            c.answer(crate::config::Step::Phone, crate::config::Answer::Never);
-        });
-        {
-            let mut d = b.s.get();
-            (d.drag.over, d.drag.pos) = (true, Some(pos2(800.0, 20.0)));
-            d.drag.kind = crate::shelf::Kind::File;
-        }
-        b.images(90, vec![]);
-        assert!(b.shell.pieces.shelf.aims.is_empty());
     }
     /// Les contrôles mènent au téléphone, et l'allument.
     #[test]
@@ -3926,10 +3804,10 @@ mod essais {
         }
         assert!(b.next > 0.5 && b.s.meter.wanted());
         // Animations coupées, en pause : plus d'écoute.
-        b.s.set(|c| c.motion = Moves::Off);
+        b.s.get().still = true;
         b.images(3, vec![]);
         assert!(!b.s.meter.wanted());
-        b.s.set(|c| c.motion = Moves::Lively);
+        b.s.get().still = false;
         b.images(3, vec![]);
         assert!(b.s.meter.wanted());
         if let Some(m) = &mut b.s.get().media {
@@ -3974,9 +3852,12 @@ mod essais {
     #[test]
     fn le_centre_s_ouvre_et_se_referme_seul() {
         let mut b = Banc::new();
-        b.s.get().cfg.hub_hover = true;
         b.laisse(60, vec![]);
+        // La souris passe sans rien ouvrir : c'est un clic qui ouvre.
         b.laisse(60, vec![egui::Event::PointerMoved(pos2(800.0, 30.0))]);
+        assert!(b.shell.open == Open::None);
+        b.shell.hub_at(0);
+        b.laisse(60, vec![egui::Event::PointerMoved(pos2(800.0, 60.0))]);
         assert!(b.shell.open == Open::Hub && b.shell.body[Slot::Pill].rect.done());
         b.laisse(60, vec![egui::Event::PointerGone]);
         assert!(
@@ -3984,7 +3865,7 @@ mod essais {
             "le centre reste à l'écran"
         );
     }
-    /// La souris arrive : l'encoche répond tout de suite, puis un seul clic lance un minuteur.
+    /// La souris arrive : l'encoche répond tout de suite, sans s'ouvrir. Un clic l'ouvre, un autre lance un minuteur.
     #[test]
     fn encoche_au_survol() {
         let mut b = Banc::new();
@@ -4003,6 +3884,16 @@ mod essais {
         assert!(
             b.shell.open == Open::None && b.shell.seen(Slot::Pill).width() > calme.width() + 4.0
         );
+        b.images(60, vec![]);
+        assert_eq!(b.shell.open, Open::None);
+        for pressed in [true, false] {
+            b.image(vec![egui::Event::PointerButton {
+                pos: calme.center(),
+                button: PointerButton::Primary,
+                pressed,
+                modifiers: Default::default(),
+            }]);
+        }
         b.images(60, vec![]);
         assert!(b.shell.open == Open::Hub && b.shell.pieces.hub.tab == 0);
         let r = b.shell.seen(Slot::Pill);
@@ -5639,12 +5530,11 @@ mod essais {
                 },
             );
         };
-        for (notch, bare) in [(false, false), (true, false), (false, true), (true, true)] {
+        for bare in [false, true] {
             let mut b = Banc::new();
             {
                 let mut d = b.s.get();
                 (d.cfg.mode, d.cfg.pill_mode) = (Show::Dodge, Show::Dodge);
-                d.cfg.notch = notch;
                 (d.windows[0].top, d.windows[0].low, d.windows[0].bare) = (true, true, bare);
             }
             b.images(90, vec![]);
@@ -5656,10 +5546,7 @@ mod essais {
             arrive(&b);
             b.images(60, vec![]);
             let r = b.shell.seen(Slot::Pill);
-            assert!(
-                r.top() >= 0.0 && r.width() > 150.0,
-                "{notch} {bare} : {r:?}"
-            );
+            assert!(r.top() >= 0.0 && r.width() > 150.0, "{bare} : {r:?}");
             assert!(b.shell.vis[Band::Main].hidden, "elle vient seule");
             // Devant un plein écran, elle attend ; il se ferme, elle se montre.
             b.shell.pieces.pill.hush();
@@ -5861,32 +5748,6 @@ mod essais {
         d.unveil = true;
         d.seen_by(vec![]);
         assert!(!d.veiled() && !d.unveil);
-    }
-    /// Échap ferme pour de bon : la souris restée sur l'encoche ne la rouvre pas, un vrai retour si.
-    #[test]
-    fn echap_ne_rouvre_pas_au_survol() {
-        let mut b = Banc::new();
-        b.s.get().cfg.hub_hover = true;
-        b.images(40, vec![]);
-        let at = b.shell.seen(Slot::Pill).center();
-        let on = || vec![egui::Event::PointerMoved(at)];
-        b.shell.set_open(Open::Clip);
-        b.images(40, on());
-        b.images(
-            1,
-            vec![egui::Event::Key {
-                key: Key::Escape,
-                physical_key: None,
-                pressed: true,
-                repeat: false,
-                modifiers: Default::default(),
-            }],
-        );
-        b.images(120, on());
-        assert!(b.shell.open == Open::None);
-        b.images(20, vec![egui::Event::PointerMoved(pos2(800.0, 800.0))]);
-        b.images(60, on());
-        assert!(b.shell.open == Open::Hub);
     }
     #[test]
     fn chaque_ecran_sa_barre() {

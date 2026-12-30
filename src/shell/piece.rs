@@ -124,7 +124,6 @@ pub(super) enum Ask {
     Welcomed,
     Hop,                                   // on part vers une autre fenêtre : de quoi en revenir
     Reply(Box<crate::state::Notif>, bool), // qui a envoyé cette notification ; `true` : depuis la liste
-    Setup,                                 // les étapes de l'accueil remises à plus tard
 }
 
 /// La barre à cet instant, en dehors des pièces.
@@ -341,14 +340,7 @@ impl Cx<'_> {
             ui.ctx().request_repaint()
         }
         ui.set_opacity(base * e);
-        (
-            if pace.kind == Motion::Calm {
-                r
-            } else {
-                r.translate(self.wave.1 * (1.0 - e))
-            },
-            ui.painter().clone(),
-        )
+        (r.translate(self.wave.1 * (1.0 - e)), ui.painter().clone())
     }
 }
 
