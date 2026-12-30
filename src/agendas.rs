@@ -501,7 +501,7 @@ fn store(s: &S) {
     static TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let _turn = TURN.lock();
     let v = s.get().feeds.clone();
-    save_private(&feeds_path(), &v)
+    save(&feeds_path(), &v);
 }
 /// La liste a changé : l'enregistre, hors du fil de l'interface, et réveille la lecture.
 pub fn changed(s: &S) {
@@ -1429,7 +1429,7 @@ pub fn run(s: &S) {
                     })
                 })
                 .collect();
-            save_private(&kept_path(), &v);
+            save(&kept_path(), &v);
         }
         if read {
             crate::services::tidy()
@@ -1687,10 +1687,12 @@ impl Outbox {
                 Some(a) => match self.door(a) {
                     Ok(c) => {
                         let same = (x.at, x.end, x.all_day) == (x.was.at, x.was.end, x.was.all_day);
-                        let long = if x.all_day { 24 * 60 } else { LONG };
+                        // Le lendemain, et non 24 heures après : un jour de changement d'heure en compte 23 ou 25.
+                        let next = x.at.checked_add_days(chrono::Days::new(1));
+                        let to = x.end.or(next.filter(|_| x.all_day));
                         let when = ics::When {
                             from: x.at,
-                            to: x.end.unwrap_or(x.at + chrono::Duration::minutes(long)),
+                            to: to.unwrap_or(x.at + chrono::Duration::minutes(LONG)),
                             all_day: x.all_day,
                         };
                         c.change(&x.href, &x.title, (!same).then_some(when))

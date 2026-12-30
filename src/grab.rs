@@ -186,8 +186,12 @@ fn place() -> Option<PathBuf> {
     dirs::download_dir().filter(|d| Some(d) != dirs::home_dir().as_ref() && d.is_dir())
 }
 pub fn run(s: &S) {
-    if let Some(d) = place() {
-        follow(&d, |v| landed(s, v), |p| gone(s, &p));
+    // Dossier déplacé, effacé ou sur un disque débranché : il est repris à son retour.
+    loop {
+        if let Some(d) = place() {
+            follow(&d, |v| landed(s, v), |p| gone(s, &p));
+        }
+        std::thread::sleep(std::time::Duration::from_secs(300))
     }
 }
 
@@ -464,6 +468,10 @@ fn unpack(f: &Path) -> Result<PathBuf, String> {
         }
         .into());
     }
+    #[cfg(windows)]
+    if let Ok(mark) = std::fs::read(marked(f)) {
+        stamp(&to, &mark)
+    }
     // Une archive qui contient déjà un seul dossier du même nom n'en demande pas deux l'un dans l'autre.
     if inside.len() == 1
         && let Some(x) = inside.pop()
@@ -473,6 +481,39 @@ fn unpack(f: &Path) -> Result<PathBuf, String> {
         return Ok(x.path());
     }
     Ok(to)
+}
+/// Là où Windows note qu'un fichier vient d'internet.
+#[cfg(windows)]
+fn marked(f: &Path) -> PathBuf {
+    let mut z = f.as_os_str().to_owned();
+    z.push(":Zone.Identifier");
+    z.into()
+}
+/// Ce qui sort d'une archive venue d'internet en vient aussi : Windows prévient encore avant d'ouvrir un programme.
+#[cfg(windows)]
+fn stamp(d: &Path, mark: &[u8]) {
+    for e in std::fs::read_dir(d).into_iter().flatten().flatten() {
+        match e.file_type() {
+            Ok(t) if t.is_dir() => stamp(&e.path(), mark),
+            Ok(t) if t.is_file() => {
+                let f = e.path();
+                if std::fs::write(marked(&f), mark).is_ok() {
+                    continue;
+                }
+                // En lecture seule, il refuse aussi cette marque : le temps de l'écrire, il ne l'est plus.
+                let Ok(was) = f.metadata().map(|m| m.permissions()) else {
+                    continue;
+                };
+                let mut open = was.clone();
+                open.set_readonly(false);
+                if std::fs::set_permissions(&f, open).is_ok() {
+                    let _ = std::fs::write(marked(&f), mark);
+                    let _ = std::fs::set_permissions(&f, was);
+                }
+            }
+            _ => {}
+        }
+    }
 }
 /// Ceux qui savent faire, le meilleur d'abord. Aucun n'écrit hors du dossier demandé, ni ne suit un lien posé par l'archive.
 fn tools(f: &Path, to: &Path) -> Vec<Command> {

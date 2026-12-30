@@ -193,9 +193,13 @@ unsafe extern "system" fn wndproc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRES
                 STIR.ring()
             }
         }
-        // Écran branché, ou barre des tâches relancée : à revoir tout de suite.
-        WM_DISPLAYCHANGE => {
+        // Écran branché, ou barre des tâches relancée : à revoir tout de suite, et la place réservée est à redemander.
+        m if m == WM_DISPLAYCHANGE || m == TASKBAR.load(Relaxed) => {
             SCREENS.lock().unwrap_or_else(|e| e.into_inner()).clear();
+            RESERVED.iter().for_each(|k| k.store(-1, Relaxed));
+            if let Some(s) = STATE.get() {
+                s.update(|_| true)
+            }
             STIR.ring()
         }
         _ => {}
@@ -205,6 +209,10 @@ unsafe extern "system" fn wndproc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRES
 
 /// Le message par lequel Windows raconte les fenêtres, et celles qui attendent un regard.
 static CALLS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(u32::MAX);
+/// Le message que l'Explorateur envoie en redémarrant : il a tout oublié, la place réservée aussi.
+static TASKBAR: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(u32::MAX);
+/// Ce qui est réservé en bas, puis en haut ; -1 : à refaire.
+static RESERVED: [AtomicIsize; 2] = [AtomicIsize::new(-1), AtomicIsize::new(-1)];
 const HSHELL_HIGHBIT: u32 = 0x8000;
 static ASKING: std::sync::LazyLock<Mutex<std::collections::HashSet<isize>>> =
     std::sync::LazyLock::new(Default::default);
@@ -345,6 +353,7 @@ fn keys() {
         ) {
             let _ = AddClipboardFormatListener(h);
             CALLS.store(RegisterWindowMessageW(w!("SHELLHOOK")), Relaxed);
+            TASKBAR.store(RegisterWindowMessageW(w!("TaskbarCreated")), Relaxed);
             let _ = RegisterShellHookWindow(h);
             let _ = windows::Win32::System::RemoteDesktop::WTSRegisterSessionNotification(
                 h,
@@ -444,8 +453,7 @@ pub fn host_window(f: &eframe::Frame, keep: (bool, bool), px: [f32; 2]) {
     HWND_BAR.store(h, Relaxed);
     super::drag::accept(hw(h));
     polite(hw(h));
-    static DONE: [AtomicIsize; 2] = [AtomicIsize::new(-1), AtomicIsize::new(-1)];
-    reserve(h, &DONE[0], true, keep.0, px[0] as i32);
+    reserve(h, &RESERVED[0], true, keep.0, px[0] as i32);
     // Windows ne donne qu'un bord par fenêtre : celui du haut passe par une fenêtre invisible, créée la première fois qu'il sert.
     if keep.1 && HWND_TOP_EDGE.load(Relaxed) == 0 {
         let t = unsafe {
@@ -468,7 +476,7 @@ pub fn host_window(f: &eframe::Frame, keep: (bool, bool), px: [f32; 2]) {
     }
     let t = HWND_TOP_EDGE.load(Relaxed);
     if t != 0 {
-        reserve(t, &DONE[1], false, keep.1, px[1] as i32)
+        reserve(t, &RESERVED[1], false, keep.1, px[1] as i32)
     }
 }
 static HWND_TOP_EDGE: AtomicIsize = AtomicIsize::new(0);
@@ -696,6 +704,21 @@ unsafe extern "system" fn each(h: HWND, l: LPARAM) -> windows::core::BOOL {
         }
     }
     true.into()
+}
+/// Demande à ces programmes de fermer leurs fenêtres, comme le ferait leur croix. Faux : aucun n'en a, ou aucune ne le veut.
+pub fn close_windows(ids: &[u32]) -> bool {
+    let mut v: Vec<HWND> = vec![];
+    unsafe {
+        let _ = EnumWindows(Some(each), LPARAM(&mut v as *mut _ as isize));
+    }
+    v.retain(|h| {
+        let mut pid = 0;
+        unsafe {
+            GetWindowThreadProcessId(*h, Some(&mut pid));
+            ids.contains(&pid) && PostMessageW(Some(*h), WM_CLOSE, WPARAM(0), LPARAM(0)).is_ok()
+        }
+    });
+    !v.is_empty()
 }
 fn exe_of(h: HWND) -> (String, u32) {
     let mut pid = 0;
@@ -1136,7 +1159,15 @@ fn one_at_a_time(s: &S, m: &Manager, turns: &mut crate::turns::Turns) -> Option<
     soon
 }
 fn media_loop(s: &S) {
-    let Ok(m) = manager() else { return };
+    // À l'ouverture de session, ce service de Windows peut arriver après nous.
+    let mut r = crate::guard::Retry::new();
+    let m = loop {
+        match manager() {
+            Ok(m) => break m,
+            Err(_) if r.fails() > 6 => return,
+            Err(_) => std::thread::sleep(r.fell()),
+        }
+    };
     let mut art = (String::new(), String::new());
     static OTHER: Bell = Bell::new();
     OTHER.ring();
@@ -1765,7 +1796,7 @@ fn gesture(n: &str) -> Result<(), String> {
         "Window Quick Tile Right" => win(VK_RIGHT),
         "Window Maximize" => win(VK_UP),
         "Window Minimize" => unsafe {
-            let _ = ShowWindow(GetForegroundWindow(), SW_MINIMIZE);
+            let _ = ShowWindowAsync(GetForegroundWindow(), SW_MINIMIZE);
             Ok(())
         },
         "Window Above Other Windows" => unsafe {
@@ -1910,7 +1941,7 @@ pub fn act(s: &S, a: Action) -> Result<(), String> {
             .map_err(e)
         },
         Action::Minimize(id) => unsafe {
-            let _ = ShowWindow(hw(id.parse().map_err(|_| "fenêtre invalide")?), SW_MINIMIZE);
+            let _ = ShowWindowAsync(hw(id.parse().map_err(|_| "fenêtre invalide")?), SW_MINIMIZE);
             Ok(())
         },
         Action::StreamVolume(v, x) => super::sound_win::stream_volume(&v, x),

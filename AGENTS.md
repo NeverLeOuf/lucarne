@@ -9,6 +9,14 @@ Avant d'écrire la moindre ligne, tout agent raisonne comme un *Principal Produc
 3. **Des mots et des micro-animations qui guident** : aucun terme technique à l'écran. Des verbes d'action précis, des aperçus en direct, et des animations qui montrent physiquement d'où vient et où va chaque élément (dans le respect de `prefers-reduced-motion` et de la sobriété de `docs/design/02-ui-motion-playbook.md`).
 4. **Simulation d'usage réel** : avant de livrer, dérouler le parcours complet d'une personne sur son PC (erreur de saisie, annulation, suppression, déconnexion, reconnexion, coupure réseau) et corriger les frictions en amont, sans attendre son retour.
 
+## 0 bis. Constitution Produit — « Outils pour Créateurs » (permanente, obligatoire)
+La même que dans les consignes globales : elle vaut pour tous les produits. Elle passe avant toute idée de fonction ou de réglage.
+
+1. **Zéro bidouille, 100 % Flow :** Mes produits sont conçus pour des créateurs qui veulent produire, pas passer leur journée à régler leur environnement. Chaque option de configuration supplémentaire est une défaite de design : privilégie toujours le comportement évident par défaut.
+2. **Contraintes libératrices (façon Apple / Linear / Raycast) :** Une interface doit réduire la charge cognitive, jamais exposer la tuyauterie technique. Si une fonctionnalité oblige l'utilisateur à réfléchir à comment l'outil fonctionne, elle est mal conçue.
+3. **Protection sacrée de l'attention :** Aucun pop-up, aucune alerte, aucun menu ne doit briser le flux créatif (plein écran, écriture, musique, code) sauf urgence critique choisie par l'utilisateur.
+4. **Légèreté & Silence :** Un outil de créateur est invisible tant qu'on n'en a pas besoin, instantané quand on l'appelle, et sobre en ressources.
+
 ## 1. Vision & Intention
 - **Shell de bureau ultime** (barre des tâches, encoche dynamique, `Alt+Espace`, outils intégrés) pour Linux (KDE Plasma 6 Wayland) et Windows 11.
 - « Faire ce que Windows 11 aurait dû être » : fluide, dynamique, utile, léger, beau. À terme, remplacer la barre KDE du bas.
@@ -16,7 +24,7 @@ Avant d'écrire la moindre ligne, tout agent raisonne comme un *Principal Produc
 
 ## 2. Règles Rust & Performance
 - **Zéro blocage sur le thread UI (`Shell`, budget < 16,67 ms/frame)** : aucun I/O disque, aucune recherche synchrone et aucune attente presse-papiers bloquante sur le thread UI.
-- **Sûreté (`panic = "abort"`)** : aucun nouveau `.unwrap()` ou `.expect()` dans les threads ou panneaux.
+- **Sûreté** : aucun nouveau `.unwrap()` ou `.expect()` dans les threads ou panneaux. Une panne gardée par `src/guard.rs` reste dans sa pièce ; hors de lui, toute la barre se relance. Ne jamais mettre `panic = "abort"` dans `Cargo.toml` : plus rien ne serait rattrapé.
 - **Configuration typée** : remplacer les chaînes de réglages libres par des `enum` Rust strictes avec version de schéma.
 
 ## 3. Intégration OS

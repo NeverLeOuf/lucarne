@@ -431,6 +431,16 @@ pub fn encode(text: &str) -> Option<Qr> {
 }
 
 // ---------- lecture ----------
+fn grids(w: usize, h: usize, px: &[u8]) -> Vec<String> {
+    let mut p = rqrr::PreparedImage::prepare_from_greyscale(w, h, |x, y| px[y * w + x]);
+    let mut v: Vec<String> = vec![];
+    for (_, t) in p.detect_grids().iter().filter_map(|g| g.decode().ok()) {
+        if !v.contains(&t) {
+            v.push(t)
+        }
+    }
+    v
+}
 /// Tous les QR codes d'une image en niveaux de gris. Une photo de travers se lit aussi.
 pub fn read(w: u32, h: u32, luma: &[u8]) -> Vec<String> {
     use image::imageops::{FilterType, resize};
@@ -440,17 +450,9 @@ pub fn read(w: u32, h: u32, luma: &[u8]) -> Vec<String> {
     let Some(img) = image::ImageBuffer::<image::Luma<u8>, _>::from_raw(w, h, luma) else {
         return vec![];
     };
+    // Une image tordue peut faire tomber le lecteur : elle passe alors pour une image sans code.
     let look = |w: u32, h: u32, px: &[u8]| {
-        let w = w as usize;
-        let mut p =
-            rqrr::PreparedImage::prepare_from_greyscale(w, h as usize, |x, y| px[y * w + x]);
-        let mut v: Vec<String> = vec![];
-        for (_, t) in p.detect_grids().iter().filter_map(|g| g.decode().ok()) {
-            if !v.contains(&t) {
-                v.push(t)
-            }
-        }
-        v
+        crate::guard::catch(|| grids(w as usize, h as usize, px)).unwrap_or_default()
     };
     let v = look(w, h, luma);
     if !v.is_empty() {

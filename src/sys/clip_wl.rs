@@ -35,9 +35,26 @@ fn push_entry(s: &S, entry: ClipEntry) {
     }
     s.copied(entry)
 }
+/// Une grande capture sur plusieurs écrans passe, une photo brute non.
+const PICTURE: usize = 40 << 20;
+/// Lit ce qui vient d'être copié. Trop lourd, il n'entre pas dans l'historique : dit une fois, la copie elle-même va bien.
+fn fetch(s: &S, r: std::io::PipeReader, max: usize) -> Option<Vec<u8>> {
+    static TOLD: std::sync::Once = std::sync::Once::new();
+    let got = super::read_all(r, max, std::time::Duration::from_secs(5));
+    if got == Err(super::Halt::Big) {
+        TOLD.call_once(|| {
+            s.toast("Trop lourd pour l'historique, mais tu peux le coller normalement")
+        })
+    }
+    got.ok()
+}
 fn save_clip_image(bytes: &[u8], ext_hint: &str) -> Option<(PathBuf, u32, u32)> {
-    let img = image::load_from_memory(bytes).ok()?;
-    let (w, h) = (img.width(), img.height());
+    // Sa taille se lit dans son en-tête : la déplier entière prendrait des centaines de mégaoctets.
+    let (w, h) = image::ImageReader::new(std::io::Cursor::new(bytes))
+        .with_guessed_format()
+        .ok()?
+        .into_dimensions()
+        .ok()?;
     if w == 0 || h == 0 {
         return None;
     }
@@ -45,23 +62,10 @@ fn save_clip_image(bytes: &[u8], ext_hint: &str) -> Option<(PathBuf, u32, u32)> 
         .unwrap_or_else(std::env::temp_dir)
         .join("lucarne");
     let _ = std::fs::create_dir_all(&dir);
-    // Garde au plus 20 images en session pour ne pas remplir /run/user.
-    if let Ok(entries) = std::fs::read_dir(&dir) {
-        let mut clips: Vec<(std::time::SystemTime, PathBuf)> = entries
-            .flatten()
-            .filter(|e| e.file_name().to_string_lossy().starts_with("clip-"))
-            .filter_map(|e| {
-                let m = e.metadata().ok()?.modified().ok()?;
-                Some((m, e.path()))
-            })
-            .collect();
-        if clips.len() >= 20 {
-            clips.sort_by_key(|x| x.0);
-            for (_, p) in clips.iter().take(clips.len().saturating_sub(19)) {
-                let _ = std::fs::remove_file(p);
-            }
-        }
-    }
+    // Garde au plus 20 images en session, et 160 Mo, pour ne pas remplir /run/user.
+    crate::services::prune(&dir, "clip-", 19, (160 << 20) - bytes.len() as u64, |_| {
+        false
+    });
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     bytes.hash(&mut hasher);
     let path = dir.join(format!("clip-{:x}.{ext_hint}", hasher.finish()));
@@ -114,7 +118,7 @@ macro_rules! protocol { ($m:ident, $v:literal, { $($u:tt)* }) => { mod $m {
                             let _ = c.flush();
                             let s = st.s.clone();
                             spawn("clip-uri", move || {
-                                if let Some(b) = super::super::read_by(r, 1 << 20, std::time::Duration::from_secs(5)) {
+                                if let Some(b) = super::fetch(&s, r, 1 << 20) {
                                     let files = parse_uris(&b);
                                     if !files.is_empty() {
                                         push_entry(&s, ClipEntry::Files(files));
@@ -136,7 +140,7 @@ macro_rules! protocol { ($m:ident, $v:literal, { $($u:tt)* }) => { mod $m {
                             let _ = c.flush();
                             let s = st.s.clone();
                             spawn("clip-img", move || {
-                                if let Some(b) = super::super::read_by(r, 12 << 20, std::time::Duration::from_secs(5))
+                                if let Some(b) = super::fetch(&s, r, PICTURE)
                                     && let Some((path, w, h)) = save_clip_image(&b, ext_hint)
                                 {
                                     push_entry(&s, ClipEntry::Image { path, w, h });
@@ -150,7 +154,7 @@ macro_rules! protocol { ($m:ident, $v:literal, { $($u:tt)* }) => { mod $m {
                             let _ = c.flush();
                             let s = st.s.clone();
                             spawn("clip-read", move || {
-                                if let Some(b) = super::super::read_by(r, 1 << 20, std::time::Duration::from_secs(5)) {
+                                if let Some(b) = super::fetch(&s, r, 1 << 20) {
                                     push_entry(&s, ClipEntry::Text(String::from_utf8_lossy(&b).into_owned()))
                                 }
                             });

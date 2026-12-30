@@ -3,6 +3,7 @@
 use super::*;
 use crate::{agendas, query::Intent, state::Back};
 
+type Draft = (String, Option<DateTime<Local>>);
 #[derive(Default)]
 pub(super) struct Note {
     pub text: String,
@@ -10,6 +11,7 @@ pub(super) struct Note {
     pub aim: bool,                    // le champ prend le clavier dès qu'il est là
     edit: Option<Event>,              // celui qu'on change
     fresh: Option<(String, f64)>,     // ce qui vient d'arriver dans la liste
+    draft: Draft,                     // ce qu'on écrivait avant de changer un rendez-vous
 }
 /// Ce qui vient d'être noté.
 pub(super) struct Told {
@@ -122,11 +124,19 @@ impl Note {
             p.ctx().request_repaint()
         }
     }
+    /// Le champ, avec ce qu'on y écrivait avant de changer un rendez-vous.
+    fn resume((text, pin): Draft) -> Note {
+        Note {
+            text,
+            pin,
+            ..Default::default()
+        }
+    }
     /// Renonce à ce qui est commencé. Vrai s'il y avait quelque chose.
     pub fn close(&mut self) -> bool {
         let was = self.edit.is_some() || self.pin.is_some();
         if was {
-            *self = Note::default()
+            *self = Note::resume(std::mem::take(&mut self.draft))
         }
         was
     }
@@ -139,13 +149,23 @@ impl Note {
             cx.s.toast("Il se répète : change-le dans l'agenda d'où il vient");
             return true;
         }
+        self.begin(e, cx.clock);
+        true
+    }
+    fn begin(&mut self, e: &Event, now: DateTime<Local>) {
+        // D'un rendez-vous à l'autre, ce qu'on écrivait avant le premier attend toujours.
+        let draft = if self.edit.is_some() {
+            std::mem::take(&mut self.draft)
+        } else {
+            (std::mem::take(&mut self.text), self.pin)
+        };
         *self = Note {
-            text: spelled(e, cx.clock),
+            text: spelled(e, now),
             aim: true,
             edit: Some(e.clone()),
+            draft,
             ..Default::default()
         };
-        true
     }
     pub fn draw(&mut self, ui: &mut Ui, p: &Painter, q: Rect, sel: NaiveDate, cx: &mut Cx) -> Told {
         let (t, now) = (cx.t, cx.clock);
@@ -271,7 +291,7 @@ impl Note {
                     agendas::edit(cx.s, e, x);
                     *self = Note {
                         fresh: Some((title.clone(), cx.now)),
-                        ..Default::default()
+                        ..Note::resume(std::mem::take(&mut self.draft))
                     };
                     noted = Some(Intent::Event { title, at, end })
                 }
@@ -362,6 +382,30 @@ mod tests {
         assert!(
             matches!(meaning("Sport", today, Some(at), now), Some(Intent::Event { at: a, .. }) if a == at)
         );
+    }
+    /// Changer un rendez-vous n'efface pas la phrase commencée : elle revient quand on y renonce.
+    #[test]
+    fn phrase_commencee_gardee() {
+        let now = Local.with_ymd_and_hms(2026, 12, 24, 10, 0, 0).unwrap();
+        let ev = |title: &str| Event {
+            title: title.into(),
+            at: now,
+            ..Default::default()
+        };
+        let mut n = Note {
+            text: "Appeler Lé".into(),
+            pin: Some(now),
+            ..Default::default()
+        };
+        n.begin(&ev("Dentiste"), now);
+        assert!(n.text.starts_with("Dentiste") && n.pin.is_none());
+        n.begin(&ev("Sport"), now);
+        assert!(n.text.starts_with("Sport"));
+        assert!(n.close());
+        assert_eq!((n.text.as_str(), n.pin), ("Appeler Lé", Some(now)));
+        assert!(n.edit.is_none());
+        // Un second renoncement vide pour de bon.
+        assert!(n.close() && n.text.is_empty() && !n.close());
     }
     #[test]
     fn changer_en_ecrivant() {

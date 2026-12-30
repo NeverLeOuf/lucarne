@@ -153,8 +153,12 @@ fn keep(h: isize) -> Option<PathBuf> {
         .join("lucarne")
         .join(format!("zone-{k:x}.png"));
     if !f.exists() {
-        std::fs::create_dir_all(f.parent()?).ok()?;
-        image::save_buffer(&f, &px, w, hh, image::ColorType::Rgba8).ok()?;
+        crate::services::put_png(&f, &px, w, hh)?;
+        // Une icône animée en fait sans cesse de nouvelles. Celles qu'on montre restent.
+        if let Ok(v) = ICONS.try_lock() {
+            let shown = |p: &std::path::Path| v.iter().any(|i| std::path::Path::new(&i.file) == p);
+            crate::services::prune(f.parent()?, "zone-", 128, u64::MAX, shown);
+        }
     }
     Some(f)
 }

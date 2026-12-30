@@ -2870,6 +2870,7 @@ mod essais {
         n: u32,
         last: Vec<ClippedPrimitive>,
         next: f32,
+        size: Vec2,
     }
     impl Banc {
         fn new() -> Banc {
@@ -2898,6 +2899,7 @@ mod essais {
                 n: 0,
                 last: vec![],
                 next: 0.0,
+                size: vec2(1600.0, 900.0),
             };
             b.images(30, vec![]);
             b
@@ -2913,7 +2915,7 @@ mod essais {
         fn image(&mut self, events: Vec<egui::Event>) -> Vec<Rect> {
             self.n += 1;
             let raw = RawInput {
-                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1600.0, 900.0))),
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, self.size)),
                 time: Some(self.n as f64 / 60.0),
                 focused: true,
                 events,
@@ -6207,6 +6209,34 @@ mod essais {
         b.images(60, vec![]);
         assert!(w(&b) > rest + 60.0, "seule, elle se dit en mots");
     }
+    /// Monter un son coupé le rétablit, d'où qu'on le règle ; le baisser le laisse coupé.
+    #[test]
+    fn monter_un_son_coupe_le_retablit() {
+        let mut b = Banc::new();
+        let (tx, rx) = std::sync::mpsc::channel();
+        *b.s.tx.lock().unwrap() = Some(tx);
+        {
+            let mut d = b.s.get();
+            (d.status.muted, d.status.vol) = (true, 0.4);
+        }
+        b.images(30, vec![]);
+        let at = b.shell.body[Slot::Pill].rect.rect().center();
+        let roll = |b: &mut Banc, y: f32| {
+            let e = egui::Event::MouseWheel {
+                unit: MouseWheelUnit::Point,
+                delta: vec2(0.0, y),
+                phase: TouchPhase::Move,
+                modifiers: Modifiers::NONE,
+                source: MouseWheelSource::Unknown,
+            };
+            b.images(1, vec![egui::Event::PointerMoved(at), e]);
+            b.images(20, vec![egui::Event::PointerMoved(at)]);
+            let mutes = rx.try_iter().filter(|a| matches!(a, Action::Mute)).count();
+            (mutes, b.s.get().status.muted)
+        };
+        assert_eq!(roll(&mut b, -40.0), (0, true));
+        assert_eq!(roll(&mut b, 80.0), (1, false));
+    }
     /// Un clic sur le micro le coupe, un second le rouvre. Rien ne s'ouvre et rien ne bouge sous la souris.
     #[test]
     fn micro_sous_le_doigt() {
@@ -6615,6 +6645,36 @@ mod essais {
         }
         b.images(1, vec![]);
         assert_eq!(b.shell.reserves(), (false, false));
+    }
+    /// Huit fenêtres sur un petit écran : le menu de l'application tient dedans et défile, au lieu de cacher ses boutons.
+    #[test]
+    fn menu_d_application_sur_petit_ecran() {
+        let mut b = Banc::new();
+        {
+            let mut d = b.s.get();
+            let w = d.windows[0].clone();
+            d.windows = (0..8)
+                .map(|i| Win {
+                    id: format!("f{i}"),
+                    ..w.clone()
+                })
+                .collect();
+        }
+        b.images(20, vec![]);
+        let key = b.shell.v.dock().into_iter().find(|i| i.wins.len() == 8);
+        let key = key.unwrap().key;
+        let high = |b: &mut Banc, h: f32| {
+            b.size.y = h;
+            b.shell.set_open(Open::None);
+            b.images(40, vec![]);
+            b.shell.obey(Ask::App(key.clone()));
+            b.images(60, vec![]);
+            let r = b.shell.seen(Slot::Dock).union(b.shell.seen(Slot::Bubble));
+            assert!(r.top() >= 0.0 && r.bottom() <= h, "{r:?} dans {h}");
+            r.height()
+        };
+        let (tall, small) = (high(&mut b, 900.0), high(&mut b, 420.0));
+        assert!(small > 200.0 && small < tall - 60.0, "{small} {tall}");
     }
     /// Menu clic droit (BarMenu) et entrées riches (images/fichiers) du presse-papiers.
     #[test]

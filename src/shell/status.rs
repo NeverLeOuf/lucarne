@@ -135,8 +135,7 @@ impl Island for Status {
             let d = ui.input(|i| i.smooth_scroll_delta().y);
             if what == "son" && resp.hovered() && d != 0.0 {
                 let v = (cx.v.st.vol + d / 900.0).clamp(0.0, 1.0);
-                cx.s.get().status.vol = v;
-                cx.s.act(Action::Volume(v));
+                cx.volume(ui, v);
                 cx.learn(Tip::Quick);
             }
             x += w;

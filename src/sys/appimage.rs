@@ -12,13 +12,12 @@ use std::{
 
 /// Où trouver l'AppImage, une fois ses propres variables retirées.
 const FROM: &str = "LUCARNE_APPIMAGE";
-const TOOLS: [(&str, &str, &str); 4] = [
+const TOOLS: [(&str, &str, &str); 3] = [
     ("", "Lucarne", ""),
     ("-tasks", "Moniteur (Lucarne)", " tasks"),
-    ("-notes", "Notes (Lucarne)", " notes %f"),
     ("-settings", "Réglages de Lucarne", " settings"),
 ];
-const GONE: [&str; 3] = ["-files", "-calc", "-photos"];
+const GONE: [&str; 4] = ["-files", "-calc", "-photos", "-notes"];
 
 fn home() -> PathBuf {
     data_dir().join("app")
@@ -210,10 +209,17 @@ mod tests {
                 .unwrap()
                 .contains("ailleurs")
         );
+        // La nôtre, d'une version qui avait encore cet outil, s'en va.
+        fs::write(
+            m.join("lucarne-calc.desktop"),
+            format!("Exec=\"{}\" calc", bin.display()),
+        )
+        .unwrap();
         fs::write(&exe, "de").unwrap();
         assert!(!same(&exe, &bin));
         place(&exe, &bin, &m).unwrap();
         assert!(same(&exe, &bin) && fs::read_dir(d.join("app")).unwrap().count() == 2);
+        assert!(!m.join("lucarne-calc.desktop").exists());
         // Renommée par une mise à jour : retrouvée. Disparue : on s'en passe.
         let old = d.join("Lucarne-0.1.0.AppImage");
         assert_eq!(latest(&old), None);

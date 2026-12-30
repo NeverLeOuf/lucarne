@@ -594,7 +594,10 @@ impl ClipEntry {
                     .strip_prefix("file://")
                     .map(|u| PathBuf::from(crate::services::unescape(u)))
                     .unwrap_or_else(|| PathBuf::from(s));
-                (p.is_absolute() && crate::shelf::previewable(&p)).then_some(p)
+                // « \\serveur\image.png » : le regarder suffirait à donner son mot de passe Windows à ce serveur.
+                let far = p.to_string_lossy();
+                let far = far.len() > 1 && far.chars().take(2).all(|c| c == '/' || c == '\\');
+                (!far && p.is_absolute() && crate::shelf::previewable(&p)).then_some(p)
             }
         }
     }
@@ -1427,16 +1430,20 @@ fn fetch<T: Default + serde::de::DeserializeOwned>(p: &Path) -> Option<T> {
     })
     .ok()
 }
+/// La date d'un fichier. Rien si elle sort du calendrier : un disque abîmé en donne de folles.
+pub fn dated(t: std::time::SystemTime) -> Option<DateTime<Local>> {
+    let (s, n) = match t.duration_since(std::time::UNIX_EPOCH) {
+        Ok(d) => (i64::try_from(d.as_secs()).ok()?, d.subsec_nanos()),
+        Err(e) => (-i64::try_from(e.duration().as_secs()).ok()?, 0),
+    };
+    // Une marge d'un jour : l'heure d'ici peut dépasser la dernière que l'on sache écrire.
+    DateTime::from_timestamp(s.checked_add(86_400)?, 0)?;
+    DateTime::from_timestamp(s.checked_sub(86_400)?, 0)?;
+    Some(DateTime::from_timestamp(s, n)?.with_timezone(&Local))
+}
 /// Écriture atomique : fichier temporaire puis renommage. Son nom n'appartient qu'à cette écriture : deux à la fois ne se
-/// volent pas leur brouillon.
+/// volent pas leur brouillon. Notes, réglages ou adresses : les autres comptes de l'ordinateur n'ont rien à y lire.
 pub fn save<T: Serialize>(p: &Path, v: &T) -> bool {
-    replace(p, v, false)
-}
-/// Comme `save`, pour ce que les autres comptes de l'ordinateur ne doivent pas lire.
-pub fn save_private<T: Serialize>(p: &Path, v: &T) {
-    replace(p, v, true);
-}
-fn replace<T: Serialize>(p: &Path, v: &T, private: bool) -> bool {
     if shut(p) {
         return false;
     }
@@ -1455,11 +1462,7 @@ fn replace<T: Serialize>(p: &Path, v: &T, private: bool) -> bool {
     o.write(true).create_new(true);
     // Fermé aux autres dès sa création : le secret n'est jamais lisible, même un instant.
     #[cfg(unix)]
-    if private {
-        std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o600);
-    }
-    #[cfg(not(unix))]
-    let _ = private;
+    std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o600);
     let done = serde_json::to_vec_pretty(v)
         .map_err(std::io::Error::from)
         .and_then(|b| std::io::Write::write_all(&mut o.open(&tmp)?, &b))
@@ -1474,6 +1477,48 @@ fn replace<T: Serialize>(p: &Path, v: &T, private: bool) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(unix)]
+    #[test]
+    fn ecrit_pour_soi_seul() {
+        use std::os::unix::fs::PermissionsExt;
+        let f = std::env::temp_dir().join(format!("lucarne-prive-{}.json", std::process::id()));
+        std::fs::write(&f, "{}").unwrap();
+        std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o644)).unwrap();
+        assert!(save(&f, &1));
+        let mode = std::fs::metadata(&f).unwrap().permissions().mode();
+        let _ = std::fs::remove_file(f);
+        assert_eq!(mode & 0o777, 0o600);
+    }
+    #[test]
+    fn dates_folles() {
+        use std::time::{Duration, UNIX_EPOCH};
+        assert!(dated(UNIX_EPOCH + Duration::from_secs(1_700_000_000)).is_some());
+        assert!(dated(UNIX_EPOCH - Duration::from_secs(86_400)).is_some());
+        for s in [9_000_000_000_000, i64::MAX as u64] {
+            if let Some(t) = UNIX_EPOCH.checked_add(Duration::from_secs(s)) {
+                assert!(dated(t).is_none(), "{s}")
+            }
+        }
+    }
+    /// Un chemin copié vers un autre ordinateur n'est jamais ouvert de lui-même.
+    #[test]
+    fn jamais_un_chemin_d_ailleurs() {
+        let on = |s: &str| ClipEntry::from(s).thumb_path().is_some();
+        let here = if cfg!(windows) {
+            "C:\\x\\a.png"
+        } else {
+            "/x/a.png"
+        };
+        assert!(on(here));
+        for s in [
+            "\\\\serveur\\p\\a.png",
+            "//serveur/p/a.png",
+            "file:////serveur/p/a.png",
+            "\\/serveur/p/a.png",
+        ] {
+            assert!(!on(s), "{s}")
+        }
+    }
     /// Les brouillons de l'ancien bloc-notes deviennent des notes, une fois ; les vrais fichiers restent des fichiers.
     #[test]
     fn notes_reprises() {

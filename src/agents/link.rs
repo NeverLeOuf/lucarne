@@ -329,7 +329,7 @@ fn line_back(k: Kind) -> Result<(), String> {
     if m != was {
         // Elle n'est oubliée qu'une fois remise.
         write(&p, &m)?;
-        crate::state::save_private(&kept_path(), &kept)
+        crate::state::save(&kept_path(), &kept);
     }
     Ok(())
 }

@@ -256,12 +256,7 @@ impl Panel for Sound {
         );
         let v = v.or((me && step != 0.0).then(|| (vol + step).clamp(0.0, 1.0)));
         if let Some(v) = v {
-            cx.s.get().status.vol = v;
-            cx.s.act(Action::Volume(v));
-            if muted && unmutes(ui, vol, v) {
-                cx.s.get().status.muted = false;
-                cx.s.act(Action::Mute);
-            }
+            cx.volume(ui, v)
         }
         if m || (me && mute) {
             cx.s.get().status.muted ^= true;
