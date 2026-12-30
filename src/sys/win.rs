@@ -2059,6 +2059,8 @@ fn shell_open(what: &str, args: Option<&str>) -> Result<(), String> {
     };
     if r.0 as isize > 32 {
         Ok(())
+    } else if what.contains("://") {
+        Err("Impossible d'ouvrir ce lien".into())
     } else {
         Err(format!("Impossible d'ouvrir {what}"))
     }

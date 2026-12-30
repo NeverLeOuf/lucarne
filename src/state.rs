@@ -42,6 +42,9 @@ pub struct Event {
     /// Ouvert chez Google pour y être enregistré : cette copie s'efface quand il en revient.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub handed: bool,
+    /// Lien de visio extrait de l'agenda, jamais affiché tel quel.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub join: Option<String>,
 }
 impl Event {
     /// Premier et dernier jour. Une fin à minuit pile ne déborde pas sur le lendemain.
@@ -61,6 +64,12 @@ impl Event {
     /// Encore d'actualité : pas fini, ou commencé depuis moins de cinq minutes.
     pub fn ahead(&self, now: DateTime<Local>) -> bool {
         self.end.is_some_and(|e| e > now) || self.at > now - chrono::Duration::minutes(5)
+    }
+    /// Lien de visio prêt à rejoindre : de 5 min avant à 10 min après le début.
+    pub fn join_now(&self, now: DateTime<Local>) -> Option<&str> {
+        let url = self.join.as_deref().filter(|u| u.starts_with("https://"))?;
+        let s = (self.at - now).num_seconds();
+        (!self.all_day && (-600..=300).contains(&s)).then_some(url)
     }
     /// Heure de début, vue d'un jour donné.
     pub fn hour(&self, d: NaiveDate) -> String {

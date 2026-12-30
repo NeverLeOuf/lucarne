@@ -176,6 +176,8 @@ trousseau du système (KWallet, GNOME Keyring, Gestionnaire d'identification de 
 
 L'assistant ouvre les bonnes pages et reconnaît ce que tu copies. Sans connexion, un ajout attend et part plus tard. Un cadenas marque ce qui se lit seulement, et dit pourquoi.
 
+Si un rendez-vous porte un lien Google Meet, Zoom, Microsoft Teams ou Jitsi (`meet.jit.si`), l'encoche propose « Rejoindre » de cinq minutes avant à dix minutes après le début ; un clic ouvre le navigateur. Il reste aussi « Rejoindre » sur sa ligne dans la Journée ce jour-là, y compris pendant une prise ou un Focus.
+
 ### Google dans les deux sens
 
 Deux chemins, aucun garanti tel quel :
@@ -259,6 +261,8 @@ Free code signing provided by [SignPath.io](https://about.signpath.io), certific
 **Ton antivirus bloque Lucarne ?** Vérifie d'abord le fichier comme ci-dessus, puis envoie-le à [Microsoft](https://www.microsoft.com/wdsi/filesubmission) (« Software developer », « Incorrectly detected ») ; ouvre aussi une [demande ici](https://github.com/NeverLeOuf/lucarne/issues) avec le nom donné par l'antivirus.
 
 ## Limites connues
+
+**0.38.0** (rejoindre) : pas encore publiée. Reconnaît les liens `https` de Google Meet, Zoom, Microsoft Teams et Jitsi (`meet.jit.si`) dans les agendas `.ics`, CalDAV et Google ; vérifiée par des tests automatiques (aucun essai en direct sur un vrai agenda ni sous Windows).
 
 **0.37.0** (prise protégée et Focus) : pas encore publiée. Prise : essayée dans un vrai Plasma à part avec un enregistrement ffmpeg et une fausse écoute du micro ; OBS pas encore. À la fin, le bilan de Plasma est refermé au profit de celui de l’encoche, en devinant son numéro : une notification que Plasma s’enverrait à lui-même juste avant pourrait se fermer à sa place. Windows : Dans ta main voit les images copiées, dès la première capture, et les captures de la Game Bar ; la prise protégée suit le micro, la caméra et le partage d'écran, et voit la fin d'un enregistrement même si Windows ne prévient pas à la fermeture du fichier. Un fichier né pendant qu'un autre se termine n'est plus oublié. Lire une copie marquée privée rend toujours le presse-papiers. Les bulles de Windows s'affichent toujours. Compilé et essayé chez GitHub, jamais sur un vrai PC.
 
