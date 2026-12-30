@@ -134,7 +134,7 @@ impl Panel for BarMenu {
             &t,
         );
         if r_zen.clicked() {
-            cx.s.get().zen = !zen;
+            cx.s.hush(!zen);
             cx.go(Open::None);
         }
         y += 40.0;

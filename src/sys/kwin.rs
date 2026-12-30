@@ -339,15 +339,22 @@ pub(super) fn windows(s: &S, json: &str) {
     if !m.all && m.n <= *last {
         return;
     }
+    let mut front = false;
     s.update(|d| {
         let mut v = d.windows.clone();
         whole = merge(&mut v, &mut last, m);
         let c = whole && d.windows != v;
         if c {
+            let on = |v: &[Win]| v.iter().find(|w| w.active).map(|w| w.id.clone());
+            front = d.cfg.app_menu() && on(&d.windows) != on(&v);
             d.windows = v
         }
         c
     });
+    // Une autre application devant : ses menus sont à lire.
+    if front {
+        s.poke()
+    }
     if !whole {
         spawn("fenetres", || {
             let _ = order(json!(["all"]));

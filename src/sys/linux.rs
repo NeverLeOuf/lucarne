@@ -1013,6 +1013,7 @@ fn status_loop(s: &S) {
         let night = dusk.then(super::cycle::night);
         let br = backlight()
             .and_then(|(p, m)| Some(read(p.join("brightness"))?.parse::<f32>().ok()? / m));
+        let mut moved = false;
         s.update(|d| {
             let mut n = d.status.clone();
             (n.wifi, n.net_name, n.battery, n.brightness) = (wifi, name.clone(), bat, br);
@@ -1021,9 +1022,14 @@ fn status_loop(s: &S) {
                 n.night = x
             }
             let c = n != d.status;
+            moved = n.net_name != d.status.net_name;
             d.status = n;
             c
         });
+        // Un autre réseau : le partage y cherche aussitôt les téléphones.
+        if moved {
+            s.poke()
+        }
         let slow = bat.is_none() && br.is_none();
         s.pause(
             Duration::from_secs(if open {
@@ -1316,10 +1322,15 @@ fn media_loop(s: &S) {
                     .unwrap_or(0.0)
                     / 1e6,
             };
-            let pos = p
-                .call::<_, _, OwnedValue>("Get", &("org.mpris.MediaPlayer2.Player", "Position"))
-                .ok()
-                .and_then(|v| n_of(&v))
+            // Presque tous la donnent avec le reste : une question de moins à chaque lecture.
+            let pos = a
+                .get("Position")
+                .and_then(|v| n_of(v))
+                .or_else(|| {
+                    let ask = &("org.mpris.MediaPlayer2.Player", "Position");
+                    let v: OwnedValue = p.call("Get", ask).ok()?;
+                    n_of(&v)
+                })
                 .unwrap_or(0.0)
                 / 1e6;
             let ended = m.len > 3.0 && pos >= m.len - 1.5;
@@ -1341,7 +1352,8 @@ fn media_loop(s: &S) {
                 best = Some((m, pos))
             }
         }
-        let on = best.as_ref().is_some_and(|b| b.0.playing);
+        // Même sans titre, donc jamais affiché.
+        let on = all.iter().any(|p| p.playing);
         let call = !s.get().status.mic_by.is_empty();
         let (todo, soon) = turns.step(&all, call, Instant::now());
         if let Some(o) = todo {
@@ -1354,6 +1366,7 @@ fn media_loop(s: &S) {
                 crate::turns::tell(s, &o)
             }
         }
+        let mut ch = false;
         s.update(|d| {
             let (m, pos) = best.map_or((None, 0.0), |(m, p)| (Some(m), p));
             // Un saut dans le morceau compte aussi comme un changement.
@@ -1362,11 +1375,14 @@ fn media_loop(s: &S) {
                 pos,
                 m.as_ref().filter(|m| m.playing).map(|_| Instant::now()),
             );
-            let ch = m != d.media || waking != d.waking || (seen - pos).abs() > 1.0;
+            ch = m != d.media || waking != d.waking || (seen - pos).abs() > 1.0;
             d.media = m;
             ch
         });
-        s.poke();
+        // Rien de neuf : les autres services dorment.
+        if ch {
+            s.poke()
+        }
         let nap = if s.get().waiting() {
             Wish::TICK
         } else {
@@ -1374,6 +1390,8 @@ fn media_loop(s: &S) {
                 5
             } else if names.is_empty() {
                 60
+            } else if soon.is_none() {
+                30 // en pause : le lecteur prévient quand il repart
             } else {
                 10
             })
@@ -2638,7 +2656,11 @@ pub(super) fn data_dirs() -> Vec<PathBuf> {
     v
 }
 /// Prévient quand une application est installée, changée ou retirée. À créer avant de lire leur liste : rien n'y échappe.
-pub struct AppsWatch(i32);
+pub struct AppsWatch {
+    fd: i32,
+    /// Pas encore de dossier d'applications là : le plus proche qui existe, et le nom qui doit y naître.
+    due: Vec<(i32, std::ffi::OsString)>,
+}
 impl AppsWatch {
     pub fn new() -> AppsWatch {
         AppsWatch::on(&data_dirs())
@@ -2646,32 +2668,92 @@ impl AppsWatch {
     fn on(dirs: &[PathBuf]) -> AppsWatch {
         use std::os::unix::ffi::OsStrExt;
         let fd = unsafe { libc::inotify_init1(libc::IN_CLOEXEC | libc::IN_NONBLOCK) };
+        let mut w = AppsWatch { fd, due: vec![] };
+        if fd < 0 {
+            return w;
+        }
+        let see = |d: &Path, what: u32| -> Option<i32> {
+            let c = std::ffi::CString::new(d.as_os_str().as_bytes()).ok()?;
+            let n = unsafe { libc::inotify_add_watch(fd, c.as_ptr(), what | libc::IN_ONLYDIR) };
+            (n >= 0).then_some(n)
+        };
+        // `left` : un lien peut tourner en rond.
+        fn deep(d: &Path, left: u8, see: &impl Fn(&Path) -> Option<i32>) -> bool {
+            let ok = see(d).is_some();
+            for e in std::fs::read_dir(d).into_iter().flatten().flatten() {
+                if left > 0 && e.path().is_dir() {
+                    deep(&e.path(), left - 1, see);
+                }
+            }
+            ok
+        }
         for d in dirs {
-            if let Ok(c) = std::ffi::CString::new(d.join("applications").as_os_str().as_bytes()) {
-                let what = libc::IN_CREATE | libc::IN_DELETE | libc::IN_MOVE | libc::IN_CLOSE_WRITE;
-                unsafe { libc::inotify_add_watch(fd, c.as_ptr(), what | libc::IN_ONLYDIR) };
+            let what = libc::IN_CREATE | libc::IN_DELETE | libc::IN_MOVE | libc::IN_CLOSE_WRITE;
+            let mut at = d.join("applications");
+            if deep(&at, 4, &|d| see(d, what)) {
+                continue;
+            }
+            while let (Some(name), Some(up)) = (at.file_name(), at.parent()) {
+                if let Some(n) = see(up, libc::IN_CREATE | libc::IN_MOVED_TO) {
+                    w.due.push((n, name.to_owned()));
+                    break;
+                }
+                at = up.to_owned()
             }
         }
-        AppsWatch(fd)
+        w
     }
-    /// Dort jusqu'au prochain changement, ou au plus `max` : un sous-dossier ou un dossier né depuis n'est pas suivi.
+    /// Dort jusqu'au prochain changement, ou au plus `max`. Sans suivi possible, un coup d'œil toutes les deux minutes.
     pub fn wait(self, max: Duration) {
-        let mut p = libc::pollfd {
-            fd: self.0,
-            events: libc::POLLIN,
-            revents: 0,
-        };
-        // Sans suivi possible, `poll` ignore ce descripteur et dort simplement `max`.
-        if unsafe { libc::poll(&mut p, 1, max.as_millis() as i32) } > 0 {
-            // Une installation écrit plusieurs fichiers : la relire une fois, quand elle est finie.
-            std::thread::sleep(Duration::from_secs(1))
+        if self.fd < 0 {
+            return std::thread::sleep(max.min(Duration::from_secs(120)));
+        }
+        let end = Instant::now() + max;
+        loop {
+            let left = end.saturating_duration_since(Instant::now());
+            let mut p = libc::pollfd {
+                fd: self.fd,
+                events: libc::POLLIN,
+                revents: 0,
+            };
+            if unsafe { libc::poll(&mut p, 1, left.as_millis() as i32) } == 0 {
+                return;
+            }
+            if self.news() {
+                // Une installation écrit plusieurs fichiers : la relire une fois, quand elle est finie.
+                return std::thread::sleep(Duration::from_secs(1));
+            }
+        }
+    }
+    /// Lit ce qui est arrivé. Vrai si cela parle d'applications, et pas du reste d'un dossier où l'on attend le leur.
+    fn news(&self) -> bool {
+        use std::os::unix::ffi::OsStrExt;
+        let (mut b, mut yes) = ([0u8; 4096], false);
+        loop {
+            let n = unsafe { libc::read(self.fd, b.as_mut_ptr().cast(), b.len()) };
+            if n <= 0 {
+                return yes;
+            }
+            // Un événement : dossier, nature, lien, longueur du nom (quatre octets chacun), puis le nom.
+            let mut e = &b[..n as usize];
+            while let Some((head, rest)) = e.split_first_chunk::<16>() {
+                let int =
+                    |i: usize| i32::from_ne_bytes([head[i], head[i + 1], head[i + 2], head[i + 3]]);
+                let Some((name, next)) = rest.split_at_checked(int(12) as usize) else {
+                    break;
+                };
+                let name = name.split(|c| *c == 0).next().unwrap_or_default();
+                let mut here = self.due.iter().filter(|x| x.0 == int(0)).peekable();
+                yes |= here.peek().is_none() || here.any(|x| x.1.as_bytes() == name);
+                e = next
+            }
         }
     }
 }
 impl Drop for AppsWatch {
     fn drop(&mut self) {
-        if self.0 >= 0 {
-            unsafe { libc::close(self.0) };
+        if self.fd >= 0 {
+            unsafe { libc::close(self.fd) };
         }
     }
 }
@@ -3022,12 +3104,34 @@ mod tests {
     #[test]
     fn application_installee() {
         let d = std::env::temp_dir().join(format!("lucarne-apps-{}", std::process::id()));
-        std::fs::create_dir_all(d.join("applications")).unwrap();
+        std::fs::create_dir_all(d.join("applications/wine/jeux")).unwrap();
         let t = Instant::now();
         AppsWatch::on(&[d.clone(), d.join("absent")]).wait(Duration::from_millis(150));
         assert!(t.elapsed() >= Duration::from_millis(149));
-        let w = AppsWatch::on(std::slice::from_ref(&d));
-        std::fs::write(d.join("applications/a.desktop"), "x").unwrap();
+        // Un sous-dossier compte, et un dossier qui n'existait pas encore aussi.
+        let late = d.join("tard");
+        std::fs::create_dir_all(&late).unwrap();
+        for new in ["applications/a.desktop", "applications/wine/jeux/b.desktop"] {
+            let w = AppsWatch::on(&[d.clone(), late.clone()]);
+            std::fs::write(d.join(new), "x").unwrap();
+            let t = Instant::now();
+            w.wait(Duration::from_secs(30));
+            assert!(t.elapsed() < Duration::from_secs(5), "{new}");
+        }
+        // Autre chose qui naît à côté n'intéresse personne ; un parent encore absent non plus n'échappe à rien.
+        let far = d.join("plus/loin");
+        let w = AppsWatch::on(&[late.clone(), far]);
+        std::fs::write(late.join("recents.xbel"), "x").unwrap();
+        let t = Instant::now();
+        w.wait(Duration::from_millis(200));
+        assert!(t.elapsed() < Duration::from_millis(900));
+        let w = AppsWatch::on(&[d.join("plus/loin")]);
+        std::fs::create_dir_all(d.join("plus")).unwrap();
+        let t = Instant::now();
+        w.wait(Duration::from_secs(30));
+        assert!(t.elapsed() < Duration::from_secs(5));
+        let w = AppsWatch::on(std::slice::from_ref(&late));
+        std::fs::create_dir(late.join("applications")).unwrap();
         let t = Instant::now();
         w.wait(Duration::from_secs(30));
         assert!(t.elapsed() < Duration::from_secs(5));

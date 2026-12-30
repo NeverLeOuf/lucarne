@@ -85,6 +85,8 @@ pub fn run(s: &S) {
                     ) => lock(&news).1 = true,
                     _ => continue,
                 }
+                // Sous le verrou : prévenu entre sa vérification et son sommeil, l'autre fil n'entendrait rien.
+                drop(s.get());
                 s.poke()
             }
         });

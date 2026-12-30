@@ -160,8 +160,10 @@ pub fn start(s: &S) {
                 }
                 ch
             });
-            // Une application installée ou retirée se voit en une seconde ; relecture complète de temps en temps.
-            news.wait(Duration::from_secs(120))
+            // Une application installée ou retirée se voit en une seconde ; relecture complète de temps en temps, plus
+            // souvent là où les sous-dossiers ne sont pas suivis.
+            let far = if cfg!(target_os = "linux") { 1800 } else { 120 };
+            news.wait(Duration::from_secs(far))
         }
     });
     let s2 = s.clone();
