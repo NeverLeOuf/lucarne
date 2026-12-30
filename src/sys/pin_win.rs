@@ -547,7 +547,7 @@ unsafe extern "system" fn wndproc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRES
             return LRESULT(0);
         }
         WM_HOTKEY if w.0 as i32 == ESC_HOTKEY => {
-            if !busy(h) {
+            if ARMED.load(Relaxed) == h.0 as isize && !busy(h) {
                 close_pin(h);
             }
             return LRESULT(0);
@@ -584,6 +584,13 @@ unsafe extern "system" fn wndproc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRES
             if grab {
                 unsafe {
                     SetCapture(h);
+                    let mut tme = TRACKMOUSEEVENT {
+                        cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
+                        dwFlags: TME_LEAVE,
+                        hwndTrack: h,
+                        dwHoverTime: 0,
+                    };
+                    let _ = TrackMouseEvent(&mut tme);
                 }
                 arm(h);
             }
@@ -687,6 +694,8 @@ unsafe extern "system" fn wndproc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRES
                     let _ = item.render(false);
                 }
             });
+            // Échap n'appartient à l'image que tant que la souris y reste : sinon il est rendu à l'application devant.
+            disarm(h);
             return LRESULT(0);
         }
         WM_MOUSEWHEEL => {
@@ -850,6 +859,22 @@ mod essais {
         }
         pump();
         assert_eq!(s.get().pins.len(), 1, "Échap sans clic ne ferme pas");
+        click(h, 40, 40);
+        unsafe {
+            SendMessageW(h, WM_MOUSELEAVE, Some(WPARAM(0)), Some(LPARAM(0)));
+            SendMessageW(
+                h,
+                WM_HOTKEY,
+                Some(WPARAM(ESC_HOTKEY as usize)),
+                Some(LPARAM(0)),
+            );
+        }
+        pump();
+        assert_eq!(
+            s.get().pins.len(),
+            1,
+            "Échap rendu dès que la souris quitte l'image"
+        );
         click(h, 40, 40);
         unsafe {
             SendMessageW(

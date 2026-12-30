@@ -49,7 +49,8 @@ Start-Sleep 2
 
 $null = & $Exe 'search'
 Start-Sleep 2
-[Windows.Forms.SendKeys]::SendWait('image')
+# « image » trouve aussi des fichiers : 64x48 ne désigne que l'image qu'on vient de copier.
+[Windows.Forms.SendKeys]::SendWait('64x48')
 Start-Sleep 1
 [Windows.Forms.SendKeys]::SendWait('{ENTER}')
 Start-Sleep 2
