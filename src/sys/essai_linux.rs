@@ -107,6 +107,48 @@ impl Bureau {
         self.scripts.lock().unwrap().len()
     }
 }
+/// Les raccourcis de KDE : retient les touches données à chaque action.
+#[derive(Default, Clone)]
+pub(crate) struct Touches(pub Arc<Mutex<std::collections::HashMap<String, Vec<i32>>>>);
+#[zbus::interface(name = "org.kde.KGlobalAccel")]
+impl Touches {
+    #[zbus(name = "shortcut")]
+    fn shortcut(&self, id: Vec<String>) -> Vec<i32> {
+        let g = self.0.lock().unwrap();
+        g.get(&id[1]).cloned().unwrap_or_default()
+    }
+    #[zbus(name = "setForeignShortcut")]
+    fn set(&self, id: Vec<String>, keys: Vec<i32>) {
+        self.0.lock().unwrap().insert(id[1].clone(), keys);
+    }
+}
+/// Les scripts de KWin : retient les noms retirés.
+#[derive(Default, Clone)]
+pub(crate) struct Scripts(pub Arc<Mutex<Vec<String>>>);
+#[zbus::interface(name = "org.kde.kwin.Scripting")]
+impl Scripts {
+    #[zbus(name = "unloadScript")]
+    fn unload(&self, name: String) -> bool {
+        self.0.lock().unwrap().push(name);
+        true
+    }
+}
+/// Sert un morceau du bureau sous son vrai nom, sur le bus de l'essai.
+pub(crate) fn serve<I: zbus::object_server::Interface>(
+    name: &'static str,
+    path: &'static str,
+    i: I,
+) -> zbus::blocking::Connection {
+    assert!(
+        std::env::var_os("LUCARNE_SEUL").is_some(),
+        "jamais sur la vraie session"
+    );
+    zbus::blocking::connection::Builder::session()
+        .and_then(|b| b.name(name))
+        .and_then(|b| b.serve_at(path, i))
+        .and_then(|b| b.build())
+        .unwrap()
+}
 /// L'état d'une barre de KDE rangée, tel que Lucarne l'écrit avant d'y toucher.
 pub(crate) fn stowed() -> PathBuf {
     let f = crate::state::data_dir().join("barre-kde.json");

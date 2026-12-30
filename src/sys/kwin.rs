@@ -382,7 +382,11 @@ pub(super) fn watch(c: &Config, zen: bool, screens: &[String]) {
     }
     static HOLDER: std::sync::Once = std::sync::Once::new();
     if load() {
-        HOLDER.call_once(|| spawn("kwin", hold))
+        HOLDER.call_once(|| {
+            spawn("kwin", hold);
+            // Tuée net, Lucarne laisserait son script suivre les fenêtres pour rien.
+            super::sentry::post()
+        })
     }
 }
 

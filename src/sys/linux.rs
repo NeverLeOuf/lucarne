@@ -289,7 +289,11 @@ pub fn revive(s: &S) {
     if again() > 0 {
         s.toast("Lucarne est repartie après une erreur")
     }
-    crate::guard::install(relaunch);
+    let s = s.clone();
+    crate::guard::install(move || {
+        s.rescue();
+        relaunch()
+    });
 }
 /// Le bureau a coupé la liaison : s'il revient (KWin redémarré), Lucarne aussi. Sinon la session se ferme.
 pub(super) fn rejoin(why: &str) -> ! {

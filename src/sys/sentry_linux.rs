@@ -3,7 +3,7 @@
 use super::linux::{proxy, session};
 use std::{io::Write, os::fd::AsRawFd, path::PathBuf, process::Command, time::Duration};
 
-/// À appeler dès que la barre de KDE est rangée. Une seule par Lucarne.
+/// À appeler dès que la barre de KDE est rangée, ou KWin mis à contribution. Une seule par Lucarne.
 pub(super) fn post() {
     use std::os::unix::process::CommandExt;
     static ONCE: std::sync::Once = std::sync::Once::new();
@@ -57,6 +57,9 @@ static HURRY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new
 extern "C" fn hurry(_: libc::c_int) {
     HURRY.store(true, std::sync::atomic::Ordering::Relaxed)
 }
+fn hurried() -> bool {
+    HURRY.load(std::sync::atomic::Ordering::Relaxed)
+}
 /// Le corps de la sentinelle.
 pub fn watch(pid: i32) {
     unsafe {
@@ -68,25 +71,22 @@ pub fn watch(pid: i32) {
     }
     let Some(_lock) = alone(pid) else { return };
     ended(pid);
-    // Un départ propre a déjà tout rendu.
-    if !super::tray::away() {
-        return;
-    }
     // Une relance prend un instant : elle passe avant.
     for _ in 0..8 {
         std::thread::sleep(Duration::from_millis(250));
-        if taken() {
+        // La session se ferme et la barre est à sa place : KWin s'en va aussi, rien à faire.
+        if taken() || hurried() && !super::tray::away() {
             return;
         }
+    }
+    // La barre du bureau est à sa place : départ propre, ou jamais rangée. Il peut rester notre script dans KWin.
+    if !super::tray::away() {
+        return super::kwin::stop();
     }
     // Plasma est peut-être tombé avec elle : il lui faut quelques secondes pour revenir.
     for i in 0..15 {
         // Plus de bureau à qui parler, ou une session qui se ferme : inutile de la retenir.
-        if session().is_none()
-            || i > 1 && HURRY.load(std::sync::atomic::Ordering::Relaxed)
-            || taken()
-            || !super::tray::away()
-        {
+        if session().is_none() || i > 1 && hurried() || taken() || !super::tray::away() {
             return;
         }
         let done = super::tray::replace_panel_if(false, || !taken()).is_ok();
@@ -179,7 +179,7 @@ fn tell() {
 
 #[cfg(test)]
 mod tests {
-    use super::super::essai::{Bureau, ailleurs, stowed};
+    use super::super::essai::{Bureau, Scripts, ailleurs, serve, stowed};
     use std::{path::Path, process::Command, time::Duration};
     /// Joue une Lucarne tuée net, puis laisse la sentinelle faire son tour.
     fn killed() {
@@ -240,8 +240,11 @@ mod tests {
         if ailleurs("sys::sentry::tests::depart_propre") {
             return;
         }
-        let b = Bureau::new(false);
+        let (b, k) = (Bureau::new(false), Scripts::default());
+        let _kwin = serve("org.kde.KWin", "/Scripting", k.clone());
         killed();
         assert_eq!(b.count(), 0);
+        // Jamais rangée, la barre de KDE n'a pas bougé ; le script, lui, ne doit pas rester.
+        assert!(!k.0.lock().unwrap().is_empty());
     }
 }

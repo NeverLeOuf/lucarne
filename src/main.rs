@@ -50,7 +50,7 @@ lucarne agent …             suit un agent IA (détail : lucarne agent)
 lucarne hotkey [restore]    donne Alt+Espace à Lucarne, ou le rend
 lucarne remove              retire ce que l'AppImage a posé, garde notes et réglages
 lucarne --version           version
-lucarne kde                 remet la barre de KDE, si Lucarne s'est arrêtée brutalement";
+lucarne restore             remet la barre du système, si Lucarne s'est arrêtée brutalement";
 
 fn main() {
     // Deux réserves de mémoire au plus, au lieu d'une par thread.
@@ -102,7 +102,9 @@ fn main() {
         Some("settings") if sys::send("prefs") => Ok(()),
         Some(t @ ("tasks" | "settings")) => tools::run(t, a.get(1).map_or("", String::as_str)),
         #[cfg(target_os = "linux")]
-        Some("kde") => sys::replace_panel(false),
+        Some("restore" | "kde") => sys::replace_panel(false),
+        #[cfg(windows)]
+        Some("restore") => sys::give_back(),
         Some("hotkey") => sys::alt_space(a.get(1).is_none_or(|x| x != "restore")),
         Some(c) if state::Cmd::parse(c).is_none() => {
             Err(format!("commande inconnue : {c}\n{HELP}"))
