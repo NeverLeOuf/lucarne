@@ -73,6 +73,7 @@ impl eframe::App for Host {
                 ctx.request_repaint_after_secs(0.2)
             }
             crate::sys::sheet::close(&ctx, &v);
+            crate::sys::pin_win::sync(&self.s);
             if !self.s.get().drag.out.is_empty() {
                 crate::sys::drag::carry(&self.s);
                 ctx.request_repaint()
@@ -126,6 +127,8 @@ impl eframe::App for Host {
         }
     }
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        #[cfg(windows)]
+        crate::sys::pin_win::clear();
         self.s.flush();
         crate::sys::stop();
     }

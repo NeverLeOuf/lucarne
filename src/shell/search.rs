@@ -61,6 +61,7 @@ struct Item {
     reveal: Option<PathBuf>,
     score: i32,
     pin: Option<String>,
+    copy_img: Option<PathBuf>,
     key: Option<String>,
     win: Option<String>,
     head: &'static str,
@@ -93,6 +94,7 @@ impl Item {
             reveal: None,
             score,
             pin: None,
+            copy_img: None,
             key: None,
             win: None,
             head: "",
@@ -195,6 +197,7 @@ pub(super) struct Search {
     turn: f64,
     from: f32, // filtre en place, depuis quand, et de quel côté il vient
     facts: Option<(PathBuf, Arc<std::sync::Mutex<Option<Facts>>>)>,
+    shown: Vec<(usize, Rect)>, // lignes visibles, pour que l'image naisse de la bonne
 }
 impl Search {
     /// Le lanceur garde sa taille, grille ou réponses. La palette, compacte au repos, ne fait que grandir pendant qu'on tape.
@@ -611,6 +614,7 @@ impl Panel for Search {
             run = Some((i, false))
         }
         let list = list.translate(vec2(shift, 0.0));
+        self.shown.clear();
         for row in 0..self.rows().min(n.saturating_sub(self.pick.scroll)) {
             let i = self.pick.scroll + row;
             let it = self.items[i].clone();
@@ -618,6 +622,7 @@ impl Panel for Search {
                 list.min + vec2(0.0, tops(&self.items, self.pick.scroll, row)),
                 vec2(list.width(), ROW),
             );
+            self.shown.push((i, q));
             if !it.head.is_empty() {
                 text(
                     ui.painter(),
@@ -834,6 +839,9 @@ impl Panel for Search {
                 (_, Some(id)) if alt && sub.is_none() => Do::Pin(id.clone()),
                 _ => it.run,
             };
+            if let Do::Act(Action::Pin(_)) = &run {
+                self.pin_from(i, cx);
+            }
             self.perform(run, it.key, cx);
         }
     }
@@ -1520,21 +1528,44 @@ impl Search {
         if q.chars().count() > 2 {
             let f = index::fold(q);
             let d = cx.s.get();
-            for c in d
-                .clips
-                .iter()
-                .filter_map(|c| c.as_text())
-                .filter(|c| index::fold(&c.chars().take(2000).collect::<String>()).contains(&f))
-                .take(3)
-            {
-                v.push(Item::new(
-                    ic::CLIPBOARD_TEXT,
-                    c.trim().chars().take(200).collect::<String>(),
-                    "Dans ce que tu as copié",
-                    "Copie",
-                    Do::Act(Action::Copy(c.to_owned())),
-                    60,
-                ))
+            let mut n = 0usize;
+            for c in d.clips.iter() {
+                if n >= 3 {
+                    break;
+                }
+                match c {
+                    ClipEntry::Text(c)
+                        if index::fold(&c.chars().take(2000).collect::<String>()).contains(&f) =>
+                    {
+                        v.push(Item::new(
+                            ic::CLIPBOARD_TEXT,
+                            c.trim().chars().take(200).collect::<String>(),
+                            "Dans ce que tu as copié",
+                            "Copie",
+                            Do::Act(Action::Copy(c.to_owned())),
+                            60,
+                        ));
+                        n += 1;
+                    }
+                    ClipEntry::Image { path, w, h }
+                        if crate::pin::supported(path)
+                            && index::fold(&c.search_text()).contains(&f) =>
+                    {
+                        let mut i = Item::new(
+                            ic::IMAGE,
+                            "Image copiée",
+                            format!("{w} × {h} · Dans ce que tu as copié"),
+                            "Épingler",
+                            Do::Act(Action::Pin(path.clone())),
+                            220,
+                        );
+                        i.tex = format!("file:{}", path.display());
+                        i.copy_img = Some(path.clone());
+                        v.push(i);
+                        n += 1;
+                    }
+                    _ => {}
+                }
             }
         }
         for w in &cx.v.windows {
@@ -1559,6 +1590,7 @@ impl Search {
         (first.title, first.sub, first.tag) = (
             match it.tag {
                 "Copier" | "Copie" => "Copier",
+                "Épingler" => "Épingler",
                 "Basculer" => "Basculer dessus",
                 "Action" | "Lancer" => "Lancer",
                 "Ajouter" => "Ajouter",
@@ -1626,7 +1658,23 @@ impl Search {
                 Do::Pin(id.clone()),
             ));
         }
+        if let Some(p) = &it.copy_img {
+            v.push(row(
+                ic::COPY,
+                "Copier l'image",
+                "Pour la coller ailleurs",
+                act(Action::CopyImage(p.clone())),
+            ));
+        }
         if let Some(p) = &it.reveal {
+            if crate::pin::supported(p) {
+                v.push(row(
+                    ic::PUSH_PIN,
+                    "Épingler",
+                    "Garder flottante au-dessus des fenêtres",
+                    act(Action::Pin(p.clone())),
+                ));
+            }
             let dir = if it.tag == "Dossier" || p.is_dir() {
                 p.clone()
             } else {
@@ -1679,7 +1727,23 @@ impl Search {
                 act(Action::Copy(u.clone())),
             ))
         }
+        if let Some(p) = &it.copy_img {
+            v.push(row(
+                ic::COPY,
+                "Copier l'image",
+                "Pour la coller ailleurs",
+                act(Action::CopyImage(p.clone())),
+            ));
+        }
         if let Some(p) = &it.reveal {
+            if crate::pin::supported(p) {
+                v.push(row(
+                    ic::PUSH_PIN,
+                    "Épingler",
+                    "Garder flottante au-dessus des fenêtres",
+                    act(Action::Pin(p.clone())),
+                ));
+            }
             v.push(row(
                 ic::TRASH,
                 "Mettre à la corbeille",
@@ -1726,6 +1790,12 @@ impl Search {
         cx.learn(Tip::Search);
         let v = Self::actions(&it, cx);
         self.enter(it.title, v);
+    }
+    /// L'image naît de la ligne choisie, au clavier comme à la souris.
+    fn pin_from(&self, i: usize, cx: &Cx) {
+        if let Some((_, q)) = self.shown.iter().find(|(j, _)| *j == i) {
+            crate::pin::pin_here(cx.s, *q, cx.v.cfg.zoom(), cx.screen);
+        }
     }
     /// Exécute un choix. `key` : ce qui a été choisi, à retenir pour cette frappe.
     fn perform(&mut self, run: Do, key: Option<String>, cx: &mut Cx) {
@@ -1810,6 +1880,9 @@ impl Search {
         cx.go(Open::None);
         match run {
             Do::Act(a) => {
+                if matches!(a, Action::Pin(_)) {
+                    self.pin_from(self.pick.sel as usize, cx);
+                }
                 let copied = matches!(a, Action::Copy(_));
                 s.act(a);
                 if copied {

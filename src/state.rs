@@ -826,6 +826,7 @@ pub enum Action {
     Copy(String),
     Note(String), // devient un brouillon de Notes
     CopyImage(PathBuf),
+    Pin(PathBuf),
     Secret(crate::vault::Hush), // copie qui ne laisse pas de trace
     CopyFiles(Vec<PathBuf>),
     Paste(ClipEntry, String), // copie, puis colle dans cette fenêtre
@@ -938,6 +939,12 @@ pub struct Data {
     pub agents: Arc<crate::agents::Agents>,
     pub toast: Option<(String, Instant)>,
     pub back: Option<(Instant, Back)>, // ce que le dernier message permet d'annuler
+    pub pins: Vec<crate::pin::Pin>,
+    pub pins_rev: u64,
+    /// D'où part la prochaine image épinglée, en points d'écran.
+    pub pin_from: Option<[f32; 4]>,
+    /// Écran d'où l'on a épinglé.
+    pub pin_on: String,
     #[cfg_attr(not(windows), allow(dead_code))]
     pub update: crate::update::Update,
 }
@@ -1226,6 +1233,36 @@ impl Shared {
         self.update(|d| {
             d.toast = Some((s, Instant::now()));
             true
+        });
+    }
+    /// Épingle une image (quatre au plus ; la cinquième remplace la plus ancienne).
+    pub fn pin(self: &Arc<Self>, p: crate::pin::Pin) {
+        let replaced = {
+            let mut d = self.get();
+            let replaced = d.pins.len() >= crate::pin::MAX_PINS;
+            while d.pins.len() >= crate::pin::MAX_PINS {
+                d.pins.remove(0);
+            }
+            d.pins.push(p);
+            d.pins_rev = d.pins_rev.wrapping_add(1);
+            replaced
+        };
+        self.wake();
+        if replaced {
+            self.toast("4 images épinglées au plus : la plus ancienne a été remplacée");
+        }
+    }
+    /// Retire une image épinglée sans rien écrire sur le disque.
+    pub fn unpin(self: &Arc<Self>, id: u64) {
+        self.update(|d| {
+            let n = d.pins.len();
+            d.pins.retain(|p| p.id != id);
+            if d.pins.len() != n {
+                d.pins_rev = d.pins_rev.wrapping_add(1);
+                true
+            } else {
+                false
+            }
         });
     }
     /// Dit ce qui vient d'être fait, et laisse quelques secondes pour revenir dessus.

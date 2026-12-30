@@ -19,6 +19,7 @@ mod knobs;
 mod launch;
 mod mirror;
 mod paste;
+mod pin;
 mod plan;
 mod qr;
 mod query;

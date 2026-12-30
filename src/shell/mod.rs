@@ -796,6 +796,7 @@ impl Shell {
             s: &self.s,
             v: &self.v,
             scene: self.scene(),
+            screen: &self.screen,
         }
     }
     fn scene(&self) -> Scene {
@@ -830,6 +831,7 @@ impl Shell {
             scene: self.scene(),
             s: &self.s,
             v: &self.v,
+            screen: &self.screen,
         };
         let mut cx = Cx {
             look,
@@ -2029,16 +2031,14 @@ impl Shell {
         if i == Slot::Dock && self.v.cfg.dock() {
             clip.min.y -= 20.0
         }
-        // Contenu fermé : s'efface dès que l'îlot grandit.
+        // Contenu fermé : s'efface pendant que l'îlot grandit, sans laisser le verre vide.
         // L'heure qui part vers son coin passe sur la date : celle-ci lui laisse la place aussitôt.
-        let a = (1.0
-            - k * if self.body[i].shown == Open::Hub {
-                6.0
-            } else {
-                3.0
-            })
-        .clamp(0.0, 1.0)
-            * fade_side;
+        let hub = self.body[i].shown == Open::Hub;
+        let a = if hub {
+            (1.0 - k / 0.38).clamp(0.0, 1.0)
+        } else {
+            (1.0 - k * 3.0).clamp(0.0, 1.0)
+        } * fade_side;
         if a > 0.0 {
             let mut u = root.new_child(UiBuilder::new().max_rect(r).id_salt(("ilot", i)));
             u.set_clip_rect(self.see().reach(clip, i));
@@ -2066,7 +2066,12 @@ impl Shell {
             }
         }
         // Panneau : posé à sa taille finale, révélé par la découpe de l'îlot.
-        let b = ((k - 0.25) / 0.6).clamp(0.0, 1.0);
+        // La Journée arrive dès que le verre s'ouvre, pendant que la date s'efface encore.
+        let b = if hub {
+            ((k - 0.10) / 0.70).clamp(0.0, 1.0)
+        } else {
+            ((k - 0.25) / 0.6).clamp(0.0, 1.0)
+        };
         if b > 0.0 && self.body[i].shown != Open::None && self.body[i].shown != self.fallen {
             let what = self.body[i].shown;
             let mut full = if self.open == what {
@@ -3090,6 +3095,20 @@ mod essais {
         }
         b.images(100, vec![]);
         assert_eq!(b.shell.open, Open::Welcome);
+        assert!(
+            b.texts
+                .iter()
+                .any(|t| t.0.contains("Glisse un fichier jusqu'ici pour le garder")),
+            "l'accueil dit le geste"
+        );
+        assert!(
+            b.texts.iter().any(|t| t.0 == "Dépose-le ici"),
+            "le puits ne répète pas la même phrase"
+        );
+        assert!(
+            !b.texts.iter().any(|t| t.0 == "Glisse un fichier jusqu'ici"),
+            "une seule fois le geste"
+        );
         assert!(
             !b.shell.modal() && !b.shell.keyboard(),
             "on continue à se servir de son PC"
@@ -5119,6 +5138,10 @@ mod essais {
         b.s.get().got = Some(Arc::new(crate::grab::Got::sample(&["/tmp/a.pdf"])));
         b.images(40, vec![]);
         assert!(b.shell.pieces.pill.alert());
+        assert!(
+            !b.texts.iter().any(|t| t.0.contains("à glisser")),
+            "Dans ta main ne dit plus « à glisser »"
+        );
         let m = b.shell.seen(Slot::Pill).center();
         b.images(2, vec![egui::Event::PointerMoved(m)]);
         b.image(vec![egui::Event::PointerButton {
@@ -6718,9 +6741,30 @@ mod essais {
         b.shell.set_open(Open::None);
         b.images(40, vec![]);
 
-        // 4 min avant : « Rejoindre » apparaît, le survol n'ouvre pas la Journée, un clic ouvre le lien.
+        // 4 min avant : « Rejoindre » apparaît avec le décompte, le survol n'ouvre pas la Journée, un clic ouvre le lien.
         set_ev(&mut b, 4, Some(url));
-        assert!(has_text(&b, "Rejoindre") && !has_text(&b, "SecretMotDePasse"));
+        assert!(
+            has_text(&b, "Rejoindre")
+                && has_text(&b, "dans 4 min")
+                && !has_text(&b, "SecretMotDePasse")
+        );
+        // Avec la musique, l'encoche se serre : « Rejoindre » reste entier dans le verre, ou le rendez-vous s'efface.
+        b.s.get().media = Some(Media {
+            title: "Un titre assez long pour remplir l'encoche".into(),
+            artist: "Artiste".into(),
+            playing: true,
+            ..Default::default()
+        });
+        b.images(40, vec![]);
+        let pill = b.shell.seen(Slot::Pill);
+        if let Some(at) = b.texts.iter().find(|t| t.0 == "Rejoindre").map(|t| t.1) {
+            assert!(
+                pill.expand(1.0).contains(at),
+                "« Rejoindre » n'est pas rogné : {at:?} hors de {pill:?}"
+            );
+        }
+        b.s.get().media = None;
+        b.images(20, vec![]);
         let p = find_cell(&mut b).unwrap();
         b.images(30, vec![egui::Event::PointerMoved(p)]);
         assert_eq!(b.shell.open, Open::None);
@@ -6815,5 +6859,106 @@ mod essais {
             .expect("Rejoindre dans la Journée");
         b.clic(at);
         assert_eq!(urls(), [url]);
+    }
+    /// « Épingler » se montre sur l'annonce d'une capture, dans l'étagère et sur une image du presse-papiers.
+    #[test]
+    fn epingler_aux_entrees() {
+        let mut b = Banc::au_calme();
+        let (tx, rx) = std::sync::mpsc::channel();
+        *b.s.tx.lock().unwrap() = Some(tx);
+        let img = std::path::PathBuf::from("/tmp/lucarne-capture-test.png");
+        let pinned = || {
+            rx.try_iter()
+                .filter_map(|a| match a {
+                    Action::Pin(p) => Some(p),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+
+        // 1. Annonce d'une capture dans la pilule.
+        b.s.get().got = Some(Arc::new(crate::grab::Got::sample(&[
+            "/tmp/lucarne-capture-test.png",
+        ])));
+        b.images(20, vec![]);
+        let at = b
+            .texts
+            .iter()
+            .find(|t| t.0 == "Épingler")
+            .map(|t| t.1)
+            .expect("Épingler dans l'annonce");
+        b.clic(at);
+        assert_eq!(pinned().as_slice(), std::slice::from_ref(&img));
+        assert!(b.s.get().pin_from.is_some(), "l'image naît du bouton");
+        b.s.get().pin_from = None;
+
+        // 2. Étagère de l'encoche.
+        crate::shelf::put(&b.s, &mut b.s.get(), vec![img.clone()], None);
+        b.shell.set_open(Open::Shelf);
+        b.images(40, vec![]);
+        let at = b
+            .texts
+            .iter()
+            .find(|t| t.0 == "Épingler")
+            .map(|t| t.1)
+            .expect("Épingler dans l'étagère");
+        b.clic(at);
+        assert_eq!(pinned().as_slice(), std::slice::from_ref(&img));
+        assert!(
+            b.s.get().pin_from.is_some(),
+            "l'image naît du bouton Épingler"
+        );
+        b.s.get().pin_from = None;
+
+        // 3. Presse-papiers (Open::Clip) au survol d'une image copiée.
+        b.s.get().clips = [ClipEntry::Image {
+            path: img.clone(),
+            w: 400,
+            h: 300,
+        }]
+        .into();
+        b.shell.set_open(Open::Clip);
+        b.images(40, vec![]);
+        let row_pos = b
+            .texts
+            .iter()
+            .find(|t| t.0 == "Image copiée")
+            .map(|t| t.1)
+            .unwrap();
+        b.images(10, vec![egui::Event::PointerMoved(row_pos)]);
+        let at = b
+            .texts
+            .iter()
+            .find(|t| t.0 == "Épingler")
+            .map(|t| t.1)
+            .expect("Épingler dans le presse-papiers");
+        b.clic(at);
+        assert_eq!(pinned().as_slice(), std::slice::from_ref(&img));
+        assert!(b.s.get().pin_from.is_some(), "l'image naît du bouton");
+        b.s.get().pin_from = None;
+
+        // 4. Recherche (Open::Search) sur une image copiée, au clavier.
+        b.shell.set_open(Open::Search);
+        b.images(30, vec![]);
+        b.shell.pieces.search.fill("400".into());
+        b.images(10, vec![]);
+        assert!(
+            b.texts.iter().any(|t| t.0 == "Épingler"),
+            "Épingler dans la recherche"
+        );
+        let enter = |pressed| egui::Event::Key {
+            key: Key::Enter,
+            physical_key: None,
+            pressed,
+            repeat: false,
+            modifiers: Modifiers::NONE,
+        };
+        b.images(4, vec![enter(true)]);
+        b.images(4, vec![enter(false)]);
+        assert_eq!(pinned().as_slice(), std::slice::from_ref(&img));
+        assert!(
+            b.s.get().pin_from.is_some(),
+            "Entrée fait naître l'image de la ligne, sans la souris"
+        );
     }
 }

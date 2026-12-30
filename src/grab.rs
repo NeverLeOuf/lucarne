@@ -34,6 +34,13 @@ impl Got {
             v => format!("{} fichiers", v.len()),
         }
     }
+    /// L'image unique de cette annonce, s'il s'agit bien d'une image épinglable.
+    pub fn image(&self) -> Option<&PathBuf> {
+        match &self.files[..] {
+            [f] if !self.dir && crate::pin::supported(f) => Some(f),
+            _ => None,
+        }
+    }
 }
 /// Coupé au milieu : la fin, qui dit ce que c'est vraiment, reste lisible.
 fn short(s: &str, max: usize) -> String {

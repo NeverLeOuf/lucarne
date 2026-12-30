@@ -94,6 +94,8 @@ pub use wifi_win::wifi;
 #[path = "phone_win.rs"]
 pub mod phone;
 #[cfg(windows)]
+pub mod pin_win;
+#[cfg(windows)]
 #[path = "probe_win.rs"]
 pub mod probe;
 #[cfg(windows)]

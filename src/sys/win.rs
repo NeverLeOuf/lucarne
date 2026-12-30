@@ -102,6 +102,36 @@ fn wide(p: &Path) -> Vec<u16> {
 pub(super) fn bar() -> isize {
     HWND_BAR.load(Relaxed)
 }
+/// Rectangle de l'interface, en points d'écran logiques de l'image épinglée.
+pub fn ui_origin(r: egui::Rect, zoom: f32) -> [f32; 4] {
+    let h = hw(bar());
+    if h.is_invalid() {
+        return [
+            r.left() * zoom,
+            r.top() * zoom,
+            r.width() * zoom,
+            r.height() * zoom,
+        ];
+    }
+    unsafe {
+        let dpi = (windows::Win32::UI::HiDpi::GetDpiForWindow(h).max(96) as f32) / 96.0;
+        let mut wr = RECT::default();
+        if GetWindowRect(h, &mut wr).is_err() {
+            return [
+                r.left() * zoom,
+                r.top() * zoom,
+                r.width() * zoom,
+                r.height() * zoom,
+            ];
+        }
+        [
+            wr.left as f32 / dpi + r.left() * zoom,
+            wr.top as f32 / dpi + r.top() * zoom,
+            r.width() * zoom,
+            r.height() * zoom,
+        ]
+    }
+}
 pub(super) fn hw(v: isize) -> HWND {
     HWND(v as *mut _)
 }
@@ -416,12 +446,15 @@ pub fn shield(f: &eframe::Frame, on: bool) -> bool {
 pub(super) fn secret(on: bool) -> bool {
     let new = SECRET.swap(on, Relaxed) != on;
     let h = HWND_SHEET.load(Relaxed);
-    if new && h != 0 {
-        cover(hw(h));
+    if new {
+        if h != 0 {
+            cover(hw(h));
+        }
+        super::pin_win::veil();
     }
     new
 }
-fn cover(h: HWND) -> bool {
+pub(super) fn cover(h: HWND) -> bool {
     let how = if SECRET.load(Relaxed) {
         WDA_EXCLUDEFROMCAPTURE
     } else {
@@ -2341,6 +2374,7 @@ pub fn act(s: &S, a: Action) -> Result<(), String> {
         | Action::Note(_)
         | Action::Copy(_)
         | Action::CopyImage(_)
+        | Action::Pin(_)
         | Action::Secret(_)
         | Action::Paste(..)
         | Action::CopyFiles(_) => Err("Action mal aiguillée".into()),

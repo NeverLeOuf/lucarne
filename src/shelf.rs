@@ -158,6 +158,10 @@ pub fn picture(p: &Path) -> bool {
 pub fn previewable(p: &Path) -> bool {
     ["png", "jpg", "jpeg", "webp", "bmp", "gif", "svg", "ico"].contains(&ext(p).as_str())
 }
+/// Image qui peut être épinglée au-dessus des fenêtres.
+pub fn pinnable(p: &Path) -> bool {
+    crate::pin::supported(p)
+}
 
 /// Remplace le dépôt. Les détails, qui demandent de lire le disque, arrivent ensuite.
 pub fn put(s: &S, d: &mut Data, files: Vec<PathBuf>, text: Option<String>) {
