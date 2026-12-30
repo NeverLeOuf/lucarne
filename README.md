@@ -266,7 +266,7 @@ Free code signing provided by [SignPath.io](https://about.signpath.io), certific
 
 ## Limites connues
 
-**0.39.0** (épingler) : pas encore publiée. Épingle jusqu'à quatre images flottantes (capture, export, étagère, presse-papiers dans la recherche) sans rien garder après la fermeture. Vérifiée par des tests unitaires et la compilation Linux et Windows ; jamais essayée en direct sur un bureau Plasma ni sur un vrai PC Windows.
+**0.39.0** (épingler) : pas encore publiée. Épingle jusqu'à quatre images flottantes (capture, export, étagère, presse-papiers dans la recherche) sans rien garder après la fermeture. Essayée dans un Plasma à part : l'image apparaît sans prendre le clavier, la croix se lit au survol, Échap ferme après un clic, et au repos le processeur se réveille environ une fois par seconde. Windows : compilé seulement ; Échap n'y ferme pas l'image, la croix et le double-clic oui. Linux sans Wayland : l'image ne s'affiche pas.
 
 **0.38.0** (rejoindre) : pas encore publiée. Reconnaît les liens `https` de Google Meet, Zoom, Microsoft Teams et Jitsi (`meet.jit.si`) dans les agendas `.ics`, CalDAV et Google ; vérifiée par des tests automatiques (aucun essai en direct sur un vrai agenda ni sous Windows).
 

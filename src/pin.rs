@@ -267,7 +267,7 @@ pub fn clamp_rect(rect: Rect, screen: [f32; 2]) -> Rect {
 
 /// Emplacement de la croix « Fermer » dans le coin en haut à droite.
 pub fn close_rect(rect: Rect) -> Rect {
-    let sz = 24.0f32
+    let sz = 32.0f32
         .min(rect.width().max(16.0) - 4.0)
         .min(rect.height().max(16.0) - 4.0)
         .max(16.0);
@@ -402,23 +402,31 @@ pub fn draw_pin(
         );
     }
 
-    let hv = fade(ui.ctx(), id.with("survol"), hovered, 0.14);
+    // Le survol est fréquent : la croix s'affiche tout de suite, et s'éteint en fondu.
+    let hv = fade(
+        ui.ctx(),
+        id.with("survol"),
+        hovered,
+        if hovered { 0.0 } else { 0.12 },
+    );
     if hv > 0.01 {
+        let on_close = hovered && close_resp.hovered();
         let ch = fade(
             ui.ctx(),
             id.with("croix"),
-            hovered && close_resp.hovered(),
-            0.10,
+            on_close,
+            if on_close { 0.0 } else { 0.12 },
         );
-        let c = Color32::from_black_alpha((180.0 * hv * alpha).round() as u8)
-            .lerp_to_gamma(theme.warn, ch * 0.85);
-        p.circle_filled(close_r.center(), close_r.width() / 2.0, c);
+        // Dès le survol, la croix doit se lire sur une image claire comme sur une image sombre.
+        let fill = Color32::from_black_alpha((230.0 * hv * alpha).round() as u8)
+            .lerp_to_gamma(LIVE, ch * 0.9);
+        p.circle_filled(close_r.center(), close_r.width() / 2.0, fill);
         p.circle_stroke(
             close_r.center(),
             close_r.width() / 2.0,
             Stroke::new(
-                1.0,
-                Color32::from_white_alpha((64.0 * hv * alpha).round() as u8),
+                1.5,
+                Color32::from_white_alpha((220.0 * hv * alpha).round() as u8),
             ),
         );
         text(
@@ -426,19 +434,19 @@ pub fn draw_pin(
             close_r.center(),
             Align2::CENTER_CENTER,
             ic::X,
-            icon(14.0),
+            icon(18.0),
             Color32::WHITE.gamma_multiply(hv * alpha),
         );
         if ch > 0.05 && st.rect.width() >= 112.0 {
             let tag = Rect::from_min_max(
-                pos2(close_r.left() - 60.0, close_r.top()),
+                pos2(close_r.left() - 64.0, close_r.top()),
                 pos2(close_r.left() - 4.0, close_r.bottom()),
             );
             rr(
                 p,
                 tag,
                 FULL,
-                Color32::from_black_alpha((180.0 * ch * alpha).round() as u8),
+                Color32::from_black_alpha((230.0 * ch * alpha).round() as u8),
             );
             text(
                 p,
@@ -554,5 +562,84 @@ mod tests {
         let _ = std::fs::remove_file(&p);
         assert_eq!(pin.orig, [2400, 1600]);
         assert!(pin.image.pixels().len() * 4 <= MAX_BYTES);
+    }
+
+    #[test]
+    fn survol_croix_anime_jusqu_au_bout() {
+        let ctx = egui::Context::default();
+        crate::fonts::wear(&ctx);
+        let pin = sample(99);
+        let mut st = PinState::new(0);
+        let mut tex = None;
+        let theme = Theme::from_seed(Seed::default(), true);
+        let mut t = 0.0;
+        let step = |events: Vec<egui::Event>,
+                    st: &mut PinState,
+                    tex: &mut Option<TextureHandle>,
+                    t: &mut f64| {
+            *t += 0.016;
+            let raw = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(800.0, 600.0))),
+                time: Some(*t),
+                events,
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(raw, |ui| {
+                draw_pin(ui, &pin, st, tex, &theme, false);
+            });
+            out.textures_delta.clear();
+            out
+        };
+        let _ = step(vec![], &mut st, &mut tex, &mut t);
+        let _ = step(vec![], &mut st, &mut tex, &mut t);
+        let rest = step(vec![], &mut st, &mut tex, &mut t);
+        let rest_shapes = rest.shapes.len();
+        let c = st.rect.center();
+        let hovered = step(
+            vec![egui::Event::PointerMoved(c)],
+            &mut st,
+            &mut tex,
+            &mut t,
+        );
+        assert!(
+            hovered.shapes.len() > rest_shapes,
+            "la croix doit apparaître au survol"
+        );
+        let mut last_delay = None;
+        for _ in 0..30 {
+            let o = step(vec![], &mut st, &mut tex, &mut t);
+            last_delay = o.viewport_output.values().map(|v| v.repaint_delay).min();
+        }
+        // Une fois stabilisé, aucun redessin continu.
+        assert!(
+            last_delay.is_some_and(|d| d > std::time::Duration::from_secs(1)),
+            "dernier délai trop court: {last_delay:?}"
+        );
+        let gone = step(vec![egui::Event::PointerGone], &mut st, &mut tex, &mut t);
+        for _ in 0..20 {
+            let _ = step(vec![], &mut st, &mut tex, &mut t);
+        }
+        let after = step(vec![], &mut st, &mut tex, &mut t);
+        let _ = gone;
+        assert!(
+            after.shapes.len() <= rest_shapes + 1,
+            "après le départ du pointeur, la croix doit disparaître"
+        );
+        assert!(
+            after
+                .viewport_output
+                .values()
+                .map(|v| v.repaint_delay)
+                .min()
+                .is_some_and(|d| d > std::time::Duration::from_secs(1)),
+            "au repos après le survol, pas de redessin continu"
+        );
+    }
+
+    #[test]
+    fn croix_lisible_au_survol() {
+        let r = close_rect(Rect::from_min_size(pos2(100.0, 80.0), vec2(400.0, 240.0)));
+        assert!(r.width() >= 32.0 && r.height() >= 32.0);
+        assert!(r.right() <= 500.0 && r.top() >= 80.0);
     }
 }

@@ -31,6 +31,7 @@ struct PinHost {
     s: Option<S>,
     rev: u64,
     items: Vec<WinPin>,
+    failed: Vec<u64>,
 }
 
 struct WinPin {
@@ -58,37 +59,53 @@ pub fn sync(s: &S) {
         let d = s.get();
         (d.pins_rev, d.pins.clone())
     };
+    let mut gone = Vec::new();
+    let mut lost = Vec::new();
     HOST.with_borrow_mut(|h| {
         if h.s.is_none() {
             h.s = Some(s.clone());
         }
-        if h.rev == rev && h.items.len() == pins.len() {
+        if h.rev == rev && h.items.len() + h.failed.len() == pins.len() {
             return;
         }
         h.rev = rev;
+        h.failed.retain(|id| pins.iter().any(|p| p.id == *id));
         for i in (0..h.items.len()).rev() {
             if h.items[i].closing || !pins.iter().any(|p| p.id == h.items[i].pin.id) {
-                let w = h.items.remove(i);
-                w.destroy();
+                gone.push(h.items.remove(i));
             }
         }
         for (idx, p) in pins.into_iter().enumerate() {
-            if !h.items.iter().any(|w| w.pin.id == p.id)
-                && let Ok(w) = WinPin::create(p, idx)
-            {
-                h.items.push(w);
+            let id = p.id;
+            if !h.items.iter().any(|w| w.pin.id == id) && !h.failed.contains(&id) {
+                match WinPin::create(p, idx) {
+                    Ok(w) => h.items.push(w),
+                    Err(_) => {
+                        h.failed.push(id);
+                        lost.push(id);
+                    }
+                }
             }
         }
     });
+    // DestroyWindow peut renvoyer WM_CAPTURECHANGED : hors de l'emprunt.
+    for w in gone {
+        w.destroy();
+    }
+    if !lost.is_empty() {
+        for id in lost {
+            s.unpin(id);
+        }
+        s.toast("L'image n'a pas pu rester à l'écran");
+    }
 }
 
 /// Ferme toutes les fenêtres épinglées à l'arrêt de Lucarne.
 pub fn clear() {
-    HOST.with_borrow_mut(|h| {
-        for w in h.items.drain(..) {
-            w.destroy();
-        }
-    });
+    let gone: Vec<_> = HOST.with_borrow_mut(|h| h.items.drain(..).collect());
+    for w in gone {
+        w.destroy();
+    }
 }
 
 /// Met à jour la protection contre les partages d'écran sur toutes les fenêtres épinglées.
@@ -291,8 +308,8 @@ impl WinPin {
         let cx = cr.center().x * self.dpi;
         let cy = cr.center().y * self.dpi;
         let cr_rad = cr.width() * 0.5 * self.dpi;
-        let arm = 4.5 * self.dpi;
-        let thick = 1.1 * self.dpi;
+        let arm = 6.5 * self.dpi;
+        let thick = 1.8 * self.dpi;
 
         let buf = unsafe { std::slice::from_raw_parts_mut(self.bits, wu * hu * 4) };
         for y in 0..hu {
@@ -334,9 +351,10 @@ impl WinPin {
                     let bot = c as f32 + (d as f32 - c as f32) * tx;
                     top + (bot - top) * ty
                 };
-                let mut r = lerp_ch(c00.r(), c10.r(), c01.r(), c11.r());
-                let mut g = lerp_ch(c00.g(), c10.g(), c01.g(), c11.g());
-                let mut b = lerp_ch(c00.b(), c10.b(), c01.b(), c11.b());
+                // egui::Color32 est déjà prémultiplié : on applique seulement le masque de coin.
+                let mut r = lerp_ch(c00.r(), c10.r(), c01.r(), c11.r()) * corner_a;
+                let mut g = lerp_ch(c00.g(), c10.g(), c01.g(), c11.g()) * corner_a;
+                let mut b = lerp_ch(c00.b(), c10.b(), c01.b(), c11.b()) * corner_a;
                 let mut a = (lerp_ch(c00.a(), c10.a(), c01.a(), c11.a()) / 255.0) * corner_a;
 
                 if self.hovered {
@@ -344,38 +362,36 @@ impl WinPin {
                     let btn_a = (0.5 - (d - cr_rad)).clamp(0.0, 1.0);
                     if btn_a > 0.0 {
                         let (br, bg, bb, ba) = if self.hover_close {
-                            (215.0, 62.0, 62.0, 0.90)
+                            (215.0, 62.0, 62.0, 0.94)
                         } else {
-                            (18.0, 18.0, 22.0, 0.72)
+                            (18.0, 18.0, 22.0, 0.92)
                         };
-                        let mix_a = btn_a * ba;
-                        r = r * (1.0 - mix_a) + br * mix_a;
-                        g = g * (1.0 - mix_a) + bg * mix_a;
-                        b = b * (1.0 - mix_a) + bb * mix_a;
-                        a = a.max(mix_a * corner_a);
+                        let sa = btn_a * ba * corner_a;
+                        r = br * sa + r * (1.0 - sa);
+                        g = bg * sa + g * (1.0 - sa);
+                        b = bb * sa + b * (1.0 - sa);
+                        a = sa + a * (1.0 - sa);
 
                         let lx = (fx - cx).abs();
                         let ly = (fy - cy).abs();
                         if lx <= arm + 1.0 && ly <= arm + 1.0 {
                             let d1 = (lx - ly).abs() * std::f32::consts::FRAC_1_SQRT_2;
-                            let xa = (0.5 - (d1 - thick * 0.5)).clamp(0.0, 1.0) * btn_a;
+                            let xa = (0.5 - (d1 - thick * 0.5)).clamp(0.0, 1.0) * btn_a * corner_a;
                             if xa > 0.0 {
-                                r = r * (1.0 - xa) + 255.0 * xa;
-                                g = g * (1.0 - xa) + 255.0 * xa;
-                                b = b * (1.0 - xa) + 255.0 * xa;
-                                a = a.max(xa);
+                                r = 255.0 * xa + r * (1.0 - xa);
+                                g = 255.0 * xa + g * (1.0 - xa);
+                                b = 255.0 * xa + b * (1.0 - xa);
+                                a = xa + a * (1.0 - xa);
                             }
                         }
                     }
                 }
 
                 let au = (a.clamp(0.0, 1.0) * 255.0).round() as u8;
-                let pm = |v: f32| -> u8 {
-                    ((v.clamp(0.0, 255.0) * a.clamp(0.0, 1.0)).round() as u8).min(au)
-                };
-                dst_row[x * 4] = pm(b);
-                dst_row[x * 4 + 1] = pm(g);
-                dst_row[x * 4 + 2] = pm(r);
+                let clamp_pm = |v: f32| -> u8 { (v.clamp(0.0, 255.0).round() as u8).min(au) };
+                dst_row[x * 4] = clamp_pm(b);
+                dst_row[x * 4 + 1] = clamp_pm(g);
+                dst_row[x * 4 + 2] = clamp_pm(r);
                 dst_row[x * 4 + 3] = au;
             }
         }
@@ -420,6 +436,7 @@ unsafe extern "system" fn wndproc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRES
         }
         WM_LBUTTONDOWN => {
             let mut hit_close = false;
+            let mut grab = false;
             HOST.with_borrow_mut(|host| {
                 if let Some(item) = host.items.iter_mut().find(|i| i.win == h) {
                     if item.close_hit(l) {
@@ -428,14 +445,20 @@ unsafe extern "system" fn wndproc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRES
                         let mut pt = POINT::default();
                         unsafe {
                             let _ = GetCursorPos(&mut pt);
-                            SetCapture(h);
                         }
+                        grab = true;
                         item.dragging = true;
                         item.drag_cursor = pt;
                         item.drag_origin = item.rect.min;
                     }
                 }
             });
+            // SetCapture peut renvoyer WM_CAPTURECHANGED tout de suite.
+            if grab {
+                unsafe {
+                    SetCapture(h);
+                }
+            }
             if hit_close {
                 close_pin(h);
             }
@@ -496,14 +519,29 @@ unsafe extern "system" fn wndproc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRES
             return LRESULT(0);
         }
         WM_LBUTTONUP => {
+            let mut release = false;
             HOST.with_borrow_mut(|host| {
                 if let Some(item) = host.items.iter_mut().find(|i| i.win == h)
                     && item.dragging
                 {
                     item.dragging = false;
-                    unsafe {
-                        let _ = ReleaseCapture();
-                    }
+                    release = true;
+                }
+            });
+            // ReleaseCapture envoie WM_CAPTURECHANGED avant de rendre la main.
+            if release {
+                unsafe {
+                    let _ = ReleaseCapture();
+                }
+            }
+            return LRESULT(0);
+        }
+        WM_CAPTURECHANGED => {
+            HOST.with(|cell| {
+                if let Ok(mut host) = cell.try_borrow_mut()
+                    && let Some(item) = host.items.iter_mut().find(|i| i.win == h)
+                {
+                    item.dragging = false;
                 }
             });
             return LRESULT(0);

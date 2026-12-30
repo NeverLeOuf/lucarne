@@ -327,6 +327,7 @@ struct PinWin {
     hurry: Instant,
     next: Option<Instant>,
     focused: bool,
+    kb: bool,
     region: Option<egui::Rect>,
     cursor: egui::CursorIcon,
 }
@@ -779,15 +780,19 @@ impl Host {
         }
         for (idx, pin) in wanted.into_iter().enumerate() {
             if !self.pins.iter().any(|p| p.pin.id == pin.id) {
-                self.add_pin(pin, idx, qh);
+                self.add_pin(pin, idx, None, qh);
             }
         }
     }
-    fn add_pin(&mut self, pin: crate::pin::Pin, index: usize, qh: &QueueHandle<Host>) {
-        let on = self
-            .bars
-            .get(self.lead())
-            .and_then(|b| b.out.clone())
+    fn add_pin(
+        &mut self,
+        pin: crate::pin::Pin,
+        index: usize,
+        preferred: Option<WlOutput>,
+        qh: &QueueHandle<Host>,
+    ) {
+        let on = preferred
+            .or_else(|| self.bars.get(self.lead()).and_then(|b| b.out.clone()))
             .or_else(|| self.outputs.outputs().next());
         let layer = self.layers.create_layer_surface(
             qh,
@@ -799,7 +804,8 @@ impl Host {
         layer.set_anchor(Anchor::TOP | Anchor::BOTTOM | Anchor::LEFT | Anchor::RIGHT);
         layer.set_size(0, 0);
         layer.set_exclusive_zone(0);
-        layer.set_keyboard_interactivity(KeyboardInteractivity::OnDemand);
+        // Aucun focus au démarrage : le clavier n'est demandé qu'après un clic sur l'image.
+        layer.set_keyboard_interactivity(KeyboardInteractivity::None);
         if let Ok(r) = Region::new(&self.compositor) {
             layer.wl_surface().set_input_region(Some(r.wl_region()));
         }
@@ -812,6 +818,7 @@ impl Host {
         });
         layer.commit();
         let ctx = egui::Context::default();
+        crate::fonts::wear(&ctx);
         let (ping, ui_thread) = (self.ping.clone(), std::thread::current().id());
         ctx.set_request_repaint_callback(move |i| {
             if i.delay.is_zero() && std::thread::current().id() != ui_thread {
@@ -842,6 +849,7 @@ impl Host {
             hurry: Instant::now(),
             next: None,
             focused: false,
+            kb: false,
             region: None,
             cursor: Default::default(),
         });
@@ -858,10 +866,12 @@ impl Host {
         }
     }
     fn draw_pin(&mut self, i: usize, qh: &QueueHandle<Host>) -> Result<bool, String> {
-        let (veil, still, theme) = {
+        // Relâcher le verrou avant `theme`, qui relit l'état partagé.
+        let (veil, still) = {
             let d = self.s.get();
-            (d.veiled(), d.still, crate::tools::theme(&self.s))
+            (d.veiled(), d.still)
         };
+        let theme = crate::tools::theme(&self.s);
         crate::ui::set_pace(crate::config::Config::pace(still));
         let p = &mut self.pins[i];
         if p.fresh {
@@ -938,6 +948,9 @@ impl Host {
         if p.full == 0 && now.is_empty() && out.textures_delta.is_empty() {
             if told {
                 p.layer.commit();
+            }
+            if std::mem::take(&mut p.dirty) {
+                p.next = Some(Instant::now() + Duration::from_millis(8));
             }
             return Ok(false);
         }
@@ -1384,7 +1397,15 @@ fn resize_egl(
         .make_current(gfx.dpy, Some(s), Some(s), Some(gfx.ctx))
         .map_err(|e| e.to_string())?;
     let _ = gfx.egl.swap_interval(gfx.dpy, 0);
-    *painter = Some(gfx.painter()?);
+    let p = match gfx.painter() {
+        Ok(p) => p,
+        Err(e) => {
+            let _ = gfx.egl.make_current(gfx.dpy, None, None, None);
+            let _ = gfx.egl.destroy_surface(gfx.dpy, s);
+            return Err(e);
+        }
+    };
+    *painter = Some(p);
     *window = Some((win, s));
     Ok(())
 }
@@ -1573,8 +1594,8 @@ impl OutputHandler for Host {
             if hit {
                 let pin = self.pins[i].pin.clone();
                 self.remove_pin(i);
-                if next_out.is_some() {
-                    self.add_pin(pin, i, qh);
+                if let Some(target) = next_out.clone() {
+                    self.add_pin(pin, i, Some(target), qh);
                 }
             }
         }
@@ -1592,10 +1613,10 @@ impl LayerShellHandler for Host {
             let other = self
                 .outputs
                 .outputs()
-                .any(|x| Some(&x) != self.pins[i].on.as_ref());
+                .find(|x| Some(x) != self.pins[i].on.as_ref());
             self.remove_pin(i);
-            if other {
-                self.add_pin(pin, i, qh);
+            if let Some(target) = other {
+                self.add_pin(pin, i, Some(target), qh);
             }
         }
         for b in &mut self.bars {
@@ -1760,6 +1781,10 @@ impl KeyboardHandler for Host {
             b.dirty = true;
         } else if let Some(p) = self.pins.iter_mut().find(|p| p.layer.wl_surface() == s) {
             p.focused = false;
+            p.kb = false;
+            p.layer
+                .set_keyboard_interactivity(KeyboardInteractivity::None);
+            p.layer.commit();
             p.events.push(Event::ModifiersChanged(Default::default()));
             p.events.push(Event::WindowFocused(false));
             p.dirty = true;
@@ -1816,6 +1841,10 @@ impl KeyboardHandler for Host {
             b.events.push(Event::ModifiersChanged(mods));
             b.dirty = true;
         }
+        for p in self.pins.iter_mut().filter(|p| p.focused) {
+            p.events.push(Event::ModifiersChanged(mods));
+            p.dirty = true;
+        }
     }
 }
 impl PointerHandler for Host {
@@ -1827,7 +1856,7 @@ impl PointerHandler for Host {
         ev: &[PointerEvent],
     ) {
         for e in ev {
-            let (events, mouse, over, cursor, zoom) = if let Some(b) = self
+            let (events, mouse, over, cursor, zoom, ask_kb) = if let Some(b) = self
                 .bars
                 .iter_mut()
                 .find(|b| b.layer.wl_surface() == &e.surface)
@@ -1839,6 +1868,7 @@ impl PointerHandler for Host {
                     Some(&mut b.over),
                     b.cursor,
                     b.zoom,
+                    None,
                 )
             } else if let Some(p) = self
                 .pins
@@ -1846,14 +1876,32 @@ impl PointerHandler for Host {
                 .find(|p| p.layer.wl_surface() == &e.surface)
             {
                 p.dirty = true;
-                (&mut p.events, &mut p.mouse, None, p.cursor, 1.0)
+                let close = crate::pin::close_rect(p.state.rect);
+                (
+                    &mut p.events,
+                    &mut p.mouse,
+                    None,
+                    p.cursor,
+                    1.0,
+                    Some((&mut p.kb, &p.layer, close)),
+                )
             } else {
                 continue;
             };
             *mouse = pos2(e.position.0 as f32, e.position.1 as f32) / zoom;
             let modifiers = self.mods;
-            if let PointerEventKind::Press { serial, .. } = &e.kind {
-                self.press = *serial
+            if let PointerEventKind::Press { serial, button, .. } = &e.kind {
+                self.press = *serial;
+                // Le clavier n'est demandé qu'après un clic gauche sur l'image, jamais sur la croix.
+                if *button == 0x110
+                    && let Some((kb, layer, close)) = ask_kb
+                    && !*kb
+                    && !close.contains(*mouse)
+                {
+                    *kb = true;
+                    layer.set_keyboard_interactivity(KeyboardInteractivity::OnDemand);
+                    layer.commit();
+                }
             }
             match &e.kind {
                 PointerEventKind::Enter { .. } => {
