@@ -1622,9 +1622,15 @@ pub fn peers(port: u16) -> Vec<u32> {
     v
 }
 /// Chaque changement de nom dans ce dossier : ce qui s'est passé (2 parti, 4 ancien nom, 5 nouveau nom), et le nom.
-pub fn names(dir: &Path, mut f: impl FnMut(Vec<(u32, String)>)) {
-    changes(dir, false, FILE_NOTIFY_CHANGE_FILE_NAME, 4096, |v| {
-        if !v.is_empty() {
+/// `deep` : ses dossiers aussi, avec les arrivées (1) et chaque écriture (3) ; un lot vide dit que Windows en a perdu.
+pub fn names(dir: &Path, deep: bool, mut f: impl FnMut(Vec<(u32, String)>)) {
+    let what = if deep {
+        FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_LAST_WRITE
+    } else {
+        FILE_NOTIFY_CHANGE_FILE_NAME
+    };
+    changes(dir, deep, what, if deep { 16384 } else { 4096 }, |v| {
+        if deep || !v.is_empty() {
             f(v)
         }
         true

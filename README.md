@@ -88,10 +88,11 @@ retrouve avec l'extension de KDE, [Plasma Integration](https://chromewebstore.go
 
 Limites : la même touche ne ramène pas à l'onglet d'avant dans la même fenêtre ; Firefox ne dit pas quel site a écrit, donc seule la bulle encore à l'écran y mène ; Windows ramène la fenêtre, pas l'onglet.
 
-**Le téléchargement dans la main.** Un fichier qui finit d'arriver dans Téléchargements reste dix secondes dans l'encoche, et tant que la souris est dessus. Glisse-le dans une conversation, ou clique :
-« Ouvrir », « Extraire » pour une archive (dans un dossier neuf à côté, sans rien remplacer), « Voir le dossier » pour un programme ou plusieurs fichiers. Devant un plein écran, il attend jusqu'à trois minutes.
-Limites : une archive protégée par un mot de passe ne s'extrait pas d'ici ; rien ne s'affiche si ton dossier Téléchargements est ton dossier personnel ; sous Windows, seuls les téléchargements des
-navigateurs sont reconnus, et cette partie n'a jamais été essayée sur un vrai PC.
+**Dans ta main.** Ce qui vient de finir reste dix secondes dans l'encoche, et tant que la souris est dessus : un téléchargement, une vidéo ou un son exporté, une capture d'écran. Glisse-le dans une conversation, ou clique :
+« Ouvrir », « Extraire » pour une archive (dans un dossier neuf à côté, sans rien remplacer), « Retoucher » pour une capture (flouter, alléger, copier le texte), « Voir le dossier » pour un programme ou plusieurs fichiers. Devant un plein écran, il attend jusqu'à trois minutes.
+Lucarne regarde Téléchargements, Vidéos, Images et Musique, avec leurs dossiers de projet sur deux niveaux. Un fichier copié d'ailleurs, les fichiers de travail d'un logiciel et la suite d'un rendu image par image ne s'annoncent pas.
+Limites : un export rangé hors de ces dossiers n'est pas vu ; une archive protégée par un mot de passe ne s'extrait pas d'ici ; un dossier réglé sur ton dossier personnel entier est ignoré. Une capture seulement copiée est reconnue avec l'outil de KDE,
+si « Presse-papiers » est allumé. Sous Windows, cette partie n'a jamais été essayée sur un vrai PC, et une capture seulement copiée n'y est pas vue.
 
 **Une seule chose joue à la fois.** Une vidéo démarre, ta musique se met en pause, puis reprend une dizaine de secondes après la fin. Relancée à la main, elle n'est plus touchée. Une vidéo mise en
 pause au milieu ne relance rien, et la musique attend aussi si ton micro sert.
@@ -249,6 +250,8 @@ Free code signing provided by [SignPath.io](https://about.signpath.io), certific
 **Ton antivirus bloque Lucarne ?** Vérifie d'abord le fichier comme ci-dessus, puis envoie-le à [Microsoft](https://www.microsoft.com/wdsi/filesubmission) (« Software developer », « Incorrectly detected ») ; ouvre aussi une [demande ici](https://github.com/NeverLeOuf/lucarne/issues) avec le nom donné par l'antivirus.
 
 ## Limites connues
+
+**0.35.0** (dans ta main) : pas encore publiée. Les vidéos, sons et images exportés et les captures rejoignent les téléchargements dans l'encoche. Essayée dans un vrai Plasma à part avec un export ffmpeg et une capture Spectacle ; OBS et Kdenlive pas encore. Windows : compilé seulement.
 
 **0.34.1** (identité Windows) : pas encore publiée. Le programme et son setup portent leur nom, leur version et leur éditeur ; chaque version est accompagnée de ses empreintes et d'une preuve d'origine. Cela ne remplace pas la signature : l'avertissement de Windows reste jusque-là. La publication avec preuve n'a encore jamais tourné : elle ne se vérifie qu'à la première version publiée.
 

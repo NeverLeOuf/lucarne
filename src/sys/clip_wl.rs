@@ -58,9 +58,7 @@ fn save_clip_image(bytes: &[u8], ext_hint: &str) -> Option<(PathBuf, u32, u32)> 
     if w == 0 || h == 0 {
         return None;
     }
-    let dir = dirs::runtime_dir()
-        .unwrap_or_else(std::env::temp_dir)
-        .join("lucarne");
+    let dir = crate::grab::session();
     let _ = std::fs::create_dir_all(&dir);
     // Garde au plus 20 images en session, et 160 Mo, pour ne pas remplir /run/user.
     crate::services::prune(&dir, "clip-", 19, (160 << 20) - bytes.len() as u64, |_| {
@@ -137,11 +135,16 @@ macro_rules! protocol { ($m:ident, $v:literal, { $($u:tt)* }) => { mod $m {
                             drop(w);
                             let _ = c.flush();
                             let s = st.s.clone();
+                            // La marque de l'outil de capture de KDE. Une image copiée d'une page n'a rien à faire dans l'encoche.
+                            let shot = m.iter().any(|m| m == "x-kde-force-image-copy");
                             spawn("clip-img", move || {
                                 if let Some(b) = super::fetch(&s, r, PICTURE)
                                     && let Some((path, w, h)) = save_clip_image(&b, ext_hint)
                                 {
-                                    push_entry(&s, ClipEntry::Image { path, w, h });
+                                    push_entry(&s, ClipEntry::Image { path: path.clone(), w, h });
+                                    if shot {
+                                        crate::grab::captured(&s, path)
+                                    }
                                 }
                             });
                         } else if let Some(t) = m.iter().find(|m| ["text/plain;charset=utf-8", "UTF8_STRING", "text/plain"].contains(&m.as_str()))

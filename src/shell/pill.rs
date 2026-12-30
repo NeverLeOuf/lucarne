@@ -15,7 +15,7 @@ const LATE: f32 = 180.0;
 const NEWS: f32 = 8.0;
 /// Une phrase copiée peut devenir un rendez-vous : proposé ce temps-là, puis oublié.
 const PLAN: f32 = 10.0;
-/// Une copie faite deux fois, ou un téléchargement fini : le temps de s'en servir.
+/// Une copie faite deux fois, ou un fichier fini : le temps de s'en servir.
 const TWICE: f32 = 10.0;
 const GRAB: f32 = 10.0;
 const DRAG_IT: &str = "à glisser où tu veux";
@@ -742,6 +742,12 @@ impl Island for Pill {
                 Mode::Got(g) if g.busy => {}
                 Mode::Got(g) => match (g.act, g.files.first()) {
                     (grab::Do::Extract, _) => grab::extract(cx.s, &g),
+                    // La réserve montre l'image avec ce qu'on peut en faire : flouter, alléger, copier le texte.
+                    (grab::Do::Edit, _) => {
+                        self.got.1 = None;
+                        crate::shelf::put(cx.s, &mut cx.s.get(), g.files.clone(), None);
+                        cx.go(Open::Shelf)
+                    }
                     (a, Some(f)) => {
                         self.got.1 = None;
                         cx.s.act(if a == grab::Do::Open {
@@ -1047,7 +1053,7 @@ impl Pill {
                     if g.busy { t.dim } else { t.accent },
                 );
                 let name = if cx.v.veil {
-                    "Téléchargement fini".to_owned()
+                    "Un fichier est prêt".to_owned()
                 } else {
                     g.name()
                 };
@@ -1658,6 +1664,7 @@ fn todo(g: &Got) -> &'static str {
         _ if g.busy => "Extraction…",
         grab::Do::Extract => "Extraire",
         grab::Do::Open => "Ouvrir",
+        grab::Do::Edit => "Retoucher",
         grab::Do::Show => "Voir le dossier",
     }
 }
