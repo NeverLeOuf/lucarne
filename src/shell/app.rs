@@ -56,12 +56,8 @@ impl AppMenu {
             }
         }
     }
-}
-impl Panel for AppMenu {
-    fn from(&self) -> Option<Slot> {
-        self.top.then_some(Slot::Meters)
-    }
-    fn size(&self, cx: &Look) -> Vec2 {
+    /// Sa hauteur entière.
+    fn tall(&self, cx: &Look) -> f32 {
         let i = self.item(cx.v);
         let n = i.as_ref().map_or(0, |i| i.wins.len().min(8)) as f32;
         let snap = if n > 0.0 && cfg!(target_os = "linux") {
@@ -74,42 +70,25 @@ impl Panel for AppMenu {
             .as_ref()
             .and_then(|i| i.app.as_ref())
             .map_or(0, |a| a.acts.len().min(5));
-        vec2(
-            360.0,
-            58.0 + n * 40.0
-                + snap
-                + if i.as_ref().is_some_and(|i| !cx.v.sound(i).is_empty()) {
-                    50.0
-                } else {
-                    0.0
-                }
-                + list(acts)
-                + list(self.recents.lock().unwrap_or_else(|e| e.into_inner()).len())
-                + if i
-                    .as_ref()
-                    .is_some_and(|i| i.app.is_some() || i.wins.len() > 1)
-                {
-                    52.0
-                } else {
-                    6.0
-                },
-        )
+        58.0 + n * 40.0
+            + snap
+            + if i.as_ref().is_some_and(|i| !cx.v.sound(i).is_empty()) {
+                50.0
+            } else {
+                0.0
+            }
+            + list(acts)
+            + list(self.recents.lock().unwrap_or_else(|e| e.into_inner()).len())
+            + if i
+                .as_ref()
+                .is_some_and(|i| i.app.is_some() || i.wins.len() > 1)
+            {
+                52.0
+            } else {
+                6.0
+            }
     }
-    fn open(&mut self, cx: &mut Cx) {
-        // Lus à part : un gros historique ou un disque réseau muet ne figent rien. Un nouveau panneau, un nouveau casier.
-        self.recents = Default::default();
-        if let Some(a) = self.item(cx.v).and_then(|i| i.app) {
-            let (s, slot) = (cx.s.clone(), self.recents.clone());
-            spawn("recents", move || {
-                let v = crate::sys::recents(&a);
-                if !v.is_empty() {
-                    *slot.lock().unwrap_or_else(|e| e.into_inner()) = v;
-                    s.update(|_| true)
-                }
-            });
-        }
-    }
-    fn draw(&mut self, ui: &mut Ui, r: Rect, cx: &mut Cx) {
+    fn rows(&mut self, ui: &mut Ui, r: Rect, cx: &mut Cx) {
         let t = cx.t;
         let Some(it) = self.item(cx.v) else {
             if cx.open == Open::App {
@@ -394,5 +373,42 @@ impl Panel for AppMenu {
             }
             cx.go(Open::None)
         }
+    }
+}
+impl Panel for AppMenu {
+    fn from(&self) -> Option<Slot> {
+        self.top.then_some(Slot::Meters)
+    }
+    fn size(&self, cx: &Look) -> Vec2 {
+        // Sur un petit écran, le menu défile au lieu de cacher ses boutons.
+        let room = cx.high - 2.0 * cx.band - BACK;
+        vec2(360.0, self.tall(cx).min(room))
+    }
+    fn open(&mut self, cx: &mut Cx) {
+        // Lus à part : un gros historique ou un disque réseau muet ne figent rien. Un nouveau panneau, un nouveau casier.
+        self.recents = Default::default();
+        if let Some(a) = self.item(cx.v).and_then(|i| i.app) {
+            let (s, slot) = (cx.s.clone(), self.recents.clone());
+            spawn("recents", move || {
+                let v = crate::sys::recents(&a);
+                if !v.is_empty() {
+                    *slot.lock().unwrap_or_else(|e| e.into_inner()) = v;
+                    s.update(|_| true)
+                }
+            });
+        }
+    }
+    fn draw(&mut self, ui: &mut Ui, r: Rect, cx: &mut Cx) {
+        let tall = self.tall(cx);
+        if tall <= r.height() + 0.5 {
+            return self.rows(ui, r, cx);
+        }
+        let mut u = ui.new_child(UiBuilder::new().max_rect(r).id_salt("menu-app"));
+        ScrollArea::vertical()
+            .auto_shrink(false)
+            .show(&mut u, |ui| {
+                let (q, _) = ui.allocate_exact_size(vec2(r.width(), tall), Sense::hover());
+                self.rows(ui, q, cx)
+            });
     }
 }

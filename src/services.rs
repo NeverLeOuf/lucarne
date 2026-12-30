@@ -285,13 +285,17 @@ fn run(s: &S, a: Action) {
         }
         Action::Tool(v) => tool(&v),
         // Déjà ouvert : la même fenêtre revient devant, à la bonne page.
-        Action::Monitor(p) => match monitor_window(&s.get().windows) {
-            Some(id) => {
-                p.leave();
-                sys::act(s, Action::Focus(id))
+        Action::Monitor(p) => {
+            // Cherchée avant : dans le `match`, l'état resterait pris jusqu'à la fin.
+            let open = monitor_window(&s.get().windows);
+            match open {
+                Some(id) => {
+                    p.leave();
+                    sys::act(s, Action::Focus(id))
+                }
+                None => tool(&["tasks".into(), p.arg()]),
             }
-            None => tool(&["tasks".into(), p.arg()]),
-        },
+        }
         a => sys::act(s, a),
     };
     if let Err(e) = r {
@@ -304,6 +308,45 @@ const THUMBS: u64 = 12 << 20;
 /// Une image vient d'être effacée pour de bon : sa vignette aussi. Les autres se referont.
 pub fn forget_thumbs() {
     let _ = std::fs::remove_dir_all(thumbs());
+}
+/// Ne garde, parmi les fichiers de ce dossier qui commencent ainsi, que les `n` plus récents et `max` octets. Ceux de
+/// `keep` restent.
+pub fn prune(dir: &Path, start: &str, n: usize, max: u64, keep: impl Fn(&Path) -> bool) {
+    let mut v: Vec<(std::time::SystemTime, u64, PathBuf)> = std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| e.file_name().to_string_lossy().starts_with(start))
+        .filter_map(|e| {
+            let m = e.metadata().ok()?;
+            Some((m.modified().ok()?, m.len(), e.path()))
+        })
+        .collect();
+    v.sort();
+    let (mut count, mut size) = (0, 0u64);
+    for (_, len, p) in v.into_iter().rev() {
+        (count, size) = (count + 1, size.saturating_add(len));
+        if (count > n || size > max) && !keep(&p) {
+            let _ = std::fs::remove_file(p);
+        }
+    }
+}
+/// Écrit une petite image sans qu'on puisse la lire à moitié faite.
+pub fn put_png(f: &Path, px: &[u8], w: u32, h: u32) -> Option<()> {
+    static N: AtomicUsize = AtomicUsize::new(0);
+    std::fs::create_dir_all(f.parent()?).ok()?;
+    let tmp = f.with_extension(format!(
+        "{}-{}",
+        std::process::id(),
+        N.fetch_add(1, Relaxed)
+    ));
+    let (kind, png) = (image::ColorType::Rgba8, image::ImageFormat::Png);
+    let ok = image::save_buffer_with_format(&tmp, px, w, h, kind, png).is_ok()
+        && std::fs::rename(&tmp, f).is_ok();
+    if !ok {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    ok.then_some(())
 }
 pub fn trim_thumbs(max: u64) {
     let mut v: Vec<(std::time::SystemTime, u64, PathBuf)> = std::fs::read_dir(thumbs())
@@ -927,6 +970,7 @@ const LYRICS: Duration = Duration::from_secs(15);
 /// Météo et paroles, désactivées par défaut. Les autres lectures en ligne : agendas (agendas.rs) et, sous Windows, `update`.
 fn web(s: &S) {
     let ag = agent();
+    // `wat` : quand redemander la météo.
     let (mut song, mut wkey, mut wat) = (String::new(), String::new(), None::<Instant>);
     // Des paroles restées sans réponse : quand les redemander, et combien attendre la fois d'après.
     let (mut again, mut gap) = (None::<Instant>, LYRICS);
@@ -947,23 +991,14 @@ fn web(s: &S) {
             }
         }
         let city = town(&s.get());
-        if city != wkey
-            || (!city.is_empty() && wat.is_none_or(|t| t.elapsed() > Duration::from_secs(1800)))
-        {
+        if city != wkey || (!city.is_empty() && wat.is_none_or(|t| t <= Instant::now())) {
             let r = if city.is_empty() {
                 Ok(None)
             } else {
                 weather(&ag, &city).map(Some)
             };
             // En cas d'échec, nouvel essai dans une minute.
-            wat = Some(
-                Instant::now()
-                    - if r.is_err() {
-                        Duration::from_secs(1740)
-                    } else {
-                        Duration::ZERO
-                    },
-            );
+            wat = Some(Instant::now() + Duration::from_secs(if r.is_err() { 60 } else { 1800 }));
             wkey = city;
             s.update(|d| {
                 match r {
@@ -1762,8 +1797,12 @@ fn decode(p: &Path, px: u32) -> Option<egui::ColorImage> {
 }
 pub fn svg(b: &[u8], px: u32) -> Option<egui::ColorImage> {
     use resvg::{tiny_skia, usvg};
-    let t =
-        usvg::Tree::from_data(b, &usvg::Options::default(), &usvg::Resolvers::default()).ok()?;
+    // Des milliers de groupes l'un dans l'autre épuiseraient la pile, et la barre avec.
+    let o = usvg::Options {
+        max_depth: 128,
+        ..Default::default()
+    };
+    let t = usvg::Tree::from_data(b, &o, &usvg::Resolvers::default()).ok()?;
     let s = t.size();
     let k = px as f32 / s.width().max(s.height());
     let (w, h) = (
@@ -2089,6 +2128,66 @@ mod tests {
             sys::read_by(r, 100, Duration::from_secs(5)).unwrap(),
             "été".as_bytes()
         );
+    }
+    /// Un morceau passerait pour le contenu entier : trop long, rien n'est rendu.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn jamais_un_contenu_coupe() {
+        use std::io::Write;
+        let read = |n: usize| {
+            let (r, mut w) = std::io::pipe().unwrap();
+            w.write_all(&vec![b'a'; n]).unwrap();
+            drop(w);
+            sys::read_all(r, 100, Duration::from_secs(5))
+        };
+        assert_eq!(read(100).map(|b| b.len()), Ok(100));
+        assert_eq!(read(101), Err(sys::Halt::Big));
+    }
+    #[test]
+    fn dessin_trop_imbrique() {
+        let deep = |n: usize| {
+            let (a, b) = ("<g opacity='.9'>".repeat(n), "</g>".repeat(n));
+            format!(
+                "<svg xmlns='http://www.w3.org/2000/svg' width='8' height='8'>{a}<path d='M0 0h8v8z'/>{b}</svg>"
+            )
+        };
+        // Sur la pile des fils de la barre.
+        let run = |s: String| {
+            std::thread::Builder::new()
+                .stack_size(1 << 20)
+                .spawn(move || svg(s.as_bytes(), 32).is_some())
+                .unwrap()
+                .join()
+                .unwrap()
+        };
+        assert!(run(deep(20)));
+        run(deep(20_000));
+    }
+    #[test]
+    fn les_plus_vieux_s_en_vont() {
+        let d = std::env::temp_dir().join(format!("lucarne-prune-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let t = std::time::SystemTime::now();
+        for i in 0..6u64 {
+            let f = std::fs::File::create(d.join(format!("zone-{i}"))).unwrap();
+            f.set_len(10).unwrap();
+            f.set_modified(t - Duration::from_secs(i)).unwrap();
+        }
+        std::fs::write(d.join("autre"), "x").unwrap();
+        let left = || {
+            let mut v: Vec<String> = std::fs::read_dir(&d)
+                .unwrap()
+                .flatten()
+                .map(|e| e.file_name().to_string_lossy().into_owned())
+                .collect();
+            v.sort();
+            v.join(" ")
+        };
+        prune(&d, "zone-", 4, u64::MAX, |p| p.ends_with("zone-5"));
+        assert_eq!(left(), "autre zone-0 zone-1 zone-2 zone-3 zone-5");
+        prune(&d, "zone-", 9, 20, |_| false);
+        assert_eq!(left(), "autre zone-0 zone-1");
+        std::fs::remove_dir_all(d).unwrap();
     }
     #[test]
     fn grande_image_avant_les_vignettes() {

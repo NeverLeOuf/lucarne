@@ -52,9 +52,20 @@ fn token(more: &[(&str, &str)]) -> Result<serde_json::Value, Fault> {
         .map_err(|_| Fault::Away)?;
     match r.status().as_u16() {
         200 => r.body_mut().read_json().map_err(|_| Fault::Odd(0)),
-        // L'autorisation a été retirée, ou a expiré.
-        400 | 401 => Err(Fault::Password),
+        400 | 401 => {
+            let v = r.body_mut().read_json::<serde_json::Value>();
+            Err(refused(&v.unwrap_or_default()))
+        }
         n => Err(Fault::Odd(n)),
+    }
+}
+/// L'autorisation a été retirée, ou a expiré, quand Google le dit. Tout autre refus peut passer : ne pas demander de se
+/// reconnecter pour rien, ni oublier ce qui reste à envoyer.
+fn refused(v: &serde_json::Value) -> Fault {
+    if v["error"] == "invalid_grant" {
+        Fault::Password
+    } else {
+        Fault::Away
     }
 }
 /// De quoi lire et écrire pendant une heure, contre l'autorisation gardée au trousseau.
@@ -187,6 +198,13 @@ pub fn login(stop: impl Fn() -> bool) -> Result<(String, Zeroizing<String>), Str
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn seul_un_vrai_refus_demande_de_se_reconnecter() {
+        let f = |e: &str| refused(&serde_json::json!({ "error": e }));
+        assert!(f("invalid_grant") == Fault::Password);
+        assert!(f("temporarily_unavailable") == Fault::Away);
+        assert!(refused(&serde_json::Value::Null).passing());
+    }
     #[test]
     fn reponse_du_navigateur() {
         let a = |l: &str| answer(l, "s1");

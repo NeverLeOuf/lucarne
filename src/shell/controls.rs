@@ -275,12 +275,7 @@ fn volume_row(ui: &mut Ui, r: Rect, cx: &Look) {
         &t,
         "volume",
     ) {
-        cx.s.get().status.vol = v;
-        cx.s.act(Action::Volume(v));
-        if muted && unmutes(ui, vol, v) {
-            cx.s.get().status.muted = false;
-            cx.s.act(Action::Mute);
-        }
+        cx.volume(ui, v)
     }
     let m = Rect::from_min_max(pos2(r.right() - r.height(), r.top()), r.max);
     let (resp, h) = hot(ui, m, "muet");

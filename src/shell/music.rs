@@ -60,8 +60,7 @@ impl Panel for Music {
             0.05 * (pressed(ui, Key::ArrowUp) as i32 - pressed(ui, Key::ArrowDown) as i32) as f32;
         if dv != 0.0 {
             let v = (cx.v.st.vol + dv).clamp(0.0, 1.0);
-            cx.s.get().status.vol = v;
-            cx.s.act(Action::Volume(v))
+            cx.volume(ui, v)
         }
         // À gauche : pochette, titre, commandes. Un direct n'a que sa pochette ici : le reste prend la place des paroles.
         let live = cx.v.live;

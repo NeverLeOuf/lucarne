@@ -90,7 +90,7 @@ pub fn wait(dir: &Path, id: &str, v: &Value) -> Option<bool> {
     let (p, reply) = (ask_file(dir, pid), reply_file(dir, pid));
     let _ = std::fs::remove_file(&reply);
     let at = Local::now();
-    save_private(
+    save(
         &p,
         &Ask {
             from: id.into(),
@@ -168,7 +168,7 @@ pub fn answer(s: &S, a: &Ask, yes: bool) {
         if peek::<Ask>(&ask_file(&d, pid)).as_ref() == Some(&a)
             && Procs::default().born(pid) == Some(a.born)
         {
-            save_private(&reply_file(&d, pid), &Reply { at: a.at, yes });
+            save(&reply_file(&d, pid), &Reply { at: a.at, yes });
             s.toast(if yes {
                 "Accord envoyé à Claude"
             } else {
@@ -288,8 +288,8 @@ mod tests {
         let me = ask("ls");
         let mut a = super::super::tests::agent("claude:a", Phase::Waits);
         let mut procs = Procs::default();
-        let put = || save_private(&ask_file(&d, me.pid), &me);
-        save_private(&agent_file(&d, &a.id), &a);
+        let put = || save(&ask_file(&d, me.pid), &me);
+        save(&agent_file(&d, &a.id), &a);
         put();
         assert_eq!(pending(&d, &mut procs, &[]).len(), 1);
         // Un outil d'avant qui finit en retard ne referme pas la demande ; le sien, oui.
@@ -307,7 +307,7 @@ mod tests {
         // L'agent a repris : plus rien à demander.
         put();
         a.phase = Phase::Works;
-        save_private(&agent_file(&d, &a.id), &a);
+        save(&agent_file(&d, &a.id), &a);
         assert!(pending(&d, &mut procs, &[]).is_empty());
         let _ = std::fs::remove_dir_all(d);
         assert!(decision(true).contains("\"behavior\":\"allow\""));

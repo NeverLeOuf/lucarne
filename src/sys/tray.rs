@@ -7,7 +7,6 @@ use crate::{
 };
 use std::{
     collections::HashMap,
-    io::Read,
     path::{Path, PathBuf},
     sync::{Mutex, atomic::AtomicBool, mpsc},
     time::Duration,
@@ -263,12 +262,16 @@ fn pixmap(v: &Value) -> Option<PathBuf> {
     let f = dirs::runtime_dir()?
         .join("lucarne")
         .join(format!("zone-{:x}.png", k.finish()));
-    if !f.exists() {
-        let _ = std::fs::create_dir_all(f.parent()?);
+    // Toutes les icônes sont relues ensemble : celles qui servent rajeunissent, et ne sont jamais les plus vieilles.
+    if let Ok(x) = std::fs::File::options().append(true).open(&f) {
+        let _ = x.set_modified(std::time::SystemTime::now());
+    } else {
         for p in b.as_chunks_mut::<4>().0 {
             p.rotate_left(1)
         }
-        image::save_buffer(&f, &b, w as u32, h as u32, image::ColorType::Rgba8).ok()?;
+        crate::services::put_png(&f, &b, w as u32, h as u32)?;
+        // Une icône animée en fait sans cesse de nouvelles.
+        crate::services::prune(f.parent()?, "zone-", 128, u64::MAX, |_| false);
     }
     Some(f)
 }
@@ -602,12 +605,9 @@ pub fn shot(id: &str) -> Result<egui::ColorImage, String> {
         "org.kde.KWin.ScreenShot2",
     )
     .ok_or("Le bureau ne répond pas")?;
-    let (mut rd, wr) = std::io::pipe().map_err(|e| e.to_string())?;
-    let h = std::thread::spawn(move || {
-        let mut b = vec![];
-        let _ = rd.read_to_end(&mut b);
-        b
-    });
+    let (rd, wr) = std::io::pipe().map_err(|e| e.to_string())?;
+    // KWin peut se taire en route : la miniature manque, rien ne reste en attente.
+    let h = std::thread::spawn(move || super::read_by(rd, 160 << 20, Duration::from_secs(5)));
     let opt: HashMap<&str, Value> = [
         ("include-decoration", Value::Bool(false)),
         ("include-shadow", Value::Bool(false)),
@@ -616,8 +616,9 @@ pub fn shot(id: &str) -> Result<egui::ColorImage, String> {
     .into();
     let r = p.call_method("CaptureWindow", &(id, opt, Fd::from(&wr)));
     drop(wr); // sans quoi la lecture n'a pas de fin
-    let px = h.join().map_err(|_| "lecture")?;
+    let px = h.join().ok().flatten();
     let m: HashMap<String, OwnedValue> = r.map_err(e)?.body().deserialize().map_err(e)?;
+    let px = px.ok_or("Le bureau ne répond pas")?;
     let n = |k: &str| m.get(k).and_then(|v| n_of(v)).unwrap_or(0.0) as usize;
     shrink(
         &px,

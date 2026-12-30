@@ -347,9 +347,9 @@ pub fn start(s: &S) {
         )
     });
     let c = s.clone();
-    spawn("keys", move || {
-        let _ = hotkeys(&c);
-    });
+    spawn("keys", move || hotkeys(&c));
+    let c = s.clone();
+    spawn("keys-in", move || enlist(&c));
     super::clip_wl::start(s);
     super::appmenu::start(s);
     super::drag::watch(s);
@@ -598,9 +598,35 @@ pub(super) fn accel() -> Option<Proxy<'static>> {
         "org.kde.KGlobalAccel",
     )
 }
-fn hotkeys(s: &S) -> Option<()> {
+/// Inscrit les raccourcis, puis recommence chaque fois que le service de KDE repart de zéro.
+fn enlist(s: &S) {
+    let rule = "type='signal',sender='org.freedesktop.DBus',member='NameOwnerChanged',arg0='org.kde.kglobalaccel'";
+    let mut back = session().and_then(|c| Heard::rule(rule, c).ok());
+    loop {
+        // À l'ouverture de session, il arrive parfois après nous. Un bureau sans lui n'est pas harcelé.
+        for wait in [2, 5, 10, 30, 60, 0] {
+            if register(s).is_some() || wait == 0 {
+                break;
+            }
+            std::thread::sleep(Duration::from_secs(wait))
+        }
+        loop {
+            let Some(m) = back.as_mut().and_then(|b| b.next()) else {
+                return;
+            };
+            let who = m.ok().and_then(|m| {
+                let (_, _, new) = m.body().deserialize::<(String, String, String)>().ok()?;
+                Some(new)
+            });
+            if who.is_some_and(|w| !w.is_empty()) {
+                break;
+            }
+        }
+    }
+}
+/// Rien si le service ne répond pas : ce qu'on ignore alors ne doit pas remplacer ce que la personne a choisi.
+fn register(s: &S) -> Option<()> {
     let p = accel()?;
-    let c = session()?;
     let mut all = vec![
         (
             "search".to_owned(),
@@ -647,7 +673,7 @@ fn hotkeys(s: &S) -> Option<()> {
         // déclare « indisponible » une touche que l'on possède déjà.
         let own: Vec<i32> = p
             .call::<_, _, Vec<i32>>("shortcut", &(&id[..],))
-            .unwrap_or_default()
+            .ok()?
             .into_iter()
             .filter(|k| *k != 0)
             .collect();
@@ -690,14 +716,15 @@ fn hotkeys(s: &S) -> Option<()> {
             eprintln!("lucarne : aucun raccourci libre pour « {label} »")
         }
     }
-    let path: OwnedObjectPath = p.call("getComponent", &("lucarne",)).ok()?;
-    let comp = proxy(
-        c,
-        "org.kde.kglobalaccel",
-        path.as_str(),
-        "org.kde.kglobalaccel.Component",
-    )?;
-    for m in Heard::signal(&comp, "globalShortcutPressed").ok()? {
+    Some(())
+}
+/// Écoute les raccourcis pressés. À part de l'inscription, pour survivre à un redémarrage du service.
+fn hotkeys(s: &S) {
+    let rule = "type='signal',interface='org.kde.kglobalaccel.Component',member='globalShortcutPressed',arg0='lucarne'";
+    let Some(it) = session().and_then(|c| Heard::rule(rule, c).ok()) else {
+        return;
+    };
+    for m in it.flatten() {
         if let Ok((_, action, _)) = m.body().deserialize::<(String, String, i64)>()
             && let Some(cmd) = Cmd::parse(&action)
         {
@@ -707,7 +734,6 @@ fn hotkeys(s: &S) -> Option<()> {
             });
         }
     }
-    Some(())
 }
 /// Donne Alt+Espace à Lucarne (ou le rend à KRunner). Seulement sur demande explicite.
 pub fn alt_space(take: bool) -> Result<(), String> {
@@ -1444,7 +1470,10 @@ fn notif_loop(s: &S) -> zbus::Result<()> {
             m.primary_header().serial_num().get(),
             calls,
         ));
-        asked.truncate(asked.len().min(32));
+        // Les plus vieilles s'en vont : la dernière arrivée attend encore son numéro.
+        while asked.len() > 32 {
+            asked.pop_front();
+        }
         let link = Origin {
             call: calls,
             click: acts.iter().step_by(2).any(|a| a == "default"),
@@ -2304,16 +2333,31 @@ pub fn paste(limit: Duration) -> Option<String> {
         Err(_) => x_clip(|c| c.get_text()).ok(),
     }
 }
-/// Lit un tube jusqu'au bout, ou renonce au bout de `limit` : celui qui écrit en face peut être figé.
+/// Pourquoi un tube n'a pas été lu.
+#[derive(Debug, PartialEq)]
+pub enum Halt {
+    Big,  // plus que ce qu'on accepte
+    Lost, // muet, ou coupé
+}
+/// Lit un tube jusqu'au bout, ou renonce au bout de `limit` : celui qui écrit en face peut être figé. Tout ou rien : un
+/// morceau passerait pour le contenu entier.
 pub fn read_by(
-    mut r: impl std::io::Read + std::os::fd::AsRawFd,
+    r: impl std::io::Read + std::os::fd::AsRawFd,
     max: usize,
     limit: Duration,
 ) -> Option<Vec<u8>> {
+    read_all(r, max, limit).ok()
+}
+pub fn read_all(
+    mut r: impl std::io::Read + std::os::fd::AsRawFd,
+    max: usize,
+    limit: Duration,
+) -> Result<Vec<u8>, Halt> {
     let (end, mut b, mut buf) = (std::time::Instant::now() + limit, vec![], [0u8; 16384]);
     loop {
         let left = end
-            .checked_duration_since(std::time::Instant::now())?
+            .checked_duration_since(std::time::Instant::now())
+            .ok_or(Halt::Lost)?
             .as_millis() as i32
             + 1;
         let mut p = libc::pollfd {
@@ -2325,16 +2369,15 @@ pub fn read_by(
             continue;
         }
         match r.read(&mut buf) {
-            Ok(0) => return Some(b),
+            Ok(0) => return Ok(b),
             Ok(n) => {
                 b.extend_from_slice(&buf[..n]);
-                if b.len() >= max {
-                    b.truncate(max);
-                    return Some(b);
+                if b.len() > max {
+                    return Err(Halt::Big);
                 }
             }
             Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
-            Err(_) => return None,
+            Err(_) => return Err(Halt::Lost),
         }
     }
 }

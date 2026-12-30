@@ -290,6 +290,22 @@ impl Tasks {
     fn end(&mut self, l: &Live, v: Vec<Target>, name: String, force: bool) {
         use sysinfo::*;
         let (sy, live) = Self::alive(&v);
+        // Windows n'a pas de demande polie pour un processus, seulement pour une fenêtre : on la ferme comme le ferait sa croix,
+        // et elle propose d'enregistrer. Sans fenêtre, il ne reste que la force : la personne le décide.
+        #[cfg(windows)]
+        if !force && !live.is_empty() {
+            for p in &live {
+                probe::pause(p.0, false);
+            }
+            let ids: Vec<u32> = live.iter().map(|p| p.0).collect();
+            if probe::close(&ids) {
+                self.say(format!("« {name} » est prié de quitter"));
+                self.asked = Some((live, name, Instant::now()))
+            } else {
+                self.confirm = Some((live, name, true))
+            }
+            return;
+        }
         // Poliment, on ne s'adresse qu'aux têtes : elles ferment elles-mêmes leurs enfants et enregistrent ce qu'elles doivent.
         let ids: HashSet<u32> = live.iter().map(|p| p.0).collect();
         let head = |p: &&Target| {
@@ -2191,8 +2207,9 @@ impl Tool for Tasks {
                     ui.add_space(8.0);
                     ui.horizontal(|ui| (button(ui, "", if force { "Forcer à quitter" } else { "Terminer" }, true, &t).clicked(), button(ui, "", "Annuler", false, &t).clicked())).inner
                 });
-                if m.inner.0 { self.end(&l, v, n, force) }
                 if m.inner.0 || m.inner.1 || m.should_close() { self.confirm = None }
+                // Après : elle peut avoir à redemander.
+                if m.inner.0 { self.end(&l, v, n, force) }
             }
         });
     }

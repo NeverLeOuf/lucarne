@@ -42,7 +42,7 @@ function dump(all) {
   const now = {}, set = [], ids = [];
   let hit = [false, false];
   for (const w of workspace.stackingOrder) if (known(w)) {
-    const o = { id: String(w.internalId), title: String(w.caption), app: String(w.desktopFileName || w.resourceClass), active: w === f, pid: Number(w.pid) || 0, top: covers(w, true), low: covers(w, false), urgent: !!w.demandsAttention, desks: w.onAllDesktops ? [] : w.desktops.map(d => String(d.id)), bare: bare(w), fs: !!w.fullScreen, out: w.output ? String(w.output.name) : "", area: area(w) };
+    const o = { id: String(w.internalId), title: String(w.caption), app: String(w.desktopFileName || w.resourceClass), active: w === f, pid: Number(w.pid) || 0, top: covers(w, true), low: covers(w, false), urgent: !!w.demandsAttention, desks: w.onAllDesktops ? [] : w.desktops.map(d => String(d.id)), bare: bare(w), fs: !!w.fullScreen && !w.minimized && !away(w), out: w.output ? String(w.output.name) : "", area: area(w) };
     const k = JSON.stringify(o);
     ids.unshift(o.id);
     now[o.id] = k;

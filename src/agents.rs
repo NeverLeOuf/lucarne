@@ -595,7 +595,7 @@ fn note(
         t3,
     };
     let quiet = same.is_some();
-    save_private(&p, &a);
+    save(&p, &a);
     if !quiet {
         ring();
     }

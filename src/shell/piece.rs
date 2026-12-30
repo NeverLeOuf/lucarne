@@ -235,6 +235,20 @@ impl Look<'_> {
         );
         resp.clicked()
     }
+    /// Règle le son général. Monter un son coupé le rétablit, d'où qu'on le règle.
+    pub fn volume(&self, ui: &Ui, v: f32) {
+        let loud = {
+            let d = &mut self.s.get().status;
+            let loud = d.muted && unmutes(ui, d.vol, v);
+            d.vol = v;
+            d.muted &= !loud;
+            loud
+        };
+        self.s.act(Action::Volume(v));
+        if loud {
+            self.s.act(Action::Mute)
+        }
+    }
     pub fn set_streams(&self, ids: Vec<String>, vol: Option<f32>, mute: Option<bool>) {
         // Moins d'un point d'écart : rien à envoyer au système.
         let shift = vol.is_some_and(|v| {

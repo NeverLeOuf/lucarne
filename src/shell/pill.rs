@@ -826,8 +826,7 @@ impl Island for Pill {
             let d = ui.input(|i| i.smooth_scroll_delta());
             if d.y != 0.0 && d.x.abs() < d.y.abs() {
                 let v = felt(cx.v.st.vol, cx.v.st.vol + d.y / 900.0);
-                cx.s.get().status.vol = v;
-                cx.s.act(Action::Volume(v));
+                cx.volume(ui, v);
             }
             if cx.v.media.is_some() && d.x.abs() > d.y.abs() {
                 self.swipe += d.x;

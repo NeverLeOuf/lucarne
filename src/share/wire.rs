@@ -81,7 +81,7 @@ impl Identity {
             cert: hex(&me.cert),
             key: hex(me.key.secret_pkcs8_der()),
         };
-        crate::state::save_private(p, &kept);
+        crate::state::save(p, &kept);
         Ok(me)
     }
     fn of(cert: Vec<u8>, key: Vec<u8>) -> Identity {

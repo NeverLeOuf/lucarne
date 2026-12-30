@@ -7,8 +7,15 @@ pub enum Update {
     Idle,
     Busy(&'static str),
     Latest,
-    Ready(String, String),
+    Ready(String, Setup),
     Failed(String),
+}
+/// Un installateur publié : son adresse, et l'empreinte que GitHub en donne.
+#[cfg_attr(not(windows), allow(dead_code))]
+#[derive(Clone, Debug, PartialEq)]
+pub struct Setup {
+    url: String,
+    sum: Option<String>,
 }
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -27,17 +34,42 @@ fn newer(tag: &str, cur: &str) -> bool {
     };
     matches!((p(tag), p(cur)), (Some(a), Some(b)) if a > b)
 }
-/// La version proposée et l'adresse de son installateur, s'il y a mieux que `cur`.
+/// La version proposée et son installateur, s'il y a mieux que `cur`.
 #[cfg(any(windows, test))]
-fn pick(v: &serde_json::Value, cur: &str) -> Option<(String, String)> {
+fn pick(v: &serde_json::Value, cur: &str) -> Option<(String, Setup)> {
     let tag = v["tag_name"].as_str().filter(|t| newer(t, cur))?;
-    let url = v["assets"]
+    let a = v["assets"]
         .as_array()?
         .iter()
-        .find(|a| a["name"] == SETUP)?["browser_download_url"]
-        .as_str()?;
+        .find(|a| a["name"] == SETUP)?;
+    let url = a["browser_download_url"].as_str()?;
+    let sum = a["digest"].as_str().and_then(|d| d.strip_prefix("sha256:"));
+    let s = Setup {
+        url: url.into(),
+        sum: sum.map(Into::into),
+    };
     url.starts_with("https://github.com/NeverLeOuf/lucarne/")
-        .then(|| (tag.trim_start_matches('v').into(), url.into()))
+        .then(|| (tag.trim_start_matches('v').into(), s))
+}
+
+/// Copie l'installateur et rend son empreinte. Il pèse une vingtaine de mégaoctets : au-delà de 200, ce n'est pas lui.
+#[cfg(any(windows, test))]
+fn pour(mut r: impl std::io::Read, w: &mut impl std::io::Write) -> std::io::Result<String> {
+    use aws_lc_rs::digest::{Context, SHA256};
+    let (mut c, mut b, mut n) = (Context::new(&SHA256), vec![0; 64 << 10], 0);
+    loop {
+        let k = r.read(&mut b)?;
+        if k == 0 {
+            let hex = |x: &u8| format!("{x:02x}");
+            return Ok(c.finish().as_ref().iter().map(hex).collect());
+        }
+        n += k;
+        if n > 200 << 20 {
+            return Err(std::io::Error::other("fichier trop lourd"));
+        }
+        c.update(&b[..k]);
+        w.write_all(&b[..k])?
+    }
 }
 
 #[cfg(windows)]
@@ -94,6 +126,8 @@ mod win {
         if let Some(d) = dir() {
             let _ = std::fs::remove_file(d.join("lucarne.old.exe"));
         }
+        // Celui qui vient de nous installer a fini.
+        crate::services::prune(&std::env::temp_dir(), "lucarne-setup-", 0, 0, |_| false);
         spawn("update", move || {
             let mut told = String::new();
             std::thread::sleep(Duration::from_secs(60));
@@ -117,25 +151,26 @@ mod win {
         spawn("update", move || check(&s));
     }
     /// Télécharge puis laisse la place : l'installateur ferme Lucarne et la relance.
-    pub fn install(s: &S, url: String) {
+    pub fn install(s: &S, new: Setup) {
         let s = s.clone();
         set(&s, Update::Busy("Téléchargement…"));
         spawn("update", move || {
             let go = || -> Result<(), String> {
-                let f = std::env::temp_dir().join(SETUP);
-                let mut r = agent().get(&url).call().map_err(|e| e.to_string())?;
-                let want = r
-                    .headers()
-                    .get("content-length")
-                    .and_then(|v| v.to_str().ok())
-                    .and_then(|v| v.parse::<u64>().ok());
-                let n = {
-                    let mut o = std::fs::File::create(&f).map_err(|e| e.to_string())?;
-                    std::io::copy(&mut r.body_mut().as_reader(), &mut o)
-                        .map_err(|e| e.to_string())?
-                };
-                if want.is_some_and(|w| w != n) {
-                    return Err("téléchargement incomplet".into());
+                // Un nom que personne n'attend, dans un dossier où d'autres programmes écrivent.
+                let n = std::time::UNIX_EPOCH.elapsed().map_or(0, |d| d.as_nanos());
+                let f = std::env::temp_dir().join(format!("lucarne-setup-{n:x}.exe"));
+                let r = agent().get(&new.url).call().map_err(|e| e.to_string())?;
+                let mut o = std::fs::File::create_new(&f).map_err(|e| e.to_string())?;
+                let got = pour(r.into_body().into_reader(), &mut o);
+                drop(o);
+                let sum = got.map_err(|e| e.to_string())?;
+                if new
+                    .sum
+                    .as_ref()
+                    .is_some_and(|x| !x.eq_ignore_ascii_case(&sum))
+                {
+                    let _ = std::fs::remove_file(&f);
+                    return Err("le téléchargement est arrivé abîmé, réessaie".into());
                 }
                 set(&s, Update::Busy("Installation : Lucarne va se relancer."));
                 // S'il réussit, la barre est déjà fermée quand il rend la main.
@@ -177,10 +212,28 @@ mod tests {
         }
     }
     #[test]
+    fn empreinte_du_telechargement() {
+        let mut o = vec![];
+        assert_eq!(
+            pour(&b"abc"[..], &mut o).unwrap(),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+        assert_eq!(o, b"abc");
+    }
+    #[test]
     fn choix_de_l_installateur() {
-        let v = |url: &str| serde_json::json!({ "tag_name": "v0.2.0", "assets": [{ "name": "Lucarne-x86_64.AppImage", "browser_download_url": "x" }, { "name": SETUP, "browser_download_url": url }] });
+        let v = |url: &str| serde_json::json!({ "tag_name": "v0.2.0", "assets": [{ "name": "Lucarne-x86_64.AppImage", "browser_download_url": "x" }, { "name": SETUP, "browser_download_url": url, "digest": "sha256:ab" }] });
         let ok = "https://github.com/NeverLeOuf/lucarne/releases/download/v0.2.0/Lucarne-Setup.exe";
-        assert_eq!(pick(&v(ok), "0.1.0"), Some(("0.2.0".into(), ok.into())));
+        assert_eq!(
+            pick(&v(ok), "0.1.0"),
+            Some((
+                "0.2.0".into(),
+                Setup {
+                    url: ok.into(),
+                    sum: Some("ab".into())
+                }
+            ))
+        );
         assert_eq!(pick(&v(ok), "0.2.0"), None);
         assert_eq!(
             pick(&v("https://ailleurs.example/Lucarne-Setup.exe"), "0.1.0"),

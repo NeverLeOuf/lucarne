@@ -130,12 +130,9 @@ impl Facts {
         };
         let when = m
             .modified()
-            .map(|t| {
-                format!(
-                    "Modifié le {}",
-                    DateTime::<Local>::from(t).format("%d/%m/%Y à %H:%M")
-                )
-            })
+            .ok()
+            .and_then(crate::state::dated)
+            .map(|t| format!("Modifié le {}", t.format("%d/%m/%Y à %H:%M")))
             .unwrap_or_default();
         if m.is_dir() {
             let mut v: Vec<String> = std::fs::read_dir(p)

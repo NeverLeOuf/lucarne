@@ -463,7 +463,6 @@ fn inside(dir: &Path, name: &str) -> PathBuf {
                     c
                 }
             })
-            .take(120)
             .collect();
         // Un point en tête cacherait le fichier ; en queue, Windows l'efface.
         let part = part.trim_matches(|c: char| c == '.' || c.is_whitespace());
@@ -473,13 +472,31 @@ fn inside(dir: &Path, name: &str) -> PathBuf {
         const ODD: [&str; 6] = ["con", "prn", "aux", "nul", "com", "lpt"];
         let stem = part.split('.').next().unwrap_or_default().to_lowercase();
         let odd = ODD.contains(&stem.trim_end_matches(|c: char| c.is_ascii_digit()));
-        p.push(if odd { format!("_{part}") } else { part.into() });
+        let part = clipped(part);
+        p.push(if odd { format!("_{part}") } else { part });
         any = true
     }
     if !any {
         p.push("Fichier reçu")
     }
     p
+}
+/// Un nom que tous les disques acceptent (255 octets, et un accent en prend deux), sans perdre ce qui dit son type.
+fn clipped(s: &str) -> String {
+    const MOST: usize = 200;
+    if s.len() <= MOST {
+        return s.into();
+    }
+    let ext = s
+        .rfind('.')
+        .map(|i| &s[i..])
+        .filter(|e| e.len() <= 16)
+        .unwrap_or_default();
+    let mut n = MOST - ext.len();
+    while !s.is_char_boundary(n) {
+        n -= 1
+    }
+    format!("{}{ext}", s[..n].trim_end())
 }
 /// Réserve un nom libre à côté de ceux déjà pris : « photo (2).jpg ».
 fn free(p: &Path) -> std::io::Result<PathBuf> {
@@ -507,6 +524,14 @@ fn free(p: &Path) -> std::io::Result<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn nom_trop_long() {
+        let p = inside(Path::new("/r"), &format!("{}.jpeg", "é".repeat(300)));
+        let n = p.file_name().unwrap().to_string_lossy().into_owned();
+        assert!(n.len() <= 200 && n.ends_with("é.jpeg"), "{n}");
+        let p = inside(Path::new("/r"), &"é".repeat(300));
+        assert!(p.file_name().unwrap().len() <= 200);
+    }
     #[test]
     fn jamais_hors_du_dossier() {
         let d = Path::new("/r");

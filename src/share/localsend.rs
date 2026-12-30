@@ -950,7 +950,8 @@ fn send_as(
         let date = std::fs::metadata(p)
             .and_then(|m| m.modified())
             .ok()
-            .map(|t| chrono::DateTime::<chrono::Utc>::from(t).to_rfc3339());
+            .and_then(crate::state::dated)
+            .map(|t| t.to_utc().to_rfc3339());
         (
             i.to_string(),
             Item {

@@ -25,6 +25,7 @@ pub struct Settings {
     root: String,
     feed: String,
     bar: bool,                        // dans la barre, et non dans une fenêtre à part
+    leaving: Option<String>,          // l'agenda qu'on s'apprête à retirer : son adresse
     naming: Option<(String, String)>, // l'agenda qu'on renomme : son adresse, son nom
     aim_name: bool,
     agents: agents::Card,
@@ -47,6 +48,7 @@ impl Settings {
             root: String::new(),
             feed: String::new(),
             bar: false,
+            leaving: None,
             naming: None,
             aim_name: false,
             agents: Default::default(),
@@ -1091,11 +1093,30 @@ impl Settings {
                     } else {
                         format!("{from}. {say}")
                     };
+                    // Une adresse retirée est perdue, et le mot de passe avec : on le redemande, sur place.
+                    let leaving = self.leaving.as_ref() == Some(&f.url);
+                    let say = if leaving {
+                        "Le retirer de Lucarne ? Rien n'est effacé dans l'agenda d'origine.".into()
+                    } else {
+                        say
+                    };
                     line(ui, t, f.label(), &say, |ui| {
-                        let (mut on, mut gone) = (f.on, false);
-                        gone |= button(ui, ic::TRASH, "", false, t)
+                        if leaving {
+                            if button(ui, ic::TRASH, "Retirer", true, t).clicked() {
+                                crate::agendas::remove(&s, &f.url);
+                                self.leaving = None
+                            } else if button(ui, "", "Garder", false, t).clicked() {
+                                self.leaving = None
+                            }
+                            return;
+                        }
+                        let mut on = f.on;
+                        if button(ui, ic::TRASH, "", false, t)
                             .on_hover_text("Retirer de Lucarne")
-                            .clicked();
+                            .clicked()
+                        {
+                            self.leaving = Some(f.url.clone())
+                        }
                         if button(ui, ic::PENCIL_SIMPLE, "", false, t)
                             .on_hover_text("Renommer")
                             .clicked()
@@ -1103,15 +1124,11 @@ impl Settings {
                             self.naming = Some((f.url.clone(), f.label().to_owned()));
                             self.aim_name = true
                         }
-                        if toggle(ui, &mut on, t).changed() || gone {
-                            if gone {
-                                crate::agendas::remove(&s, &f.url)
-                            } else {
-                                if let Some(x) = s.get().feeds.iter_mut().find(|x| x.url == f.url) {
-                                    x.on = on
-                                }
-                                crate::agendas::changed(&s)
+                        if toggle(ui, &mut on, t).changed() {
+                            if let Some(x) = s.get().feeds.iter_mut().find(|x| x.url == f.url) {
+                                x.on = on
                             }
+                            crate::agendas::changed(&s)
                         }
                     });
                 });
@@ -1411,6 +1428,10 @@ impl Settings {
                         .background_color(t.raised)
                         .hint_text("Ta ville"),
                 );
+                let err = self.s.get().weather_err.clone();
+                if let Some(e) = err.filter(|_| !self.c.city.trim().is_empty()) {
+                    ui.label(RichText::new(e).font(regular(12.0)).color(t.warn));
+                }
             }
             line(
                 ui,
