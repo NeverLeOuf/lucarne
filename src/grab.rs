@@ -150,6 +150,50 @@ fn film(p: &Path) -> bool {
         .iter()
         .any(|e| low(p).ends_with(e))
 }
+/// Ce qui s'enregistre au fil du temps : un film ou un son, jamais une image.
+#[cfg(target_os = "linux")]
+fn tape(p: &Path) -> bool {
+    film(p)
+        || [".wav", ".flac", ".mp3", ".ogg", ".opus", ".m4a", ".aiff"]
+            .iter()
+            .any(|e| low(p).ends_with(e))
+}
+/// Ce qui reste sur ce disque, en Go.
+#[cfg(target_os = "linux")]
+fn free(p: &Path) -> Option<u64> {
+    use std::os::unix::ffi::OsStrExt;
+    let c = std::ffi::CString::new(p.as_os_str().as_bytes()).ok()?;
+    let mut v = unsafe { std::mem::zeroed::<libc::statvfs>() };
+    (unsafe { libc::statvfs(c.as_ptr(), &mut v) } == 0)
+        .then(|| v.f_bavail * v.f_frsize / 1_000_000_000)
+}
+/// En dessous, un enregistrement peut s'arrêter avant la fin.
+#[cfg(any(target_os = "linux", test))]
+const TIGHT: u64 = 5;
+/// Ce qui s'écrit en ce moment, et la place qu'il lui reste. Dit une fois, quand elle vient à manquer pendant une prise.
+#[cfg(any(target_os = "linux", test))]
+fn rolls(s: &S, v: &[PathBuf], left: Option<u64>, told: &std::cell::Cell<bool>) {
+    let mut say = None;
+    if v.is_empty() {
+        told.set(false)
+    }
+    s.update(|d| {
+        let low = left.filter(|n| *n < TIGHT);
+        let c = d.rolling != v || d.low != low;
+        (d.rolling, d.low) = (v.to_vec(), low);
+        // Le micro peut s'ouvrir après le film : c'est à la prise qu'on le dit.
+        if low.is_some() && d.take() && !told.replace(true) {
+            say = low
+        }
+        c
+    });
+    if let Some(n) = say {
+        s.toast(match n {
+            0 => "Le disque est presque plein : ton enregistrement peut s'arrêter".into(),
+            n => format!("Il reste {n} Go : ton enregistrement peut s'arrêter"),
+        })
+    }
+}
 /// Ce qu'une personne crée : le reste d'un dossier de projet (réglages, sauvegardes) ne regarde qu'elle.
 fn made(p: &Path) -> bool {
     film(p)
@@ -304,9 +348,19 @@ pub fn run(s: &S) {
         ));
         landed(s, a)
     };
+    #[cfg(target_os = "linux")]
+    let told = std::cell::Cell::new(false);
     // Dossier déplacé, effacé ou sur un disque débranché : il est repris à son retour.
     loop {
         let t = Instant::now();
+        #[cfg(target_os = "linux")]
+        {
+            follow(&places(), &done, &|p| gone(s, &p), &|v| {
+                rolls(s, v, v.first().and_then(|p| free(p)), &told)
+            });
+            rolls(s, &[], None, &told)
+        }
+        #[cfg(windows)]
         follow(&places(), &done, &|p| gone(s, &p));
         std::thread::sleep(again(t))
     }
@@ -446,7 +500,12 @@ fn watch(
 }
 /// Rend la main quand un des dossiers demandés s'en va.
 #[cfg(target_os = "linux")]
-fn follow(dirs: &[(PathBuf, u8)], f: &dyn Fn(Vec<PathBuf>), gone: &dyn Fn(PathBuf)) {
+fn follow(
+    dirs: &[(PathBuf, u8)],
+    f: &dyn Fn(Vec<PathBuf>),
+    gone: &dyn Fn(PathBuf),
+    rolls: &dyn Fn(&[PathBuf]),
+) {
     use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
     let raw = unsafe { libc::inotify_init1(libc::IN_CLOEXEC | libc::IN_NONBLOCK) };
     if raw < 0 {
@@ -461,6 +520,8 @@ fn follow(dirs: &[(PathBuf, u8)], f: &dyn Fn(Vec<PathBuf>), gone: &dyn Fn(PathBu
         return;
     }
     let mut ready: Vec<PathBuf> = vec![];
+    // Films et sons créés ici et pas encore refermés : un enregistrement, ou un export.
+    let mut tapes: Vec<PathBuf> = vec![];
     let mut from: Vec<(u32, i32, String)> = vec![]; // départs dont on attend l'arrivée
     // Aligné comme l'attend le noyau.
     let mut buf = [0u64; 1024];
@@ -471,11 +532,21 @@ fn follow(dirs: &[(PathBuf, u8)], f: &dyn Fn(Vec<PathBuf>), gone: &dyn Fn(PathBu
             revents: 0,
         };
         // Un navigateur touche plusieurs fois au même fichier en le finissant : on attend que cela se calme.
-        let nap = if ready.is_empty() { -1 } else { 400 };
+        // Pendant qu'un film s'écrit, un coup d'œil à la place qui reste, deux fois par minute.
+        let nap = match (ready.is_empty(), tapes.is_empty()) {
+            (false, _) => 400,
+            (_, false) => 30_000,
+            _ => -1,
+        };
         if unsafe { libc::poll(&mut p, 1, nap) } == 0 {
-            f(std::mem::take(&mut ready));
+            if ready.is_empty() {
+                rolls(&tapes)
+            } else {
+                f(std::mem::take(&mut ready))
+            }
             continue;
         }
+        let was = tapes.clone();
         const HEAD: usize = std::mem::size_of::<libc::inotify_event>();
         let n = unsafe { libc::read(fd.as_raw_fd(), buf.as_mut_ptr().cast(), size_of_val(&buf)) };
         if n <= 0 {
@@ -493,6 +564,10 @@ fn follow(dirs: &[(PathBuf, u8)], f: &dyn Fn(Vec<PathBuf>), gone: &dyn Fn(PathBu
             let name = name.split(|c| *c == 0).next().unwrap_or_default();
             let name = String::from_utf8_lossy(name).into_owned();
             i += HEAD + len;
+            // Trop de changements d'un coup, le noyau en a perdu : une fin a pu passer, on ne se tait pas pour rien.
+            if mask & libc::IN_Q_OVERFLOW != 0 {
+                tapes.clear()
+            }
             let Some(at) = spots.get_mut(&wd) else {
                 continue;
             };
@@ -501,7 +576,9 @@ fn follow(dirs: &[(PathBuf, u8)], f: &dyn Fn(Vec<PathBuf>), gone: &dyn Fn(PathBu
                 if at.root {
                     return;
                 }
-                spots.remove(&wd);
+                if let Some(gone) = spots.remove(&wd) {
+                    tapes.retain(|p| !p.starts_with(&gone.dir));
+                }
                 unsafe { libc::inotify_rm_watch(raw, wd) };
                 continue;
             }
@@ -522,6 +599,7 @@ fn follow(dirs: &[(PathBuf, u8)], f: &dyn Fn(Vec<PathBuf>), gone: &dyn Fn(PathBu
                         keep
                     });
                     ready.retain(|p| !p.starts_with(&x));
+                    tapes.retain(|p| !p.starts_with(&x));
                     gone(x);
                     continue;
                 }
@@ -552,15 +630,37 @@ fn follow(dirs: &[(PathBuf, u8)], f: &dyn Fn(Vec<PathBuf>), gone: &dyn Fn(PathBu
             } else {
                 Ev::Written(name)
             };
-            if let Ev::Gone(n) | Ev::Renamed(n, _) = &e {
-                let x = at.dir.join(n);
-                ready.retain(|p| *p != x);
-                gone(x)
+            match &e {
+                Ev::New(n) => {
+                    use std::os::unix::fs::MetadataExt;
+                    let x = at.dir.join(n);
+                    // Un lien, un tube nommé ou un second nom donné à un fichier n'ouvre pas la prise : rien ne dirait sa fin.
+                    if tape(&x)
+                        && !tapes.contains(&x)
+                        && x.symlink_metadata()
+                            .is_ok_and(|m| m.is_file() && m.nlink() < 2)
+                    {
+                        tapes.push(x)
+                    }
+                }
+                Ev::Written(n) => {
+                    let x = at.dir.join(n);
+                    tapes.retain(|p| *p != x)
+                }
+                Ev::Gone(n) | Ev::Renamed(n, _) => {
+                    let x = at.dir.join(n);
+                    ready.retain(|p| *p != x);
+                    tapes.retain(|p| *p != x);
+                    gone(x)
+                }
             }
             if let Some(x) = at.judge.see(e).map(|n| at.dir.join(n)) {
                 ready.retain(|p| *p != x);
                 ready.push(x)
             }
+        }
+        if tapes != was {
+            rolls(&tapes)
         }
     }
 }
@@ -958,6 +1058,26 @@ mod tests {
         assert_eq!(best(&["/i/affiche.png".into()]), Do::Open);
         let _ = std::fs::remove_dir_all(&d);
     }
+    /// La place qui manque se dit une fois par prise, même si le micro s'ouvre après le film. Un simple export n'en dit rien.
+    #[test]
+    fn place_qui_manque() {
+        let s = Shared::demo();
+        s.get().toast = None;
+        let told = std::cell::Cell::new(false);
+        let v = [PathBuf::from("/v/prise.mkv")];
+        rolls(&s, &v, Some(3), &told);
+        assert!(s.get().toast.is_none() && !s.get().take() && !s.get().calm());
+        s.get().status.mic_by = vec!["OBS".into()];
+        rolls(&s, &v, Some(3), &told);
+        assert!(s.get().take() && s.get().calm());
+        assert!(s.get().toast.take().is_some_and(|t| t.0.contains("3 Go")));
+        rolls(&s, &v, Some(2), &told);
+        assert!(s.get().toast.is_none() && s.get().low == Some(2));
+        rolls(&s, &[], None, &told);
+        assert!(!s.get().take() && s.get().low.is_none() && !told.get());
+        rolls(&s, &v, Some(80), &told);
+        assert!(s.get().take() && s.get().low.is_none());
+    }
     /// Windows donne des chemins : ni trop loin, ni dans les coulisses, mais un film peut s'appeler « preview ».
     #[test]
     fn a_portee() {
@@ -983,6 +1103,7 @@ mod tests {
         let d = std::env::temp_dir().join(format!("lucarne-grab-{}", std::process::id()));
         std::fs::create_dir_all(&d).unwrap();
         let (tx, rx) = std::sync::mpsc::channel();
+        let (roll, rolling) = std::sync::mpsc::channel();
         let at = d.clone();
         std::thread::spawn(move || {
             follow(
@@ -991,9 +1112,40 @@ mod tests {
                     let _ = tx.send(v);
                 },
                 &|_| {},
+                &|v| {
+                    let _ = roll.send(v.to_vec());
+                },
             )
         });
         std::thread::sleep(Duration::from_millis(100));
+        // Un film qui s'écrit se sait jusqu'à sa fin ; une image, non.
+        let film = d.join("prise.mkv");
+        let mut on = std::fs::File::create(&film).unwrap();
+        std::io::Write::write_all(&mut on, b"abc").unwrap();
+        std::fs::write(d.join("a.txt"), "abc").unwrap();
+        let next = || rolling.recv_timeout(Duration::from_secs(5)).ok();
+        assert_eq!(next(), Some(vec![film.clone()]));
+        assert_eq!(
+            rx.recv_timeout(Duration::from_secs(5)).ok(),
+            Some(vec![d.join("a.txt")])
+        );
+        drop(on);
+        assert_eq!(next(), Some(vec![]));
+        assert_eq!(
+            rx.recv_timeout(Duration::from_secs(5)).ok(),
+            Some(vec![film.clone()])
+        );
+        // Un lien symbolique .mkv n'entre jamais dans les prises en cours.
+        std::os::unix::fs::symlink(&film, d.join("lien.mkv")).unwrap();
+        let autre = d.join("autre.mkv");
+        let on = std::fs::File::create(&autre).unwrap();
+        assert_eq!(next(), Some(vec![autre.clone()]));
+        drop(on);
+        assert_eq!(next(), Some(vec![]));
+        assert_eq!(
+            rx.recv_timeout(Duration::from_secs(5)).ok(),
+            Some(vec![autre])
+        );
         std::fs::write(d.join("x.crdownload"), "abc").unwrap();
         std::fs::rename(d.join("x.crdownload"), d.join("x.txt")).unwrap();
         assert_eq!(

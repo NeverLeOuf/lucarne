@@ -1461,6 +1461,11 @@ fn notif_loop(s: &S) -> zbus::Result<()> {
                 && let Some((_, _, call)) = asked.remove(i)
                 && let Ok(id) = m.body().deserialize::<u32>()
             {
+                {
+                    let mut v = IDS.lock().unwrap_or_else(|e| e.into_inner());
+                    v.truncate(31);
+                    v.insert(0, id)
+                }
                 linked(s, |l| l.call == call, |l| l.id = id)
             }
             continue;
@@ -1710,6 +1715,34 @@ pub(super) fn kwrite(file: &str, group: &str, key: &str, v: Option<&str>) -> Res
     sh("kwriteconfig6", &a)
 }
 pub use super::sound::play;
+/// Les derniers numéros donnés par le bureau à ses notifications, le plus récent d'abord.
+static IDS: std::sync::Mutex<Vec<u32>> = std::sync::Mutex::new(vec![]);
+/// Le numéro de la bulle que Plasma s'envoie à lui-même en rendant les siennes, sans passer par le bus : le suivant du
+/// dernier donné, si aucune vraie notification ne l'a pris. `before` : le plus grand numéro au début du calme.
+fn recap(before: u32, ids: &[u32], now: &[u32]) -> Option<u32> {
+    let last = *ids.iter().max()?;
+    (last > before && !now.contains(&(last + 1))).then_some(last + 1)
+}
+/// Demande au bureau de garder ses bulles, ou les lui rend. Lucarne arrêtée, il les rend tout seul.
+fn hold_bubbles(held: &std::sync::Mutex<Option<u32>>, on: bool, why: &str) -> Result<(), String> {
+    let c = session().ok_or("Le bureau ne répond pas")?;
+    let mut held = held.lock().unwrap_or_else(|e| e.into_inner());
+    let (n, at) = (
+        "org.freedesktop.Notifications",
+        "/org/freedesktop/Notifications",
+    );
+    if let Some(id) = held.take() {
+        let _ = c.call_method(Some(n), at, Some(n), "UnInhibit", &(id,));
+    }
+    if on {
+        let more = HashMap::<String, OwnedValue>::new();
+        *held = c
+            .call_method(Some(n), at, Some(n), "Inhibit", &("lucarne", why, more))
+            .ok()
+            .and_then(|m| m.body().deserialize::<u32>().ok());
+    }
+    Ok(())
+}
 pub fn act(s: &S, a: Action) -> Result<(), String> {
     let z = |e: zbus::Error| e.to_string();
     match a {
@@ -1848,34 +1881,39 @@ pub fn act(s: &S, a: Action) -> Result<(), String> {
         }
         Action::Quiet(on) => {
             static HELD: std::sync::Mutex<Option<u32>> = std::sync::Mutex::new(None);
-            let c = session().ok_or("Le bureau ne répond pas")?;
-            let mut held = HELD.lock().unwrap_or_else(|e| e.into_inner());
-            let n = "org.freedesktop.Notifications";
-            if let Some(id) = held.take() {
-                let _ = c.call_method(
-                    Some(n),
-                    "/org/freedesktop/Notifications",
-                    Some(n),
-                    "UnInhibit",
-                    &(id,),
-                );
-            }
-            if on {
-                *held = c
-                    .call_method(
-                        Some(n),
-                        "/org/freedesktop/Notifications",
-                        Some(n),
-                        "Inhibit",
-                        &("lucarne", "Silence", HashMap::<String, OwnedValue>::new()),
-                    )
-                    .ok()
-                    .and_then(|m| m.body().deserialize::<u32>().ok());
-            }
+            hold_bubbles(&HELD, on, "Silence")?;
             s.update(|d| {
                 d.quiet = on;
                 true
             });
+            Ok(())
+        }
+        Action::Calm(on) => {
+            static HELD: std::sync::Mutex<Option<u32>> = std::sync::Mutex::new(None);
+            static BEFORE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+            use std::sync::atomic::Ordering::Relaxed;
+            let ids = || IDS.lock().unwrap_or_else(|e| e.into_inner()).clone();
+            let had = ids();
+            hold_bubbles(&HELD, on, "Prise ou Focus en cours")?;
+            if on {
+                BEFORE.store(had.iter().max().copied().unwrap_or(0), Relaxed);
+                return Ok(());
+            }
+            // L'encoche fait le bilan : celui de Plasma dirait la même chose, dans un coin de l'écran.
+            // En silence, Plasma retient encore ses bulles : aucun bilan ne part.
+            let quiet = s.get().quiet;
+            let before = BEFORE.load(Relaxed);
+            if !quiet && recap(before, &had, &had).is_some() {
+                let s = s.clone();
+                spawn("bilan de Plasma", move || {
+                    for ms in [50, 150, 300] {
+                        std::thread::sleep(Duration::from_millis(ms));
+                        if let Some(id) = recap(before, &had, &ids()) {
+                            let _ = act(&s, Action::Unbubble(vec![id]));
+                        }
+                    }
+                })
+            }
             Ok(())
         }
         Action::Unbubble(ids) => {
@@ -3441,6 +3479,16 @@ mod tests {
         }
     }
     /// La touche clique la notification tant qu'elle vit, puis cherche son onglet, et le dit si elle n'y arrive pas.
+    #[test]
+    fn bilan_de_plasma() {
+        // Rien reçu pendant le calme : Plasma ne dit rien, on ne ferme rien.
+        assert_eq!(recap(0, &[], &[]), None);
+        assert_eq!(recap(7, &[7, 6], &[7, 6]), None);
+        assert_eq!(recap(7, &[9, 8, 7], &[9, 8, 7]), Some(10));
+        // Une vraie est arrivée après la sienne, ou à sa place.
+        assert_eq!(recap(7, &[9, 8], &[11, 9, 8]), Some(10));
+        assert_eq!(recap(7, &[9, 8], &[10, 9, 8]), None);
+    }
     #[test]
     fn jusqu_a_l_onglet() {
         if super::super::essai::ailleurs("sys::linux::tests::jusqu_a_l_onglet") {

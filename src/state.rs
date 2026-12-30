@@ -626,11 +626,11 @@ impl Notif {
     pub fn lasts(&self) -> bool {
         self.code.is_some() || self.mail.is_some()
     }
-    /// La bulle que le bureau garde à l'écran. `asked` : la personne la range ; sinon une bulle à boutons reste, eux seuls y sont.
+    /// La bulle que le bureau garde à l'écran. `asked` : la personne la range ; sinon une bulle cliquable ou à boutons reste pour garder l'action de l'application.
     fn bubble(&self, asked: bool) -> Option<u32> {
         self.link
             .as_ref()
-            .filter(|l| l.id != 0 && l.stays && (asked || !l.buttons))
+            .filter(|l| l.id != 0 && l.stays && (asked || (!l.buttons && !l.click)))
             .map(|l| l.id)
     }
 }
@@ -793,6 +793,7 @@ pub enum Action {
     Seek(f64),           // secondes
     Awake(bool),         // ni veille ni verrouillage automatiques
     Quiet(bool),         // ne pas déranger
+    Calm(bool),          // les bulles du bureau attendent la fin d'une prise ou d'un Focus
     Unbubble(Vec<u32>),  // les bulles du bureau que Lucarne remplace
     Wifi(bool),
     Bluetooth(bool),
@@ -922,6 +923,9 @@ pub struct Data {
     pub shelf: Arc<crate::shelf::Shelf>, // le dernier dépôt, et ce qu'on en fait
     pub awake: bool,
     pub quiet: bool,
+    /// Vidéos et sons qu'un logiciel est en train d'écrire, et ce qui reste sur leur disque quand il en reste peu, en Go.
+    pub rolling: Vec<PathBuf>,
+    pub low: Option<u64>,
     pub agents: Arc<crate::agents::Agents>,
     pub toast: Option<(String, Instant)>,
     pub back: Option<(Instant, Back)>, // ce que le dernier message permet d'annuler
@@ -1053,6 +1057,17 @@ pub struct Shared {
 pub type S = Arc<Shared>;
 
 impl Data {
+    /// Un film ou un son s'écrit pendant qu'un micro, une caméra ou l'écran est pris : quelqu'un s'enregistre.
+    pub fn take(&self) -> bool {
+        let s = &self.status;
+        !self.rolling.is_empty()
+            && !(s.mic_by.is_empty() && s.cam_by.is_empty() && s.seen_by.is_empty())
+    }
+    /// Une prise ou un Focus : ce qui arrive attend la fin.
+    pub fn calm(&self) -> bool {
+        let t = self.store.timer.as_ref();
+        self.take() || t.is_some_and(|t| t.focus && t.end > Local::now())
+    }
     /// L'écran est vu par d'autres : codes, notifications et notes se cachent, sauf si on vient de dire non.
     pub fn veiled(&self) -> bool {
         !self.unveil && !self.status.seen_by.is_empty()
@@ -1729,5 +1744,31 @@ mod tests {
         assert!(by("", "firefox").on_air(&twitch));
         assert!(!by("", "nuvio").on_air(&twitch) && !by("", "chromium").on_air(&twitch));
         assert!(!by("", "firefox").on_air(&[win("firefox", "Nuvio — Mozilla Firefox")]));
+    }
+    /// Sans demande explicite, une bulle cliquable ou à boutons reste pour garder l'action de l'application.
+    #[test]
+    fn bulle_gardee_si_action() {
+        let notif = |id: u32, stays: bool, click: bool, buttons: bool| Notif {
+            title: "Alerte".into(),
+            body: String::new(),
+            at: Local::now(),
+            code: None,
+            app: "App".into(),
+            mail: None,
+            link: Some(Origin {
+                id,
+                stays,
+                click,
+                buttons,
+                ..Default::default()
+            }),
+        };
+        assert_eq!(notif(1, true, false, false).bubble(false), Some(1));
+        assert_eq!(notif(2, true, true, false).bubble(false), None);
+        assert_eq!(notif(2, true, true, false).bubble(true), Some(2));
+        assert_eq!(notif(3, true, false, true).bubble(false), None);
+        assert_eq!(notif(3, true, false, true).bubble(true), Some(3));
+        assert_eq!(notif(4, false, false, false).bubble(false), None);
+        assert_eq!(notif(0, true, false, false).bubble(true), None);
     }
 }

@@ -68,7 +68,8 @@ fn live_words(v: &View) -> Option<String> {
     let (_, s) = v.live()?;
     match v.mic() {
         None => Some(s),
-        Some(_) if v.st.seen_by.is_empty() => Some(String::new()),
+        Some(_) if v.st.seen_by.is_empty() && !v.take => Some(String::new()),
+        Some(_) if v.take => Some(s),
         Some(_) => Some("Écran partagé".into()),
     }
 }
@@ -383,7 +384,7 @@ impl Pill {
             // Le bilan remplace les annonces une à une.
             away::Then::Told => {
                 (self.notif_at, self.notif_due) = (None, None);
-                (self.news.1, self.news_due) = (None, None)
+                (self.news.1, self.news_due) = (None, None);
             }
         }
         // Un code demandé, ou le mail qui le porte, reste là le temps de s'en servir.
@@ -408,6 +409,7 @@ impl Pill {
             (self.got, self.got_due, self.held) = ((g.n, Some(Instant::now())), None, false)
         }
         let told = v.agents.news.is_some() && fresh(self.news.1, NEWS).is_some();
+        let told = told || self.trip.say().is_some();
         if (blind || noted || told) && fresh(self.got.1, GRAB).is_some() {
             self.got_due = self.got.1.take()
         } else if !(blind || noted || told)
@@ -509,6 +511,11 @@ impl Pill {
                 .timer
                 .as_ref()
                 .map(|t| ((t.end - now).num_milliseconds() as f32 / 1000.0).max(0.05)),
+            // Un Focus compte en minutes : rien ne bouge au coin de l'œil.
+            Mode::Time if v.timer.as_ref().is_some_and(|t| t.focus) => v
+                .timer
+                .as_ref()
+                .map(|t| ((t.end - now).num_milliseconds() as f32 / 1000.0).max(0.0) % 60.0 + 0.05),
             Mode::Time if v.timer.is_some() => {
                 Some(1.0 - now.timestamp_subsec_millis() as f32 / 1000.0 + 0.01)
             }
@@ -534,6 +541,10 @@ impl Pill {
         self.dev_at = Some((Instant::now(), name, left))
     }
     pub fn finish(&mut self, focus: bool) {
+        // La fin du Focus et ce qui l'attendait se lisent d'un seul coup.
+        if focus && self.trip.say().is_some() {
+            return self.trip.after("Focus terminé");
+        }
         self.done = Some((Instant::now(), focus))
     }
     pub fn width(&mut self, p: &Painter, cx: &Look) -> f32 {
@@ -1380,7 +1391,7 @@ impl Pill {
                         &p,
                         pos2(tx, y),
                         Align2::LEFT_CENTER,
-                        hms(left.ceil() as i64),
+                        left_text(tm, now),
                         semi(13.0),
                         t.text,
                     );
@@ -1496,7 +1507,11 @@ impl Pill {
                         &p,
                         lead,
                         Align2::CENTER_CENTER,
-                        ic::GAUGE,
+                        if a.0 == DISK {
+                            ic::HARD_DRIVE
+                        } else {
+                            ic::GAUGE
+                        },
                         icon_fill(18.0),
                         t.warn,
                     );
@@ -1683,7 +1698,24 @@ fn soon_text(s: i64) -> String {
         format!("depuis {} min", -s / 60)
     }
 }
+/// Ce qui reste d'un minuteur : à la seconde s'il va sonner, à la minute si l'on se concentre.
+pub(super) fn left_text(t: &Timer, now: DateTime<Local>) -> String {
+    let s = ((t.end - now).num_milliseconds().max(0) + 999) / 1000;
+    if t.focus {
+        format!("{} min", (s + 59) / 60)
+    } else {
+        hms(s)
+    }
+}
+/// La place manque pour l'enregistrement en cours.
+pub(super) const DISK: &str = "Disque";
 fn alert_text(a: (&str, f32)) -> String {
+    if a.0 == DISK {
+        return match a.1 as u64 {
+            0 => "Disque presque plein".into(),
+            n => format!("Reste {n} Go"),
+        };
+    }
     format!(
         "{} {:.0} {}",
         a.0,
@@ -1739,8 +1771,7 @@ fn cells(p: &Painter, cx: &Look, seen: &agents::Seen) -> Vec<(Cell, f32)> {
                 + 8.0
                 + width(
                     p,
-                    &hms((t.end - now).num_seconds().max(0))
-                        .replace(|c: char| c.is_ascii_digit(), "0"),
+                    &left_text(t, now).replace(|c: char| c.is_ascii_digit(), "0"),
                     semi(13.0),
                 )
                 + 16.0,

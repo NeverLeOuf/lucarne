@@ -162,6 +162,8 @@ enum Word {
 pub(crate) struct View {
     floor: f32, // hauteur de la barre des tâches restée en place
     veil: bool, // l'écran est partagé : ce qui est privé se cache
+    take: bool, // quelqu'un s'enregistre
+    calm: bool, // une prise ou un Focus : ce qui arrive attend
     cfg: Config,
     st: Status,
     desktop: bool,
@@ -937,7 +939,14 @@ impl Shell {
             )));
         }
         let v = &mut self.v;
-        v.alert = d.stats.alert;
+        v.take = d.take();
+        let calm = d.calm();
+        if std::mem::replace(&mut v.calm, calm) != calm && self.lead {
+            self.s.act(Action::Calm(calm))
+        }
+        // Pendant une prise, la place qui manque passe avant tout le reste.
+        let low = d.low.filter(|_| v.take);
+        v.alert = low.map(|n| (pill::DISK, n as f32)).or(d.stats.alert);
         set_pace(Config::pace(d.still));
         let turned = v.cfg != d.cfg || v.zen != d.zen;
         if v.cfg != d.cfg {
@@ -6073,6 +6082,62 @@ mod essais {
         for _ in 0..20 {
             assert!(b.image(vec![]).is_empty())
         }
+    }
+    /// Un Focus compte en minutes, sans réveil entre deux ; à la fin, une phrase dit ce qui attendait.
+    #[test]
+    fn focus_protege() {
+        let mut b = Banc::au_calme();
+        let (tx, rx) = std::sync::mpsc::channel();
+        *b.s.tx.lock().unwrap() = Some(tx);
+        let focus = |secs| Timer {
+            end: Local::now() + chrono::Duration::seconds(secs),
+            total: 1500,
+            focus: true,
+        };
+        assert_eq!(pill::left_text(&focus(1500), Local::now()), "25 min");
+        assert_eq!(pill::left_text(&focus(30), Local::now()), "1 min");
+        b.s.get().notifs.clear();
+        b.s.get().store.timer = Some(focus(1470));
+        b.images(60, vec![]);
+        assert!(b.shell.v.calm && b.next > 5.0, "réveil dans {} s", b.next);
+        let calm = || {
+            rx.try_iter().filter_map(|a| {
+                if let Action::Calm(x) = a {
+                    Some(x)
+                } else {
+                    None
+                }
+            })
+        };
+        assert_eq!(calm().collect::<Vec<_>>(), [true]);
+        for n in ["Un", "Deux"] {
+            b.s.get().notifs.insert(0, avis(n, "", ""))
+        }
+        b.images(30, vec![]);
+        assert!(!b.shell.pieces.pill.alert());
+        b.s.get().store.timer = Some(focus(0));
+        b.images(20, vec![]);
+        assert_eq!(calm().collect::<Vec<_>>(), [false]);
+        let say = b.shell.pieces.pill.trip().say().unwrap().words.clone();
+        assert_eq!(say, "Focus terminé : 2 notifications");
+    }
+    /// Pendant une prise, l'encoche le dit ; un autre regard sur l'écran passe avant.
+    #[test]
+    fn prise_en_cours() {
+        let mut b = Banc::au_calme();
+        b.s.get().rolling = vec!["/v/prise.mkv".into()];
+        b.s.get().status.seen_by = vec!["obs".into()];
+        b.s.get().low = Some(4);
+        b.images(5, vec![]);
+        let live = |b: &Banc| b.shell.v.live().map(|l| l.1).unwrap_or_default();
+        assert!(b.shell.v.calm && live(&b) == "Prise en cours");
+        assert_eq!(b.shell.v.alert, Some((pill::DISK, 4.0)));
+        b.s.get().status.seen_by.push("discord".into());
+        b.images(5, vec![]);
+        assert!(live(&b).starts_with("Écran partagé"));
+        b.s.get().rolling.clear();
+        b.images(5, vec![]);
+        assert!(!b.shell.v.calm && b.shell.v.alert.is_none());
     }
     #[test]
     fn micro_et_camera_dans_la_pilule() {

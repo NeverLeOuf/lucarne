@@ -1924,6 +1924,7 @@ pub fn act(s: &S, a: Action) -> Result<(), String> {
             });
             Ok(())
         }
+        Action::Calm(_) => Ok(()), // Windows ne laisse pas un programme taire ses bulles
         Action::Unbubble(_) => Ok(()), // Windows les range lui-même
         Action::Wifi(on) => set_radio(RadioKind::WiFi, on),
         Action::Bluetooth(on) => set_radio(RadioKind::Bluetooth, on),

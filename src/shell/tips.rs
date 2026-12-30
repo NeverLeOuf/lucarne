@@ -84,6 +84,7 @@ impl Shell {
         if !self.lead
             || self.open != Open::None
             || self.v.zen
+            || self.v.calm
             || self.tips.told.is_some_and(|t| self.now - t < 30.0)
         {
             return;
