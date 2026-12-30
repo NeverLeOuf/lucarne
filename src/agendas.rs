@@ -1775,7 +1775,7 @@ fn publish(s: &S, live: &[Live]) {
     // Le même rendez-vous, recopié d'un agenda à l'autre : une majuscule ou une espace n'en fait pas un second.
     let same = |e: &Event| (e.at, e.title.trim().to_lowercase(), e.end);
     // Celui qu'on peut modifier l'emporte sur sa copie en lecture seule.
-    v.sort_by_cached_key(|e| (same(e), e.locked));
+    v.sort_by_cached_key(|e| (same(e), e.locked, e.join.is_none()));
     v.dedup_by_key(|e| same(e));
     // Enregistré chez Google, et revenu par son lien : la copie d'ici a fait son temps.
     let came = {

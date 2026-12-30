@@ -452,6 +452,81 @@ struct Raw {
     off: bool,
     declined: Vec<String>,
     guests: bool,
+    conf: Option<String>,
+    url: Option<String>,
+    place: Option<String>,
+    desc: Option<String>,
+}
+
+fn sub_of(host: &str, domain: &str) -> bool {
+    host == domain
+        || host
+            .strip_suffix(domain)
+            .is_some_and(|p| p.ends_with('.') && p.len() > 1)
+}
+fn valid_visio(tok: &str) -> Option<String> {
+    let tok = tok.trim_end_matches(['.', ':', '!', '?']);
+    let rest = tok.get(8..).filter(|_| {
+        tok.get(..8)
+            .is_some_and(|p| p.eq_ignore_ascii_case("https://"))
+    })?;
+    let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    let auth = &rest[..end];
+    if auth.is_empty() || auth.contains(['@', '\\']) {
+        return None;
+    }
+    let host = match auth.split_once(':') {
+        Some((h, p)) if !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()) => h,
+        Some(_) => return None,
+        None => auth,
+    };
+    if host.is_empty()
+        || host.starts_with('.')
+        || host.ends_with('.')
+        || host.contains("..")
+        || !host
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'.')
+    {
+        return None;
+    }
+    let h = host.to_ascii_lowercase();
+    let ok = h == "meet.google.com"
+        || h == "meet.jit.si"
+        || sub_of(&h, "zoom.us")
+        || sub_of(&h, "teams.microsoft.com")
+        || sub_of(&h, "teams.live.com");
+    let has_path = rest
+        .get(end..)
+        .is_some_and(|p| p.starts_with('/') && p.len() > 1);
+    (ok && has_path).then(|| format!("https://{rest}"))
+}
+/// Premier lien https de visio reconnu dans un champ ICS (après déséchappement).
+fn visio_url(raw: &str) -> Option<String> {
+    let (mut s, mut it) = (String::with_capacity(raw.len()), raw.chars());
+    while let Some(c) = it.next() {
+        match c {
+            '\\' => match it.next() {
+                Some('n' | 'N') => s.push(' '),
+                Some(c @ ('\\' | ',' | ';')) => s.push(c),
+                Some(c) => {
+                    s.push('\\');
+                    s.push(c);
+                }
+                None => s.push('\\'),
+            },
+            c if c.is_control() => s.push(' '),
+            c => s.push(c),
+        }
+    }
+    s.split(|c: char| {
+        c.is_whitespace()
+            || matches!(
+                c,
+                '<' | '>' | '"' | '\'' | '(' | ')' | '[' | ']' | ',' | ';'
+            )
+    })
+    .find_map(valid_visio)
 }
 
 /// Rendez-vous entre deux jours, triés, à l'heure de l'ordinateur.
@@ -460,6 +535,13 @@ pub fn read(text: &str, from: NaiveDate, to: NaiveDate) -> Cal {
 }
 /// Le même, quand on connaît l'adresse de la personne : les invitations qu'elle a refusées n'apparaissent pas.
 pub fn read_as(text: &str, from: NaiveDate, to: NaiveDate, me: Option<&str>) -> Cal {
+    let unfolded;
+    let text = if text.contains("\n ") || text.contains("\n\t") {
+        unfolded = unfold(text.as_bytes());
+        unfolded.as_str()
+    } else {
+        text
+    };
     let (mut name, mut raws, mut cur, mut depth) = (String::new(), vec![], None::<Raw>, 0);
     for l in text.lines() {
         let Some((k, par, v)) = split(l) else {
@@ -494,6 +576,10 @@ pub fn read_as(text: &str, from: NaiveDate, to: NaiveDate, me: Option<&str>) -> 
                             r.declined.push(v.trim().to_ascii_lowercase())
                         }
                     }
+                    "X-GOOGLE-CONFERENCE" if r.conf.is_none() => r.conf = visio_url(v),
+                    "URL" if r.url.is_none() => r.url = visio_url(v),
+                    "LOCATION" if r.place.is_none() => r.place = visio_url(v),
+                    "DESCRIPTION" if r.desc.is_none() => r.desc = visio_url(v),
                     _ => {}
                 }
             }
@@ -597,6 +683,12 @@ pub fn read_as(text: &str, from: NaiveDate, to: NaiveDate, me: Option<&str>) -> 
                 all_day: start.date,
                 series: r.instead.is_some() || !r.rules.is_empty() || !r.more.is_empty(),
                 guests: r.guests,
+                join: r
+                    .conf
+                    .clone()
+                    .or_else(|| r.url.clone())
+                    .or_else(|| r.place.clone())
+                    .or_else(|| r.desc.clone()),
                 ..Default::default()
             });
         }
@@ -1129,6 +1221,78 @@ mod tests {
                     ));
                 }
             }
+        }
+    }
+    #[test]
+    fn liens_de_visio() {
+        let one = |props: &str| {
+            let t = format!(
+                "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nDTSTART:20260601T100000Z\r\nSUMMARY:Point\r\n{props}END:VEVENT\r\nEND:VCALENDAR\r\n"
+            );
+            read(&t, d(2026, 6, 1), d(2026, 6, 2))
+                .events
+                .into_iter()
+                .next()
+                .unwrap()
+                .join
+        };
+        assert_eq!(
+            one("X-GOOGLE-CONFERENCE:https://meet.google.com/abc-defg-hij\r\n").as_deref(),
+            Some("https://meet.google.com/abc-defg-hij")
+        );
+        assert_eq!(
+            one("URL:https://us02web.zoom.us/j/123456?pwd=AbC\r\n").as_deref(),
+            Some("https://us02web.zoom.us/j/123456?pwd=AbC")
+        );
+        assert_eq!(
+            one("LOCATION:https://zoom.us/j/999\r\n").as_deref(),
+            Some("https://zoom.us/j/999")
+        );
+        assert_eq!(
+            one("DESCRIPTION:Salle <https://teams.microsoft.com/l/meetup-join/19%3am/0>\r\n")
+                .as_deref(),
+            Some("https://teams.microsoft.com/l/meetup-join/19%3am/0")
+        );
+        assert_eq!(
+            one("LOCATION:https://teams.live.com/meet/9384759\r\n").as_deref(),
+            Some("https://teams.live.com/meet/9384759")
+        );
+        assert_eq!(
+            one("DESCRIPTION:Lien https://meet.jit.si/MaSalle.\r\n").as_deref(),
+            Some("https://meet.jit.si/MaSalle")
+        );
+        // Lignes repliées et échappements (\n, \,, \;), lien précédé d'un autre site.
+        assert_eq!(
+            one("DESCRIPTION:Doc https://exemple.fr/aide\\nVisio : https://us04web.\r\n zoom.us/j/42\\, code 7\\;fin\r\n").as_deref(),
+            Some("https://us04web.zoom.us/j/42")
+        );
+        // Priorité à X-GOOGLE-CONFERENCE sur DESCRIPTION, et une alarme ne compte pas.
+        assert_eq!(
+            one("X-GOOGLE-CONFERENCE:https://meet.google.com/bon-lien-ici\r\nDESCRIPTION:https://meet.jit.si/autre\r\n").as_deref(),
+            Some("https://meet.google.com/bon-lien-ici")
+        );
+        assert_eq!(
+            one("BEGIN:VALARM\r\nDESCRIPTION:https://zoom.us/j/111\r\nEND:VALARM\r\n"),
+            None
+        );
+        assert_eq!(one("LOCATION:Salle B\r\n"), None);
+        // Faux hôtes et autres protocoles refusés.
+        for bad in [
+            "https://zoom.us.exemple.com/j/123",
+            "https://faux-zoom.us/j/123",
+            "https://zoom.us@exemple.com/j/123",
+            "https://exemple.com/?next=https://zoom.us/j/123",
+            "https://exemple.com\\.zoom.us/j/123",
+            "https://meet.google.com.evil.com/abc-defg-hij",
+            "https://teams.microsoft.com.evil.com/l/1",
+            "https://meet.jit.si.evil.com/salle",
+            "http://zoom.us/j/123",
+            "ftp://meet.jit.si/salle",
+            "zoommtg://zoom.us/join?confno=123",
+            "javascript:alert(1)",
+            "https://zoom.us",
+        ] {
+            assert_eq!(one(&format!("DESCRIPTION:{bad}\r\n")), None, "{bad}");
         }
     }
 }

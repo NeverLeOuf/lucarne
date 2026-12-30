@@ -178,6 +178,8 @@ trousseau du système (KWallet, GNOME Keyring, Gestionnaire d'identification de 
 
 L'assistant ouvre les bonnes pages et reconnaît ce que tu copies. Sans connexion, un ajout attend et part plus tard. Un cadenas marque ce qui se lit seulement, et dit pourquoi.
 
+Si un rendez-vous porte un lien Google Meet, Zoom, Microsoft Teams ou Jitsi (`meet.jit.si`), l'encoche propose « Rejoindre » de cinq minutes avant à dix minutes après le début ; un clic ouvre le navigateur. Il reste aussi « Rejoindre » sur sa ligne dans la Journée ce jour-là. Pendant une prise ou un Focus, l'heure reste affichée à la place.
+
 ### Google dans les deux sens
 
 Deux chemins, aucun garanti tel quel :
@@ -261,6 +263,8 @@ Free code signing provided by [SignPath.io](https://about.signpath.io), certific
 **Ton antivirus bloque Lucarne ?** Vérifie d'abord le fichier comme ci-dessus, puis envoie-le à [Microsoft](https://www.microsoft.com/wdsi/filesubmission) (« Software developer », « Incorrectly detected ») ; ouvre aussi une [demande ici](https://github.com/NeverLeOuf/lucarne/issues) avec le nom donné par l'antivirus.
 
 ## Limites connues
+
+**0.38.0** (rejoindre) : pas encore publiée. Reconnaît les liens `https` de Google Meet, Zoom, Microsoft Teams et Jitsi (`meet.jit.si`) dans les agendas `.ics`, CalDAV et Google ; vérifiée par des tests automatiques (aucun essai en direct sur un vrai agenda ni sous Windows).
 
 **0.37.0** (prise protégée et Focus) : pas encore publiée. Prise : essayée dans un vrai Plasma à part avec un enregistrement ffmpeg et une fausse écoute du micro ; OBS pas encore. À la fin, le bilan de Plasma est refermé au profit de celui de l’encoche, en devinant son numéro : une notification que Plasma s’enverrait à lui-même juste avant pourrait se fermer à sa place. Windows : seul le Focus change, et les bulles de Windows s'affichent toujours.
 
