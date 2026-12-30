@@ -92,16 +92,14 @@ Limites : la même touche ne ramène pas à l'onglet d'avant dans la même fenê
 **Dans ta main.** Ce qui vient de finir reste dix secondes dans l'encoche, et tant que la souris est dessus : un téléchargement, une vidéo ou un son exporté, une capture d'écran. Glisse-le dans une conversation, ou clique :
 « Ouvrir », « Extraire » pour une archive (dans un dossier neuf à côté, sans rien remplacer), « Retoucher » pour une capture (flouter, alléger, copier le texte), « Voir le dossier » pour un programme ou plusieurs fichiers. Devant un plein écran, il attend jusqu'à trois minutes.
 Lucarne regarde Téléchargements, Vidéos, Images et Musique, avec leurs dossiers de projet sur deux niveaux. Un fichier copié d'ailleurs, les fichiers de travail d'un logiciel et la suite d'un rendu image par image ne s'annoncent pas.
-Limites : un export rangé hors de ces dossiers n'est pas vu ; une archive protégée par un mot de passe ne s'extrait pas d'ici ; un dossier réglé sur ton dossier personnel entier est ignoré. Une capture seulement copiée est reconnue avec l'outil de KDE,
-si « Presse-papiers » est allumé. Sous Windows, cette partie n'a jamais été essayée sur un vrai PC, et une capture seulement copiée n'y est pas vue.
+Limites : un export rangé hors de ces dossiers n'est pas vu ; une archive protégée par un mot de passe ne s'extrait pas d'ici ; un dossier réglé sur ton dossier personnel entier est ignoré. Une capture seulement copiée est reconnue si « Presse-papiers » est allumé : sous KDE par la marque de Spectacle, sous Windows quand Win+Maj+S ou l'Outil Capture laisse l'image sans texte. La première copie d'une capture se propose tout de suite, pas seulement la suivante. Cette partie Windows est compilée et vérifiée par les essais de GitHub, jamais vue sur un vrai PC.
 
 **C'est fini** (KDE). Une commande longue se termine dans un terminal que tu ne regardes plus : l'encoche dit « cargo build a fini » ou « a échoué », avec sa durée. Meta+Entrée ou un clic y ramène, jusqu'au bon onglet de Konsole.
 Rien à installer ni à régler. Moins de quinze secondes, Ctrl+C ou un terminal devant toi : rien ne s'affiche. Seul le nom de la commande est montré (« cargo build », « rendu.py »), jamais le reste de la ligne. Un logiciel à fenêtre lancé depuis le terminal ne s'annonce pas quand tu le fermes. Lucarne regarde une fois, quand tu quittes le terminal, puis dort jusqu'à la fin.
 Limites : lancée après ton départ (par un autre programme), une commande n'est pas suivie ; dans tmux ou par SSH, c'est la session entière qui compte ; « a échoué » demande un noyau Linux 6.15 ou plus récent, sinon, ou pour des commandes enchaînées par « | », l'encoche dit « a fini ». Pas encore sous Windows.
 
-**Prise protégée** (Linux). Tu t'enregistres (un film ou un son s'écrit dans Vidéos, Images, Musique ou Téléchargements pendant qu'un micro, une caméra ou l'écran est pris) : l'encoche dit « Prise en cours », et plus aucune annonce ne passe, ni la sienne ni les bulles de KDE.
-Les messages attendent dans la liste ; à la fin, une phrase les résume. Un code de connexion passe quand même, et KDE montre toujours ses urgences. S'il reste moins de 5 Go sur le disque, l'encoche le dit pendant qu'il est encore temps.
-Limites : un enregistrement rangé hors de ces dossiers n'est pas vu ; un export pendant un appel compte aussi pour une prise.
+**Prise protégée.** Tu t'enregistres (un film ou un son s'écrit dans Vidéos, Images, Musique ou Téléchargements pendant qu'un micro, une caméra ou l'écran est pris) : l'encoche dit « Prise en cours », et plus aucune annonce de Lucarne ne passe. Sous KDE, les bulles du bureau attendent aussi. Les messages attendent dans la liste ; à la fin, une phrase les résume. Un code de connexion passe quand même, et KDE montre toujours ses urgences. S'il reste moins de 5 Go sur le disque, l'encoche le dit pendant qu'il est encore temps.
+Limites : un enregistrement rangé hors de ces dossiers n'est pas vu ; un export pendant un appel compte aussi pour une prise. Sous Windows, les bulles du système s'affichent toujours : aucun réglage public ne permet à un programme de les taire. Fermer le fichier d'enregistrement ne prévient pas toujours Windows : Lucarne revérifie alors, environ une fois par seconde, tant que la prise dure. La caméra et le partage d'écran se lisent dans le registre de confidentialité ; cette partie est compilée, jamais vue sur un vrai PC.
 
 **Focus.** « focus 25 » dans la recherche, ou « Focus 25 » dans la Journée. L'encoche compte en minutes, sans rien qui bouge, et tout attend de la même façon. À la fin : « Focus terminé : 2 notifications ». Sous Windows, les bulles du système s'affichent toujours.
 
@@ -241,7 +239,7 @@ L'encoche garde ce qui se passe maintenant et ses trois onglets.
 - Mots de passe pour application et clés 2FA : dans le trousseau du système. Adresses d'agenda : dans `~/.config/lucarne/agendas.json`, lisible par toi seul.
 - Tâches, notes et récents : `~/.local/share/lucarne/store.json`, en clair ; n'y garde pas de mot de passe. L'historique du presse-papiers reste en mémoire vive ; ce que les gestionnaires de mots de passe marquent n'y entre pas.
 - Pour coller à ta place, Lucarne demande à KDE le droit d'appuyer sur des touches. Elle n'envoie que Ctrl+V ou Ctrl+Maj+V, quand tu choisis une ligne.
-- Les vignettes des images copiées ou déposées restent en mémoire vive sous Linux, et partent avec la session ; « Supprimer l'image » efface aussi la sienne. Sous Windows, elles sont vidées à chaque lancement.
+- Les vignettes des images copiées ou déposées restent le temps de la session, puis partent ; « Supprimer l'image » efface aussi la sienne.
 - Sous Windows, un code ou une notification à l'écran sort des partages et des captures.
 - La liste des noms de fichiers, sans leur contenu, est gardée dans `~/.cache/lucarne`.
 
@@ -262,7 +260,7 @@ Free code signing provided by [SignPath.io](https://about.signpath.io), certific
 
 ## Limites connues
 
-**0.37.0** (prise protégée et Focus) : pas encore publiée. Prise : essayée dans un vrai Plasma à part avec un enregistrement ffmpeg et une fausse écoute du micro ; OBS pas encore. À la fin, le bilan de Plasma est refermé au profit de celui de l’encoche, en devinant son numéro : une notification que Plasma s’enverrait à lui-même juste avant pourrait se fermer à sa place. Windows : seul le Focus change, et les bulles de Windows s'affichent toujours.
+**0.37.0** (prise protégée et Focus) : pas encore publiée. Prise : essayée dans un vrai Plasma à part avec un enregistrement ffmpeg et une fausse écoute du micro ; OBS pas encore. À la fin, le bilan de Plasma est refermé au profit de celui de l’encoche, en devinant son numéro : une notification que Plasma s’enverrait à lui-même juste avant pourrait se fermer à sa place. Windows : Dans ta main voit les images copiées, dès la première capture, et les captures de la Game Bar ; la prise protégée suit le micro, la caméra et le partage d'écran, et voit la fin d'un enregistrement même si Windows ne prévient pas à la fermeture du fichier. Un fichier né pendant qu'un autre se termine n'est plus oublié. Lire une copie marquée privée rend toujours le presse-papiers. Les bulles de Windows s'affichent toujours. Compilé et essayé chez GitHub, jamais sur un vrai PC.
 
 **0.36.1** : la bulle d'une notification urgente ne reste plus à l'écran en double. Essayée dans un vrai Plasma à part avec la notification de redémarrage de CachyOS. Pas encore publiée. Windows : rien ne change.
 

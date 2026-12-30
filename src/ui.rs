@@ -1381,7 +1381,7 @@ mod tests {
                     dirs.push(f);
                     continue;
                 }
-                let s = std::fs::read_to_string(&f).unwrap();
+                let s = std::fs::read_to_string(&f).unwrap().replace("\r\n", "\n");
                 // Le texte entier, sans les essais : un appel peut tenir sur plusieurs lignes.
                 let s = s.split("#[cfg(test)]\nmod ").next().unwrap();
                 let line = |rest: &str| s[..s.len() - rest.len()].lines().count();
