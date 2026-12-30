@@ -1900,8 +1900,10 @@ pub fn act(s: &S, a: Action) -> Result<(), String> {
                 return Ok(());
             }
             // L'encoche fait le bilan : celui de Plasma dirait la même chose, dans un coin de l'écran.
+            // En silence, Plasma retient encore ses bulles : aucun bilan ne part.
+            let quiet = s.get().quiet;
             let before = BEFORE.load(Relaxed);
-            if recap(before, &had, &had).is_some() {
+            if !quiet && recap(before, &had, &had).is_some() {
                 let s = s.clone();
                 spawn("bilan de Plasma", move || {
                     for ms in [50, 150, 300] {

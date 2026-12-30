@@ -626,11 +626,11 @@ impl Notif {
     pub fn lasts(&self) -> bool {
         self.code.is_some() || self.mail.is_some()
     }
-    /// La bulle que le bureau garde à l'écran. `asked` : la personne la range ; sinon une bulle à boutons reste, eux seuls y sont.
+    /// La bulle que le bureau garde à l'écran. `asked` : la personne la range ; sinon une bulle cliquable ou à boutons reste pour garder l'action de l'application.
     fn bubble(&self, asked: bool) -> Option<u32> {
         self.link
             .as_ref()
-            .filter(|l| l.id != 0 && l.stays && (asked || !l.buttons))
+            .filter(|l| l.id != 0 && l.stays && (asked || (!l.buttons && !l.click)))
             .map(|l| l.id)
     }
 }
@@ -1744,5 +1744,31 @@ mod tests {
         assert!(by("", "firefox").on_air(&twitch));
         assert!(!by("", "nuvio").on_air(&twitch) && !by("", "chromium").on_air(&twitch));
         assert!(!by("", "firefox").on_air(&[win("firefox", "Nuvio — Mozilla Firefox")]));
+    }
+    /// Sans demande explicite, une bulle cliquable ou à boutons reste pour garder l'action de l'application.
+    #[test]
+    fn bulle_gardee_si_action() {
+        let notif = |id: u32, stays: bool, click: bool, buttons: bool| Notif {
+            title: "Alerte".into(),
+            body: String::new(),
+            at: Local::now(),
+            code: None,
+            app: "App".into(),
+            mail: None,
+            link: Some(Origin {
+                id,
+                stays,
+                click,
+                buttons,
+                ..Default::default()
+            }),
+        };
+        assert_eq!(notif(1, true, false, false).bubble(false), Some(1));
+        assert_eq!(notif(2, true, true, false).bubble(false), None);
+        assert_eq!(notif(2, true, true, false).bubble(true), Some(2));
+        assert_eq!(notif(3, true, false, true).bubble(false), None);
+        assert_eq!(notif(3, true, false, true).bubble(true), Some(3));
+        assert_eq!(notif(4, false, false, false).bubble(false), None);
+        assert_eq!(notif(0, true, false, false).bubble(true), None);
     }
 }

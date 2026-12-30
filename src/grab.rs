@@ -576,7 +576,9 @@ fn follow(
                 if at.root {
                     return;
                 }
-                spots.remove(&wd);
+                if let Some(gone) = spots.remove(&wd) {
+                    tapes.retain(|p| !p.starts_with(&gone.dir));
+                }
                 unsafe { libc::inotify_rm_watch(raw, wd) };
                 continue;
             }
@@ -632,8 +634,11 @@ fn follow(
                 Ev::New(n) => {
                     use std::os::unix::fs::MetadataExt;
                     let x = at.dir.join(n);
-                    // Un second nom donné à un fichier ne l'ouvre pas : rien ne dirait sa fin.
-                    if tape(&x) && !tapes.contains(&x) && x.metadata().is_ok_and(|m| m.nlink() < 2)
+                    // Un lien, un tube nommé ou un second nom donné à un fichier n'ouvre pas la prise : rien ne dirait sa fin.
+                    if tape(&x)
+                        && !tapes.contains(&x)
+                        && x.symlink_metadata()
+                            .is_ok_and(|m| m.is_file() && m.nlink() < 2)
                     {
                         tapes.push(x)
                     }
@@ -1128,7 +1133,18 @@ mod tests {
         assert_eq!(next(), Some(vec![]));
         assert_eq!(
             rx.recv_timeout(Duration::from_secs(5)).ok(),
-            Some(vec![film])
+            Some(vec![film.clone()])
+        );
+        // Un lien symbolique .mkv n'entre jamais dans les prises en cours.
+        std::os::unix::fs::symlink(&film, d.join("lien.mkv")).unwrap();
+        let autre = d.join("autre.mkv");
+        let on = std::fs::File::create(&autre).unwrap();
+        assert_eq!(next(), Some(vec![autre.clone()]));
+        drop(on);
+        assert_eq!(next(), Some(vec![]));
+        assert_eq!(
+            rx.recv_timeout(Duration::from_secs(5)).ok(),
+            Some(vec![autre])
         );
         std::fs::write(d.join("x.crdownload"), "abc").unwrap();
         std::fs::rename(d.join("x.crdownload"), d.join("x.txt")).unwrap();
