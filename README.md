@@ -67,7 +67,7 @@ Une notification urgente, que KDE garde à l'écran jusqu'à ce qu'on la ferme, 
 **Pendant ton absence.** Après une partie, un film ou une session verrouillée d'au moins une minute, une phrase résume : « 2 livrables prêts, 1 notification, rendez-vous dans
 40 min ». Un clic mène au plus pressé. S'il n'y a rien à dire, rien ne s'affiche.
 
-**Copier, c'est planifier.** Copie « jeudi 15h chez le dentiste » : l'encoche propose « Ajouter à l'agenda » pendant dix secondes. Il faut un jour et une heure ; tout se lit sur le PC.
+**Copier, c'est planifier.** Copie « jeudi 15h chez le dentiste » : l'encoche propose « Ajouter à l'agenda » pendant dix secondes. Plus tard, la même phrase est encore dans tes copies : au survol, « Ajouter à l'agenda » est à côté de « En faire une note », et Annuler retire le rendez-vous. Il faut un jour et une heure ; tout se lit sur le PC.
 
 **Copier deux fois, c'est agir.** `Ctrl+C` deux fois de suite, sur la même sélection :
 - un lien descend en QR code, à viser avec le téléphone. Il s'en va tout seul, ou en refaisant le geste ;
@@ -89,7 +89,7 @@ retrouve avec l'extension de KDE, [Plasma Integration](https://chromewebstore.go
 
 Limites : la même touche ne ramène pas à l'onglet d'avant dans la même fenêtre ; Firefox ne dit pas quel site a écrit, donc seule la bulle encore à l'écran y mène ; Windows ramène la fenêtre, pas l'onglet.
 
-**Dans ta main.** Ce qui vient de finir reste dix secondes dans l'encoche, et tant que la souris est dessus : un téléchargement, une vidéo ou un son exporté, une capture d'écran. Glisse-le dans une conversation, ou clique :
+**Dans ta main.** Ce qui vient de finir reste une minute dans l'encoche, et tant que la souris est dessus : un téléchargement, une vidéo ou un son exporté, une capture d'écran. Glisse-le dans une conversation, ou clique :
 « Ouvrir », « Extraire » pour une archive (dans un dossier neuf à côté, sans rien remplacer), « Retoucher » pour une capture (flouter, alléger, copier le texte), « Voir le dossier » pour un programme ou plusieurs fichiers. Devant un plein écran, il attend jusqu'à trois minutes. L'encoche dit le nom du fichier et le geste à faire.
 Lucarne regarde Téléchargements, Vidéos, Images et Musique, avec leurs dossiers de projet sur deux niveaux. Un fichier copié d'ailleurs, les fichiers de travail d'un logiciel et la suite d'un rendu image par image ne s'annoncent pas.
 Limites : un export rangé hors de ces dossiers n'est pas vu ; une archive protégée par un mot de passe ne s'extrait pas d'ici ; un dossier réglé sur ton dossier personnel entier est ignoré. Une capture seulement copiée est reconnue si « Presse-papiers » est allumé : sous KDE par la marque de Spectacle, sous Windows quand Win+Maj+S ou l'Outil Capture laisse l'image sans texte. La première copie d'une capture se propose tout de suite, pas seulement la suivante. Cette partie Windows est compilée et vérifiée par les essais de GitHub, jamais vue sur un vrai PC.
@@ -263,6 +263,8 @@ Free code signing provided by [SignPath.io](https://about.signpath.io), certific
 **Ton antivirus bloque Lucarne ?** Vérifie d'abord le fichier comme ci-dessus, puis envoie-le à [Microsoft](https://www.microsoft.com/wdsi/filesubmission) (« Software developer », « Incorrectly detected ») ; ouvre aussi une [demande ici](https://github.com/NeverLeOuf/lucarne/issues) avec le nom donné par l'antivirus.
 
 ## Limites connues
+
+**Pas encore dans une version publiée.** Un fichier dans « Dans ta main » reste une minute. Dans tes copies, une phrase datée propose « Ajouter à l'agenda » au survol. À l'arrivée d'un fichier, l'encoche jette une seule lueur, sauf animations coupées, plein écran, prise ou Focus. Sur le style Lucarne, le volume et la batterie restent des icônes ; le pourcentage se lit au survol, et « Coupé » reste écrit.
 
 **0.39.0** (épingler) : pas encore publiée. Épingle jusqu'à quatre images flottantes (capture, export, étagère, presse-papiers dans la recherche) sans rien garder après la fermeture. L'image naît du bouton « Épingler », y compris au clavier, et reste sur l'écran d'où l'on a cliqué. L'encoche garde le décompte à côté de « Rejoindre » sans le rogner. « Dans ta main » n'annonce plus « à glisser ». Essayée dans un Plasma à part : l'image apparaît sans prendre le clavier, la croix se lit au survol, Échap ferme après un clic, et au repos le processeur se réveille environ une fois par seconde. Pas encore revérifiée à l'écran après les corrections de naissance (encoche fixe, plusieurs écrans). Windows : même contrat, compilé et prévu dans les essais GitHub (`essai-pin.ps1`), jamais vu sur un vrai PC. Sur Windows, Échap ne ferme l'image qu'après un clic et seulement tant que la souris reste dessus ; dès que la souris quitte l'image, Échap revient à l'application devant. Linux sans Wayland : l'image ne s'affiche pas.
 

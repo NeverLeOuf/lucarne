@@ -329,6 +329,7 @@ impl Panel for Clip {
             .and_then(ClipEntry::as_text)
             .map(str::to_owned);
         let mut plain_copy: Option<String> = None;
+        let mut planned: Option<crate::plan::Plan> = None;
         if go.is_some()
             && with(ui, |m| m.shift)
             && let Some(ClipEntry::Text(c)) = go.and_then(|i| all.get(i))
@@ -463,6 +464,11 @@ impl Panel for Clip {
             let text_left = thumb_r.right() + 12.0;
             // Au survol d'un texte ou d'une image, le détail laisse place à ce qu'on peut en faire.
             let words = entry.as_text().filter(|_| hovered_row);
+            let dated = words.and_then(|s| crate::plan::read(s, cx.clock));
+            let agenda = dated
+                .as_ref()
+                .map(|_| width(&p, "Ajouter à l'agenda", semi(12.0)) + 16.0)
+                .unwrap_or(0.0);
             let sub_s = if words.is_some() || show_pin {
                 String::new()
             } else {
@@ -471,7 +477,7 @@ impl Panel for Clip {
             let right_reserve = if numbers {
                 52.0
             } else if show_plain {
-                92.0 + NOTE
+                92.0 + NOTE + if agenda > 0.0 { agenda + 6.0 } else { 0.0 }
             } else if show_pin {
                 112.0
             } else if hovered_row {
@@ -632,6 +638,16 @@ impl Panel for Clip {
                     kept = Some(s.to_owned());
                     go = None;
                 }
+                if let Some(plan) = dated {
+                    let a = Rect::from_center_size(
+                        pos2(q.left() - 6.0 - agenda / 2.0, q_rect.center().y),
+                        vec2(agenda, 28.0),
+                    );
+                    if cx.chip(ui, a, "Ajouter à l'agenda", "clip-agenda") {
+                        planned = Some(plan);
+                        go = None;
+                    }
+                }
             }
         }
         if let Some(dead) = remove {
@@ -640,6 +656,15 @@ impl Panel for Clip {
         }
         if let Some(s) = kept {
             cx.s.act(Action::Note(s));
+            cx.go(Open::None);
+            return;
+        }
+        if let Some(p) = planned {
+            cx.apply(crate::query::Intent::Event {
+                title: p.title,
+                at: p.at,
+                end: p.end,
+            });
             cx.go(Open::None);
             return;
         }

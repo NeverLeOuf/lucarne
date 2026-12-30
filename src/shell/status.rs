@@ -92,7 +92,26 @@ impl Island for Status {
                     t.dim,
                 );
             } else {
-                let mid = if s.is_empty() { q.center().x } else { x + 15.0 };
+                // Au survol, le pourcentage revient à côté de l'icône, le temps du regard.
+                let shown = if resp.hovered() && s.is_empty() {
+                    match what {
+                        "son" if !cx.v.st.muted => format!("{:.0} %", cx.v.st.vol * 100.0),
+                        "batterie" => {
+                            cx.v.st
+                                .battery
+                                .map(|(b, _)| format!("{:.0} %", b * 100.0))
+                                .unwrap_or_default()
+                        }
+                        _ => String::new(),
+                    }
+                } else {
+                    s
+                };
+                let mid = if shown.is_empty() {
+                    q.center().x
+                } else {
+                    x + 15.0
+                };
                 text(
                     ui.painter(),
                     pos2(mid, q.center().y),
@@ -101,12 +120,12 @@ impl Island for Status {
                     icon(18.0),
                     c,
                 );
-                if !s.is_empty() {
+                if !shown.is_empty() {
                     text(
                         ui.painter(),
                         pos2(x + 28.0, q.center().y),
                         Align2::LEFT_CENTER,
-                        s,
+                        shown,
                         semi(12.0),
                         c,
                     );
@@ -153,9 +172,9 @@ fn zones(
 ) -> Vec<(&'static str, &'static str, String, String, f32)> {
     let s = &cx.v.st;
     let mut v = vec![];
-    // Sur une barre continue, chaque état est une icône à sa place, à distance égale : le volume se lit à son dessin, et son
-    // chiffre au survol.
+    // Au repos, le volume et la batterie sont des icônes : le chiffre se lit au survol. « Coupé » reste écrit.
     let calm = cx.v.cfg.strip() || cx.v.cfg.single();
+    let quiet = !calm;
     let one = |w: f32| if calm { 36.0 } else { w };
     // Le temps qu'il fait et l'effort du PC, d'abord : on les lit, on n'y touche presque jamais.
     if cx.v.cfg.single() {
@@ -236,6 +255,7 @@ fn zones(
         ))
     }
     if let Some((b, ch)) = s.battery {
+        let pct = format!("{:.0} %", b * 100.0);
         v.push((
             "batterie",
             if ch {
@@ -245,32 +265,29 @@ fn zones(
             } else {
                 ic::BATTERY_LOW
             },
-            format!("{:.0} %", b * 100.0),
+            if quiet { String::new() } else { pct.clone() },
             format!(
-                "{}\nClic : les contrôles",
+                "{} · {pct}\nClic : les contrôles",
                 if ch { "Batterie en charge" } else { "Batterie" }
             ),
             66.0,
         ))
     }
     {
+        let pct = format!("{:.0} %", s.vol * 100.0);
         v.push((
             "son",
             vol_icon(s.vol, s.muted),
-            if calm {
-                String::new()
-            } else if s.muted {
+            if s.muted {
                 "Coupé".into()
+            } else if calm || quiet {
+                String::new()
             } else {
-                format!("{:.0} %", s.vol * 100.0)
+                pct.clone()
             },
             format!(
                 "Son · {}\nClic : volume par application · Molette : régler",
-                if s.muted {
-                    "coupé".into()
-                } else {
-                    format!("{:.0} %", s.vol * 100.0)
-                }
+                if s.muted { "coupé".into() } else { pct }
             ),
             one(if s.muted { 74.0 } else { 68.0 }),
         ))

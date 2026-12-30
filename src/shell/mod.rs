@@ -5128,7 +5128,7 @@ mod essais {
         b.images(5, vec![]);
         assert_eq!(b.shell.v.skips(), (true, false));
     }
-    /// Un fichier fini reste dix secondes, se prend à la souris, et disparaît une fois lâché.
+    /// Un fichier fini reste une minute, se prend à la souris, et disparaît une fois lâché.
     #[test]
     fn telechargement_dans_la_main() {
         let mut b = Banc::au_calme();
@@ -5161,6 +5161,97 @@ mod essais {
         b.s.get().drag.mine = false;
         b.images(5, vec![egui::Event::PointerGone]);
         assert!(!b.shell.pieces.pill.alert(), "lâché");
+    }
+    /// Passé les dix secondes d'avant, le fichier attend encore. La lueur d'arrivée s'arrête, et le repos revient.
+    #[test]
+    fn fichier_qui_attend_et_lueur() {
+        let mut b = Banc::au_calme();
+        b.images(30, vec![]);
+        b.s.get().toast = None;
+        b.shell.pieces.pill.hush();
+        b.s.get().got = Some(Arc::new(crate::grab::Got::sample(&["/tmp/attend.pdf"])));
+        b.images(20, vec![]);
+        assert!(b.shell.pieces.pill.alert(), "le fichier est là");
+        std::thread::sleep(std::time::Duration::from_secs(11));
+        b.images(5, vec![]);
+        assert!(
+            b.shell.pieces.pill.alert(),
+            "encore là après les dix secondes d'avant"
+        );
+        b.images(30, vec![]);
+        let m = b.shell.seen(Slot::Pill).center();
+        for pressed in [true, false] {
+            b.images(
+                2,
+                vec![egui::Event::PointerButton {
+                    pos: m,
+                    button: PointerButton::Middle,
+                    pressed,
+                    modifiers: Modifiers::NONE,
+                }],
+            );
+        }
+        b.images(40, vec![egui::Event::PointerGone]);
+        assert!(!b.shell.pieces.pill.alert(), "rangé");
+        b.images(90, vec![]);
+        assert!(
+            b.next > 0.5,
+            "la lueur ne rappelle pas la barre : réveil dans {} s",
+            b.next
+        );
+    }
+    /// Une phrase datée dans les copies propose l'agenda au survol, et Annuler retire le rendez-vous.
+    #[test]
+    fn copie_vers_agenda() {
+        let mut b = Banc::au_calme();
+        b.s.get().clips = [ClipEntry::from("Déjeuner avec Paul demain à 12h17")].into();
+        b.shell.set_open(Open::Clip);
+        b.images(40, vec![]);
+        let row = b
+            .texts
+            .iter()
+            .find(|t| t.0.contains("Déjeuner"))
+            .map(|t| t.1)
+            .expect("la copie");
+        b.images(8, vec![egui::Event::PointerMoved(row)]);
+        assert!(
+            b.texts.iter().any(|t| t.0 == "En faire une note"),
+            "la note reste"
+        );
+        let at = b
+            .texts
+            .iter()
+            .find(|t| t.0 == "Ajouter à l'agenda")
+            .map(|t| t.1)
+            .expect("l'agenda au survol");
+        let n = b.s.get().store.events.len();
+        b.clic(at);
+        assert_eq!(b.s.get().store.events.len(), n + 1);
+        assert!(b.s.get().undoable());
+        assert!(b.s.undo() && b.s.get().store.events.len() == n);
+    }
+    /// Sur le style Lucarne, volume et batterie n'écrivent pas leur pourcentage au repos.
+    #[test]
+    fn chiffres_au_survol() {
+        let mut b = Banc::au_calme();
+        {
+            let mut d = b.s.get();
+            d.status.vol = 0.62;
+            d.status.muted = false;
+            d.status.battery = Some((0.75, false));
+        }
+        b.images(30, vec![egui::Event::PointerGone]);
+        assert!(
+            !b.texts.iter().any(|t| t.0 == "62 %" || t.0 == "75 %"),
+            "pas de pourcentage au repos"
+        );
+        let x = b.shell.pieces.status.x_of("batterie").expect("batterie");
+        let y = b.shell.seen(Slot::Status).center().y;
+        b.images(6, vec![egui::Event::PointerMoved(pos2(x, y))]);
+        assert!(
+            b.texts.iter().any(|t| t.0 == "75 %"),
+            "le pourcentage au survol"
+        );
     }
     /// La même touche mène au message, ramène, puis refait le trajet.
     #[test]

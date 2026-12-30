@@ -15,9 +15,12 @@ const LATE: f32 = 180.0;
 const NEWS: f32 = 8.0;
 /// Une phrase copiée peut devenir un rendez-vous : proposé ce temps-là, puis oublié.
 const PLAN: f32 = 10.0;
-/// Une copie faite deux fois, ou un fichier fini : le temps de s'en servir.
+/// Une copie faite deux fois : le temps de s'en servir.
 const TWICE: f32 = 10.0;
-const GRAB: f32 = 10.0;
+/// Un fichier fini reste une minute, le temps de changer de fenêtre.
+const GRAB: f32 = 60.0;
+/// Une seule lueur, puis plus rien.
+const GLOW: f32 = 0.32;
 const JOT: &str = "Garder en note";
 const COPY_IT: &str = "Copier";
 const NOTE_IT: &str = "Ajouter à l'agenda";
@@ -136,6 +139,9 @@ pub(super) struct Pill {
     held: bool,                  // il est au bout de la souris
     dated: Option<Instant>,      // la proposition de rendez-vous déjà traitée
     over: Option<Instant>,       // la dernière image où la souris était sur l'annonce
+    glow: Option<Instant>,       // la lueur d'arrivée, une fois
+    glow_seen: u64,              // le fichier dont la lueur a déjà été décidée
+    glow_shut: bool,             // plein écran, prise ou Focus : pas de lueur
 }
 impl Default for Pill {
     fn default() -> Self {
@@ -175,6 +181,9 @@ impl Default for Pill {
             held: false,
             dated: None,
             over: None,
+            glow: None,
+            glow_seen: 0,
+            glow_shut: false,
         }
     }
 }
@@ -282,6 +291,10 @@ impl Pill {
         }: Around,
     ) {
         self.osd = cfg!(target_os = "linux") && v.cfg.hide_taskbar;
+        self.glow_shut = blind || v.calm;
+        if self.glow_shut || pace().kind == Motion::Off {
+            self.glow = None;
+        }
         // Sous la souris, le temps d'une annonce ne passe pas : on finit de lire. Elle garde un instant une fois quittée.
         if let Some(t) = self.over {
             let (now, code) = (Instant::now(), v.notifs.first().is_some_and(|n| n.lasts()));
@@ -502,6 +515,13 @@ impl Pill {
             self.prev = Some(std::mem::replace(&mut self.mode, m));
             self.mix = 0.0;
         }
+        // Le fichier se montre : une lueur, sauf si l'écran est pris ou les animations coupées.
+        if let Mode::Got(g) = &self.mode
+            && self.glow_seen != g.n
+        {
+            self.glow_seen = g.n;
+            self.glow = (!self.glow_shut && pace().kind != Motion::Off).then(Instant::now);
+        }
         let dt = ctx.input(|i| i.stable_dt).min(0.05);
         if self.mix < 1.0 {
             self.mix = if pace().kind == Motion::Off {
@@ -703,12 +723,27 @@ impl Island for Pill {
                 self.got.1 = Some(Instant::now())
             }
         }
-        let lit = fade(
+        let mut lit = fade(
             ui.ctx(),
             id.with("lueur"),
             resp.hovered() && cx.open == Open::None,
             0.14,
         );
+        if let Some(t) = self.glow {
+            let e = t.elapsed().as_secs_f32();
+            if self.glow_shut || pace().kind == Motion::Off || e >= GLOW {
+                self.glow = None;
+            } else {
+                // Monte vite, s'éteint : une impulsion, pas une boucle.
+                let k = if e < 0.10 {
+                    e / 0.10
+                } else {
+                    (1.0 - (e - 0.10) / (GLOW - 0.10)).max(0.0)
+                };
+                lit = lit.max(k);
+                ui.ctx().request_repaint();
+            }
+        }
         if lit > 0.0 {
             let low = cx.low(Slot::Pill);
             gleam(
