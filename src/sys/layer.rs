@@ -791,7 +791,15 @@ impl Host {
         preferred: Option<WlOutput>,
         qh: &QueueHandle<Host>,
     ) {
+        let named = (!pin.on.is_empty())
+            .then(|| {
+                self.outputs.outputs().find(|o| {
+                    self.outputs.info(o).and_then(|i| i.name).as_deref() == Some(pin.on.as_str())
+                })
+            })
+            .flatten();
         let on = preferred
+            .or(named)
             .or_else(|| self.bars.get(self.lead()).and_then(|b| b.out.clone()))
             .or_else(|| self.outputs.outputs().next());
         let layer = self.layers.create_layer_surface(
@@ -803,7 +811,8 @@ impl Host {
         );
         layer.set_anchor(Anchor::TOP | Anchor::BOTTOM | Anchor::LEFT | Anchor::RIGHT);
         layer.set_size(0, 0);
-        layer.set_exclusive_zone(0);
+        // −1 : toute la dalle, comme la barre dépliée. À 0, l'encoche fixe décale l'image sous sa bande.
+        layer.set_exclusive_zone(-1);
         // Aucun focus au démarrage : le clavier n'est demandé qu'après un clic sur l'image.
         layer.set_keyboard_interactivity(KeyboardInteractivity::None);
         if let Ok(r) = Region::new(&self.compositor) {

@@ -786,7 +786,7 @@ impl Island for Pill {
                     if pin_hit && let Some(f) = g.image() {
                         self.got.1 = None;
                         if let Some(q) = self.got_pin {
-                            crate::pin::pin_here(cx.s, q, cx.v.cfg.zoom());
+                            crate::pin::pin_here(cx.s, q, cx.v.cfg.zoom(), cx.screen);
                         }
                         cx.s.act(Action::Pin(f.clone()));
                     } else {
@@ -1932,7 +1932,7 @@ fn cells(p: &Painter, cx: &Look, seen: &agents::Seen) -> Vec<(Cell, f32)> {
             ),
         );
     }
-    trim(&mut v, all);
+    trim(&mut v, wide);
     if v.is_empty() {
         v.push((Cell::Quiet, 72.0));
     }
@@ -2128,5 +2128,17 @@ mod serre {
             assert!(v.iter().map(|c| c.1).sum::<f32>() <= room as f32, "{room}");
             assert!(v.iter().any(|c| c.0 == Cell::Agent), "{room}");
         }
+        // Décompte + « Rejoindre » à côté de l'heure et de la musique : ça dépasse 440, « Rejoindre » resterait rogné.
+        let mut wide = vec![
+            (Cell::Clock, 121.0),
+            (Cell::Media, 78.0),
+            (Cell::Soon, 312.0),
+        ];
+        assert!(wide.iter().map(|c| c.1).sum::<f32>() > WIDE);
+        trim(&mut wide, WIDE);
+        assert!(
+            wide.iter().map(|c| c.1).sum::<f32>() <= WIDE,
+            "« Rejoindre » tient dans l'encoche"
+        );
     }
 }

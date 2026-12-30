@@ -943,6 +943,8 @@ pub struct Data {
     pub pins_rev: u64,
     /// D'où part la prochaine image épinglée, en points d'écran.
     pub pin_from: Option<[f32; 4]>,
+    /// Écran d'où l'on a épinglé.
+    pub pin_on: String,
     #[cfg_attr(not(windows), allow(dead_code))]
     pub update: crate::update::Update,
 }

@@ -28,6 +28,8 @@ pub struct Pin {
     pub image: Arc<ColorImage>,
     /// Bouton d'où l'image est partie, en points d'écran.
     pub from: Option<[f32; 4]>,
+    /// Écran d'où l'on a épinglé : l'image y naît, même si le pointeur a bougé depuis.
+    pub on: String,
 }
 
 impl PartialEq for Pin {
@@ -153,6 +155,7 @@ pub fn load(path: &Path) -> Result<Pin, String> {
         orig,
         image: Arc::new(img),
         from: None,
+        on: String::new(),
     })
 }
 
@@ -218,8 +221,10 @@ fn load_raster(path: &Path, name: &str) -> Result<([u32; 2], ColorImage), String
 }
 
 /// Retient d'où l'image va naître, avant d'envoyer l'ordre d'épingler.
-pub fn pin_here(s: &crate::state::S, r: Rect, zoom: f32) {
-    s.get().pin_from = Some(to_screen(r, zoom));
+pub fn pin_here(s: &crate::state::S, r: Rect, zoom: f32, on: &str) {
+    let mut d = s.get();
+    d.pin_from = Some(to_screen(r, zoom));
+    d.pin_on = on.to_owned();
 }
 
 /// Passe un rectangle de l'interface vers les points d'écran de l'image épinglée.
@@ -394,8 +399,8 @@ pub fn draw_pin(
     let img_resp = ui.interact(st.rect, id, Sense::click_and_drag());
     let close_r = close_rect(st.rect);
     let ptr = ui.input(|i| i.pointer.latest_pos());
-    let hovered =
-        img_resp.hovered() || img_resp.dragged() || ptr.is_some_and(|p| st.rect.contains(p));
+    let hovered = !flying
+        && (img_resp.hovered() || img_resp.dragged() || ptr.is_some_and(|p| st.rect.contains(p)));
     let close_resp = ui.interact(
         close_r,
         id.with("fermer"),
@@ -406,9 +411,10 @@ pub fn draw_pin(
         },
     );
 
-    let close = close_resp.clicked()
-        || img_resp.double_clicked()
-        || ui.input(|i| i.key_pressed(Key::Escape));
+    let close = !flying
+        && (close_resp.clicked()
+            || img_resp.double_clicked()
+            || ui.input(|i| i.key_pressed(Key::Escape)));
 
     if flying {
         // Pendant le trajet, l'image n'est pas encore à prendre.
@@ -550,6 +556,7 @@ mod tests {
             orig: [200, 150],
             image: Arc::new(ColorImage::filled([200, 150], Color32::WHITE)),
             from: None,
+            on: String::new(),
         }
     }
 
@@ -602,6 +609,66 @@ mod tests {
         assert!(mid.width() > start.width() && mid.width() < dest.width());
         let end = fly_rect(start, dest, 1.0);
         assert!((end.min - dest.min).length() < 0.5);
+    }
+
+    #[test]
+    fn vers_l_ecran_suit_le_zoom() {
+        let r = Rect::from_min_size(pos2(10.0, 20.0), vec2(40.0, 16.0));
+        let a = to_screen(r, 1.2);
+        #[cfg(not(windows))]
+        assert_eq!(a, [12.0, 24.0, 48.0, 19.2]);
+        #[cfg(windows)]
+        {
+            assert!((a[2] - 48.0).abs() < 0.01 && (a[3] - 19.2).abs() < 0.01);
+        }
+        let s = crate::state::Shared::demo();
+        pin_here(&s, r, 1.2, "HDMI-A-1");
+        let d = s.get();
+        assert_eq!(d.pin_from, Some(a));
+        assert_eq!(d.pin_on, "HDMI-A-1");
+    }
+
+    #[test]
+    fn trajet_sans_croix() {
+        let ctx = egui::Context::default();
+        crate::fonts::wear(&ctx);
+        let mut pin = sample(9);
+        pin.from = Some([900.0, 12.0, 72.0, 24.0]);
+        let mut st = PinState::new(0);
+        let mut tex = None;
+        let theme = Theme::from_seed(Seed::default(), true);
+        let draw = |st: &mut PinState, tex: &mut Option<TextureHandle>, t: f64| {
+            let raw = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1920.0, 1080.0))),
+                time: Some(t),
+                events: vec![egui::Event::PointerMoved(pos2(936.0, 24.0))],
+                ..Default::default()
+            };
+            let mut close = false;
+            let mut texts = Vec::new();
+            let mut out = ctx.run_ui(raw, |ui| {
+                close = draw_pin(ui, &pin, st, tex, &theme, false).close;
+            });
+            out.textures_delta.clear();
+            for p in &out.shapes {
+                if let egui::epaint::Shape::Text(t) = &p.shape {
+                    texts.push(t.galley.text().to_owned());
+                }
+            }
+            (close, texts)
+        };
+        let (close, texts) = draw(&mut st, &mut tex, 0.0);
+        assert!(!close, "le trajet ne ferme pas l'image");
+        assert!(
+            texts.iter().all(|t| t != ic::X),
+            "la croix attend que l'image soit posée : {texts:?}"
+        );
+        let _ = draw(&mut st, &mut tex, 0.05);
+        let (_, texts) = draw(&mut st, &mut tex, 0.08);
+        assert!(
+            texts.iter().all(|t| t != ic::X),
+            "toujours en vol : {texts:?}"
+        );
     }
 
     #[test]
