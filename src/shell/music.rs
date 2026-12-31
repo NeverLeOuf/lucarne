@@ -6,6 +6,9 @@ pub(super) struct Music {
     verse: Verse,
 }
 impl Panel for Music {
+    fn shut(&mut self) {
+        self.verse = Verse::default()
+    }
     fn size(&self, cx: &Look) -> Vec2 {
         if cx.v.media.is_some() {
             vec2(720.0, 430.0)
@@ -50,6 +53,8 @@ impl Panel for Music {
             .img
             .tint(&m.art)
             .map_or(t.fill, |c| pill::vivid(c, t.dark));
+        // La pochette teinte à peine le fond : l'ambiance, sans manger le contraste des paroles.
+        p.rect_filled(r, 0.0, hue.gamma_multiply(if t.dark { 0.10 } else { 0.06 }));
         let (back, on) = cx.v.skips();
         let (mut prev, mut next, mut play) = (
             pressed(ui, Key::ArrowLeft) && back,
@@ -234,7 +239,7 @@ impl Panel for Music {
             pos2(a.right() + 16.0, r.top() + 16.0),
             r.max - vec2(16.0, 16.0),
         );
-        rr(&p, b, R_CARD, t.surface.lerp_to_gamma(hue, 0.10));
+        rr(&p, b, R_CARD, t.surface.lerp_to_gamma(hue, 0.16));
         let ly = cx.v.lyrics.clone();
         if ly.is_empty() {
             let (one, two) = if !cx.v.cfg.lyrics {
@@ -322,19 +327,24 @@ fn big_play(ui: &mut Ui, at: Pos2, playing: bool, hue: Color32) -> bool {
     resp.clicked()
 }
 
-/// Les paroles : la ligne chantée en grand, les autres en retrait, chacune portée par son propre ressort.
+/// Les paroles : la ligne chantée en grand, les autres en retrait. Le bloc défile d'un seul élan.
 #[derive(Default)]
 struct Verse {
     song: usize,                 // les paroles suivies : d'autres repartent de zéro
     cut: (usize, f32, Vec<f32>), // où couper chaque ligne : calculé une fois par chanson et par largeur
-    at: Vec<Spring>,
     lit: Vec<Spring>,
     look: Option<(f32, f64)>, // décalage choisi à la molette, et jusqu'à quand
+    shift: f32,               // où le bloc est posé, pour repartir de là
 }
 /// La ligne chantée ; les autres sont la même, en plus petit : rien ne se recoupe quand l'une prend la place de l'autre.
 const BIG: f32 = 28.0;
+const LIFT: f32 = 1.05;
 const SMALL: f32 = 0.68;
 const GAP: f32 = 16.0;
+/// Passage d'une ligne à l'autre : assez long pour se suivre, assez court pour ne pas traîner.
+const SCROLL: f32 = 0.36;
+/// Blanc de la ligne chantée, sur le sombre seulement. En clair, le texte du thème reste le plus lisible.
+const SUNG: Color32 = Color32::from_rgb(0xf5, 0xf7, 0xfa);
 /// Le ressort a besoin d'un peu d'avance pour arriver avec la voix.
 const LEAD: f64 = 0.25;
 /// Après un coup de molette, les paroles reprennent le fil d'elles-mêmes.
@@ -420,9 +430,9 @@ impl Verse {
         let mut y = 0.0;
         for n in 0..lines.len() {
             tops.push(y);
-            y += high(n) * if n == i { 1.0 } else { SMALL } + GAP;
+            y += high(n) * if n == i { LIFT } else { SMALL } + GAP;
         }
-        let fresh = self.song != song || self.at.len() != ly.len();
+        let fresh = self.song != song || self.lit.len() != ly.len();
         if fresh {
             self.song = song;
             self.look = None;
@@ -431,7 +441,7 @@ impl Verse {
                 .collect();
         }
         // La ligne chantée se tient un peu au-dessus du milieu : on lit surtout ce qui vient.
-        let rest = r.height() * 0.40 - tops[i] - high(i) / 2.0;
+        let rest = r.height() * 0.40 - tops[i] - high(i) * LIFT / 2.0;
         let turn = if ui.rect_contains_pointer(r) {
             ui.input(|i| i.smooth_scroll_delta().y)
         } else {
@@ -447,27 +457,21 @@ impl Verse {
         }
         self.look = self.look.filter(|l| l.1 > now);
         let browse = self.look.is_some();
-        let shift = self.look.map_or(rest, |l| l.0);
-        if fresh {
-            self.at = tops.iter().map(|y| Spring::new(y + shift)).collect()
-        }
-        let (mut moving, mut hit) = (false, None);
+        let goal = self.look.map_or(rest, |l| l.0);
+        let jump = fresh || browse || (self.shift - goal).abs() > r.height();
+        let shift = if jump {
+            // Relecture, autre chanson, ou saut dans le morceau : on se pose, sans faire défiler tout le texte.
+            let id = ui.scope_id().with("paroles-defile");
+            ui.ctx()
+                .data_mut(|d| d.insert_temp(id, (Spring::new(goal), 0u64)));
+            goal
+        } else {
+            glide_px(ui.ctx(), ui.scope_id().with("paroles-defile"), goal, SCROLL)
+        };
+        self.shift = shift;
+        let ink = if t.dark { SUNG } else { t.text };
+        let (mut moving, mut hit) = ((shift - goal).abs() > 0.4, None);
         for n in 0..lines.len() {
-            let goal = tops[n] + shift;
-            let s = &mut self.at[n];
-            // Un grand saut dans le morceau : on arrive d'à côté, sans faire défiler toute la chanson.
-            if (s.x - goal).abs() > r.height() {
-                s.x = goal + (s.x - goal).signum() * 80.0;
-                s.v = 0.0
-            }
-            s.to = goal;
-            if browse {
-                (s.x, s.v) = (goal, 0.0)
-            } else {
-                // Les suivantes partent un rien après, comme entraînées par la première.
-                let after = n.saturating_sub(i).min(6) as f32;
-                s.step(dt, 13.0 - after, 1.0);
-            }
             let l = &mut self.lit[n];
             l.to = (Some(n) == sung) as u8 as f32;
             // Un ressort compte en pixels : à l'échelle de 0 à 1, il s'arrêterait trop tôt.
@@ -475,14 +479,15 @@ impl Verse {
             l.v *= 100.0;
             l.to *= 100.0;
             l.step(dt, 12.0, 1.0);
-            moving |= !(s.done() && l.done());
+            moving |= !l.done();
             l.x /= 100.0;
             l.v /= 100.0;
             l.to /= 100.0;
             let k = l.x.clamp(0.0, 1.0);
-            let size = SMALL + (1.0 - SMALL) * k;
+            let size = SMALL + (LIFT - SMALL) * k;
+            let y = tops[n] + shift;
             let q = Rect::from_min_size(
-                r.min + vec2(20.0, s.x),
+                r.min + vec2(20.0, y),
                 vec2(
                     lines[n].as_ref().map_or(56.0, |g| g.size().x) * size,
                     high(n) * size,
@@ -508,17 +513,17 @@ impl Verse {
                     hit = Some(ly[n].0)
                 }
             }
-            // Plus on s'éloigne de la ligne chantée, plus on s'efface.
-            let far = (n as f32 - i as f32).abs();
-            let back = if browse {
-                0.75
-            } else {
-                (0.68 - 0.07 * (far - 1.0).max(0.0)).max(0.38)
+            // Voisines lisibles, puis le reste s'efface : la profondeur vient de l'opacité, sans flou.
+            let far = match sung {
+                Some(s) => n.abs_diff(s),
+                None => n + 1,
             };
+            let back = if browse { 0.75 } else { depth(far) };
             let show = back + (1.0 - back) * k.max(over);
             if let Some(g) = &lines[n] {
-                let mut s = egui::epaint::TextShape::new(q.min, g.clone(), t.text);
-                if size < 0.999 {
+                let mut s =
+                    egui::epaint::TextShape::new(q.min, g.clone(), t.text.lerp_to_gamma(ink, k));
+                if (size - 1.0).abs() > 0.001 {
                     let at = q.min.to_vec2();
                     s.transform(egui::emath::TSTransform::new(at * (1.0 - size), size))
                 }
@@ -538,8 +543,7 @@ impl Verse {
                     p.circle_filled(
                         pos2(q.left() + 4.0 + d as f32 * 14.0, q.center().y),
                         3.0 + full,
-                        t.text
-                            .gamma_multiply(show * near.clamp(0.0, 1.0) * (0.4 + 0.6 * full)),
+                        ink.gamma_multiply(show * near.clamp(0.0, 1.0) * (0.4 + 0.6 * full)),
                     );
                 }
             }
@@ -550,6 +554,14 @@ impl Verse {
             ui.ctx().request_repaint_after_secs(0.2)
         }
         hit.inspect(|_| self.look = None)
+    }
+}
+/// Opacité d'une ligne selon sa distance à celle qui se chante.
+fn depth(far: usize) -> f32 {
+    match far {
+        0 => 1.0,
+        1 => 0.45,
+        _ => 0.22,
     }
 }
 /// « Masquer » au coin des paroles, sous la souris seulement. Plus rien ne part alors à LRCLIB.
@@ -580,4 +592,17 @@ fn hush_lyrics(ui: &Ui, b: Rect, cx: &Cx) -> bool {
         return true;
     }
     false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn profondeur_des_paroles() {
+        assert_eq!(depth(0), 1.0);
+        assert_eq!(depth(1), 0.45);
+        assert_eq!(depth(2), 0.22);
+        assert_eq!(depth(5), 0.22);
+    }
 }
