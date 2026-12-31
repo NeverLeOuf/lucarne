@@ -17,6 +17,8 @@ const NEWS: f32 = 8.0;
 const PLAN: f32 = 10.0;
 /// Une copie faite deux fois, ou un fichier fini : le temps de s'en servir.
 const TWICE: f32 = 10.0;
+/// « Garder en note » s'efface vite : l'encoche doit rester ouvrable.
+const JOT_HOLD: f32 = 4.0;
 const GRAB: f32 = 10.0;
 const JOT: &str = "Garder en note";
 const COPY_IT: &str = "Copier";
@@ -128,6 +130,7 @@ pub(super) struct Pill {
     got_due: Option<Instant>,    // il attend son tour
     got_pin: Option<Rect>,       // zone cliquable « Épingler » sur l'annonce d'une image
     got_thumb: Option<Rect>,     // la miniature : un clic l'épingle
+    act_hit: Option<Rect>,       // le mot d'action : le reste de l'encoche s'ouvre
     held: bool,                  // il est au bout de la souris
     dated: Option<Instant>,      // la proposition de rendez-vous déjà traitée
     over: Option<Instant>,       // la dernière image où la souris était sur l'annonce
@@ -166,6 +169,7 @@ impl Default for Pill {
             got_due: None,
             got_pin: None,
             got_thumb: None,
+            act_hit: None,
             held: false,
             dated: None,
             over: None,
@@ -296,7 +300,14 @@ impl Pill {
         let twice = v
             .twice
             .as_ref()
-            .filter(|t| fresh(Some(t.1), TWICE).is_some() && self.paired != Some(t.1))
+            .filter(|t| {
+                let hold = if matches!(t.0, Twice::Text(_)) {
+                    JOT_HOLD
+                } else {
+                    TWICE
+                };
+                fresh(Some(t.1), hold).is_some() && self.paired != Some(t.1)
+            })
             .filter(|t| !matches!(t.0, Twice::Link(..)))
             .map(|t| t.0.clone());
         let hall = blind;
@@ -596,7 +607,10 @@ impl Pill {
                 } else {
                     0.0
                 };
-                w(&g.name()).min(220.0) + w(todo(g)) + pin + 86.0
+                w(&g.name()).min(if g.files.len() > 1 { 280.0 } else { 220.0 })
+                    + w(todo(g))
+                    + pin
+                    + 86.0
             }
             Mode::Volume | Mode::Light => 220.0,
             Mode::Flash(_, s) => w(s) + 58.0,
@@ -654,6 +668,7 @@ impl Island for Pill {
         ui.set_opacity(base * e);
         self.got_pin = None;
         self.got_thumb = None;
+        self.act_hit = None;
         self.show(
             ui,
             band.translate(vec2(0.0, far * (1.0 - e))),
@@ -705,150 +720,175 @@ impl Island for Pill {
             )
         }
         if resp.clicked() {
-            match self.mode.clone() {
-                Mode::Notif => {
-                    if let Some(c) = cx.v.notifs.first().and_then(|n| n.code.clone()) {
-                        cx.s.act(Action::Secret(Hush::new(c)));
-                        cx.s.toast("Code copié");
-                    } else if let Some(m) = cx.v.notifs.first().and_then(|n| n.mail.clone()) {
-                        crate::codes::open(cx.s, &m)
-                    } else if cx.v.veil {
-                        cx.ask(Ask::Hub(hub::NOTIFS))
-                    } else if let Some(n) = cx.v.notifs.first() {
-                        cx.ask(Ask::Reply(Box::new(n.clone()), false))
-                    }
-                    self.notif_at = None;
-                }
-                Mode::Toast(_, true) => {
-                    cx.s.undo();
-                }
-                Mode::Done(_) => self.done = None,
-                Mode::Back(_) => {
-                    let goal = self.trip.say().map(|s| s.goal.clone());
-                    self.trip.done();
-                    match goal {
-                        Some(away::Goal::Agent(id)) => self.seen.go(&id, cx),
-                        Some(away::Goal::Agents) => cx.go(Open::Agents),
-                        Some(away::Goal::Notifs) => cx.ask(Ask::Hub(hub::NOTIFS)),
-                        _ => cx.ask(Ask::Hub(hub::DAY)),
-                    }
-                }
-                Mode::Twice(x) => {
-                    self.paired = cx.v.twice.as_ref().map(|t| t.1);
-                    match *x {
-                        Twice::Sum { copy, .. } => {
-                            cx.s.act(Action::Copy(copy));
-                            cx.s.toast("Résultat copié")
+            let on_act = resp.interact_pointer_pos().is_some_and(|pt| {
+                self.act_hit.is_some_and(|q| q.contains(pt))
+                    || self.got_pin.is_some_and(|q| q.contains(pt))
+                    || self.got_thumb.is_some_and(|q| q.contains(pt))
+            });
+            // Hors du mot d'action, l'encoche s'ouvre : une annonce ne la retient pas.
+            if !on_act
+                && matches!(
+                    self.mode,
+                    Mode::Toast(..) | Mode::Twice(_) | Mode::Got(_) | Mode::Plan(_) | Mode::Key(_)
+                )
+            {
+                self.dismiss(cx);
+                cx.ask(Ask::Hub(hub::DAY));
+            } else {
+                match self.mode.clone() {
+                    Mode::Notif => {
+                        if let Some(c) = cx.v.notifs.first().and_then(|n| n.code.clone()) {
+                            cx.s.act(Action::Secret(Hush::new(c)));
+                            cx.s.toast("Code copié");
+                        } else if let Some(m) = cx.v.notifs.first().and_then(|n| n.mail.clone()) {
+                            crate::codes::open(cx.s, &m)
+                        } else if cx.v.veil {
+                            cx.ask(Ask::Hub(hub::NOTIFS))
+                        } else if let Some(n) = cx.v.notifs.first() {
+                            cx.ask(Ask::Reply(Box::new(n.clone()), false))
                         }
-                        Twice::Text(s) => {
-                            let s = s.trim_end().replace("\r\n", "\n");
-                            let had = {
-                                let mut d = cx.s.get();
-                                let v = d.store.notes.as_deref().unwrap_or_default();
-                                let had = v.iter().any(|n| n.trim_end() == s);
-                                d.store.jot(&s);
-                                had
-                            };
-                            if had {
-                                cx.s.toast("Déjà dans tes notes")
-                            } else {
-                                cx.s.offer("Gardé dans tes notes", Back::Noted(s));
-                                cx.s.save_soon()
+                        self.notif_at = None;
+                    }
+                    Mode::Toast(_, true) => {
+                        cx.s.undo();
+                    }
+                    Mode::Done(_) => self.done = None,
+                    Mode::Back(_) => {
+                        let goal = self.trip.say().map(|s| s.goal.clone());
+                        self.trip.done();
+                        match goal {
+                            Some(away::Goal::Agent(id)) => self.seen.go(&id, cx),
+                            Some(away::Goal::Agents) => cx.go(Open::Agents),
+                            Some(away::Goal::Notifs) => cx.ask(Ask::Hub(hub::NOTIFS)),
+                            _ => cx.ask(Ask::Hub(hub::DAY)),
+                        }
+                    }
+                    Mode::Twice(x) => {
+                        self.paired = cx.v.twice.as_ref().map(|t| t.1);
+                        match *x {
+                            Twice::Sum { copy, .. } => {
+                                cx.s.act(Action::Copy(copy));
+                                cx.s.toast("Résultat copié")
                             }
+                            Twice::Text(s) => {
+                                let s = s.trim_end().replace("\r\n", "\n");
+                                let had = {
+                                    let mut d = cx.s.get();
+                                    let v = d.store.notes.as_deref().unwrap_or_default();
+                                    let had = v.iter().any(|n| n.trim_end() == s);
+                                    d.store.jot(&s);
+                                    had
+                                };
+                                if had {
+                                    cx.s.toast("Déjà dans tes notes")
+                                } else {
+                                    cx.s.offer("Gardé dans tes notes", Back::Noted(s));
+                                    cx.s.save_soon()
+                                }
+                            }
+                            Twice::Link(..) => {}
                         }
-                        Twice::Link(..) => {}
                     }
-                }
-                Mode::Got(g) if g.busy => {}
-                Mode::Got(g) => {
-                    let pin_hit = resp.interact_pointer_pos().is_some_and(|pt| {
-                        self.got_pin.is_some_and(|q| q.contains(pt))
-                            || self.got_thumb.is_some_and(|q| q.contains(pt))
-                    });
-                    let pin_now = g.pin && g.act == grab::Do::Edit;
-                    if pin_hit && let Some(f) = g.image() {
-                        self.got.1 = None;
-                        if pin_now {
-                            crate::shelf::put(cx.s, &mut cx.s.get(), g.files.clone(), None);
-                            cx.go(Open::Shelf)
-                        } else {
+                    Mode::Got(g) if g.busy => {}
+                    Mode::Got(g) => {
+                        let pin_hit = resp.interact_pointer_pos().is_some_and(|pt| {
+                            self.got_pin.is_some_and(|q| q.contains(pt))
+                                || self.got_thumb.is_some_and(|q| q.contains(pt))
+                        });
+                        let pin_now = g.pin && g.act == grab::Do::Edit;
+                        if pin_hit && let Some(f) = g.image() {
+                            self.got.1 = None;
+                            if pin_now {
+                                crate::shelf::put(cx.s, &mut cx.s.get(), g.files.clone(), None);
+                                cx.go(Open::Shelf)
+                            } else {
+                                if let Some(q) = self.got_pin.or(self.got_thumb) {
+                                    crate::pin::pin_here(
+                                        cx.s,
+                                        q,
+                                        crate::config::UI_SCALE,
+                                        cx.screen,
+                                    );
+                                }
+                                cx.s.act(Action::Pin(f.clone()));
+                            }
+                        } else if pin_now && let Some(f) = g.image() {
+                            self.got.1 = None;
                             if let Some(q) = self.got_pin.or(self.got_thumb) {
                                 crate::pin::pin_here(cx.s, q, crate::config::UI_SCALE, cx.screen);
                             }
                             cx.s.act(Action::Pin(f.clone()));
-                        }
-                    } else if pin_now && let Some(f) = g.image() {
-                        self.got.1 = None;
-                        if let Some(q) = self.got_pin.or(self.got_thumb) {
-                            crate::pin::pin_here(cx.s, q, crate::config::UI_SCALE, cx.screen);
-                        }
-                        cx.s.act(Action::Pin(f.clone()));
-                    } else {
-                        match (g.act, g.files.first()) {
-                            (grab::Do::Extract, _) => grab::extract(cx.s, &g),
-                            // La réserve montre l'image avec ce qu'on peut en faire : flouter, alléger, copier le texte.
-                            (grab::Do::Edit, _) => {
-                                self.got.1 = None;
-                                crate::shelf::put(cx.s, &mut cx.s.get(), g.files.clone(), None);
-                                cx.go(Open::Shelf)
+                        } else {
+                            match (g.act, g.files.first()) {
+                                (grab::Do::Extract, _) => grab::extract(cx.s, &g),
+                                // La réserve montre l'image avec ce qu'on peut en faire : flouter, alléger, copier le texte.
+                                (grab::Do::Edit, _) => {
+                                    self.got.1 = None;
+                                    crate::shelf::put(cx.s, &mut cx.s.get(), g.files.clone(), None);
+                                    cx.go(Open::Shelf)
+                                }
+                                (grab::Do::Show, _) if g.files.len() > 1 => {
+                                    self.got.1 = None;
+                                    cx.s.act(Action::CopyFiles(g.files.clone()));
+                                }
+                                (a, Some(f)) => {
+                                    self.got.1 = None;
+                                    cx.s.act(if a == grab::Do::Open {
+                                        Action::Open(f.clone())
+                                    } else {
+                                        Action::Reveal(f.clone())
+                                    })
+                                }
+                                _ => {}
                             }
-                            (a, Some(f)) => {
-                                self.got.1 = None;
-                                cx.s.act(if a == grab::Do::Open {
-                                    Action::Open(f.clone())
-                                } else {
-                                    Action::Reveal(f.clone())
-                                })
-                            }
-                            _ => {}
                         }
                     }
-                }
-                Mode::Plan(_) => {
-                    if let Some((m, at)) = cx.v.plan.clone() {
-                        self.dated = Some(at);
-                        match m {
-                            crate::meant::Meant::Agenda(p) => {
-                                cx.apply(crate::query::Intent::Event {
-                                    title: p.title,
-                                    at: p.at,
-                                    end: p.end,
-                                })
-                            }
-                            other => {
-                                if let Some(u) = other.url() {
-                                    cx.s.act(Action::Url(u))
+                    Mode::Plan(_) => {
+                        if let Some((m, at)) = cx.v.plan.clone() {
+                            self.dated = Some(at);
+                            match m {
+                                crate::meant::Meant::Agenda(p) => {
+                                    cx.apply(crate::query::Intent::Event {
+                                        title: p.title,
+                                        at: p.at,
+                                        end: p.end,
+                                    })
+                                }
+                                other => {
+                                    if let Some(u) = other.url() {
+                                        cx.s.act(Action::Url(u))
+                                    }
                                 }
                             }
                         }
                     }
-                }
-                Mode::Agent(n) => {
-                    self.news.1 = None;
-                    self.seen.go(&n.from, cx)
-                }
-                Mode::Key(_) => crate::vault::accept(cx.s),
-                _ => match self.cell {
-                    Some(Cell::Agent) => match self.seen.say(cx.v).and_then(|s| s.one) {
-                        Some(id) => self.seen.go(&id, cx),
-                        None => cx.go(Open::Agents),
-                    },
-                    Some(Cell::Soon) if cx.v.join_soon(cx.clock).is_some() => {
-                        if let Some((_, url)) = cx.v.join_soon(cx.clock) {
-                            cx.s.act(Action::Url(url.to_owned()))
+                    Mode::Agent(n) => {
+                        self.news.1 = None;
+                        self.seen.go(&n.from, cx)
+                    }
+                    Mode::Key(_) => crate::vault::accept(cx.s),
+                    _ => match self.cell {
+                        Some(Cell::Agent) => match self.seen.say(cx.v).and_then(|s| s.one) {
+                            Some(id) => self.seen.go(&id, cx),
+                            None => cx.go(Open::Agents),
+                        },
+                        Some(Cell::Soon) if cx.v.join_soon(cx.clock).is_some() => {
+                            if let Some((_, url)) = cx.v.join_soon(cx.clock) {
+                                cx.s.act(Action::Url(url.to_owned()))
+                            }
                         }
-                    }
-                    Some(Cell::Media) => cx.go(Open::Music),
-                    Some(Cell::Phone) => cx.go(Open::Phone),
-                    Some(Cell::Alert) => cx.ask(Ask::Hub(hub::CONTROLS)),
-                    Some(Cell::Timer) => cx.ask(Ask::Hub(hub::DAY)),
-                    Some(Cell::Mic) => {
-                        // Rien d'anticipé : « Micro coupé » ne s'écrit qu'une fois le micro vraiment coupé.
-                        cx.s.act(Action::MicMute)
-                    }
-                    Some(Cell::Controls | Cell::Live) => cx.ask(Ask::Hub(hub::CONTROLS)),
-                    _ => cx.ask(Ask::Hub(hub::DAY)),
-                },
+                        Some(Cell::Media) => cx.go(Open::Music),
+                        Some(Cell::Phone) => cx.go(Open::Phone),
+                        Some(Cell::Alert) => cx.ask(Ask::Hub(hub::CONTROLS)),
+                        Some(Cell::Timer) => cx.ask(Ask::Hub(hub::DAY)),
+                        Some(Cell::Mic) => {
+                            // Rien d'anticipé : « Micro coupé » ne s'écrit qu'une fois le micro vraiment coupé.
+                            cx.s.act(Action::MicMute)
+                        }
+                        Some(Cell::Controls | Cell::Live) => cx.ask(Ask::Hub(hub::CONTROLS)),
+                        _ => cx.ask(Ask::Hub(hub::DAY)),
+                    },
+                }
             }
         }
         // Gestes : molette pour le volume, glissement latéral pour changer de titre, clic du milieu pour la pause.
@@ -1021,6 +1061,7 @@ impl Pill {
                     semi(13.0),
                     t.accent,
                 );
+                self.act_hit = Some(aim(u));
                 text_clip(
                     &p,
                     pos2(tx, y),
@@ -1042,6 +1083,7 @@ impl Pill {
                     semi(13.0),
                     t.accent,
                 );
+                self.act_hit = Some(aim(b));
                 let at = width(&p, &detail, regular(12.0));
                 let shown = if cx.v.veil {
                     piece::HIDDEN
@@ -1076,6 +1118,7 @@ impl Pill {
                 ico(g, t.accent);
                 let at = pos2(r.right() - 16.0, y);
                 let b = text(&p, at, Align2::RIGHT_CENTER, act, semi(13.0), t.accent);
+                self.act_hit = Some(aim(b));
                 let (at, room) = (pos2(tx, y), b.left() - 16.0 - tx);
                 let c = Align2::LEFT_CENTER;
                 match &**x {
@@ -1121,6 +1164,9 @@ impl Pill {
                     semi(13.0),
                     if g.busy { t.dim } else { t.accent },
                 );
+                if !g.busy {
+                    self.act_hit = Some(aim(b));
+                }
                 let mut right_edge = b.left();
                 if !cx.v.veil && !g.busy && g.image().is_some() {
                     let chip = side(g);
@@ -1144,7 +1190,11 @@ impl Pill {
                     right_edge = pin_r.left();
                 }
                 let name = if cx.v.veil {
-                    "Un fichier est prêt".to_owned()
+                    if g.files.len() > 1 {
+                        format!("{} fichiers sont prêts", g.files.len())
+                    } else {
+                        "Un fichier est prêt".to_owned()
+                    }
                 } else {
                     g.name()
                 };
@@ -1283,6 +1333,7 @@ impl Pill {
                     semi(12.0),
                     t.accent,
                 );
+                self.act_hit = Some(aim(b));
                 text_clip(
                     &p,
                     pos2(tx, y),
@@ -1706,6 +1757,11 @@ fn line(s: &str) -> String {
         .take(60)
         .collect()
 }
+/// Le mot d'action reste une cible d'au moins 32 px, sans prendre toute l'encoche.
+fn aim(r: Rect) -> Rect {
+    let pad = ((32.0 - r.height()) / 2.0).max(4.0);
+    r.expand2(vec2(6.0, pad))
+}
 fn todo(g: &Got) -> &'static str {
     match g.act {
         _ if g.busy => "Extraction…",
@@ -1714,6 +1770,7 @@ fn todo(g: &Got) -> &'static str {
         grab::Do::Open if g.dir => "Ouvrir le dossier",
         grab::Do::Open => "Ouvrir",
         grab::Do::Edit => "Retoucher",
+        grab::Do::Show if g.files.len() > 1 => "Copier",
         grab::Do::Show => "Voir le dossier",
     }
 }

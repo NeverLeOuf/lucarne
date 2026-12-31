@@ -4812,6 +4812,13 @@ mod essais {
         }
     }
     /// Un clic au milieu de l'encoche.
+    fn mot(b: &Banc, s: &str) -> Pos2 {
+        b.texts
+            .iter()
+            .find(|t| t.0 == s)
+            .map(|t| t.1)
+            .unwrap_or_else(|| panic!("mot absent : {s}"))
+    }
     fn presse(b: &mut Banc, m: Pos2) {
         for pressed in [true, false] {
             b.image(vec![
@@ -4879,13 +4886,12 @@ mod essais {
         b.images(40, vec![]);
         assert!(b.shell.pieces.pill.alert(), "proposé");
         assert_eq!(b.s.get().store.events.len(), n, "rien sans un oui");
-        let m = b.shell.seen(Slot::Pill).center();
+        let m = mot(&b, "Ajouter à l'agenda");
         presse(&mut b, m);
         assert_eq!(b.s.get().store.events.len(), n + 1);
         assert!(b.s.get().undoable());
         assert!(b.s.undo() && b.s.get().store.events.len() == n);
         // Déjà noté : la même phrase ne demande plus rien.
-        presse(&mut b, m);
         b.s.copied("une phrase sans date".into());
         assert!(b.s.get().plan.is_none());
     }
@@ -4913,6 +4919,88 @@ mod essais {
         b.s.copied("bonjour".into());
         assert!(b.s.get().plan.is_none());
     }
+    /// Des chemins copiés passent dans la main : un lot se glisse d'un coup, le même lot ne revient pas.
+    #[test]
+    fn copier_des_chemins() {
+        let mut b = Banc::au_calme();
+        b.images(30, vec![]);
+        b.s.get().toast = None;
+        b.shell.pieces.pill.hush();
+        let dir = std::env::temp_dir().join(format!("lucarne-copie-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).ok();
+        let a = dir.join("annie.json");
+        let c = dir.join("gray.json");
+        std::fs::write(&a, "{}").ok();
+        std::fs::write(&c, "{}").ok();
+        b.s.copied(
+            format!(
+                "- [annie.json](file://{})\n- [gray.json](file://{})",
+                a.display(),
+                c.display()
+            )
+            .into(),
+        );
+        b.images(40, vec![]);
+        assert!(b.shell.pieces.pill.alert(), "le lot est dans la main");
+        assert!(
+            b.texts.iter().any(|t| t.0.contains("2 fichiers")),
+            "la pile se lit : {:?}",
+            b.texts.iter().map(|t| &t.0).collect::<Vec<_>>()
+        );
+        assert!(
+            b.texts.iter().any(|t| t.0 == "Copier"),
+            "le lot se copie pour être collé"
+        );
+        let m = b.shell.seen(Slot::Pill).center();
+        b.images(2, vec![egui::Event::PointerMoved(m)]);
+        b.image(vec![egui::Event::PointerButton {
+            pos: m,
+            button: PointerButton::Primary,
+            pressed: true,
+            modifiers: Modifiers::NONE,
+        }]);
+        b.images(3, vec![egui::Event::PointerMoved(m + vec2(0.0, 40.0))]);
+        assert_eq!(
+            std::mem::take(&mut b.s.get().drag.out),
+            [a.clone(), c.clone()]
+        );
+        b.images(
+            8,
+            vec![egui::Event::PointerButton {
+                pos: m + vec2(0.0, 40.0),
+                button: PointerButton::Primary,
+                pressed: false,
+                modifiers: Modifiers::NONE,
+            }],
+        );
+        let (tx, rx) = std::sync::mpsc::channel();
+        *b.s.tx.lock().unwrap() = Some(tx);
+        let copier = mot(&b, "Copier");
+        presse(&mut b, copier);
+        assert!(
+            rx.try_iter()
+                .any(|x| matches!(x, Action::CopyFiles(v) if v == [a.clone(), c.clone()])),
+            "Copier pose les vrais fichiers"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+    /// Pendant une annonce, un clic hors du mot d'action ouvre l'encoche.
+    #[test]
+    fn encoche_pendant_une_annonce() {
+        let mut b = Banc::au_calme();
+        b.images(30, vec![]);
+        b.s.get().toast = None;
+        b.shell.pieces.pill.hush();
+        b.s.get().got = Some(Arc::new(crate::grab::Got::sample(&["/tmp/a.pdf"])));
+        b.images(40, vec![]);
+        assert!(b.shell.pieces.pill.alert());
+        let pill = b.shell.seen(Slot::Pill);
+        presse(&mut b, pos2(pill.left() + 28.0, pill.center().y));
+        b.images(20, vec![]);
+        assert_eq!(b.shell.open, Open::Hub, "l'encoche s'ouvre");
+        assert!(b.s.get().got.is_some(), "le fichier reste dans la main");
+    }
     /// Copier deux fois : un texte se propose en note, un lien descend en QR code, et le même geste le remonte.
     #[test]
     fn copier_deux_fois() {
@@ -4933,7 +5021,7 @@ mod essais {
         assert!(b.shell.pieces.pill.alert());
         let notes = |b: &Banc| b.s.get().store.notes.clone().unwrap_or_default();
         assert!(notes(&b).is_empty(), "rien sans un clic");
-        let m = b.shell.seen(Slot::Pill).center();
+        let m = mot(&b, "Garder en note");
         presse(&mut b, m);
         assert_eq!(notes(&b), ["un texte"]);
         assert!(b.s.undo() && notes(&b).is_empty());
