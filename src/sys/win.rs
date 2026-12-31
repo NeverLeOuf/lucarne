@@ -1565,6 +1565,8 @@ fn clip_loop(s: &S) {
                 });
                 if shot {
                     crate::grab::captured(s, path);
+                } else {
+                    crate::grab::pictured_offer(s, path);
                 }
                 continue;
             } else if let Ok(t) = c.get_text()
@@ -2059,6 +2061,10 @@ pub fn paste(_: Duration) -> Option<String> {
     arboard::Clipboard::new()
         .and_then(|mut c| c.get_text())
         .ok()
+}
+/// Windows n'a pas de sélection primaire.
+pub fn primary(_: Duration) -> Option<String> {
+    None
 }
 /// Une copie que ni l'historique de Windows, ni son nuage, ni Lucarne ne retiennent.
 pub fn copy_secret(t: &str) -> Result<(), String> {

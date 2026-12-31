@@ -4994,6 +4994,22 @@ mod essais {
         );
         let _ = std::fs::remove_dir_all(&dir);
     }
+    /// Le × vide la main d'un clic.
+    #[test]
+    fn vider_la_main() {
+        let mut b = Banc::au_calme();
+        b.images(30, vec![]);
+        b.s.get().toast = None;
+        b.shell.pieces.pill.hush();
+        b.s.get().got = Some(Arc::new(crate::grab::Got::sample(&["/tmp/a.pdf"])));
+        b.images(40, vec![]);
+        assert!(b.shell.pieces.pill.alert());
+        let x = mot(&b, "×");
+        presse(&mut b, x);
+        b.images(20, vec![]);
+        assert!(b.s.get().got.is_none(), "la main est vide");
+        assert!(!b.shell.pieces.pill.alert());
+    }
     /// Pendant une annonce, un clic hors du mot d'action ouvre l'encoche.
     #[test]
     fn encoche_pendant_une_annonce() {

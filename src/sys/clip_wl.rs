@@ -136,8 +136,9 @@ macro_rules! protocol { ($m:ident, $v:literal, { $($u:tt)* }) => { mod $m {
                             drop(w);
                             let _ = c.flush();
                             let s = st.s.clone();
-                            // La marque de l'outil de capture de KDE. Une image copiée d'une page n'a rien à faire dans l'encoche.
+                            // La marque de l'outil de capture de KDE. Une image de page passe aussi dans la main.
                             let shot = m.iter().any(|m| m == "x-kde-force-image-copy");
+                            let page = matches!(ext_hint, "png" | "jpg" | "webp");
                             spawn("clip-img", move || {
                                 if let Some(b) = super::fetch(&s, r, PICTURE)
                                     && let Some((path, w, h)) = save_clip_image(&b, ext_hint)
@@ -145,6 +146,8 @@ macro_rules! protocol { ($m:ident, $v:literal, { $($u:tt)* }) => { mod $m {
                                     push_entry(&s, ClipEntry::Image { path: path.clone(), w, h });
                                     if shot {
                                         crate::grab::captured(&s, path)
+                                    } else if page {
+                                        crate::grab::pictured_offer(&s, path)
                                     }
                                 }
                             });

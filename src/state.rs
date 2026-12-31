@@ -982,6 +982,8 @@ pub struct Data {
     pub unveil: bool, // « Montrer quand même », jusqu'à la fin de ce partage
     pub picked_color: Option<(u8, u8, u8)>, // dernière couleur capturée via /couleur
     pub own_copy: Option<String>,
+    /// Texte surligné à la souris, lu à l'ouverture d'Alt+Espace.
+    pub picked: Option<String>,
     pub apps: Arc<Vec<App>>,
     pub index: Arc<Index>,
     pub index_at: Option<Instant>,

@@ -51,6 +51,7 @@ enum Do {
     Rates,         // redemande les cours du jour
     Read(PathBuf), // le texte d'une image, lu à part
     Code(String),  // un code du coffre, collé sans passer par l'historique
+    Note(String),  // le texte surligné, gardé en note
 }
 /// `key` désigne l'élément dans la mémoire des choix.
 #[derive(Clone)]
@@ -82,6 +83,7 @@ impl Item {
                     | Do::Try(_)
                     | Do::Rates
                     | Do::Code(_)
+                    | Do::Note(_)
                     | Do::Act(Action::Pace(_))
             )
     }
@@ -321,6 +323,9 @@ impl Search {
     /// Ce qui se passe maintenant, avant la première lettre. Au plus trois lignes, sans lire le disque.
     fn now(cx: &Look) -> Vec<Item> {
         let mut v = Vec::new();
+        if let Some(i) = Self::selection(cx) {
+            v.push(i);
+        }
         if let Some(who) = cx.v.st.mic_by.iter().find(|n| *n != "pipewire") {
             v.push(Item::new(
                 ic::MICROPHONE_SLASH,
@@ -401,6 +406,72 @@ impl Search {
             i.head = "Maintenant";
         }
         v
+    }
+    /// Texte surligné, s'il dit autre chose que la dernière copie.
+    fn selection(cx: &Look) -> Option<Item> {
+        let t = {
+            let d = cx.s.get();
+            let t = d.picked.as_deref()?.trim().to_owned();
+            if t.is_empty() || t.len() > 2000 {
+                return None;
+            }
+            let last = d.clips.front().and_then(|c| c.as_text()).unwrap_or("");
+            if t == last.trim() {
+                return None;
+            }
+            t
+        };
+        if let Some((n, from, to)) = query::money(&t) {
+            crate::services::rates(cx.s);
+            let r = cx.s.get().rates.clone();
+            return Some(match r.convert(n, from, to) {
+                Some(x) => Item::new(
+                    ic::CURRENCY_EUR,
+                    query::cash(x, to),
+                    query::cash(n, from),
+                    "Copier",
+                    Do::Intent(Intent::Value(query::cash(x, to))),
+                    0,
+                ),
+                None => Item::new(
+                    ic::CURRENCY_EUR,
+                    "Je cherche le cours du jour…",
+                    format!("{} en {to}", query::cash(n, from)),
+                    "",
+                    Do::Rates,
+                    0,
+                ),
+            });
+        }
+        if let Some(m) = crate::meant::read(&t, cx.clock) {
+            let (title, sub) = m.face(cx.clock);
+            let run = match &m {
+                crate::meant::Meant::Agenda(p) => Do::Intent(Intent::Event {
+                    title: p.title.clone(),
+                    at: p.at,
+                    end: p.end,
+                }),
+                other => Do::Act(Action::Url(other.url().unwrap_or_default())),
+            };
+            return Some(Item::new(m.glyph(), title, sub, m.act(), run, 0));
+        }
+        Some(Item::new(
+            ic::PENCIL_SIMPLE,
+            Self::short_pick(&t),
+            "Texte surligné",
+            "En faire une note",
+            Do::Note(t.to_owned()),
+            0,
+        ))
+    }
+    fn short_pick(t: &str) -> String {
+        let line = t.lines().next().unwrap_or(t).trim();
+        let n = line.chars().count();
+        if n <= 42 {
+            line.to_owned()
+        } else {
+            format!("{}…", line.chars().take(41).collect::<String>())
+        }
     }
     /// La page devant demande peut-être un code. Seulement quand on ouvre Alt+Espace, jamais dans l'encoche.
     fn page_codes(cx: &Look) -> Vec<Item> {
@@ -823,6 +894,20 @@ impl Panel for Search {
         let s = cx.s.clone();
         spawn("fichiers", move || peek(&s));
         crate::vault::open(cx.s, false);
+        if !cfg!(test) {
+            let s = cx.s.clone();
+            spawn("selection", move || {
+                let t = crate::sys::primary(Duration::from_millis(250));
+                s.update(|d| {
+                    if d.picked == t {
+                        false
+                    } else {
+                        d.picked = t;
+                        true
+                    }
+                });
+            });
+        }
     }
     /// Résultats, index emprunté et thread de recherche s'en vont.
     fn shut(&mut self) {
@@ -1520,7 +1605,8 @@ impl Search {
                     .iter()
                     .find(|w| w.active)
                     .map_or(0, |w| w.title.len())
-                ^ (d.status.pace.map_or(0, |p| p as usize + 1) << 12);
+                ^ (d.status.pace.map_or(0, |p| p as usize + 1) << 12)
+                ^ d.picked.as_ref().map_or(0, |t| t.len());
             (
                 d.index.clone(),
                 Arc::as_ptr(&d.known) as usize,
@@ -2366,6 +2452,17 @@ impl Search {
                 cx.go(Open::Shelf);
                 return;
             }
+            Do::Note(text) => {
+                let text = text.clone();
+                {
+                    let mut d = s.get();
+                    d.store.jot(&text);
+                }
+                s.act(Action::Save);
+                s.toast("Gardé dans tes notes");
+                cx.go(Open::None);
+                return;
+            }
             Do::Code(id) => {
                 let code = s
                     .get()
@@ -3117,6 +3214,41 @@ mod tests {
         b.open();
         assert_eq!(b.first(), "Image copiée");
         assert_eq!(b.sh.pieces.search.items[0].tag, "Épingler");
+    }
+    /// Alt+Espace lit le texte surligné, sans Ctrl+C.
+    #[test]
+    fn selection_surlignee() {
+        let mut b = Bench::new();
+        b.sh.s.get().picked = Some("50 USD".into());
+        b.sh.s.get().rates.per.insert("EUR".into(), 1.0);
+        b.sh.s.get().rates.per.insert("USD".into(), 1.07);
+        b.sh.s.get().rates.rev += 1;
+        b.open();
+        assert_eq!(b.sh.pieces.search.items[0].head, "Maintenant");
+        assert!(
+            b.first().contains("EUR") || b.first().contains("cours"),
+            "{}",
+            b.first()
+        );
+        b.sh.set_open(Open::None);
+        b.sh.s.get().picked = Some("jeudi 15h chez le dentiste".into());
+        b.open();
+        assert_eq!(b.sh.pieces.search.items[0].tag, "Ajouter à l'agenda");
+        b.sh.set_open(Open::None);
+        b.sh.s.get().picked = Some("12 rue de la Paix 75002 Paris".into());
+        b.open();
+        assert_eq!(b.sh.pieces.search.items[0].tag, "Itinéraire");
+        b.sh.set_open(Open::None);
+        b.sh.s.get().picked = Some("une phrase à garder".into());
+        b.open();
+        assert_eq!(b.sh.pieces.search.items[0].tag, "En faire une note");
+        b.sh.set_open(Open::None);
+        b.sh.s
+            .get()
+            .clips
+            .push_front(ClipEntry::Text("une phrase à garder".into()));
+        b.open();
+        assert_ne!(b.sh.pieces.search.items[0].tag, "En faire une note");
     }
     /// Le code ne surgit plus tout seul. Alt+Espace le montre si on le demande, ou si la page le demande.
     #[test]

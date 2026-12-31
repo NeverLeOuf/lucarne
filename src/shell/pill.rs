@@ -139,6 +139,7 @@ pub(super) struct Pill {
     got_due: Option<Instant>,    // il attend son tour
     got_pin: Option<Rect>,       // zone cliquable « Épingler » sur l'annonce d'une image
     got_thumb: Option<Rect>,     // la miniature : un clic l'épingle
+    got_drop: Option<Rect>,      // × : vider la main
     act_hit: Option<Rect>,       // le mot d'action : le reste de l'encoche s'ouvre
     held: bool,                  // il est au bout de la souris
     dated: Option<Instant>,      // la proposition de rendez-vous déjà traitée
@@ -179,6 +180,7 @@ impl Default for Pill {
             got_due: None,
             got_pin: None,
             got_thumb: None,
+            got_drop: None,
             act_hit: None,
             held: false,
             dated: None,
@@ -642,6 +644,7 @@ impl Pill {
                 w(&g.name()).min(if g.files.len() > 1 { 280.0 } else { 220.0 })
                     + w(todo(g))
                     + pin
+                    + 32.0
                     + 86.0
             }
             Mode::Volume | Mode::Light => 220.0,
@@ -689,6 +692,7 @@ impl Island for Pill {
         ui.set_opacity(base * e);
         self.got_pin = None;
         self.got_thumb = None;
+        self.got_drop = None;
         self.act_hit = None;
         self.show(
             ui,
@@ -745,6 +749,7 @@ impl Island for Pill {
                 self.act_hit.is_some_and(|q| q.contains(pt))
                     || self.got_pin.is_some_and(|q| q.contains(pt))
                     || self.got_thumb.is_some_and(|q| q.contains(pt))
+                    || self.got_drop.is_some_and(|q| q.contains(pt))
             });
             // Hors du mot d'action, l'encoche s'ouvre : une annonce ne la retient pas.
             if !on_act
@@ -812,17 +817,39 @@ impl Island for Pill {
                     }
                     Mode::Got(g) if g.busy => {}
                     Mode::Got(g) => {
-                        let pin_hit = resp.interact_pointer_pos().is_some_and(|pt| {
-                            self.got_pin.is_some_and(|q| q.contains(pt))
-                                || self.got_thumb.is_some_and(|q| q.contains(pt))
-                        });
-                        let pin_now = g.pin && g.act == grab::Do::Edit;
-                        if pin_hit && let Some(f) = g.image() {
+                        let drop_hit = resp
+                            .interact_pointer_pos()
+                            .is_some_and(|pt| self.got_drop.is_some_and(|q| q.contains(pt)));
+                        if drop_hit {
                             self.got.1 = None;
-                            if pin_now {
-                                crate::shelf::put(cx.s, &mut cx.s.get(), g.files.clone(), None);
-                                cx.go(Open::Shelf)
-                            } else {
+                            cx.s.update(|d| {
+                                d.got = None;
+                                true
+                            });
+                        } else {
+                            let pin_hit = resp.interact_pointer_pos().is_some_and(|pt| {
+                                self.got_pin.is_some_and(|q| q.contains(pt))
+                                    || self.got_thumb.is_some_and(|q| q.contains(pt))
+                            });
+                            let pin_now = g.pin && g.act == grab::Do::Edit;
+                            if pin_hit && let Some(f) = g.image() {
+                                self.got.1 = None;
+                                if pin_now {
+                                    crate::shelf::put(cx.s, &mut cx.s.get(), g.files.clone(), None);
+                                    cx.go(Open::Shelf)
+                                } else {
+                                    if let Some(q) = self.got_pin.or(self.got_thumb) {
+                                        crate::pin::pin_here(
+                                            cx.s,
+                                            q,
+                                            crate::config::UI_SCALE,
+                                            cx.screen,
+                                        );
+                                    }
+                                    cx.s.act(Action::Pin(f.clone()));
+                                }
+                            } else if pin_now && let Some(f) = g.image() {
+                                self.got.1 = None;
                                 if let Some(q) = self.got_pin.or(self.got_thumb) {
                                     crate::pin::pin_here(
                                         cx.s,
@@ -832,35 +859,34 @@ impl Island for Pill {
                                     );
                                 }
                                 cx.s.act(Action::Pin(f.clone()));
-                            }
-                        } else if pin_now && let Some(f) = g.image() {
-                            self.got.1 = None;
-                            if let Some(q) = self.got_pin.or(self.got_thumb) {
-                                crate::pin::pin_here(cx.s, q, crate::config::UI_SCALE, cx.screen);
-                            }
-                            cx.s.act(Action::Pin(f.clone()));
-                        } else {
-                            match (g.act, g.files.first()) {
-                                (grab::Do::Extract, _) => grab::extract(cx.s, &g),
-                                // La réserve montre l'image avec ce qu'on peut en faire : flouter, alléger, copier le texte.
-                                (grab::Do::Edit, _) => {
-                                    self.got.1 = None;
-                                    crate::shelf::put(cx.s, &mut cx.s.get(), g.files.clone(), None);
-                                    cx.go(Open::Shelf)
+                            } else {
+                                match (g.act, g.files.first()) {
+                                    (grab::Do::Extract, _) => grab::extract(cx.s, &g),
+                                    // La réserve montre l'image avec ce qu'on peut en faire : flouter, alléger, copier le texte.
+                                    (grab::Do::Edit, _) => {
+                                        self.got.1 = None;
+                                        crate::shelf::put(
+                                            cx.s,
+                                            &mut cx.s.get(),
+                                            g.files.clone(),
+                                            None,
+                                        );
+                                        cx.go(Open::Shelf)
+                                    }
+                                    (grab::Do::Show, _) if g.files.len() > 1 => {
+                                        self.got.1 = None;
+                                        cx.s.act(Action::CopyFiles(g.files.clone()));
+                                    }
+                                    (a, Some(f)) => {
+                                        self.got.1 = None;
+                                        cx.s.act(if a == grab::Do::Open {
+                                            Action::Open(f.clone())
+                                        } else {
+                                            Action::Reveal(f.clone())
+                                        })
+                                    }
+                                    _ => {}
                                 }
-                                (grab::Do::Show, _) if g.files.len() > 1 => {
-                                    self.got.1 = None;
-                                    cx.s.act(Action::CopyFiles(g.files.clone()));
-                                }
-                                (a, Some(f)) => {
-                                    self.got.1 = None;
-                                    cx.s.act(if a == grab::Do::Open {
-                                        Action::Open(f.clone())
-                                    } else {
-                                        Action::Reveal(f.clone())
-                                    })
-                                }
-                                _ => {}
                             }
                         }
                     }
@@ -1209,6 +1235,24 @@ impl Pill {
                     );
                     self.got_pin = Some(pin_r);
                     right_edge = pin_r.left();
+                }
+                if !g.busy {
+                    let drop_r =
+                        Rect::from_center_size(pos2(right_edge - 20.0, y), vec2(32.0, 32.0));
+                    let over = ui
+                        .input(|i| i.pointer.hover_pos())
+                        .is_some_and(|m| drop_r.contains(m));
+                    let h = fade(ui.ctx(), ui.scope_id().with("got-drop"), over, 0.12);
+                    text(
+                        &p,
+                        drop_r.center(),
+                        Align2::CENTER_CENTER,
+                        "×",
+                        semi(13.0),
+                        t.dim.lerp_to_gamma(t.text, h),
+                    );
+                    self.got_drop = Some(drop_r);
+                    right_edge = drop_r.left();
                 }
                 let name = if cx.v.veil {
                     if g.files.len() > 1 {
