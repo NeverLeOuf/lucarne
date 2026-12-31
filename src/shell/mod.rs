@@ -6876,6 +6876,27 @@ mod essais {
         assert!(b.s.get().pin_from.is_some(), "l'image naît du bouton");
         b.s.get().pin_from = None;
 
+        // Capture pendant Krita : Épingler passe devant, Retoucher reste à côté.
+        let shot_path = std::path::PathBuf::from("/tmp/Screenshot_lucarne.png");
+        let mut shot = crate::grab::Got::sample(&["/tmp/Screenshot_lucarne.png"]);
+        shot.n = 2;
+        shot.pin = true;
+        b.s.get().got = Some(Arc::new(shot));
+        b.images(20, vec![]);
+        assert!(
+            b.texts.iter().any(|t| t.0 == "Épingler") && b.texts.iter().any(|t| t.0 == "Retoucher"),
+            "Épingler devant, Retoucher à côté"
+        );
+        let at = b
+            .texts
+            .iter()
+            .find(|t| t.0 == "Épingler")
+            .map(|t| t.1)
+            .expect("Épingler en premier");
+        b.clic(at);
+        assert_eq!(pinned().as_slice(), std::slice::from_ref(&shot_path));
+        b.s.get().pin_from = None;
+
         // 2. Étagère de l'encoche.
         crate::shelf::put(&b.s, &mut b.s.get(), vec![img.clone()], None);
         b.shell.set_open(Open::Shelf);

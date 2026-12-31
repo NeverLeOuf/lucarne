@@ -46,6 +46,7 @@ enum Do {
     Way(&'static str, usize), // un réglage de la barre, et une de ses valeurs
     Try(&'static launch::Skill),
     StopTimer,
+    Shelf(PathBuf), // la dernière capture, à retoucher
     PickColor,
     Rates,         // redemande les cours du jour
     Read(PathBuf), // le texte d'une image, lu à part
@@ -491,6 +492,31 @@ impl Search {
             v.insert(1, it);
         }
     }
+    /// La phrase courte reste en tête, sans une seconde ligne qui dit la même chose.
+    fn prefer_plain(q: &str, v: &mut Vec<Item>) {
+        if launch::plain(q).is_none() {
+            return;
+        }
+        if let Some(i) = v
+            .iter()
+            .position(|it| it.key.as_deref().is_some_and(|k| k.starts_with("say:")))
+            .filter(|i| *i > 0)
+        {
+            let it = v.remove(i);
+            v.insert(0, it);
+        }
+        if let Some(title) = v.first().map(|i| i.title.clone()) {
+            let mut first = true;
+            v.retain(|it| {
+                if it.title != title {
+                    return true;
+                }
+                let keep = first;
+                first = false;
+                keep
+            });
+        }
+    }
     /// La ligne d'état reste en tête, même après qu'on a déjà choisi un profil.
     fn prefer_energy(q: &str, v: &mut Vec<Item>) {
         if !Self::asks_energy(q) {
@@ -508,6 +534,84 @@ impl Search {
     fn asks_energy(q: &str) -> bool {
         let f = index::fold(q.trim());
         f.len() >= 4 && ("energie".starts_with(&f) || "alimentation".starts_with(&f))
+    }
+    /// Phrase courte : Entrée lance l'action déjà connue, sans mot-clé imposé.
+    fn plain_rows(cx: &Look, q: &str) -> Vec<Item> {
+        let Some(p) = launch::plain(q) else {
+            return vec![];
+        };
+        let row = |glyph, title: &str, sub: &str, tag: &'static str, run, key: &str| {
+            Item::new(glyph, title, sub, tag, run, 13_000).key(key)
+        };
+        match p {
+            launch::Plain::Mic => vec![row(
+                ic::MICROPHONE_SLASH,
+                "Couper le micro",
+                "",
+                "Couper",
+                Do::Act(Action::MicMute),
+                "say:micro",
+            )],
+            launch::Plain::Perf if cfg!(target_os = "linux") => vec![row(
+                ic::GAUGE,
+                "Performance",
+                "Mode jeu",
+                "Changer",
+                Do::Act(Action::Pace(crate::state::Pace::Perf)),
+                "say:perf",
+            )],
+            launch::Plain::Perf => vec![],
+            launch::Plain::Shot => {
+                if let Some(g) =
+                    cx.v.got
+                        .as_ref()
+                        .filter(|g| g.held() && g.act == crate::grab::Do::Edit)
+                    && let Some(f) = g.files.first()
+                {
+                    vec![row(
+                        ic::CAMERA,
+                        "Dernière capture",
+                        "Dans ta main",
+                        "Retoucher",
+                        Do::Shelf(f.clone()),
+                        "say:capture",
+                    )]
+                } else {
+                    vec![row(
+                        ic::CAMERA,
+                        "Capture d'écran",
+                        "",
+                        "Capturer",
+                        Do::Act(Action::Screenshot),
+                        "say:capture",
+                    )]
+                }
+            }
+            launch::Plain::Remind(rest) => {
+                let now = cx.clock;
+                match query::parse(&rest, now) {
+                    Some(Intent::Event { title, at, end }) => {
+                        let when = crate::agendas::when(at, end, now);
+                        vec![row(
+                            ic::CALENDAR_PLUS,
+                            &title.clone(),
+                            &when,
+                            "Ajouter",
+                            Do::Intent(Intent::Event { title, at, end }),
+                            "say:rappel",
+                        )]
+                    }
+                    _ => vec![row(
+                        ic::CHECK_CIRCLE,
+                        &rest.clone(),
+                        "Nouvelle tâche",
+                        "Ajouter",
+                        Do::Intent(Intent::Todo(rest)),
+                        "say:rappel",
+                    )],
+                }
+            }
+        }
     }
     /// « alimentation » ou « énergie » : le profil en cours, et de quoi en changer.
     fn energy_rows(cx: &Look, q: &str) -> Vec<Item> {
@@ -1649,6 +1753,7 @@ impl Search {
             v.sort_by_key(|i| std::cmp::Reverse(i.score));
             Self::prefer_app(&q, &mut v, cx);
             Self::prefer_energy(&q, &mut v);
+            Self::prefer_plain(&q, &mut v);
             v.truncate(80);
             if all {
                 // Chercher sur le web reste sur la première page.
@@ -1676,6 +1781,7 @@ impl Search {
         };
         v.extend(Self::asked_codes(cx, q));
         v.extend(Self::energy_rows(cx, q));
+        v.extend(Self::plain_rows(cx, q));
         let ask = launch::ask(q);
         if ask.is_none()
             && let Some((n, from, to)) = query::money(q)
@@ -2224,6 +2330,18 @@ impl Search {
                 self.last = None;
                 return;
             }
+            Do::Act(Action::Pace(p))
+                if self
+                    .items
+                    .get(self.pick.sel as usize)
+                    .and_then(|i| i.key.as_deref())
+                    == Some("say:perf") =>
+            {
+                let p = *p;
+                s.act(Action::Pace(p));
+                cx.go(Open::None);
+                return;
+            }
             // Le profil change sous les yeux : la liste reste, pour enchaîner ou revenir.
             Do::Act(Action::Pace(p)) => {
                 let p = *p;
@@ -2240,6 +2358,12 @@ impl Search {
                 s.act(Action::Save);
                 s.toast("Minuteur arrêté");
                 cx.go(Open::None);
+                return;
+            }
+            Do::Shelf(p) => {
+                let p = p.clone();
+                crate::shelf::put(&s, &mut s.get(), vec![p], None);
+                cx.go(Open::Shelf);
                 return;
             }
             Do::Code(id) => {
@@ -3142,6 +3266,43 @@ mod tests {
         b.open();
         b.write("alimentation.pdf");
         assert_ne!(b.first(), "Énergie : Équilibré");
+    }
+    /// Une phrase courte lance l'action déjà là, et Entrée rend le clavier.
+    #[test]
+    fn phrases_a_la_demande() {
+        let mut b = Bench::new();
+        b.open();
+        b.write("coupe le micro");
+        assert_eq!(b.first(), "Couper le micro");
+        assert_eq!(
+            b.sh.pieces
+                .search
+                .items
+                .iter()
+                .filter(|i| i.title == "Couper le micro")
+                .count(),
+            1,
+            "une seule ligne pour le micro"
+        );
+        b.enter();
+        assert_eq!(b.asked(), [r#"MicMute"#]);
+        b.open();
+        b.write("mode jeu");
+        if cfg!(target_os = "linux") {
+            assert_eq!(b.first(), "Performance");
+        } else {
+            assert_ne!(b.first(), "Performance");
+        }
+        b.open();
+        b.write("rappelle-moi dentiste mardi 14h");
+        assert!(
+            b.first().to_lowercase().contains("dentiste"),
+            "{}",
+            b.first()
+        );
+        b.open();
+        b.write("discord");
+        assert_ne!(b.first(), "Couper le micro");
     }
     /// Entrée colle dans la fenêtre d'où l'on vient ; sans elle, le résultat reste copié.
     #[test]

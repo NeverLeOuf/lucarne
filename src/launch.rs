@@ -354,6 +354,35 @@ pub fn skills() -> impl Iterator<Item = &'static Skill> {
         .iter()
         .filter(|s| cfg!(target_os = "linux") || !s.linux)
 }
+/// Une phrase courte, sans mot-clé imposé, vers une action déjà là.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Plain {
+    Mic,
+    Perf,
+    Shot,
+    Remind(String),
+}
+pub fn plain(q: &str) -> Option<Plain> {
+    let f = fold(q.trim());
+    match f.as_str() {
+        "coupe le micro" | "couper le micro" | "coupe micro" | "mute le micro" => Some(Plain::Mic),
+        "perf" | "performance" | "mode jeu" | "mode performance" => Some(Plain::Perf),
+        "derniere capture" | "la derniere capture" => Some(Plain::Shot),
+        _ => {
+            let rest = [
+                "rappelle-moi de ",
+                "rappelle moi de ",
+                "rappelle-moi ",
+                "rappelle moi ",
+            ]
+            .iter()
+            .find_map(|p| f.strip_prefix(p))
+            .map(str::trim)
+            .filter(|s| !s.is_empty())?;
+            Some(Plain::Remind(rest.into()))
+        }
+    }
+}
 /// Correspondance d'une commande : son nom, sinon un de ses autres mots.
 pub fn command(name: &str, more: &str, q: &str) -> Option<i32> {
     fuzzy(name, q).or_else(|| {
@@ -390,6 +419,19 @@ mod tests {
         assert_eq!(ask("volume 40 %"), Some(Ask::Volume(0.4)));
         assert_eq!(ask("Luminosité 60"), Some(Ask::Light(0.6)));
         assert_eq!(ask("> ls -l"), Some(Ask::Shell("ls -l".into())));
+    }
+    #[test]
+    fn phrases_courtes() {
+        assert_eq!(plain("coupe le micro"), Some(Plain::Mic));
+        assert_eq!(plain("Perf"), Some(Plain::Perf));
+        assert_eq!(plain("mode jeu"), Some(Plain::Perf));
+        assert_eq!(plain("dernière capture"), Some(Plain::Shot));
+        assert_eq!(
+            plain("rappelle-moi dentiste mardi 14h"),
+            Some(Plain::Remind("dentiste mardi 14h".into()))
+        );
+        assert_eq!(plain("discord"), None);
+        assert_eq!(plain("rappelle-moi"), None);
     }
     #[test]
     fn adresses() {
