@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Service
+X-KDE-ServiceTypes=KonqPopupMenu/Plugin
+MimeType=application/octet-stream;inode/directory;image/*;text/*;audio/*;video/*;application/zip;application/x-7z-compressed;application/x-tar;application/pdf;
+Actions=LucarneMain;
+X-KDE-Priority=TopLevel
+X-KDE-StartupNotify=false
+
+[Desktop Action LucarneMain]
+Name=Dans ta main
+Name[fr]=Dans ta main
+Icon=lucarne
+Exec=lucarne shelf %F

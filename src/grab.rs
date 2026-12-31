@@ -62,6 +62,23 @@ fn turn() -> u64 {
     static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
     N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
 }
+/// Un fichier venu de Dolphin ou de la ligne de commande : l'encoche le propose comme un téléchargement.
+pub fn offer(s: &S, files: Vec<PathBuf>) {
+    if files.is_empty() {
+        return;
+    }
+    s.update(|d| {
+        d.got = Some(Arc::new(Got {
+            n: turn(),
+            act: best(&files),
+            dir: false,
+            busy: false,
+            at: Instant::now(),
+            files,
+        }));
+        true
+    });
+}
 /// Des arrivées rapprochées se prennent d'un seul geste.
 const TOGETHER: Duration = Duration::from_secs(10);
 
@@ -87,7 +104,7 @@ fn partial(name: &str) -> bool {
     .any(|e| n.ends_with(e))
         || [".com.", ".org."].iter().any(|h| n.starts_with(h))
 }
-fn archive(p: &Path) -> bool {
+pub fn archive(p: &Path) -> bool {
     let n = low(p);
     [
         ".zip", ".7z", ".rar", ".tar", ".tgz", ".tbz2", ".txz", ".tzst", ".tar.gz", ".tar.bz2",

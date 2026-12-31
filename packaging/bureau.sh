@@ -11,6 +11,7 @@ avant="$data/lucarne/bureau-avant"
 police_dir="$data/fonts/lucarne"
 schema_dir="$data/color-schemes"
 fonte="$cfg/fontconfig/conf.d"
+menus="$data/kio/servicemenus"
 
 besoin() {
   command -v "$1" >/dev/null 2>&1 || {
@@ -55,6 +56,7 @@ sauver() {
   garder "$cfg/kcminputrc" kcminputrc
   garder "$fonte/99-lucarne-inter.conf" font-inter.conf
   garder "$schema_dir/Encre.colors" Encre.colors
+  garder "$menus/lucarne-main.desktop" lucarne-main.desktop
   if [ -d "$police_dir" ]; then
     cp -a "$police_dir" "$avant/fonts-lucarne"
   else
@@ -122,6 +124,8 @@ appliquer() {
   install -m644 "$ici/../assets/Inter-LICENSE.txt" "$police_dir/Inter-LICENSE.txt"
   install -m644 "$ici/bureau/99-lucarne-inter.conf" "$fonte/99-lucarne-inter.conf"
   install -m644 "$ici/bureau/Encre.colors" "$schema_dir/Encre.colors"
+  mkdir -p "$menus"
+  install -m755 "$ici/bureau/lucarne-main.desktop" "$menus/lucarne-main.desktop"
   command -v fc-cache >/dev/null && fc-cache -f "$police_dir" >/dev/null
 
   # Breeze sombre d'abord : décorations, thème Plasma, icônes. Puis Encre par-dessus.
@@ -185,6 +189,7 @@ revenir() {
   rendre "$cfg/kcminputrc" kcminputrc
   rendre "$fonte/99-lucarne-inter.conf" font-inter.conf
   rendre "$schema_dir/Encre.colors" Encre.colors
+  rendre "$menus/lucarne-main.desktop" lucarne-main.desktop
   if [ -d "$avant/fonts-lucarne" ]; then
     rm -rf "$police_dir"
     cp -a "$avant/fonts-lucarne" "$police_dir"

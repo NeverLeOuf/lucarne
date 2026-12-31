@@ -518,31 +518,50 @@ impl Shelf {
                 && desk::previewable(f)
                 && !f.extension().is_some_and(|e| e == "svg" || e == "ico");
             let pin = x.files.len() == 1 && desk::pinnable(f);
+            let zip = x.files.len() == 1 && crate::grab::archive(f);
             let copy = if alone { "Copier l'image" } else { "Copier" };
-            let mut names = vec![copy];
+            let mut names = Vec::new();
+            if zip {
+                names.push("Extraire");
+            }
+            names.push(copy);
             if pin {
                 names.push("Épingler");
             }
             names.extend(["Ouvrir", "Montrer"]);
-            match acts(ui, row(y), &names, false, cx) {
-                Some(0) if alone => {
+            let hit = acts(ui, row(y), &names, false, cx).and_then(|i| names.get(i).copied());
+            match hit {
+                Some("Extraire") => {
+                    let g = cx.v.got.clone().filter(|g| g.files.first() == Some(f));
+                    if let Some(g) = g {
+                        crate::grab::extract(cx.s, &g);
+                    } else {
+                        crate::grab::offer(cx.s, x.files.clone());
+                        if let Some(g) = cx.s.get().got.clone() {
+                            crate::grab::extract(cx.s, &g);
+                        }
+                    }
+                    cx.go(Open::None)
+                }
+                Some("Copier l'image") => {
                     cx.s.act(Action::CopyImage(f.clone()));
                     cx.s.toast("Image copiée, prête à coller");
                     cx.go(Open::None)
                 }
-                Some(0) => copy_files(&x.files, cx),
-                Some(1) if pin => {
+                Some("Copier") => copy_files(&x.files, cx),
+                Some("Épingler") => {
+                    let i = names.iter().position(|n| *n == "Épingler").unwrap_or(0);
                     crate::pin::pin_here(
                         cx.s,
-                        btn(row(y), names.len(), 1),
+                        btn(row(y), names.len(), i),
                         crate::config::UI_SCALE,
                         cx.screen,
                     );
                     cx.s.act(Action::Pin(f.clone()));
                     cx.go(Open::None)
                 }
-                Some(i) if i == 1 + pin as usize => cx.s.act(Action::Open(f.clone())),
-                Some(i) if i == 2 + pin as usize => cx.s.act(Action::Reveal(f.clone())),
+                Some("Ouvrir") => cx.s.act(Action::Open(f.clone())),
+                Some("Montrer") => cx.s.act(Action::Reveal(f.clone())),
                 _ => {}
             }
         } else if let Some(s) = &x.text

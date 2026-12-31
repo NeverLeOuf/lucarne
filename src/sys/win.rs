@@ -138,6 +138,9 @@ pub(super) fn hw(v: isize) -> HWND {
 
 // ---------- instance unique et commandes ----------
 pub fn send(cmd: &str) -> bool {
+    if cmd.starts_with("shelf:") {
+        return false; // Windows n'a pas encore ce fil ; Dolphin non plus
+    }
     // Au-delà de 1000 : une lettre du guide.
     let i = match (Cmd::ALL.iter().position(|c| c.0 == cmd), Cmd::parse(cmd)) {
         (Some(i), _) => i,
