@@ -18,6 +18,8 @@ static PIDS: std::sync::LazyLock<Mutex<HashSet<u32>>> =
 static WATCH: Mutex<Option<S>> = Mutex::new(None);
 /// Un choix fait dans Alt+Espace : tenu jusqu'à ce que le contexte (jeu, charge, batterie) change.
 static HOLD: Mutex<Option<(Pace, Pace)>> = Mutex::new(None);
+/// Un seul geste à la fois : le choix dans Alt+Espace et l'automatisme n'écrivent pas le profil ensemble.
+static PACE: Mutex<()> = Mutex::new(());
 
 fn displays() -> Vec<String> {
     session()
@@ -108,9 +110,11 @@ pub fn set_pace(pace: Pace) -> Result<(), String> {
 }
 /// Choix explicite : on le pose, et l'automatisme attend le prochain vrai changement de contexte.
 pub fn choose(s: &S, pace: Pace) -> Result<(), String> {
+    let _g = PACE.lock().unwrap_or_else(|e| e.into_inner());
     *HOLD.lock().unwrap_or_else(|e| e.into_inner()) = Some((pace, aim(s)));
     if let Err(e) = set_pace(pace) {
         *HOLD.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        tell_pace(s);
         return Err(e);
     }
     tell_pace(s);
@@ -420,9 +424,10 @@ fn aim(s: &S) -> Pace {
 }
 
 fn apply(s: &S) {
-    if pace().is_none() {
+    let _g = PACE.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(now) = pace() else {
         return;
-    }
+    };
     let want = aim(s);
     let held = {
         let mut h = HOLD.lock().unwrap_or_else(|e| e.into_inner());
@@ -436,7 +441,7 @@ fn apply(s: &S) {
         }
     };
     let want = held.unwrap_or(want);
-    if pace() != Some(want) {
+    if now != want {
         let _ = set_pace(want);
     }
     tell_pace(s);

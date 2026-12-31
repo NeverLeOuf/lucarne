@@ -76,7 +76,12 @@ impl Item {
         self.key.is_some()
             || !matches!(
                 self.run,
-                Do::Fill(_) | Do::StopTimer | Do::Try(_) | Do::Rates | Do::Code(_)
+                Do::Fill(_)
+                    | Do::StopTimer
+                    | Do::Try(_)
+                    | Do::Rates
+                    | Do::Code(_)
+                    | Do::Act(Action::Pace(_))
             )
     }
     fn new(
@@ -446,10 +451,11 @@ impl Search {
         if f.is_empty() {
             return;
         }
-        let app =
-            cx.v.apps
-                .iter()
-                .find(|a| index::fold(&a.name) == f || index::fold(&a.id) == f);
+        let app = cx.v.apps.iter().find(|a| {
+            index::fold(&a.name) == f
+                || index::fold(&a.id) == f
+                || a.id.rsplit('.').next().is_some_and(|s| index::fold(s) == f)
+        });
         let window_of = |it: &Item, id: &str| {
             it.win.as_ref().is_some_and(|wid| {
                 cx.v.windows.iter().any(|w| {
@@ -501,7 +507,7 @@ impl Search {
     }
     fn asks_energy(q: &str) -> bool {
         let f = index::fold(q.trim());
-        f == "alimentation" || f == "energie" || f.starts_with("aliment") || f.starts_with("energ")
+        f.len() >= 4 && ("energie".starts_with(&f) || "alimentation".starts_with(&f))
     }
     /// « alimentation » ou « énergie » : le profil en cours, et de quoi en changer.
     fn energy_rows(cx: &Look, q: &str) -> Vec<Item> {
@@ -532,8 +538,7 @@ impl Search {
                     tag,
                     Do::Act(Action::Pace(pace)),
                     score,
-                )
-                .key(format!("pace:{}", pace.id()));
+                );
                 i.on = Some((Mode::One, pace == now));
                 i
             };
@@ -1411,7 +1416,7 @@ impl Search {
                     .iter()
                     .find(|w| w.active)
                     .map_or(0, |w| w.title.len())
-                ^ d.status.pace.map_or(0, |p| p as usize + 1);
+                ^ (d.status.pace.map_or(0, |p| p as usize + 1) << 12);
             (
                 d.index.clone(),
                 Arc::as_ptr(&d.known) as usize,
@@ -1642,9 +1647,9 @@ impl Search {
                 }
             }
             v.sort_by_key(|i| std::cmp::Reverse(i.score));
-            v.truncate(80);
             Self::prefer_app(&q, &mut v, cx);
             Self::prefer_energy(&q, &mut v);
+            v.truncate(80);
             if all {
                 // Chercher sur le web reste sur la première page.
                 if launch::ask(&q).is_none() && !q.starts_with('>') {
@@ -1914,6 +1919,30 @@ impl Search {
                 v.push(i);
             }
         }
+        // Nom exact : la fenêtre déjà ouverte compte, même si son titre ne dit pas le nom.
+        if let Some(a) = cx.v.apps.iter().find(|a| {
+            let f = index::fold(q.trim());
+            index::fold(&a.name) == f
+                || index::fold(&a.id) == f
+                || a.id.rsplit('.').next().is_some_and(|s| index::fold(s) == f)
+        }) {
+            for w in &cx.v.windows {
+                if find_app(&cx.v.apps, &w.app).is_some_and(|x| x.id == a.id)
+                    && !v.iter().any(|i| i.win.as_deref() == Some(w.id.as_str()))
+                {
+                    let mut i = Item::new(
+                        ic::APP_WINDOW,
+                        &w.title,
+                        "Fenêtre ouverte",
+                        "Basculer",
+                        Do::Act(Action::Focus(w.id.clone())),
+                        500,
+                    );
+                    (i.tex, i.win) = (w.icon_key(Some(a)), Some(w.id.clone()));
+                    v.push(i);
+                }
+            }
+        }
     }
     fn actions(it: &Item, cx: &Look) -> Vec<Item> {
         let row = |g, title: &str, sub: &str, run| Item::new(g, title, sub, "", run, 0);
@@ -2136,7 +2165,9 @@ impl Search {
             && let Some(k) = &key
             && !matches!(
                 run,
-                Do::Fill(_) | Do::Forget | Do::Act(Action::Suspend | Action::Power(_))
+                Do::Fill(_)
+                    | Do::Forget
+                    | Do::Act(Action::Suspend | Action::Power(_) | Action::Pace(_))
             )
         {
             {
@@ -2562,7 +2593,7 @@ fn commands() -> Vec<(&'static str, &'static str, &'static str, Do)> {
         ),
         (
             "Contrôles",
-            "wi-fi bluetooth volume luminosité énergie éteindre rapide",
+            "wi-fi bluetooth volume luminosité éteindre rapide",
             ic::SLIDERS_HORIZONTAL,
             Do::Key('P'),
         ),
@@ -3053,7 +3084,7 @@ mod tests {
         b.sh.s.get().windows = vec![Win {
             id: "disc".into(),
             app: "discord".into(),
-            title: "Amis — Discord".into(),
+            title: "#general".into(),
             ..Default::default()
         }];
         b.open();
@@ -3090,16 +3121,27 @@ mod tests {
             "le profil demandé part au système"
         );
         assert_eq!(b.first(), "Énergie : Performance");
-        assert!(
+        let order: Vec<_> =
             b.sh.pieces
                 .search
                 .items
                 .iter()
-                .any(|i| i.title == "Économie"),
-            "on peut aussi choisir directement"
-        );
+                .filter(|i| matches!(i.title.as_str(), "Équilibré" | "Performance" | "Économie"))
+                .map(|i| i.title.as_str())
+                .collect();
+        assert_eq!(order, ["Équilibré", "Performance", "Économie"]);
+        b.enter();
+        assert_eq!(b.first(), "Énergie : Économie");
+        b.enter();
+        assert_eq!(b.first(), "Énergie : Équilibré");
+        b.sh.set_open(Open::None);
+        b.open();
         b.write("alimentation");
-        assert_eq!(b.first(), "Énergie : Performance");
+        assert_eq!(b.first(), "Énergie : Équilibré");
+        b.sh.set_open(Open::None);
+        b.open();
+        b.write("alimentation.pdf");
+        assert_ne!(b.first(), "Énergie : Équilibré");
     }
     /// Entrée colle dans la fenêtre d'où l'on vient ; sans elle, le résultat reste copié.
     #[test]
