@@ -26,27 +26,24 @@ fn night_text(n: Option<&crate::state::Night>) -> String {
 const TILE: f32 = 56.0;
 const LINE: f32 = 40.0;
 const CHIP: f32 = 32.0;
-/// Ce que demande l'onglet.
+/// Téléphone seulement s'il est à portée, ou si son écran attend un code.
+fn phone_here(cx: &Look) -> bool {
+    cx.v.share
+        .peers
+        .iter()
+        .any(|x| x.kind == crate::share::Kind::Phone)
+        || cx.v.share.handset.as_ref().is_some_and(|h| h.near)
+        || cx.s.get().mirror.as_ref().is_some_and(|p| p.is_some())
+}
+/// Ce que demande l'onglet : trois niveaux, rien d'empilé en plus.
 pub(super) fn tall(cx: &Look) -> f32 {
     2.0 * TILE
         + 8.0
-        + 8.0
+        + 16.0
         + LINE
-        + 8.0
-        + CHIP
-        + 8.0
-        + if cx.v.st.pace.is_some() {
-            CHIP + 8.0
-        } else {
-            0.0
-        }
-        + if cx.v.tray.is_empty() {
-            0.0
-        } else {
-            CHIP + 8.0
-        }
-        + 8.0
-        + TILE
+        + 16.0
+        + LINE
+        + if phone_here(cx) { 8.0 + LINE } else { 0.0 }
         + 16.0
         + CHIP
 }
@@ -289,8 +286,8 @@ fn volume_row(ui: &mut Ui, r: Rect, cx: &Look) {
     }
 }
 
-/// L'état du PC en une phrase, et ce qui la justifie.
-fn health(cx: &Look) -> (&'static str, String, String, bool) {
+/// L'état du PC en une phrase, sans chiffres.
+fn health(cx: &Look) -> (&'static str, String, bool) {
     let (used, total, disk, temp, top) = {
         let d = cx.s.get();
         let s = &d.stats;
@@ -307,7 +304,13 @@ fn health(cx: &Look) -> (&'static str, String, String, bool) {
     let full = disk
         .as_ref()
         .map_or(0.0, |d| d.1 as f32 / d.2.max(1) as f32);
-    let (g, say, bad) = if ram > 0.9 {
+    if let Some((b, charging)) = cx.v.st.battery
+        && !charging
+        && b < 0.25
+    {
+        return (ic::BATTERY_LOW, "Batterie faible".into(), true);
+    }
+    if ram > 0.9 {
         (ic::MEMORY, "Mémoire presque pleine".into(), true)
     } else if full > 0.92 {
         (ic::HARD_DRIVE, "Disque presque plein".into(), true)
@@ -323,63 +326,41 @@ fn health(cx: &Look) -> (&'static str, String, String, bool) {
         )
     } else {
         (ic::CHECK_CIRCLE, "Ton PC va bien".into(), false)
-    };
-    let mut sub = vec![];
-    if let Some((b, ch)) = cx.v.st.battery {
-        sub.push(format!(
-            "Batterie {:.0} %{}",
-            b * 100.0,
-            if ch { ", en charge" } else { "" }
-        ))
     }
-    if total > 0 && sub.is_empty() {
-        sub.push(format!("Mémoire {:.0} %", ram * 100.0))
-    }
-    if let Some(d) = disk {
-        sub.push(format!("{} libres", human(d.2 - d.1)))
-    }
-    (g, say, sub.join(" · "), bad)
 }
-/// Une case qui dit quelque chose, et mène plus loin.
-#[allow(clippy::too_many_arguments)]
-fn card(
+/// Une ligne d'état : une phrase, et le « › » qui mène plus loin.
+fn line_state(
     ui: &mut Ui,
     mut q: Rect,
     id: &str,
     g: &str,
     say: &str,
-    sub: &str,
     bad: bool,
     t: &Theme,
 ) -> bool {
     let (resp, h) = tap(ui, &mut q, id);
     let p = ui.painter();
-    rr(p, q, R_CARD, t.raised.gamma_multiply(0.7 * h));
+    rr(p, q, R_CTRL, t.raised.gamma_multiply(0.55 * h));
     text(
         p,
-        pos2(q.left() + 24.0, q.center().y),
+        pos2(q.left() + 18.0, q.center().y),
         Align2::CENTER_CENTER,
         g,
-        icon_fill(22.0),
+        icon_fill(18.0),
         if bad { t.warn } else { t.accent },
     );
-    for (s, y, f, k) in [
-        (say, -9.0, semi(13.0), t.text),
-        (sub, 9.0, regular(12.0), t.dim),
-    ] {
-        text_clip(
-            p,
-            pos2(q.left() + 52.0, q.center().y + y),
-            Align2::LEFT_CENTER,
-            s,
-            f,
-            k,
-            q.width() - 84.0,
-        );
-    }
+    text_clip(
+        p,
+        pos2(q.left() + 36.0, q.center().y),
+        Align2::LEFT_CENTER,
+        say,
+        semi(13.0),
+        t.text,
+        q.width() - 64.0,
+    );
     text(
         p,
-        pos2(q.right() - 16.0, q.center().y),
+        pos2(q.right() - 14.0, q.center().y),
         Align2::CENTER_CENTER,
         ic::CARET_RIGHT,
         icon(12.0),
@@ -427,7 +408,7 @@ pub(super) fn draw(ui: &mut Ui, b: Rect, cx: &mut Cx) {
     let t = cx.t;
     let base = ui.opacity();
     tiles(ui, b.min, b.width(), cx);
-    let mut y = b.top() + 2.0 * TILE + 16.0;
+    let mut y = b.top() + 2.0 * TILE + 8.0 + 16.0;
     let half = (b.width() - 8.0) / 2.0;
     let light = cx.v.st.brightness;
     let r = Rect::from_min_size(
@@ -451,136 +432,78 @@ pub(super) fn draw(ui: &mut Ui, b: Rect, cx: &mut Cx) {
         cx.s.get().status.brightness = Some(v);
         cx.s.act(Action::Brightness(v))
     }
-    y += LINE + 8.0;
-    if let Some(now) = cx.v.st.pace {
-        let n = crate::state::Pace::ALL.len() as f32;
-        let cw = (b.width() + 8.0) / n - 8.0;
-        for (i, p) in crate::state::Pace::ALL.into_iter().enumerate() {
-            let mut q =
-                Rect::from_min_size(pos2(b.left() + i as f32 * (cw + 8.0), y), vec2(cw, CHIP));
-            let (resp, h) = tap(ui, &mut q, p.label());
-            let on = p == now;
-            rr(
-                ui.painter(),
-                q,
-                R_CTRL,
-                if on {
-                    t.fill
-                } else {
-                    t.raised.lerp_to_gamma(t.line, h)
-                },
-            );
-            text(
-                ui.painter(),
-                q.center(),
-                Align2::CENTER_CENTER,
-                p.label(),
-                semi(12.0),
-                if on { t.on_accent } else { t.text },
-            );
-            if resp.clicked() && !on {
-                cx.s.get().status.pace = Some(p);
-                cx.s.act(Action::Pace(p));
-            }
-        }
-        y += CHIP + 8.0;
-    }
-    // Ce qui se fait d'un clic. L'écran de l'iPhone n'est proposé que si le PC sait le recevoir.
-    let mirror = cx.s.get().mirror.clone();
-    let mut names = vec!["Capture", "Copies", "Verrouiller", OFF];
-    if let Some(pin) = &mirror {
-        names.insert(
-            2,
-            if pin.is_some() {
-                "Fermer l'iPhone"
-            } else {
-                "Écran de l'iPhone"
-            },
-        )
-    }
-    let cw = (b.width() + 8.0) / names.len() as f32 - 8.0;
-    for (i, n) in names.into_iter().enumerate() {
-        let q = Rect::from_min_size(pos2(b.left() + i as f32 * (cw + 8.0), y), vec2(cw, CHIP));
-        if !cx.chip(ui, q, n, n) {
-            continue;
-        }
-        match n {
-            "Copies" => cx.go(Open::Clip),
-            "Capture" | "Verrouiller" => {
-                cx.go(Open::None);
-                cx.s.act(if n == "Capture" {
-                    Action::Screenshot
-                } else {
-                    Action::Lock
-                })
-            }
-            OFF => {
-                cx.go(Open::None);
-                cx.s.act(if cfg!(target_os = "linux") {
-                    Action::Power("promptAll")
-                } else {
-                    Action::Suspend
-                })
-            }
-            _ => crate::mirror::toggle(cx.s),
-        }
-    }
-    y += CHIP + 8.0;
-    // Les icônes des applications en arrière-plan.
-    if !cx.v.tray.is_empty() {
-        let tr = Rect::from_min_size(pos2(b.left() - 6.0, y), vec2(b.width() + 12.0, CHIP));
-        tray::icons(ui, tr, cx);
-        y += CHIP + 8.0
-    }
-    y += 8.0;
-    hrule(ui.painter(), b.x_range(), y - 8.0, &t);
-    let cell = |i: f32| Rect::from_min_size(pos2(b.left() + i * (half + 8.0), y), vec2(half, TILE));
-    let (q, _) = cx.rise(ui, base, cell(0.0), 6);
-    let (g, say, sub, bad) = health(cx);
-    if card(ui, q, "état du PC", g, &say, &sub, bad, &t) {
+    y += LINE + 16.0;
+    let (q, _) = cx.rise(
+        ui,
+        base,
+        Rect::from_min_size(pos2(b.left(), y), vec2(b.width(), LINE)),
+        6,
+    );
+    let (g, say, bad) = health(cx);
+    if line_state(ui, q, "état du PC", g, &say, bad, &t) {
         meters::watch(crate::tools::mesures::Page::All, cx)
     }
-    // Le téléphone, qu'il soit déjà à portée ou pas encore relié.
-    let (q, _) = cx.rise(ui, base, cell(1.0), 7);
-    let near =
-        cx.v.share
-            .peers
-            .iter()
-            .find(|x| x.kind == crate::share::Kind::Phone);
-    let phone = cx.v.share.handset.as_ref().map(|h| h.line());
-    let code = mirror.flatten().map(|p| {
-        (
-            format!("Code pour l'iPhone : {p}"),
-            "Centre de contrôle, Recopie de l'écran",
-        )
-    });
-    let (say, sub) = match near {
-        _ if let Some((say, sub)) = &code => (say.as_str(), *sub),
-        Some(x) => (x.name.as_str(), "Glisse un fichier sur l'encoche"),
-        None if phone.is_some() => (
-            phone.as_deref().unwrap_or("Téléphone"),
-            "Absent : même Wi-Fi, Lucarne ouvert sur le téléphone",
-        ),
-        None => ("Connecter mon téléphone", "Photos et fichiers, sans câble"),
-    };
-    if card(ui, q, "téléphone", ic::DEVICE_MOBILE, say, sub, false, &t) {
-        phone::pair(cx)
+    y += LINE;
+    if phone_here(cx) {
+        y += 8.0;
+        let (q, _) = cx.rise(
+            ui,
+            base,
+            Rect::from_min_size(pos2(b.left(), y), vec2(b.width(), LINE)),
+            7,
+        );
+        let near =
+            cx.v.share
+                .peers
+                .iter()
+                .find(|x| x.kind == crate::share::Kind::Phone);
+        let phone =
+            cx.v.share
+                .handset
+                .as_ref()
+                .filter(|h| h.near)
+                .map(|h| h.name.as_str());
+        let pin = cx.s.get().mirror.clone().flatten();
+        let say = if let Some(p) = pin.as_deref() {
+            format!("Code pour l'iPhone : {p}")
+        } else if let Some(x) = near {
+            x.name.clone()
+        } else {
+            phone.unwrap_or("Téléphone").to_owned()
+        };
+        if line_state(ui, q, "téléphone", ic::DEVICE_MOBILE, &say, false, &t) {
+            if pin.is_some() {
+                crate::mirror::toggle(cx.s)
+            } else {
+                phone::pair(cx)
+            }
+        }
+        y += LINE;
     }
     ui.set_opacity(base);
-    // Le pied tient au bas du panneau, quelle que soit sa taille.
-    y = (y + TILE + 8.0).max(b.bottom() - CHIP - 4.0);
-    hrule(ui.painter(), b.x_range(), y - 4.0, &t);
-    let q = Rect::from_min_size(pos2(b.left(), y + 4.0), vec2(112.0, CHIP));
+    y = (y + 16.0).max(b.bottom() - CHIP);
+    let q = Rect::from_min_size(pos2(b.left(), y), vec2(112.0, CHIP));
     if foot(ui, q, ic::GEAR_SIX, "Réglages", false, &t) {
         cx.go(Open::Prefs)
     }
-    let q = Rect::from_min_size(pos2(b.right() - 152.0, y + 4.0), vec2(152.0, CHIP));
-    if foot(ui, q, ic::SIGN_OUT, "Quitter Lucarne", true, &t) {
+    let lock_w = 120.0;
+    let off_w = 120.0;
+    let q = Rect::from_min_size(pos2(b.right() - off_w, y), vec2(off_w, CHIP));
+    if foot(ui, q, ic::POWER, OFF, true, &t) {
         cx.go(Open::None);
-        cx.s.update(|d| {
-            d.cmds.push(Cmd::Quit);
-            true
-        });
+        cx.s.act(if cfg!(target_os = "linux") {
+            Action::Power("promptAll")
+        } else {
+            Action::Suspend
+        })
+    }
+    let q = Rect::from_min_size(
+        pos2(b.right() - off_w - 8.0 - lock_w, y),
+        vec2(lock_w, CHIP),
+    );
+    if foot(ui, q, ic::LOCK, "Verrouiller", false, &t) {
+        cx.go(Open::None);
+        cx.s.act(Action::Lock)
     }
 }
 const OFF: &str = if cfg!(target_os = "linux") {

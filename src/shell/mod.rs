@@ -224,6 +224,7 @@ pub(crate) struct View {
     cpu: Vec<f32>,
     room: Option<f32>, // place de l'encoche entre ses voisins, si elle lui est comptée
     slim: usize,       // boutons effacés faute de place
+    tray_keep: usize,  // icônes d'arrière-plan qui tiennent encore sur la barre
     effort: Option<[u8; 2]>, // ce que font le processeur et la mémoire, en seizièmes
     down: Vec<f32>,
     up: Vec<f32>,
@@ -540,6 +541,11 @@ impl Shell {
                 let at = self.pieces.meters.x_of(self.pieces.tray.root());
                 at.unwrap_or(M) + tray::WIDE / 2.0
             }
+            Open::Tray => self
+                .pieces
+                .status
+                .tray_x(&self.pieces.tray.id)
+                .unwrap_or_else(|| self.body[Slot::Status].rect.rect().center().x),
             Open::Net => self
                 .pieces
                 .status
@@ -2281,7 +2287,7 @@ impl Shell {
     fn plan(&mut self, p: &Painter, pill: f32) -> place::Plan {
         let width = self.width;
         let (mut room, mut slim) = (0.0, 0);
-        let plan = self.lend(|pieces, cx| {
+        let (plan, keep) = self.lend(|pieces, cx| {
             let mut want = place::Want {
                 pill,
                 single: cx.v.cfg.single(),
@@ -2294,15 +2300,17 @@ impl Shell {
             }
             slim = place::yield_soft(width, &mut want);
             room = place::pill_room(width, &want);
+            let keep = (want.tray / 32.0).round() as usize;
             let plan = place::solve(width, &want);
             for i in Slot::FIXED {
                 if let Some(x) = pieces.island(i) {
                     x.got(&plan)
                 }
             }
-            plan
+            (plan, keep)
         });
         self.v.slim = slim;
+        self.v.tray_keep = keep;
         // Elle choisit quoi dire avec la place d'ici ; à l'image suivante, elle tient dedans.
         if self.v.room != Some(room) {
             self.v.room = Some(room);
@@ -3671,11 +3679,13 @@ mod essais {
     fn telephone_depuis_les_controles() {
         let mut b = Banc::new();
         b.s.get().cfg.tip_done(Tip::Hub);
-        b.s.get().share = Default::default();
+        b.s.get().share = Arc::new(crate::share::demo(""));
         b.s.get().cfg.share = false;
         b.shell.hub_at(2);
         b.images(60, vec![]);
-        let m = b.shell.seen(Slot::Pill).right_bottom() - vec2(150.0, 16.0 + 32.0 + 16.0 + 28.0);
+        let p = b.shell.seen(Slot::Pill);
+        // La ligne du téléphone, juste au-dessus de Réglages / Verrouiller / Éteindre.
+        let m = pos2(p.center().x, p.bottom() - 16.0 - 32.0 - 16.0 - 20.0);
         for pressed in [true, false] {
             b.image(vec![
                 egui::Event::PointerMoved(m),

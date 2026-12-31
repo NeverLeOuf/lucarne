@@ -27,8 +27,9 @@ pub(super) struct Want {
     pub words: Vec<(f32, f32)>, // mots à gauche : (largeur normale, la plus petite qui se lise encore)
     pub buttons: f32,
     pub soft: [f32; 2], // dans `buttons`, ce qui s'efface si la place manque : d'abord le premier
-    pub pill: f32,      // l'encoche
-    pub single: bool,   // tout sur la même ligne : applications à gauche
+    pub tray: f32, // dans `buttons`, les icônes d'arrière-plan, qui se serrent avant de pousser l'encoche
+    pub pill: f32, // l'encoche
+    pub single: bool, // tout sur la même ligne : applications à gauche
 }
 #[derive(Clone, Copy, Debug, PartialEq, Default)]
 pub(super) struct Span {
@@ -79,7 +80,24 @@ pub(super) fn yield_soft(width: f32, want: &mut Want) -> usize {
         want.buttons -= w;
         gone += 1
     }
+    // Puis les icônes d'arrière-plan se serrent, une à une, tant que l'encoche n'a plus sa place.
+    while want.tray > 32.0 && overlaps(width, want) {
+        want.tray -= 32.0;
+        want.buttons -= 32.0;
+    }
     gone
+}
+/// L'encoche et l'îlot d'état se marchent dessus.
+fn overlaps(width: f32, want: &Want) -> bool {
+    let mut w = want.clone();
+    w.pill = if w.single {
+        pill_room(width, &w).min(WIDE)
+    } else {
+        w.pill.max(72.0)
+    };
+    let p = solve(width, &w);
+    p.pill.x + p.pill.w > p.buttons.x + 0.01
+        || (!w.single && p.meters.x + p.meters.w > p.pill.x + 0.01)
 }
 /// Mêmes demandes, mêmes places. L'encoche est au milieu de l'écran, les mots et les boutons dans les coins ; les
 /// applications au milieu de leur propre bord, ou à gauche quand il n'y a qu'une barre : la première ne bouge alors jamais.
@@ -176,6 +194,7 @@ mod tests {
             words: vec![(120.0, 80.0), (70.0, 70.0), (80.0, 80.0)],
             buttons: 200.0,
             soft: [0.0; 2],
+            tray: 0.0,
             pill: 300.0,
             single,
         }

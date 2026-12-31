@@ -331,7 +331,7 @@ pub fn start(s: &S) {
     let c = s.clone();
     crate::guard::service("lumiere-ecran", move || super::power::listen(&c));
     let c = s.clone();
-    crate::guard::service("jeu-energie", move || super::power::follow_game(&c));
+    crate::guard::service("jeu-energie", move || super::power::follow_pace(&c));
     let c = s.clone();
     crate::guard::service("audio", move || super::sound::follow(&c));
     let c = s.clone();
@@ -1045,9 +1045,17 @@ fn status_loop(s: &S) {
         let night = dusk.then(super::cycle::night);
         let sys_br = backlight()
             .and_then(|(p, m)| Some(read(p.join("brightness"))?.parse::<f32>().ok()? / m));
-        // Écran de bureau : KDE tient la luminosité (DDC). On la lit, on ne la sonde pas toutes les 4 s.
-        let br = sys_br.or_else(super::power::brightness);
+        // Portable : la dalle se lit dans sysfs. Bureau : `lumiere-ecran` suit déjà KDE, on ne relit pas le DDC ici.
+        // Un capteur de lumière qui gère déjà l'écran : pas de curseur, rien à proposer.
+        let br = if super::power::ambient() {
+            None
+        } else if sys_br.is_some() {
+            sys_br
+        } else {
+            s.get().status.brightness
+        };
         let pace = super::power::pace();
+        let bat_was = s.get().status.battery;
         let mut moved = false;
         s.update(|d| {
             let mut n = d.status.clone();
@@ -1063,7 +1071,8 @@ fn status_loop(s: &S) {
             c
         });
         // Un autre réseau : le partage y cherche aussitôt les téléphones.
-        if moved {
+        // La batterie prévient l'énergie : sous 25 % sur un portable, Économie.
+        if moved || bat_was != bat {
             s.poke()
         }
         let slow = bat.is_none() && sys_br.is_none();
@@ -1251,7 +1260,10 @@ fn lock_loop(s: &S) {
             }
             for m in it.flatten() {
                 if let Ok(on) = m.body().deserialize::<bool>() {
-                    set(on)
+                    set(on);
+                    if !on {
+                        super::kwin::nudge();
+                    }
                 }
             }
         }
@@ -1984,7 +1996,6 @@ pub fn act(s: &S, a: Action) -> Result<(), String> {
                 super::power::set_brightness(v)
             }
         }
-        Action::Pace(p) => super::power::user_set(p),
         Action::Focus(id) => super::kwin::order(json!(["focus", id])),
         Action::Visit(id, l) => {
             let s = s.clone();

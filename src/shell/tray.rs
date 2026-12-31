@@ -2,10 +2,23 @@
 use super::*;
 
 const STEP: f32 = 32.0; // d'une icône à la suivante
-pub(super) fn icons(ui: &mut Ui, r: Rect, cx: &mut Cx) {
+/// Largeur des icônes d'arrière-plan, sur la barre. Rien si aucune.
+pub(super) fn wide(n: usize) -> f32 {
+    if n == 0 { 0.0 } else { n as f32 * STEP }
+}
+/// Montre `show` icônes, puis un « +N » si le reste n'a plus de place. Rend le centre de chaque icône.
+pub(super) fn icons(
+    ui: &mut Ui,
+    r: Rect,
+    cx: &mut Cx,
+    show: usize,
+    more: Option<usize>,
+) -> Vec<(String, f32)> {
     let t = cx.t;
     let mut x = r.left() + 22.0;
-    for i in cx.v.tray.clone() {
+    let mut at = vec![];
+    for i in cx.v.tray.iter().take(show).cloned() {
+        at.push((i.id.clone(), x));
         let q = Rect::from_center_size(pos2(x, r.center().y), vec2(STEP, r.height()));
         let (resp, h) = hot(ui, cx.reach(q, Slot::Status), ("zone", &i.id));
         let s = 17.0 + 2.0 * h;
@@ -76,6 +89,48 @@ pub(super) fn icons(ui: &mut Ui, r: Rect, cx: &mut Cx) {
         }
         x += STEP;
     }
+    if let Some(n) = more.filter(|n| *n > 0) {
+        let q = Rect::from_center_size(pos2(x, r.center().y), vec2(STEP, r.height()));
+        let (resp, h) = hot(ui, cx.reach(q, Slot::Status), "zone-plus");
+        text(
+            ui.painter(),
+            q.center(),
+            Align2::CENTER_CENTER,
+            format!("+{n}"),
+            semi(12.0),
+            t.dim.lerp_to_gamma(t.text, h),
+        );
+        if resp.hovered() {
+            let names: Vec<_> =
+                cx.v.tray
+                    .iter()
+                    .skip(show)
+                    .map(|i| i.name.as_str())
+                    .collect();
+            cx.peek.hover = Some((
+                "zone plus".into(),
+                format!("{}\nClic : l'icône suivante", names.join(", ")),
+                x,
+            ));
+        }
+        if resp.clicked()
+            && let Some(i) = cx.v.tray.get(show).cloned()
+        {
+            cx.peek.dismiss();
+            if i.only_menu {
+                cx.ask(Ask::Menu(i.id))
+            } else {
+                cx.s.act(Action::Tray(i.id, "Activate"))
+            }
+        }
+        if resp.secondary_clicked()
+            && let Some(i) = cx.v.tray.get(show)
+        {
+            cx.peek.dismiss();
+            cx.ask(Ask::Menu(i.id.clone()))
+        }
+    }
+    at
 }
 
 /// Largeur d'un menu.

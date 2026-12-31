@@ -534,7 +534,7 @@ pub struct Status {
     pub bt_off: bool,         // la puce Bluetooth est là, mais son service est arrêté
     pub night: Option<Night>,
 }
-/// Profil d'énergie du PC. Les mots sont ceux des Contrôles.
+/// Profil d'énergie du PC, choisi tout seul selon le contexte.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Pace {
     Eco,
@@ -542,7 +542,7 @@ pub enum Pace {
     Perf,
 }
 impl Pace {
-    pub const ALL: [Pace; 3] = [Pace::Eco, Pace::Balance, Pace::Perf];
+    #[cfg_attr(windows, allow(dead_code))]
     pub fn parse(s: &str) -> Option<Self> {
         match s {
             "power-saver" => Some(Self::Eco),
@@ -551,18 +551,12 @@ impl Pace {
             _ => None,
         }
     }
+    #[cfg_attr(windows, allow(dead_code))]
     pub fn id(self) -> &'static str {
         match self {
             Self::Eco => "power-saver",
             Self::Balance => "balanced",
             Self::Perf => "performance",
-        }
-    }
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Eco => "Économie",
-            Self::Balance => "Équilibré",
-            Self::Perf => "Performance",
         }
     }
 }
@@ -840,7 +834,6 @@ pub enum Action {
     Wifi(bool),
     Bluetooth(bool),
     Brightness(f32),
-    Pace(Pace),
     Focus(String),
     Visit(String, Origin), // la fenêtre, et ce qui y mène au bon endroit
     CloseWin(String),

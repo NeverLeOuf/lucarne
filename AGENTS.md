@@ -17,6 +17,13 @@ La même que dans les consignes globales : elle vaut pour tous les produits. Ell
 3. **Protection sacrée de l'attention :** Aucun pop-up, aucune alerte, aucun menu ne doit briser le flux créatif (plein écran, écriture, musique, code) sauf urgence critique choisie par l'utilisateur.
 4. **Légèreté & Silence :** Un outil de créateur est invisible tant qu'on n'en a pas besoin, instantané quand on l'appelle, et sobre en ressources.
 
+## 0 ter. Loi Fondamentale — « L'Automatisation Silencieuse (Zero-Control Design) » (permanente, obligatoire)
+La même que dans les consignes globales. Elle passe avant tout bouton, toute bascule et tout réglage.
+
+1. **Un bouton pour un comportement évident est un défaut de langage :** Tout ce que le système peut déduire du contexte (activité en cours, plein écran, batterie, heure, périphériques présents, charge de travail) doit être automatisé silencieusement plutôt qu'exposé sous forme de réglage manuel.
+2. **Le meilleur réglage est celui qui n'existe pas :** Avant d'ajouter une bascule, un sélecteur ou une option, toujours demander : *« Pourquoi l'utilisateur devrait-il cliquer ici alors que le système sait déjà ce qu'il fait ? »*
+3. **Intervention humaine uniquement pour les choix subjectifs ou irréversibles :** L'interface ne garde au premier plan que ce qui relève d'une intention ponctuelle impossible à deviner (volume, coupure volontaire, arrêt de la machine, création), et s'efface dès que l'automatisme suffit.
+
 ## 1. Vision & Intention
 - **Shell de bureau ultime** (barre des tâches, encoche dynamique, `Alt+Espace`, outils intégrés) pour Linux (KDE Plasma 6 Wayland) et Windows 11.
 - « Faire ce que Windows 11 aurait dû être » : fluide, dynamique, utile, léger, beau. À terme, remplacer la barre KDE du bas.
@@ -37,7 +44,7 @@ La même que dans les consignes globales : elle vaut pour tous les produits. Ell
 
 ## 4. Design System, UX & Motion
 - **Lecture obligatoire avant toute modification d'interface** : chaque agent doit impérativement lire les guides de référence dans `docs/design/` avant de concevoir, modifier ou auditer une interface :
-  - `docs/design/01-ui-design-rules.md` — règles UI, tokens sémantiques, contraste/accessibilité WCAG 2.2 AA, Swap Test, Freeze Test et checklist anti-« AI slop ».
+  - `docs/design/01-ui-design-rules.md` — composition native de l'encoche, Loi 5, trois niveaux des Contrôles, contraste, Swap Test, Freeze Test.
   - `docs/design/02-ui-motion-playbook.md` — feeling, règle fréquence = sobriété, timings/courbes de référence, interruption, budget 60 fps et `prefers-reduced-motion`.
   - `docs/design/03-app-building-blocks.md` — briques produit, cohérence visuelle, états `loading` / `empty` / `error` et alternatives clavier.
   *(Appliquer strictement leurs principes de design, d'interaction et d'accessibilité au rendu natif Rust de Lucarne.)*

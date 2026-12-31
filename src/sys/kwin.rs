@@ -77,14 +77,39 @@ impl Future for Orders {
         Poll::Pending
     }
 }
+static NUDGE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Session déverrouillée : recharger le script tout de suite, sans attendre le prochain délai.
+pub(super) fn nudge() {
+    NUDGE.store(true, std::sync::atomic::Ordering::SeqCst);
+    LINE.1.notify_all();
+}
+
 /// Répond « rien » aux attentes trop longues, et recharge un script qui ne demande plus la suite (KWin relancé). Dort le reste du temps.
 fn hold() {
     const LATE: Duration = Duration::from_secs(5);
+    const MOST: Duration = Duration::from_secs(30);
+    let mut backoff = Duration::from_secs(1);
+    if !load() {
+        backoff = Duration::from_secs(1);
+    }
+    line().as_mut().unwrap().told = Some(Instant::now());
     let mut g = line();
     loop {
+        if NUDGE.swap(false, std::sync::atomic::Ordering::SeqCst) {
+            drop(g);
+            if load() {
+                backoff = Duration::from_secs(1);
+            } else {
+                backoff = (backoff * 2).min(MOST);
+            }
+            g = line();
+            continue;
+        }
         let l = g.as_mut().unwrap();
         let left = match (l.asked, l.told) {
             (Some(t), _) => HOLD.saturating_sub(t.elapsed()),
+            (_, Some(t)) if !l.on => backoff.saturating_sub(t.elapsed()),
             (_, Some(t)) => LATE.saturating_sub(t.elapsed()),
             _ => LATE,
         };
@@ -96,14 +121,20 @@ fn hold() {
                 .0;
             continue;
         }
-        let w = l.waker.take();
-        let lost = l.asked.take().is_none();
+        let lost = l.asked.is_none();
+        let wake = l.waker.take();
+        l.asked = None;
         l.told = Some(Instant::now());
         drop(g);
+        if let Some(w) = wake {
+            w.wake();
+        }
         if lost {
-            load();
-        } else if let Some(w) = w {
-            w.wake()
+            if load() {
+                backoff = Duration::from_secs(1);
+            } else {
+                backoff = (backoff * 2).min(MOST);
+            }
         }
         g = line();
     }
@@ -192,18 +223,26 @@ fn load() -> bool {
         return false;
     }
     let Some(c) = session() else { return false };
-    let js = {
+    let (js, wake) = {
         let mut g = line();
         let l = g.as_mut().unwrap();
         l.turn += 1;
-        l.waker = None;
+        let wake = l.waker.take();
         l.asked = None;
         l.told = Some(Instant::now());
         l.orders.retain(|o| !o.gone);
-        SCRIPT
-            .replace("TOUR", &l.turn.to_string())
-            .replace("REGLAGES", &l.conf.to_string())
+        (
+            SCRIPT
+                .replace("TOUR", &l.turn.to_string())
+                .replace("REGLAGES", &l.conf.to_string()),
+            wake,
+        )
     };
+    // L'ancien Orders doit se terminer : son tour a changé, il rend `null`. Sans ce réveil,
+    // la tâche reste pendue et plus aucun appel vers Lucarne n'aboutit.
+    if let Some(w) = wake {
+        w.wake();
+    }
     let dir = dirs::runtime_dir().unwrap_or_else(data_dir).join("lucarne");
     let _ = std::fs::create_dir_all(&dir);
     let f = dir.join("lucarne.js");
@@ -388,13 +427,11 @@ pub(super) fn watch(c: &Config, zen: bool, screens: &[String]) {
         return;
     }
     static HOLDER: std::sync::Once = std::sync::Once::new();
-    if load() {
-        HOLDER.call_once(|| {
-            spawn("kwin", hold);
-            // Tuée net, Lucarne laisserait son script suivre les fenêtres pour rien.
-            super::sentry::post()
-        })
-    }
+    HOLDER.call_once(|| {
+        spawn("kwin", hold);
+        // Tuée net, Lucarne laisserait son script suivre les fenêtres pour rien.
+        super::sentry::post()
+    });
 }
 
 // ---------- bureaux virtuels ----------
