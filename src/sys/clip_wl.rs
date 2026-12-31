@@ -1,5 +1,6 @@
 //! Historique du presse-papiers Wayland, piloté par événements (ext-data-control, ou wlr-data-control à défaut).
 //! Conservé en mémoire/session uniquement ; ce que marquent les gestionnaires de mots de passe est ignoré.
+//! KDE Connect, s'il synchronise le téléphone, pose le texte ici : le même événement suffit, sans second réveil.
 use crate::{services::spawn, state::*};
 use smithay_client_toolkit::reexports::client::backend::ObjectId;
 use smithay_client_toolkit::reexports::client::{

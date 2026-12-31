@@ -209,7 +209,7 @@ const fn skill(
     }
 }
 /// Dans l'ordre où on les propose : les plus utiles au quotidien d'abord.
-pub const SKILLS: [Skill; 16] = {
+pub const SKILLS: [Skill; 17] = {
     use crate::icons as ic;
     [
         skill(
@@ -232,6 +232,13 @@ pub const SKILLS: [Skill; 16] = {
             "presse-papiers historique coller",
             "Presse-papiers",
             ic::CLIPBOARD_TEXT,
+        ),
+        skill(
+            "Copier",
+            "Agir sur ce que tu viens de copier",
+            "agenda itinéraire adresse colis suivi colissimo chronopost mondial relay dhl ups amazon iphone",
+            "Presse-papiers",
+            ic::MAP_PIN,
         ),
         skill(
             "Organiser",
