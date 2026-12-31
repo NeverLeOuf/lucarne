@@ -123,8 +123,64 @@ fn listen(s: &S) -> Result<(), Box<dyn std::error::Error>> {
             Instant::now(),
             nested && wm != 0 && wm & mask == e.owner & mask,
         ));
-        begin(s);
+        // L'aimant ne s'ouvre que pour un vrai dépôt. Un format interne, ou un glisser déjà annulé, ne compte pas.
+        match offered(&c, root, xdnd) {
+            Some(m) if kind(&m).is_some() => begin(s),
+            None if !held(&c, root)? => {
+                now = None;
+                end(s);
+            }
+            _ => {}
+        }
     }
+}
+/// Les formats de la sélection de glisser. Vide si elle est déjà partie, ou si elle ne répond pas.
+fn offered(c: &impl Connection, root: u32, sel: u32) -> Option<Vec<String>> {
+    let targets = c.intern_atom(false, b"TARGETS").ok()?.reply().ok()?.atom;
+    let prop = c
+        .intern_atom(false, b"LUCARNE_XDND")
+        .ok()?
+        .reply()
+        .ok()?
+        .atom;
+    c.convert_selection(root, sel, targets, prop, x11rb::CURRENT_TIME)
+        .ok()?;
+    c.flush().ok()?;
+    let until = Instant::now() + Duration::from_millis(250);
+    loop {
+        if Instant::now() > until {
+            return None;
+        }
+        match c.poll_for_event().ok()? {
+            Some(Event::SelectionNotify(e)) if e.property == prop => break,
+            Some(Event::SelectionNotify(_)) => return None,
+            Some(Event::XfixesSelectionNotify(e)) if e.owner == x11rb::NONE => return None,
+            Some(_) | None => std::thread::sleep(Duration::from_millis(8)),
+        }
+    }
+    let reply = c
+        .get_property(true, root, prop, AtomEnum::ATOM, 0, 64)
+        .ok()?
+        .reply()
+        .ok()?;
+    let atoms: Vec<u32> = reply.value32()?.collect();
+    let mut names = Vec::new();
+    for a in atoms {
+        if let Ok(cookie) = c.get_atom_name(a)
+            && let Ok(n) = cookie.reply()
+        {
+            names.push(String::from_utf8_lossy(&n.name).into_owned());
+        }
+    }
+    Some(names)
+}
+/// Le bouton est-il encore tenu ? Sous Wayland, X11 ne le sait pas toujours : on suppose que oui.
+fn held(c: &impl Connection, root: u32) -> Result<bool, Box<dyn std::error::Error>> {
+    if c.query_extension(b"XWAYLAND")?.reply()?.present {
+        return Ok(true);
+    }
+    let m = c.query_pointer(root)?.reply()?.mask;
+    Ok(m.contains(KeyButMask::BUTTON1))
 }
 
 // ---------- ce que propose un glisser ----------
@@ -135,10 +191,23 @@ const TEXTS: [&str; 4] = [
     "text/plain",
     "STRING",
 ];
+/// Un format interne, qui ne se dépose nulle part : pochette Steam, onglet, glisser d'une appli vers elle-même.
+fn inside(x: &str) -> bool {
+    let l = x.to_ascii_lowercase();
+    l.contains("steam")
+        || l.contains("tabbrowser-tab")
+        || l.contains("chromium/x-window-drag")
+        || l.starts_with("chromium/x-tab")
+        || l.contains("x-moz-text-internal")
+}
 /// De quoi il s'agit, d'après les formats annoncés. Rien si on ne saurait qu'en faire, un onglet par exemple.
 pub fn kind(m: &[String]) -> Option<crate::shelf::Kind> {
     use crate::shelf::Kind::*;
     let has = |k: &str| m.iter().any(|x| x == k);
+    // Steam annonce parfois une image avec son format interne : ce n'est pas un fichier à prendre.
+    if m.iter().any(|x| inside(x)) && !has(URIS) {
+        return None;
+    }
     if m.iter().any(|x| {
         x.contains("tabbrowser-tab")
             || x.contains("chromium/x-window-drag")
@@ -317,6 +386,16 @@ mod tests {
             None
         );
         assert_eq!(kind(&m(&["application/x-truc"])), None);
+        assert_eq!(
+            kind(&m(&[
+                "application/x-steam-app-id",
+                "image/png",
+                "text/plain"
+            ])),
+            None,
+            "une pochette Steam n'est pas un fichier"
+        );
+        assert_eq!(kind(&m(&["text/plain"])), Some(Kind::Text));
     }
     #[test]
     fn ce_qu_on_lache() {

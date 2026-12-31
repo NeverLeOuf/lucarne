@@ -392,21 +392,31 @@ const MONEY: [(&str, &[&str]); 21] = [
     ("MXN", &[]),
     ("THB", &["baht", "bahts"]),
 ];
-/// « 50 € en USD », « $20 to eur » : la somme, d'où, vers où. Le cours, lui, se lit ailleurs.
+/// « 50 € en USD », « $20 to eur », « 50 USD » : la somme, d'où, vers où. Sans destination, l'euro, ou le dollar depuis l'euro.
 pub fn money(q: &str) -> Option<(f64, &'static str, &'static str)> {
     let low = q.to_lowercase();
-    let (left, to) = [" en ", " to ", " vers ", " -> "]
-        .iter()
-        .find_map(|s| low.split_once(s))?;
     let code = |w: &str| {
         MONEY
             .iter()
             .find(|m| m.0.eq_ignore_ascii_case(w) || m.1.contains(&w))
             .map(|m| m.0)
     };
-    let (left, to) = (left.trim(), code(to.trim())?);
+    if let Some((left, to)) = [" en ", " to ", " vers ", " -> "]
+        .iter()
+        .find_map(|s| low.split_once(s))
+    {
+        let (n, from) = amount(left.trim(), code)?;
+        let to = code(to.trim())?;
+        (from != to).then_some((n, from, to))
+    } else {
+        let (n, from) = amount(low.trim(), code)?;
+        let to = if from == "EUR" { "USD" } else { "EUR" };
+        Some((n, from, to))
+    }
+}
+/// La monnaie s'écrit avant ou après la somme. Sans chiffre, une unité.
+fn amount(left: &str, code: impl Fn(&str) -> Option<&'static str>) -> Option<(f64, &'static str)> {
     let digit = |c: char| c.is_ascii_digit();
-    // La monnaie s'écrit avant ou après la somme.
     let (n, from) = match (left.find(digit), left.rfind(digit)) {
         (Some(a), Some(b)) => {
             if a > 0 {
@@ -417,9 +427,10 @@ pub fn money(q: &str) -> Option<(f64, &'static str, &'static str)> {
         }
         _ => ("1", left),
     };
-    let from = code(from.trim())?;
-    (from != to).then_some(())?;
-    Some((calc(&n.replace(char::is_whitespace, ""))?, from, to))
+    Some((
+        calc(&n.replace(char::is_whitespace, ""))?,
+        code(from.trim())?,
+    ))
 }
 /// Une somme, à deux décimales : « 53,50 USD ».
 pub fn cash(v: f64, code: &str) -> String {
@@ -765,12 +776,16 @@ mod tests {
             Some((12.5, "EUR", "GBP"))
         );
         assert_eq!(money("dollar en euros"), Some((1.0, "USD", "EUR")));
+        assert_eq!(money("50 USD"), Some((50.0, "USD", "EUR")));
+        assert_eq!(money("$40"), Some((40.0, "USD", "EUR")));
+        assert_eq!(money("12 €"), Some((12.0, "EUR", "USD")));
         for q in [
             "50 € en €",
             "10 km en miles",
             "50 € en route",
             "€ 5 5 $ en usd",
             "en usd",
+            "40",
             "",
         ] {
             assert_eq!(money(q), None, "{q}")

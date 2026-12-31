@@ -622,6 +622,7 @@ impl Shell {
         if o == self.open {
             return;
         }
+        let left_search = self.open == Open::Search && o == Open::None;
         if o == Open::Search {
             self.pieces.search.dock = std::mem::take(&mut self.from_dock)
         }
@@ -656,6 +657,13 @@ impl Shell {
             }
         }
         self.open = o;
+        // La palette rend le clavier à la fenêtre d'où l'on vient. Échap s'arrête là ; Entrée colle ensuite.
+        if left_search {
+            let id = self.v.front.clone();
+            if self.v.windows.iter().any(|w| w.id == id) {
+                self.s.act(Action::Focus(id));
+            }
+        }
         if o != Open::None {
             self.fallen = Open::None
         }
@@ -2333,7 +2341,7 @@ impl Shell {
 
 impl View {
     /// Une fenêtre attend là où l'on était, et peut recevoir la copie.
-    fn pastes(&self) -> bool {
+    pub(super) fn pastes(&self) -> bool {
         !self.desktop && crate::paste::target(self.can_paste, &self.front, &self.windows).is_some()
     }
     /// Ce qui vient d'être dit, et si l'on peut revenir dessus.

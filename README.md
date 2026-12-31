@@ -117,13 +117,13 @@ qui est privé.
 
 ![La recherche](docs/search.png)
 
-**Alt+Espace, la palette** : au repos, tes dernières actions et de quoi commencer à taper ; aucune icône d'application. **La touche Windows, le lanceur** : tes applications épinglées et ce qui
+**Alt+Espace, la palette** : au repos, ce qui vient d'arriver dans ta main, la dernière image copiée, un micro en service, un minuteur ou une visio à rejoindre, puis tes dernières actions et de quoi commencer à taper ; aucune icône d'application. Entrée colle le calcul, la conversion ou la copie dans la fenêtre d'où tu venais, et lui rend le clavier. Échap ferme et rend le clavier, sans coller. **La touche Windows, le lanceur** : tes applications épinglées et ce qui
 vient de servir, en grille. Clic droit : épingler, ou une action de l'application. En bas : Verrouiller, Veille, Redémarrer, Éteindre. Dans les deux, tape : la recherche est la même.
 
 | Tape | Effet |
 |---|---|
 | un nom | application, fichier, fenêtre ouverte, réglage |
-| `245 * 19%`, `10 km en miles`, `50 € en USD` | calcul, conversion, monnaie au cours du jour |
+| `245 * 19%`, `10 km en miles`, `50 € en USD`, `50 USD` | calcul, conversion, monnaie au cours du jour |
 | `dans 45 jours` | dates |
 | `minuteur 10 min`, `Gym ven 7h`, `todo Pain` | minuteur, rendez-vous, tâche |
 | `/couleur`, `/son`, `/thème` | la pipette, ou un réglage sans quitter le clavier |
@@ -263,6 +263,8 @@ Free code signing provided by [SignPath.io](https://about.signpath.io), certific
 **Ton antivirus bloque Lucarne ?** Vérifie d'abord le fichier comme ci-dessus, puis envoie-le à [Microsoft](https://www.microsoft.com/wdsi/filesubmission) (« Software developer », « Incorrectly detected ») ; ouvre aussi une [demande ici](https://github.com/NeverLeOuf/lucarne/issues) avec le nom donné par l'antivirus.
 
 ## Limites connues
+
+**Pas encore dans une version publiée.** Alt+Espace rend le clavier à la fenêtre d'où l'on vient. Entrée colle le résultat ; Échap ferme sans coller. À vide, la palette montre le fichier encore dans ta main, la dernière image copiée, ou un seul geste du moment : couper le micro, arrêter le minuteur, rejoindre la visio. L'encoche ne s'aimante plus pour un glisser interne, comme une pochette Steam. Windows : compilé, jamais vu sur un vrai PC.
 
 **0.39.0** (épingler) : pas encore publiée. Épingle jusqu'à quatre images flottantes (capture, export, étagère, presse-papiers dans la recherche) sans rien garder après la fermeture. L'image naît du bouton « Épingler », y compris au clavier, et reste sur l'écran d'où l'on a cliqué. L'encoche garde le décompte à côté de « Rejoindre » sans le rogner. « Dans ta main » n'annonce plus « à glisser ». Essayée dans un Plasma à part : l'image apparaît sans prendre le clavier, la croix se lit au survol, Échap ferme après un clic, et au repos le processeur se réveille environ une fois par seconde. Pas encore revérifiée à l'écran après les corrections de naissance (encoche fixe, plusieurs écrans). Windows : même contrat, compilé et prévu dans les essais GitHub (`essai-pin.ps1`), jamais vu sur un vrai PC. Sur Windows, Échap ne ferme l'image qu'après un clic et seulement tant que la souris reste dessus ; dès que la souris quitte l'image, Échap revient à l'application devant. Linux sans Wayland : l'image ne s'affiche pas.
 

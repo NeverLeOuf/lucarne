@@ -164,8 +164,16 @@ fn files(o: &IDataObject) -> Vec<PathBuf> {
         v
     }
 }
+fn steam(o: &IDataObject) -> bool {
+    ["Steam AppId", "steam/app-id", "application/x-steam"]
+        .into_iter()
+        .any(|n| {
+            let name = HSTRING::from(n);
+            has(o, named(PCWSTR(name.as_ptr())))
+        })
+}
 fn kind(o: &IDataObject) -> Option<Kind> {
-    if has(o, tab()) {
+    if has(o, tab()) || (steam(o) && !has(o, CF_HDROP.0)) {
         return None;
     }
     if has(o, CF_HDROP.0) {
