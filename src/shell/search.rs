@@ -2427,7 +2427,7 @@ fn commands() -> Vec<(&'static str, &'static str, &'static str, Do)> {
         ),
         (
             "Contrôles",
-            "wi-fi bluetooth volume luminosité économie équilibré performance éteindre rapide",
+            "wi-fi bluetooth volume luminosité énergie éteindre rapide",
             ic::SLIDERS_HORIZONTAL,
             Do::Key('P'),
         ),

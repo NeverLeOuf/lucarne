@@ -53,12 +53,14 @@ fn rest<F: Future>(f: F) -> F::Output {
 pub fn link(b: Builder<'static>) -> zbus::Result<Connection> {
     let c = Connection::from(zbus::block_on(b.internal_executor(false).build())?);
     let turn = c.inner().executor().clone();
-    // Comme le fil de zbus : il finit avec la dernière tâche, donc avec la liaison.
+    // zbus exige de faire tourner l'exécuteur sans s'arrêter. `is_empty` peut être vrai
+    // un instant (verrouillage, Orders qui se rendort) : s'arrêter là, plus personne
+    // n'écoute, et `org.lucarne.Shell` reste muet.
     std::thread::Builder::new()
         .name("bus".into())
         .spawn(move || {
             rest(async {
-                while !turn.is_empty() {
+                loop {
                     turn.tick().await
                 }
             })

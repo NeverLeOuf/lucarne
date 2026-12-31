@@ -5,24 +5,50 @@ use super::*;
 #[derive(Default)]
 pub(super) struct Status {
     pos: Vec<(&'static str, f32)>,
+    trays: Vec<(String, f32)>,
 }
 impl Status {
     /// Centre horizontal d'un bouton de statut (ou d'un module de droite), pour ancrer son mini-panneau juste dessous.
     pub fn x_of(&self, what: &str) -> Option<f32> {
         self.pos.iter().find(|(k, _)| *k == what).map(|(_, x)| *x)
     }
+    /// Centre d'une icône d'arrière-plan, pour que son menu tombe dessous.
+    pub fn tray_x(&self, id: &str) -> Option<f32> {
+        self.trays.iter().find(|(k, _)| k == id).map(|(_, x)| *x)
+    }
 }
 impl Island for Status {
     fn want(&mut self, p: &Painter, cx: &Look, w: &mut place::Want) {
-        // Tout demander, puis céder la météo et l'effort si l'écran est trop étroit.
+        // Tout demander, puis céder la météo, l'effort, puis les icônes d'arrière-plan si l'écran est trop étroit.
         let all = zones(p, cx, 0);
-        w.buttons = all.iter().map(|z| z.4).sum();
+        w.tray = tray::wide(cx.v.tray.len());
+        w.buttons = all.iter().map(|z| z.4).sum::<f32>() + w.tray;
         w.soft = SOFT.map(|k| all.iter().find(|z| z.0 == k).map_or(0.0, |z| z.4))
     }
     fn draw(&mut self, ui: &mut Ui, r: Rect, cx: &mut Cx) {
         let t = cx.t;
         let mut x = r.left() + 8.0;
         self.pos.clear();
+        self.trays.clear();
+        let n = cx.v.tray.len();
+        let keep = if cx.v.tray_keep == 0 {
+            n
+        } else {
+            cx.v.tray_keep.min(n)
+        };
+        let more = keep < n && keep > 0;
+        let show = if more { keep - 1 } else { keep };
+        let tw = tray::wide(show) + if more { 32.0 } else { 0.0 };
+        if tw > 0.0 {
+            self.trays = tray::icons(
+                ui,
+                Rect::from_min_size(pos2(x, r.top()), vec2(tw, r.height())),
+                cx,
+                show,
+                more.then_some(n - show),
+            );
+            x += tw;
+        }
         let p = ui.painter().clone();
         for (i, (what, g, s, tip, w)) in zones(&p, cx, cx.v.slim).into_iter().enumerate() {
             let q = Rect::from_min_size(pos2(x, r.top()), vec2(w, r.height()));

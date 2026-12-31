@@ -2310,7 +2310,6 @@ pub fn act(s: &S, a: Action) -> Result<(), String> {
         Action::Wifi(on) => set_radio(RadioKind::WiFi, on),
         Action::Bluetooth(on) => set_radio(RadioKind::Bluetooth, on),
         Action::Brightness(_) => Err("Luminosité non gérée sous Windows pour l'instant".into()),
-        Action::Pace(_) => Err("Les profils d'énergie se règlent sous Linux pour l'instant".into()),
         Action::Visit(id, _) => act(s, Action::Focus(id)),
         Action::Focus(id) => unsafe {
             let h = hw(id.parse().map_err(|_| "fenêtre invalide")?);

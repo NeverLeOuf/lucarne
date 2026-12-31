@@ -1,42 +1,34 @@
-# UI Design Rules (Socle projet — v2)
+# Composition de l'encoche Lucarne
 
-Fiche prête à coller dans un prompt, un `CLAUDE.md` ou des instructions de projet. À utiliser avec `design-system.css` (CSS pur) ou [shadcn/ui](https://ui.shadcn.com) (React / Next.js).
+Règles natives. Elles remplacent toute fiche web (React, shadcn, CSS, landing). Avant de toucher une surface, les appliquer au rendu Rust.
 
-## 1. Stack de base (zéro doublon)
+## Loi 5 — Automatisation silencieuse
 
-- **Composants React / Next.js** : [shadcn/ui](https://ui.shadcn.com) (code dans ton repo, stylé avec tes propres tokens).
-- **Base CSS autonome** : `design-system.css` (tokens `--ds-*` et classes `ds-*`).
-- **Landing / brand page** : [Hallmark](https://github.com/Nutlope/hallmark) pour structurer une page de marque sans tomber dans les templates génériques.
-- **Relecture finale** : [Impeccable](https://impeccable.style) pour le passage de polish avant livraison.
+1. Un bouton pour un comportement évident est un défaut de langage. Ce que le contexte permet de déduire (activité, plein écran, batterie, heure, périphériques, charge) s'automatise en silence.
+2. Le meilleur réglage est celui qui n'existe pas. Avant une bascule, un sélecteur ou une option : pourquoi cliquer ici, alors que le système sait déjà ce qu'on fait ?
+3. Le premier plan garde seulement l'intention ponctuelle impossible à deviner : volume, coupure volontaire, arrêt de la machine, création. Dès que l'automatisme suffit, l'interface s'efface.
 
-## 2. Règles strictes pour l'agent
+## Six lois de composition
 
-- Utilise uniquement des tokens sémantiques (`--ds-*` ou tes variables Tailwind/shadcn). Ne code jamais en dur de couleurs, espacements, tailles de police, rayons, ombres ou `z-index`.
-- Suis le thème système clair/sombre (`data-theme="light" | "dark"` pour forcer) et vérifie le contraste dans les deux modes.
-- **Espacement** : une seule échelle (`4, 8, 12, 16, 24, 32, 48, 64px`), multiples de `8px` pour le layout. Rapproche les éléments liés (`6–12px`), sépare les sections par de l'espace (`16–28px`) avant d'ajouter des bordures.
-- **Typographie** : corps en `16px / 24px` (`rem`), graisses `400–700`, un seul `h1` par page, largeur de texte max `65ch`, chiffres tabulaires (`ds-tabular` / `tabular-nums`) pour toute donnée chiffrée.
-- **Grille & responsive** : mobile-first, breakpoints à `600`, `840` et `1200px`, conteneur max `1296px`, zéro scroll horizontal.
-- **Surfaces & profondeur** : privilégie des surfaces plates séparées par la teinte et des bordures fines. Réserve les ombres aux éléments surélevés ou flottants (modales, menus, popovers).
-- **Rayons** : `8px` contrôles, `12px` cartes, `16px` dialogues, `full` pour les badges. Rayon imbriqué = rayon externe − marge interne.
-- **Actions & formulaires** : au plus un bouton primaire par section, libellé par un verbe précis. Chaque champ a un `<label>` visible et chaque erreur une explication textuelle claire.
-- **États obligatoires** : `default`, `hover`, `active`, `focus-visible`, `disabled`, `error`, plus états `loading`, `empty` et `success` sur les vues de données. Garde l'état sélectionné distinct du focus clavier.
-- **Accessibilité (WCAG 2.2 AA)** : contraste `4.5:1` pour le texte, `3:1` pour le grand texte et les bordures de contrôles, navigation 100 % clavier, jamais d'information portée par la couleur seule. Cibles tactiles `44px` minimum (`48px` sur tactile).
+1. **Trois niveaux, pas une pile.** Les Contrôles tiennent en trois bandes : gestes fréquents, état unifié, actions système. Une nouvelle capacité entre dans une bande déjà là, ou derrière un « › ». Elle n'ajoute jamais une rangée.
+2. **Premier regard fixe.** En haut : les bascules utiles, le son, et la luminosité seulement si l'écran a besoin d'une main. Le reste se replie.
+3. **Pas de doublon de la barre.** Ce qui est déjà sur la barre (icônes d'arrière-plan, état) ne revient pas dans le panneau.
+4. **Une phrase, pas des chiffres.** L'état du PC tient en une phrase, sans pourcentages. Le détail vit dans le Moniteur.
+5. **Rien de mort au premier regard.** Une carte absente (téléphone hors de portée, action indisponible) n'occupe pas le panneau. Elle apparaît seulement quand elle sert.
+6. **Le poids suit le geste.** Réglages, Verrouiller et Éteindre restent accessibles. Quitter Lucarne n'est pas un geste quotidien : il vit dans les Réglages et le clic droit de la barre. Éteindre ne se range pas à côté d'un geste anodin.
 
-## 3. Checklist anti-« AI slop » & self-review (avant de livrer)
+## Socle visuel
 
-1. **Swap test** : remplace les mots et icônes par ceux d'un autre secteur. Si le layout fonctionne encore tel quel, la hiérarchie est trop générique — retravaille la structure, pas la couleur d'accent.
-2. **Freeze test** : fige l'interface à `0 %`, `35 %`, `70 %` et `100 %` d'une interaction. Chaque état doit rester lisible, sans chevauchement ni vide bizarre.
-3. **Vire les tics IA** : pas de gradients violet/cyan par défaut, pas d'icône dans un carré coloré sur chaque carte, pas de badges sur chaque ligne, pas de cartes imbriquées à répétition, pas de lueur néon décorative. Une seule couleur d'accent vive par écran.
-4. **Passe Impeccable** : vérifie l'alignement optique, la hiérarchie typographique, les états vides/erreur, le rendu mobile (`320–390px`) et desktop (`1440px`), et les deux thèmes clair/sombre.
+- Espacements : `4`, `8`, `12`, `16`, `24`, `32`, `48`. Entre deux niveaux, `16`. Dans un niveau, `8`.
+- Rayons : `8` contrôles, `12` cartes, `16` panneau, `full` pastilles.
+- Chiffres en `tabular-nums`, seulement là où un chiffre est l'information (heure, volume).
+- Contraste WCAG 2.2 AA. Cibles d'au moins `32` px de haut dans l'encoche, `44` dès qu'un doigt peut viser.
+- Un seul accent. Pas de dégradé décoratif, pas de badge sur chaque ligne, pas de cartes imbriquées.
+- Mots plutôt qu'icônes muettes. Chaque « › » mène vraiment plus loin.
 
-## 4. Antisèche des classes `design-system.css`
+## Avant de livrer
 
-| Usage | Classes principales |
-|---|---|
-| Layout | `ds-container` (`--sm`, `--md`, `--xl`, `--fluid`), `ds-stack`, `ds-cluster`, `ds-grid`, `ds-grid-auto`, `ds-grid-24` |
-| Boutons | `ds-btn` + `--primary` / `--secondary` / `--ghost` / `--danger` ; `--sm` / `--md` / `--lg` / `--icon` / `--block` |
-| Formulaires | `ds-form`, `ds-field`, `ds-label`, `ds-input`, `ds-select`, `ds-textarea`, `ds-help`, `ds-error` |
-| Cartes & badges | `ds-card` (`--raised`, `--subtle`, `--interactive`), `ds-badge` / `ds-tag` (`--info`, `--success`, `--warning`, `--danger`, `--accent`) |
-| Retours & états | `ds-alert`, `ds-banner`, `ds-toast`, `ds-empty`, `ds-skeleton`, `ds-spinner`, `ds-progress` |
-| Tableaux & nav | `ds-table-wrap > ds-table` (`--dense`, `--striped`, `--hover`, `--sticky`), `ds-header`, `ds-nav`, `ds-tabs`, `ds-dialog`, `ds-drawer` |
-| Densité | `data-density="compact"` ou `data-density="comfortable"` sur un conteneur |
+1. **Swap test** : si le même empilement marcherait pour un autre produit, la hiérarchie est trop générique.
+2. **Freeze test** : à l'ouverture, au milieu, et une fois posé, rien ne se chevauche ni ne laisse un vide bizarre.
+3. **Hygiène au repos** : l'encoche repliée ne montre que ce qui se passe maintenant.
+4. **Loi 5** : chaque bouton restant est une intention, pas un état que le PC connaît déjà.
