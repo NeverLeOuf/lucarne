@@ -1,21 +1,29 @@
 # Lucarne
 
-Une barre, une encoche et une recherche, dans un seul programme léger. Linux (KDE Plasma) et Windows.
+**Ce que tu viens de créer arrive dans ta main.**
+
+Une capture, un export, un téléchargement : l'encoche te le tend. Tu le glisses dans une conversation, tu le retouches, ou tu l'épingles devant toi.
+
+**Linux et Windows 11** · légère, et calme au repos
 
 ![La Journée](docs/hub.png)
 
-Trois gestes suffisent :
+## Cinq gestes
 
-- **L'encoche**, en haut : ta journée, tes notifications, tes contrôles.
-- **Alt+Espace** : tape ce que tu veux faire, calculer ou ouvrir. **La touche Windows** : tes applications, en images.
-- **Glisser un fichier vers l'encoche** : elle dit ce qu'elle sait en faire.
+- **Tu captures l'écran.** L'image arrive dans l'encoche. Tu la glisses, tu la retouches, ou tu cliques « Épingler ».
+- **Tu copies « jeudi 15h chez le dentiste ».** L'encoche propose « Ajouter à l'agenda ». Un clic, et c'est dans ta journée.
+- **Tu copies deux fois un lien.** Le QR code descend. Ton téléphone le lit, sans câble.
+- **Tu t'enregistres.** L'encoche dit « Prise en cours ». Les messages attendent la fin, puis une phrase les résume.
+- **Ta visio approche.** « Rejoindre » apparaît dans l'encoche. Un clic ouvre la réunion.
+
+L'encoche tient aussi ta journée, tes notifications et tes contrôles. Pour chercher, calculer ou ouvrir : la touche indiquée plus bas, selon ton bureau.
 
 ## Installer
 
-Tout est sur la page des [versions](https://github.com/NeverLeOuf/lucarne/releases/latest), rien à compiler.
+Tout est sur la page des [versions](https://github.com/NeverLeOuf/lucarne/releases/latest), rien à compiler. La version publiée est la **0.39.0**.
 
-- **CachyOS** : dans CachyOS Package Installer, active AppImage dans les réglages, puis « From GitHub… » et colle
-  `https://github.com/NeverLeOuf/lucarne`. Il cherche ensuite les mises à jour tout seul.
+- **Arch Linux et CachyOS** : dans CachyOS Package Installer, active AppImage dans les réglages, puis « From GitHub… » et colle
+  `https://github.com/NeverLeOuf/lucarne`. Il cherche ensuite les mises à jour tout seul. Sur Arch sans cet installeur, prends l'AppImage comme ci-dessous.
 - **Autres Linux** : `Lucarne-x86_64.AppImage`. Ouvre-la avec [Gear Lever](https://flathub.org/apps/it.mijorus.gearlever), qui la range
   dans le menu et trouve seul les versions suivantes. Avec [AM](https://github.com/ivan-hc/AM), l'adresse du dépôt suffit :
   `am -e https://github.com/NeverLeOuf/lucarne lucarne`, puis `am -u`. Après une mise à jour, relance Lucarne : la nouvelle
@@ -27,7 +35,7 @@ Tout est sur la page des [versions](https://github.com/NeverLeOuf/lucarne/releas
 Pour retirer Lucarne sous Linux : `./Lucarne-x86_64.AppImage remove` (ou `lucarne remove` avec AM), puis supprime l'AppImage. Sous Windows, depuis les
 applications installées. Tes notes et tes réglages restent.
 
-Au lancement, l'AppImage pose une copie dans `~/.local/share/lucarne/app` : KWin n'accorde les miniatures et les menus qu'à un
+Au lancement, l'AppImage pose une copie dans `~/.local/share/lucarne/app` : le bureau n'accorde les miniatures et les menus qu'à un
 programme qui ne change pas de place.
 
 Avec les sources : `./install.sh`, puis `lucarne`. `./install.sh --remove` défait tout ; à faire avant de passer à l'AppImage.
@@ -266,7 +274,7 @@ Free code signing provided by [SignPath.io](https://about.signpath.io), certific
 
 **Pas encore dans une version publiée.** Alt+Espace rend le clavier à la fenêtre d'où l'on vient. Entrée colle le résultat ; Échap ferme sans coller. À vide, la palette montre le fichier encore dans ta main, la dernière image copiée, ou un seul geste du moment : couper le micro, arrêter le minuteur, rejoindre la visio. L'encoche ne s'aimante plus pour un glisser interne, comme une pochette Steam. Le code 2FA ne surgit plus tout seul : Alt+Espace le propose, sur la page ou en tapant `2fa`. Windows : compilé, jamais vu sur un vrai PC.
 
-**0.39.0** (épingler) : pas encore publiée. Épingle jusqu'à quatre images flottantes (capture, export, étagère, presse-papiers dans la recherche) sans rien garder après la fermeture. L'image naît du bouton « Épingler », y compris au clavier, et reste sur l'écran d'où l'on a cliqué. L'encoche garde le décompte à côté de « Rejoindre » sans le rogner. « Dans ta main » n'annonce plus « à glisser ». Essayée dans un Plasma à part : l'image apparaît sans prendre le clavier, la croix se lit au survol, Échap ferme après un clic, et au repos le processeur se réveille environ une fois par seconde. Pas encore revérifiée à l'écran après les corrections de naissance (encoche fixe, plusieurs écrans). Windows : même contrat, compilé et prévu dans les essais GitHub (`essai-pin.ps1`), jamais vu sur un vrai PC. Sur Windows, Échap ne ferme l'image qu'après un clic et seulement tant que la souris reste dessus ; dès que la souris quitte l'image, Échap revient à l'application devant. Linux sans Wayland : l'image ne s'affiche pas.
+**0.39.0** (épingler) : publiée. Épingle jusqu'à quatre images flottantes (capture, export, étagère, presse-papiers dans la recherche) sans rien garder après la fermeture. L'image naît du bouton « Épingler », y compris au clavier, et reste sur l'écran d'où l'on a cliqué. L'encoche garde le décompte à côté de « Rejoindre » sans le rogner. « Dans ta main » n'annonce plus « à glisser ». Essayée dans un Plasma à part : l'image apparaît sans prendre le clavier, la croix se lit au survol, Échap ferme après un clic, et au repos le processeur se réveille environ une fois par seconde. Pas encore revérifiée à l'écran après les corrections de naissance (encoche fixe, plusieurs écrans). Windows : même contrat, compilé et prévu dans les essais GitHub (`essai-pin.ps1`), jamais vu sur un vrai PC. Sur Windows, Échap ne ferme l'image qu'après un clic et seulement tant que la souris reste dessus ; dès que la souris quitte l'image, Échap revient à l'application devant. Linux sans Wayland : l'image ne s'affiche pas.
 
 **0.38.0** (rejoindre) : pas encore publiée. Reconnaît les liens `https` de Google Meet, Zoom, Microsoft Teams et Jitsi (`meet.jit.si`) dans les agendas `.ics`, CalDAV et Google, y compris derrière un lien Outlook SafeLinks ; vérifiée par des tests automatiques (aucun essai en direct sur un vrai agenda ni sous Windows). Un schéma refusé dit « Adresse refusée ».
 
