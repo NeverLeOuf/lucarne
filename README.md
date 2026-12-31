@@ -40,6 +40,8 @@ programme qui ne change pas de place.
 
 Avec les sources : `./install.sh`, puis `lucarne`. `./install.sh --remove` défait tout ; à faire avant de passer à l'AppImage.
 
+**Bureau KDE assorti** (sombre Encre, police Inter, flou des fenêtres) : `./packaging/bureau.sh appliquer`. La première fois, une copie de tes réglages est gardée. `./packaging/bureau.sh revenir` remet tout comme avant. Ça ne change ni la fréquence de l'écran ni le VRR.
+
 ## Les raccourcis
 
 | Pour | Windows | KDE |
@@ -280,7 +282,7 @@ erreur et ses quatre clés sont retirées du fichier. La taille garde la densit�
 fractionnaire sous KDE, DPI sous Windows) ; elle ne se choisit plus. Sous Windows, la barre reste sur l'écran principal : une barre par écran n'y est
 pas encore faite. Pas encore revérifiée à l'écran sur un vrai PC, ni sous Windows.
 
-**Pas encore dans une version publiée.** Alt+Espace rend le clavier à la fenêtre d'où l'on vient. Entrée colle le résultat ; Échap ferme sans coller. À vide, la palette montre le fichier encore dans ta main, la dernière image copiée, ou un seul geste du moment : couper le micro, arrêter le minuteur, rejoindre la visio. L'encoche ne s'aimante plus pour un glisser interne, comme une pochette Steam. Le code 2FA ne surgit plus tout seul : Alt+Espace le propose, sur la page ou en tapant `2fa`. Windows : compilé, jamais vu sur un vrai PC.
+**Pas encore dans une version publiée.** Le bureau KDE peut prendre le sombre Encre, Inter et le flou des fenêtres (`packaging/bureau.sh`) ; `revenir` a rendu les fichiers identiques à la copie, et l'écran est resté en 1920×1080 à 360 Hz, VRR automatique. Alt+Espace rend le clavier à la fenêtre d'où l'on vient. Entrée colle le résultat ; Échap ferme sans coller. À vide, la palette montre le fichier encore dans ta main, la dernière image copiée, ou un seul geste du moment : couper le micro, arrêter le minuteur, rejoindre la visio. L'encoche ne s'aimante plus pour un glisser interne, comme une pochette Steam. Le code 2FA ne surgit plus tout seul : Alt+Espace le propose, sur la page ou en tapant `2fa`. Windows : compilé, jamais vu sur un vrai PC.
 
 **0.39.0** (épingler) : publiée. Épingle jusqu'à quatre images flottantes (capture, export, étagère, presse-papiers dans la recherche) sans rien garder après la fermeture. L'image naît du bouton « Épingler », y compris au clavier, et reste sur l'écran d'où l'on a cliqué. L'encoche garde le décompte à côté de « Rejoindre » sans le rogner. « Dans ta main » n'annonce plus « à glisser ». Essayée dans un Plasma à part : l'image apparaît sans prendre le clavier, la croix se lit au survol, Échap ferme après un clic, et au repos le processeur se réveille environ une fois par seconde. Pas encore revérifiée à l'écran après les corrections de naissance (encoche fixe, plusieurs écrans). Windows : même contrat, compilé et prévu dans les essais GitHub (`essai-pin.ps1`), jamais vu sur un vrai PC. Sur Windows, Échap ne ferme l'image qu'après un clic et seulement tant que la souris reste dessus ; dès que la souris quitte l'image, Échap revient à l'application devant. Linux sans Wayland : l'image ne s'affiche pas.
 
