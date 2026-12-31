@@ -539,9 +539,6 @@ pub fn keep(s: &S, haul: Haul) -> Result<String, String> {
             }
         }
     }
-    if new > 0 {
-        s.set(|c| c.vault = true)
-    }
     let many = |n: usize| if n > 1 { "s" } else { "" };
     if let Some(e) = err {
         return Err(if new > 0 {

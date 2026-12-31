@@ -513,7 +513,6 @@ pub fn run(args: &[String]) -> Result<(), String> {
         } else {
             crate::vault::demo()
         });
-        d.cfg.vault = true;
         if name != "codes" {
             d.windows.insert(
                 0,

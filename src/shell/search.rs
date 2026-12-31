@@ -47,7 +47,9 @@ enum Do {
     Try(&'static launch::Skill),
     StopTimer,
     PickColor,
-    Rates, // redemande les cours du jour
+    Rates,         // redemande les cours du jour
+    Read(PathBuf), // le texte d'une image, lu à part
+    Code(String),  // un code du coffre, collé sans passer par l'historique
 }
 /// `key` désigne l'élément dans la mémoire des choix.
 #[derive(Clone)]
@@ -66,6 +68,7 @@ struct Item {
     win: Option<String>,
     head: &'static str,
     on: Option<(Mode, bool)>,
+    hold: Vec<PathBuf>, // à tirer vers l'application en dessous
 }
 impl Item {
     /// A-t-il d'autres actions que la sienne ? L'aide, elle, n'a rien de plus à offrir.
@@ -73,7 +76,7 @@ impl Item {
         self.key.is_some()
             || !matches!(
                 self.run,
-                Do::Fill(_) | Do::StopTimer | Do::Try(_) | Do::Rates
+                Do::Fill(_) | Do::StopTimer | Do::Try(_) | Do::Rates | Do::Code(_)
             )
     }
     fn new(
@@ -99,6 +102,7 @@ impl Item {
             win: None,
             head: "",
             on: None,
+            hold: Vec::new(),
         }
     }
     fn key(mut self, k: impl Into<String>) -> Item {
@@ -184,7 +188,7 @@ impl Facts {
 pub(super) struct Search {
     pub(super) pick: Picker,
     hunt: Option<Latest<Vec<index::Hit>>>, // recherche de fichiers, à part
-    last: Option<(String, Kind, [usize; 4])>, // frappe, filtre, et ce qui a servi à répondre
+    last: Option<(String, Kind, [usize; 5])>, // frappe, filtre, et ce qui a servi à répondre
     hits: Vec<index::Hit>,                 // fichiers trouvés, ajoutés au reste dès qu'ils arrivent
     kind: Kind,
     items: Vec<Item>,
@@ -269,25 +273,27 @@ impl Search {
                     .map(|t| Self::tool_row(t, 0)),
             }
         };
-        let mut v: Vec<Item> = store.did.iter().filter_map(|k| of(k)).take(3).collect();
-        let mine = !v.is_empty();
+        let mut v = Self::now(cx);
+        let mut recent: Vec<Item> = store.did.iter().filter_map(|k| of(k)).take(3).collect();
+        let mine = !recent.is_empty();
         if !mine {
-            v.extend(FIRST.iter().filter_map(|k| of(k)))
+            recent.extend(FIRST.iter().filter_map(|k| of(k)))
         }
-        if let Some(i) = v.first_mut() {
+        if let Some(i) = recent.first_mut() {
             i.head = if mine {
                 "Récemment"
             } else {
                 "À portée de main"
             }
         }
+        v.extend(recent);
         let n = v.len();
         v.extend(
             [
                 (
                     ic::CALCULATOR,
                     "Calculer et convertir",
-                    "18 % de 240, 5 km en miles, 50 € en USD",
+                    "18 % de 240, 5 km en miles, 50 USD",
                     "Essayer",
                     "18% de 240",
                 ),
@@ -305,6 +311,180 @@ impl Search {
         );
         v[n].head = "Tape directement";
         v
+    }
+    /// Ce qui se passe maintenant, avant la première lettre. Au plus trois lignes, sans lire le disque.
+    fn now(cx: &Look) -> Vec<Item> {
+        let mut v = Vec::new();
+        if let Some(who) = cx.v.st.mic_by.iter().find(|n| *n != "pipewire") {
+            v.push(Item::new(
+                ic::MICROPHONE_SLASH,
+                format!("Couper le micro de {who}"),
+                "Le micro est en service",
+                "Couper",
+                Do::Act(Action::MicMute),
+                0,
+            ));
+        } else if !cx.v.st.mic_by.is_empty() {
+            v.push(Item::new(
+                ic::MICROPHONE_SLASH,
+                "Couper le micro",
+                "Le micro est en service",
+                "Couper",
+                Do::Act(Action::MicMute),
+                0,
+            ));
+        } else if let Some((e, url)) = cx.v.join_soon(cx.clock) {
+            v.push(Item::new(
+                ic::VIDEO_CAMERA,
+                "Rejoindre",
+                e.title.clone(),
+                "Ouvrir",
+                Do::Act(Action::Url(url.to_owned())),
+                0,
+            ));
+        } else if cx.v.timer.is_some() {
+            v.push(Item::new(
+                ic::TIMER,
+                "Arrêter le minuteur",
+                "",
+                "Arrêter",
+                Do::StopTimer,
+                0,
+            ));
+        }
+        v.extend(Self::page_codes(cx));
+        if let Some(g) = cx.v.got.as_ref().filter(|g| g.held()) {
+            let mut i = Item::new(
+                ic::DOWNLOAD_SIMPLE,
+                g.name(),
+                if g.files.len() == 1 {
+                    "Dans ta main"
+                } else {
+                    "Dans ta main, à tirer"
+                },
+                "Copier",
+                Do::Act(Action::CopyFiles(g.files.clone())),
+                0,
+            );
+            if let Some(p) = g.image() {
+                i.tex = format!("file:{}", p.display());
+            }
+            i.hold = g.files.clone();
+            v.push(i);
+        }
+        let clip = cx.s.get().clips.front().cloned();
+        if let Some(ClipEntry::Image { path, w, h }) = clip
+            && crate::pin::supported(&path)
+            && !v.iter().any(|i| i.hold.iter().any(|p| p == &path))
+        {
+            let mut i = Item::new(
+                ic::IMAGE,
+                "Image copiée",
+                format!("{w} × {h}"),
+                "Épingler",
+                Do::Act(Action::Pin(path.clone())),
+                0,
+            );
+            i.tex = format!("file:{}", path.display());
+            i.copy_img = Some(path.clone());
+            i.hold = vec![path];
+            v.push(i);
+        }
+        v.truncate(3);
+        if let Some(i) = v.first_mut() {
+            i.head = "Maintenant";
+        }
+        v
+    }
+    /// La page devant demande peut-être un code. Seulement quand on ouvre Alt+Espace, jamais dans l'encoche.
+    fn page_codes(cx: &Look) -> Vec<Item> {
+        match &cx.v.wanted {
+            crate::vault::Wanted::One(id) => {
+                cx.v.vault
+                    .get(id)
+                    .map(|a| Self::code_row(a, cx.v.veil, 0))
+                    .into_iter()
+                    .collect()
+            }
+            crate::vault::Wanted::Many(site) if !site.is_empty() => {
+                cx.v.vault
+                    .list
+                    .iter()
+                    .filter(|a| a.site == *site)
+                    .map(|a| Self::code_row(a, cx.v.veil, 0))
+                    .collect()
+            }
+            _ => vec![],
+        }
+    }
+    fn code_row(a: &crate::vault::Account, veil: bool, score: i32) -> Item {
+        let code = crate::vault::spaced(&a.code(crate::vault::now() as u64));
+        let shown = if veil {
+            "Masqué pendant le partage".into()
+        } else {
+            code
+        };
+        let sub = if a.login.is_empty() {
+            shown
+        } else {
+            format!("{} · {shown}", a.login)
+        };
+        Item::new(
+            ic::KEY,
+            a.site.clone(),
+            sub,
+            if veil { "Copier" } else { "Coller" },
+            Do::Code(a.id.clone()),
+            score,
+        )
+        .key(format!("code:{}", a.id))
+    }
+    /// « 2fa » montre tous les codes. Le nom d'un site montre le sien.
+    fn asked_codes(cx: &Look, q: &str) -> Vec<Item> {
+        let fold = index::fold(q.trim());
+        let all = matches!(fold.as_str(), "2fa" | "otp" | "totp" | "codes");
+        let vault = &cx.v.vault;
+        if all {
+            match vault.state {
+                crate::vault::State::Ready if vault.list.is_empty() => {
+                    return vec![Item::new(
+                        ic::KEY,
+                        "Aucun code pour l'instant",
+                        "Ajoute-en un depuis « Codes de connexion »",
+                        "",
+                        Do::Go(Open::Codes),
+                        11_000,
+                    )];
+                }
+                crate::vault::State::Locked | crate::vault::State::Bad(_) => {
+                    return vec![Item::new(
+                        ic::KEY,
+                        "Le trousseau est fermé",
+                        "Entrée pour l'ouvrir",
+                        "",
+                        Do::Go(Open::Codes),
+                        11_000,
+                    )];
+                }
+                crate::vault::State::Unread | crate::vault::State::Opening => {
+                    return vec![Item::new(
+                        ic::KEY,
+                        "Ouverture du trousseau…",
+                        "",
+                        "",
+                        Do::Go(Open::Codes),
+                        11_000,
+                    )];
+                }
+                _ => {}
+            }
+        }
+        vault
+            .list
+            .iter()
+            .filter(|a| all || launch::command(&a.site, &a.login, q).is_some())
+            .map(|a| Self::code_row(a, cx.v.veil, if all { 11_000 } else { 8_000 }))
+            .collect()
     }
     /// Titres visibles en même temps, au plus : la place à leur garder ne change pas en défilant.
     fn heads(&self) -> usize {
@@ -413,6 +593,7 @@ impl Panel for Search {
         spawn("index", move || reindex(&s));
         let s = cx.s.clone();
         spawn("fichiers", move || peek(&s));
+        crate::vault::open(cx.s, false);
     }
     /// Résultats, index emprunté et thread de recherche s'en vont.
     fn shut(&mut self) {
@@ -623,6 +804,9 @@ impl Panel for Search {
                 vec2(list.width(), ROW),
             );
             self.shown.push((i, q));
+            if !it.hold.is_empty() {
+                cx.carry_from(ui, q, &it.hold);
+            }
             if !it.head.is_empty() {
                 text(
                     ui.painter(),
@@ -779,6 +963,9 @@ impl Panel for Search {
                 Mode::Flip => &[("Entrée", "Activer")],
                 _ => &[("Entrée", "Choisir")],
             },
+            Some(i) if i.copy_img.is_some() && i.tag == "Épingler" => {
+                &[("Entrée", "Épingler"), ("Ctrl Entrée", "Lire le texte")]
+            }
             Some(i) if i.reveal.is_some() => &[
                 ("Entrée", "Ouvrir"),
                 ("Ctrl Entrée", "Dossier"),
@@ -834,9 +1021,12 @@ impl Panel for Search {
         if let Some((i, alt)) = run
             && let Some(it) = self.items.get(i).cloned()
         {
-            let run = match (&it.reveal, &it.pin) {
-                (Some(p), _) if alt && sub.is_none() => Do::Act(Action::Reveal(p.clone())),
-                (_, Some(id)) if alt && sub.is_none() => Do::Pin(id.clone()),
+            let run = match (&it.reveal, &it.pin, &it.copy_img) {
+                (_, _, Some(p)) if alt && sub.is_none() && it.tag == "Épingler" => {
+                    Do::Read(p.clone())
+                }
+                (Some(p), _, _) if alt && sub.is_none() => Do::Act(Action::Reveal(p.clone())),
+                (_, Some(id), _) if alt && sub.is_none() => Do::Pin(id.clone()),
                 _ => it.run,
             };
             if let Do::Act(Action::Pin(_)) = &run {
@@ -1088,9 +1278,25 @@ impl Search {
             }
             None => false,
         };
-        let (ix, known, rev) = {
+        let (ix, known, rev, now) = {
             let d = cx.s.get();
-            (d.index.clone(), Arc::as_ptr(&d.known) as usize, d.rates.rev)
+            let now = d.got.as_ref().map_or(0, |g| g.n as usize)
+                ^ d.status.mic_by.len()
+                ^ (d.store.timer.is_some() as usize) << 8
+                ^ d.clips.len() << 16
+                ^ d.agenda.len() << 24
+                ^ Arc::as_ptr(&d.vault) as usize
+                ^ (crate::vault::now() as u64 / 30) as usize
+                ^ d.windows
+                    .iter()
+                    .find(|w| w.active)
+                    .map_or(0, |w| w.title.len());
+            (
+                d.index.clone(),
+                Arc::as_ptr(&d.known) as usize,
+                d.rates.rev,
+                now,
+            )
         };
         let key = (
             self.pick.q.clone(),
@@ -1100,6 +1306,7 @@ impl Search {
                 Arc::as_ptr(&cx.v.apps) as usize,
                 known,
                 rev,
+                now,
             ],
         );
         let same = self.last.as_ref() == Some(&key);
@@ -1339,6 +1546,7 @@ impl Search {
                 .get(k)
                 .map_or(0, |n| ((*n as f32 + 1.0).log2() * 14.0) as i32)
         };
+        v.extend(Self::asked_codes(cx, q));
         let ask = launch::ask(q);
         if ask.is_none()
             && let Some((n, from, to)) = query::money(q)
@@ -1865,9 +2073,41 @@ impl Search {
                 s.get().store.timer = None;
                 s.act(Action::Save);
                 s.toast("Minuteur arrêté");
-                if !self.back_up() {
-                    self.last = None
+                cx.go(Open::None);
+                return;
+            }
+            Do::Code(id) => {
+                let code = s
+                    .get()
+                    .vault
+                    .get(id)
+                    .map(|a| crate::vault::Hush::new(a.code(crate::vault::now() as u64)));
+                cx.go(Open::None);
+                let Some(code) = code else { return };
+                if !cx.v.veil && cx.v.pastes() {
+                    let _ = crate::paste::secret(&s, code, cx.v.front.clone());
+                } else {
+                    s.act(Action::Secret(code));
+                    s.toast("Code copié");
                 }
+                return;
+            }
+            Do::Read(p) => {
+                cx.go(Open::None);
+                let (s, p) = (s.clone(), p.clone());
+                crate::services::spawn("lecture", move || {
+                    let text = image::open(&p)
+                        .map_err(|_| "Image illisible".to_string())
+                        .and_then(|i| crate::sys::read_text(&i));
+                    match text {
+                        Ok(t) if !t.trim().is_empty() => {
+                            let _ = crate::sys::copy(t.trim());
+                            s.toast("Texte copié");
+                        }
+                        Ok(_) => s.toast("Aucun texte trouvé dans cette image"),
+                        Err(e) => s.toast(e),
+                    }
+                });
                 return;
             }
             Do::PickColor => {
@@ -1879,17 +2119,15 @@ impl Search {
         }
         cx.go(Open::None);
         match run {
+            Do::Act(Action::Copy(t)) => Self::give(cx, t),
             Do::Act(a) => {
                 if matches!(a, Action::Pin(_)) {
                     self.pin_from(self.pick.sel as usize, cx);
                 }
-                let copied = matches!(a, Action::Copy(_));
                 s.act(a);
-                if copied {
-                    s.toast("Copié, prêt à coller")
-                }
             }
             Do::Many(v) => v.into_iter().for_each(|a| s.act(a)),
+            Do::Intent(Intent::Value(v)) => Self::give(cx, v),
             Do::Intent(i) => cx.apply(i),
             Do::Go(o) => cx.go(o),
             Do::Day => cx.ask(Ask::Day(cx.clock.date_naive())),
@@ -1924,6 +2162,16 @@ impl Search {
                 s.toast("La recherche repart de zéro")
             }
             _ => {}
+        }
+    }
+    /// Colle le résultat dans la fenêtre d'où l'on vient. Sinon il reste copié, prêt à coller.
+    fn give(cx: &Cx, text: String) {
+        let text = text.replace('\u{202f}', "");
+        if cx.v.pastes() {
+            cx.s.act(Action::Paste(ClipEntry::Text(text), cx.v.front.clone()));
+        } else {
+            cx.s.act(Action::Copy(text));
+            cx.s.toast("Copié, prêt à coller");
         }
     }
     /// Aperçu du fichier choisi : image ou début du texte, taille et date.
@@ -2538,9 +2786,125 @@ mod tests {
         assert_eq!(b.first(), "53,50 USD");
         b.sh.set_open(Open::None);
         b.open();
+        b.write("50 USD");
+        assert_eq!(b.first(), "46,73 EUR");
+        b.sh.set_open(Open::None);
+        b.open();
         // Un mot de tous les jours mène à la possibilité.
         b.write("pomodoro");
         assert_eq!(b.first(), "Se concentrer 25 minutes");
+    }
+    /// À vide, la palette montre ce qui se passe, puis rend le clavier.
+    #[test]
+    fn maintenant() {
+        let mut b = Bench::new();
+        b.sh.s.get().status.mic_by = vec!["Discord".into()];
+        b.sh.s.update(|_| true);
+        b.open();
+        assert_eq!(b.first(), "Couper le micro de Discord");
+        b.enter();
+        assert!(b.sh.open == Open::None);
+        assert!(b.asked().iter().any(|a| a.contains("MicMute")));
+
+        b.sh.s.get().status.mic_by.clear();
+        b.sh.s.get().got = Some(std::sync::Arc::new(crate::grab::Got::sample(&[
+            "/tmp/lucarne-main.png",
+        ])));
+        b.open();
+        assert_eq!(b.sh.pieces.search.items[0].tag, "Copier");
+        assert_eq!(
+            b.sh.pieces.search.items[0].hold,
+            [std::path::PathBuf::from("/tmp/lucarne-main.png")]
+        );
+        b.sh.set_open(Open::None);
+
+        b.sh.s.get().got = None;
+        b.sh.s.get().clips.push_front(ClipEntry::Image {
+            path: "/tmp/copie.png".into(),
+            w: 80,
+            h: 40,
+        });
+        b.open();
+        assert_eq!(b.first(), "Image copiée");
+        assert_eq!(b.sh.pieces.search.items[0].tag, "Épingler");
+    }
+    /// Le code ne surgit plus tout seul. Alt+Espace le montre si on le demande, ou si la page le demande.
+    #[test]
+    fn codes_a_la_demande() {
+        let mut b = Bench::new();
+        {
+            let mut d = b.sh.s.get();
+            d.vault = std::sync::Arc::new(crate::vault::demo());
+            d.windows = vec![Win {
+                id: "page".into(),
+                app: "firefox".into(),
+                title: "Boîte de réception".into(),
+                active: true,
+                ..Default::default()
+            }];
+        }
+        b.sh.v.front = "page".into();
+        b.open();
+        assert_ne!(b.first(), "GitHub");
+        b.write("2fa");
+        assert!(
+            b.sh.pieces
+                .search
+                .items
+                .iter()
+                .any(|i| i.title == "GitHub" && matches!(i.run, Do::Code(_))),
+            "2fa montre les codes"
+        );
+        b.key(Key::Escape, Modifiers::NONE);
+        b.open();
+        b.write("github");
+        assert_eq!(b.first(), "GitHub");
+        b.enter();
+        assert!(b.sh.open == Open::None);
+        assert!(
+            b.asked().iter().any(|a| a.starts_with("Secret(")),
+            "le code se copie sans rester dans l'historique"
+        );
+
+        b.sh.s.get().windows[0].title = "Sign in to GitHub".into();
+        b.sh.s.update(|_| true);
+        b.open();
+        b.sh.v.asked = "Sign in to GitHub".into();
+        b.sh.v.wanted = b.sh.s.get().vault.wanted("Sign in to GitHub");
+        b.sh.pieces.search.last = None;
+        b.frame(vec![]);
+        assert_eq!(b.first(), "GitHub");
+    }
+    /// Entrée colle dans la fenêtre d'où l'on vient ; sans elle, le résultat reste copié.
+    #[test]
+    fn colle_et_rend_la_main() {
+        let mut b = Bench::new();
+        {
+            let mut d = b.sh.s.get();
+            d.can_paste = true;
+            d.rates.per.insert("EUR".into(), 1.0);
+            d.rates.per.insert("USD".into(), 1.07);
+            d.rates.rev += 1;
+            d.windows = vec![Win {
+                id: "page".into(),
+                app: "firefox".into(),
+                active: true,
+                ..Default::default()
+            }];
+        }
+        b.sh.v.front = "page".into();
+        b.open();
+        b.write("50 USD");
+        b.enter();
+        let asked = b.asked();
+        assert!(
+            asked.iter().any(|a| a.starts_with("Focus(")),
+            "le clavier revient : {asked:?}"
+        );
+        assert!(
+            asked.iter().any(|a| a.starts_with("Paste(")),
+            "le résultat se colle : {asked:?}"
+        );
     }
     /// Une copie se retrouve par son contenu, et n'entre jamais dans la mémoire des choix.
     #[test]

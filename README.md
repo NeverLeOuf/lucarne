@@ -125,13 +125,13 @@ qui est privé.
 
 ![La recherche](docs/search.png)
 
-**Alt+Espace, la palette** : au repos, tes dernières actions et de quoi commencer à taper ; aucune icône d'application. **La touche Windows, le lanceur** : tes applications épinglées et ce qui
+**Alt+Espace, la palette** : au repos, ce qui vient d'arriver dans ta main, la dernière image copiée, un micro en service, un minuteur ou une visio à rejoindre, puis tes dernières actions et de quoi commencer à taper ; aucune icône d'application. Sur une page de connexion, le code du site s'y propose aussi. Entrée colle le calcul, la conversion, la copie ou le code dans la fenêtre d'où tu venais, et lui rend le clavier. Échap ferme et rend le clavier, sans coller. **La touche Windows, le lanceur** : tes applications épinglées et ce qui
 vient de servir, en grille. Clic droit : épingler, ou une action de l'application. En bas : Verrouiller, Veille, Redémarrer, Éteindre. Dans les deux, tape : la recherche est la même.
 
 | Tape | Effet |
 |---|---|
 | un nom | application, fichier, fenêtre ouverte, réglage |
-| `245 * 19%`, `10 km en miles`, `50 € en USD` | calcul, conversion, monnaie au cours du jour |
+| `245 * 19%`, `10 km en miles`, `50 € en USD`, `50 USD` | calcul, conversion, monnaie au cours du jour |
 | `dans 45 jours` | dates |
 | `minuteur 10 min`, `Gym ven 7h`, `todo Pain` | minuteur, rendez-vous, tâche |
 | `/couleur`, `/son`, `/thème` | la pipette, ou un réglage sans quitter le clavier |
@@ -162,7 +162,7 @@ Pour un lien seul dont le nom ne dit rien, Lucarne demande au site si c'est une 
 
 ## Codes de connexion (2FA)
 
-Le coffre calcule les codes à 6 chiffres de la connexion en deux étapes. Alt+Espace, « codes ». Quatre façons d'en ajouter :
+Le coffre calcule les codes à 6 chiffres de la connexion en deux étapes. Alt+Espace, puis `2fa` ou le nom du site. Quatre façons d'en ajouter :
 
 - **Affiché à l'écran** : « Lire un QR code ». L'encoche se retire et lit l'écran. Si elle ne le trouve pas, elle te laisse l'encadrer. Sous Linux, il faut Spectacle, ou grim et slurp. Sous Windows, pas de cadre : affiche le QR code en grand.
 - **Reçu du téléphone** : envoie une capture du QR code par KDE Connect ou LocalSend ; l'encoche s'ouvre et propose « Ajouter le code 2FA ».
@@ -172,7 +172,7 @@ Le coffre calcule les codes à 6 chiffres de la connexion en deux étapes. Alt+E
 
 Ensuite, Lucarne propose d'effacer l'image ou le fichier **pour de bon** : ni corbeille, ni miniature du bureau (sous Windows, une miniature peut rester). Pense à l'effacer aussi du téléphone.
 
-Quand une page de connexion nomme un de tes sites, l'encoche montre le code ; un clic le copie, et il quitte le presse-papiers après une minute. Les clés vivent dans le
+L'encoche ne montre plus le code toute seule : une page de connexion, une Passkey, un SMS ou une invite sur le téléphone se ressemblent trop. Ouvre Alt+Espace : si la page devant toi demande un code, il est déjà en tête. Sinon, tape `2fa` ou le nom du site. Entrée le colle, et il quitte le presse-papiers après une minute. Les clés vivent dans le
 trousseau du système (KWallet, GNOME Keyring, Gestionnaire d'identification de Windows), jamais dans un fichier de Lucarne.
 
 ## Agendas
@@ -272,6 +272,8 @@ Free code signing provided by [SignPath.io](https://about.signpath.io), certific
 
 ## Limites connues
 
+**Pas encore dans une version publiée.** Alt+Espace rend le clavier à la fenêtre d'où l'on vient. Entrée colle le résultat ; Échap ferme sans coller. À vide, la palette montre le fichier encore dans ta main, la dernière image copiée, ou un seul geste du moment : couper le micro, arrêter le minuteur, rejoindre la visio. L'encoche ne s'aimante plus pour un glisser interne, comme une pochette Steam. Le code 2FA ne surgit plus tout seul : Alt+Espace le propose, sur la page ou en tapant `2fa`. Windows : compilé, jamais vu sur un vrai PC.
+
 **0.39.0** (épingler) : publiée. Épingle jusqu'à quatre images flottantes (capture, export, étagère, presse-papiers dans la recherche) sans rien garder après la fermeture. L'image naît du bouton « Épingler », y compris au clavier, et reste sur l'écran d'où l'on a cliqué. L'encoche garde le décompte à côté de « Rejoindre » sans le rogner. « Dans ta main » n'annonce plus « à glisser ». Essayée dans un Plasma à part : l'image apparaît sans prendre le clavier, la croix se lit au survol, Échap ferme après un clic, et au repos le processeur se réveille environ une fois par seconde. Pas encore revérifiée à l'écran après les corrections de naissance (encoche fixe, plusieurs écrans). Windows : même contrat, compilé et prévu dans les essais GitHub (`essai-pin.ps1`), jamais vu sur un vrai PC. Sur Windows, Échap ne ferme l'image qu'après un clic et seulement tant que la souris reste dessus ; dès que la souris quitte l'image, Échap revient à l'application devant. Linux sans Wayland : l'image ne s'affiche pas.
 
 **0.38.0** (rejoindre) : pas encore publiée. Reconnaît les liens `https` de Google Meet, Zoom, Microsoft Teams et Jitsi (`meet.jit.si`) dans les agendas `.ics`, CalDAV et Google, y compris derrière un lien Outlook SafeLinks ; vérifiée par des tests automatiques (aucun essai en direct sur un vrai agenda ni sous Windows). Un schéma refusé dit « Adresse refusée ».
@@ -339,7 +341,7 @@ le volume et la fin d'un minuteur restent. Windows : protection contre les parta
 - Agendas : la connexion à un vrai compte iCloud marche ; l'écriture est essayée contre un vrai serveur local (Radicale). Un rendez-vous qui se répète se supprime d'ici mais se modifie dans son agenda.
   Un changement fait ailleurs met jusqu'à un quart d'heure à arriver. Supprimer un rendez-vous avec des invités peut les prévenir. Les Rappels d'Apple ne passent plus par une voie ouverte : ils ne se lisent pas d'ici.
 - SMS et iMessage de l'iPhone : non repris.
-- Codes de connexion : la page est reconnue à son titre. Un site trompeur peut imiter un titre, regarde l'adresse avant de coller. Garde les codes de secours donnés par chaque site : il n'y a pas d'export.
+- Codes de connexion : la page est reconnue à son titre, seulement quand tu ouvres Alt+Espace. Un site trompeur peut imiter un titre, regarde l'adresse avant de coller. Garde les codes de secours donnés par chaque site : il n'y a pas d'export.
 - Partage d'écran : sous Linux, seuls les partages qui passent par PipeWire sont vus (tous ceux de Wayland). Le masque arrive un instant après le début.
 - Linux : fenêtres, miniatures et bureaux virtuels demandent KDE. Ailleurs, la barre s'affiche sans eux ; sous GNOME, comme une simple fenêtre X11.
 - Menus des applications (Dock) : KDE et Qt surtout ; les autres ne montrent que leur nom, qui ouvre leurs fenêtres. Il faut relancer les applications déjà ouvertes.

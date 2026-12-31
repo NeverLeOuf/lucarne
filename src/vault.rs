@@ -431,12 +431,6 @@ impl Vault {
         }
     }
 }
-/// Un titre qui parle de connexion, quel que soit le site : de quoi retenter un trousseau trouvé fermé.
-pub fn login_page(title: &str) -> bool {
-    let t = words(title);
-    STRONG.iter().chain(&LOGIN).any(|w| has(&t, w))
-}
-
 /// Des comptes inventés, pour les images et les essais.
 #[cfg(any(test, target_os = "linux"))]
 pub fn demo() -> Vault {
@@ -577,7 +571,6 @@ pub fn add(s: &S, site: &str, raw: &str) -> Result<(), String> {
             }
             s.toast(format!("{} est dans le coffre", a.site));
             change(s, |v| v.list.push(a));
-            s.set(|c| c.vault = true)
         }
         Err(e) => s.toast(e),
     });
@@ -861,6 +854,5 @@ mod tests {
             Vault::default().wanted("Two-factor · GitHub"),
             Wanted::Nothing
         );
-        assert!(login_page("Connexion — X") && !login_page("Boîte de réception"));
     }
 }

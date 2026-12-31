@@ -1331,15 +1331,6 @@ impl Settings {
                     toggle(ui, &mut self.c.notifications, t);
                 },
             );
-            line(
-                ui,
-                t,
-                "Codes de connexion",
-                "L'encoche propose le code à 6 chiffres quand une page le demande. Les clés restent dans le trousseau du système. Pour en ajouter : « codes », dans la recherche.",
-                |ui| {
-                    toggle(ui, &mut self.c.vault, t);
-                },
-            );
         });
     }
 }

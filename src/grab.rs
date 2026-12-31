@@ -41,6 +41,10 @@ impl Got {
             _ => None,
         }
     }
+    /// Encore dans la main : une minute, tant que l'annonce n'est pas finie.
+    pub fn held(&self) -> bool {
+        !self.busy && !self.files.is_empty() && self.at.elapsed() < Duration::from_secs(60)
+    }
 }
 /// Coupé au milieu : la fin, qui dit ce que c'est vraiment, reste lisible.
 fn short(s: &str, max: usize) -> String {
