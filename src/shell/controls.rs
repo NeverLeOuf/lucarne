@@ -547,6 +547,7 @@ pub(super) fn draw(ui: &mut Ui, b: Rect, cx: &mut Cx) {
             .peers
             .iter()
             .find(|x| x.kind == crate::share::Kind::Phone);
+    let phone = cx.v.share.handset.as_ref().map(|h| h.line());
     let code = mirror.flatten().map(|p| {
         (
             format!("Code pour l'iPhone : {p}"),
@@ -556,6 +557,10 @@ pub(super) fn draw(ui: &mut Ui, b: Rect, cx: &mut Cx) {
     let (say, sub) = match near {
         _ if let Some((say, sub)) = &code => (say.as_str(), *sub),
         Some(x) => (x.name.as_str(), "Glisse un fichier sur l'encoche"),
+        None if phone.is_some() => (
+            phone.as_deref().unwrap_or("Téléphone"),
+            "Absent : même Wi-Fi, Lucarne ouvert sur le téléphone",
+        ),
         None => ("Connecter mon téléphone", "Photos et fichiers, sans câble"),
     };
     if card(ui, q, "téléphone", ic::DEVICE_MOBILE, say, sub, false, &t) {

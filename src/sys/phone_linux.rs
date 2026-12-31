@@ -51,6 +51,66 @@ fn devices(c: &Connection) -> Vec<(String, String, Kind)> {
         })
         .collect()
 }
+/// Téléphones associés, à portée ou non, avec la batterie si KDE Connect la donne.
+fn handset(c: &Connection) -> Option<crate::share::Handset> {
+    if !here(c) {
+        return None;
+    }
+    let ids: Vec<String> = proxy(c, NAME, ROOT, "org.kde.kdeconnect.daemon")
+        .and_then(|p| p.call("devices", &(false, true)).ok())
+        .unwrap_or_default();
+    for id in ids {
+        let Some(p) = proxy(
+            c,
+            NAME,
+            &format!("{ROOT}/devices/{id}"),
+            "org.kde.kdeconnect.device",
+        ) else {
+            continue;
+        };
+        let kind = p.get_property::<String>("type").unwrap_or_default();
+        if !matches!(kind.as_str(), "phone" | "smartphone" | "tablet") {
+            continue;
+        }
+        let name = p
+            .get_property::<String>("name")
+            .unwrap_or_else(|_| "Téléphone".into());
+        let near = p.get_property::<bool>("isReachable").unwrap_or(false);
+        let bat = proxy(
+            c,
+            NAME,
+            &format!("{ROOT}/devices/{id}/battery"),
+            "org.kde.kdeconnect.device.battery",
+        );
+        let charge = bat
+            .as_ref()
+            .and_then(|b| b.get_property::<i32>("charge").ok())
+            .and_then(|n| u8::try_from(n).ok())
+            .filter(|n| *n <= 100);
+        let charging = bat
+            .as_ref()
+            .and_then(|b| b.get_property::<bool>("isCharging").ok())
+            .unwrap_or(false);
+        return Some(crate::share::Handset {
+            id,
+            name,
+            near,
+            charge,
+            charging,
+        });
+    }
+    None
+}
+fn tell_handset(s: &S, c: &Connection) {
+    let h = handset(c);
+    s.update(|d| {
+        let changed = d.share.handset != h;
+        if changed {
+            std::sync::Arc::make_mut(&mut d.share).handset = h;
+        }
+        changed
+    });
+}
 /// Suit KDE Connect tant que le partage est allumé. Rien à relire à intervalles : il annonce tout.
 pub fn run(s: &S) {
     let Some(c) = session() else { return };
@@ -104,12 +164,18 @@ pub fn run(s: &S) {
             }
             let all = known.as_deref().unwrap_or_default();
             share::kde_peers(s, all);
+            tell_handset(s, c);
             for (id, url) in got {
                 let who = all.iter().find(|k| k.0 == id);
                 share::kde_got(s, who.map_or("Téléphone", |k| &k.1), &url)
             }
         } else {
-            known = None
+            known = None;
+            s.update(|d| {
+                let had = d.share.handset.is_some();
+                std::sync::Arc::make_mut(&mut d.share).handset = None;
+                had
+            });
         }
         // Le partage qui s'ouvre ou se ferme vide sa liste d'appareils : la nôtre est à remettre.
         s.pause(Duration::from_secs(3600), |d| {
