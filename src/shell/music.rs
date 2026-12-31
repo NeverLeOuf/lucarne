@@ -11,7 +11,8 @@ impl Panel for Music {
     }
     fn size(&self, cx: &Look) -> Vec2 {
         if cx.v.media.is_some() {
-            vec2(720.0, 430.0)
+            // Le retour tient dans la marge : la hauteur garde l'air sous les commandes, sans la notice.
+            vec2(720.0, 448.0)
         } else {
             vec2(460.0, 150.0)
         }
@@ -69,7 +70,9 @@ impl Panel for Music {
         }
         // À gauche : pochette, titre, commandes. Un direct n'a que sa pochette ici : le reste prend la place des paroles.
         let live = cx.v.live;
-        let a = Rect::from_min_size(r.min + vec2(16.0, 16.0), vec2(230.0, 230.0));
+        // Sous le retour, aligné sur sa marge : la pochette ne remonte pas sous « ‹ Journée ».
+        let top = 52.0;
+        let a = Rect::from_min_size(r.min + vec2(16.0, top), vec2(230.0, 230.0));
         let a = if live {
             a.translate(vec2(0.0, r.center().y - a.center().y))
         } else {
@@ -106,7 +109,7 @@ impl Panel for Music {
         }
         if live {
             let b = Rect::from_min_max(
-                pos2(a.right() + 16.0, r.top() + 16.0),
+                pos2(a.right() + 16.0, r.top() + top),
                 r.max - vec2(16.0, 16.0),
             );
             rr(&p, b, R_CARD, t.surface.lerp_to_gamma(hue, 0.10));
@@ -135,14 +138,6 @@ impl Panel for Music {
             if big_play(ui, c + vec2(0.0, 16.0), m.playing, hue) || play {
                 cx.s.act(Action::Media("PlayPause"))
             }
-            text(
-                &p,
-                pos2(c.x, b.bottom() - 24.0),
-                Align2::CENTER_CENTER,
-                "Espace pause   ↑ ↓ son",
-                regular(12.0),
-                t.dim,
-            );
             return;
         }
         let mid = a.center().x;
@@ -215,31 +210,17 @@ impl Panel for Music {
             )
             .clicked();
         play |= big_play(ui, pos2(mid, y), m.playing, hue);
-        text(
-            &p,
-            pos2(mid, r.bottom() - 18.0),
-            Align2::CENTER_CENTER,
-            match (back, on) {
-                (true, true) => "Espace pause   ← → titre   ↑ ↓ son",
-                (true, false) => "Espace pause   ← titre   ↑ ↓ son",
-                (false, true) => "Espace pause   → titre   ↑ ↓ son",
-                (false, false) => "Espace pause   ↑ ↓ son",
-            },
-            regular(12.0),
-            t.dim,
-        );
         for (hit, k) in [(prev, "Previous"), (next, "Next"), (play, "PlayPause")] {
             if hit {
                 cx.s.act(Action::Media(k))
             }
         }
 
-        // À droite : les paroles défilent, la ligne chantée au centre.
+        // À droite : les paroles flottent sur le fond, la ligne chantée au centre.
         let b = Rect::from_min_max(
-            pos2(a.right() + 16.0, r.top() + 16.0),
+            pos2(a.right() + 16.0, r.top() + top),
             r.max - vec2(16.0, 16.0),
         );
-        rr(&p, b, R_CARD, t.surface.lerp_to_gamma(hue, 0.16));
         let ly = cx.v.lyrics.clone();
         if ly.is_empty() {
             let (one, two) = if !cx.v.cfg.lyrics {
@@ -298,7 +279,7 @@ impl Panel for Music {
             b.size() * vec2(0.62, 0.7),
             &m.art,
         );
-        let to = self.verse.draw(ui, b.shrink(8.0), &ly, pos, &t, m.no_seek);
+        let to = self.verse.draw(ui, b, &ly, pos, &t, m.no_seek);
         // Un oui se reprend là où il s'est donné. Posé après les lignes : c'est lui qui prend le clic.
         if hush_lyrics(ui, b, cx) {
             return;
@@ -330,37 +311,36 @@ fn big_play(ui: &mut Ui, at: Pos2, playing: bool, hue: Color32) -> bool {
 /// Les paroles : la ligne chantée en grand, les autres en retrait. Le bloc défile d'un seul élan.
 #[derive(Default)]
 struct Verse {
-    song: usize,                 // les paroles suivies : d'autres repartent de zéro
-    cut: (usize, f32, Vec<f32>), // où couper chaque ligne : calculé une fois par chanson et par largeur
+    song: usize,                        // les paroles suivies : d'autres repartent de zéro
+    cut: (usize, f32, usize, Vec<f32>), // où couper chaque ligne : chanson, largeur, ligne chantée
     lit: Vec<Spring>,
     look: Option<(f32, f64)>, // décalage choisi à la molette, et jusqu'à quand
     shift: f32,               // où le bloc est posé, pour repartir de là
 }
 /// La ligne chantée ; les autres sont la même, en plus petit : rien ne se recoupe quand l'une prend la place de l'autre.
 const BIG: f32 = 28.0;
-const LIFT: f32 = 1.05;
-const SMALL: f32 = 0.68;
+const SMALL: f32 = 20.0;
 const GAP: f32 = 16.0;
 /// Passage d'une ligne à l'autre : assez long pour se suivre, assez court pour ne pas traîner.
 const SCROLL: f32 = 0.36;
-/// Blanc de la ligne chantée, sur le sombre seulement. En clair, le texte du thème reste le plus lisible.
-const SUNG: Color32 = Color32::from_rgb(0xf5, 0xf7, 0xfa);
+/// Blanc pur de la ligne chantée, sur le sombre seulement. En clair, le texte du thème reste le plus lisible.
+const SUNG: Color32 = Color32::WHITE;
 /// Le ressort a besoin d'un peu d'avance pour arriver avec la voix.
 const LEAD: f64 = 0.25;
 /// Après un coup de molette, les paroles reprennent le fil d'elles-mêmes.
 const BROWSE: f64 = 3.0;
-/// En haut et en bas, les paroles fondent sur cette hauteur au lieu d'être tranchées au bord.
-const MELT: f32 = 40.0;
-/// Le texte par bandes fines, de plus en plus claires vers le bord. Loin des bords, il se dessine d'un seul tenant.
+/// En haut et en bas, les paroles fondent sur cette hauteur : une ligne entière s'efface avant le bord.
+const MELT: f32 = 80.0;
+/// Le texte par bandes fines, de plus en plus claires vers le bord. Au bord, l'opacité tombe à zéro.
 fn melt(p: &Painter, r: Rect, q: Rect, s: egui::epaint::TextShape) {
-    const BANDS: usize = 8;
+    const BANDS: usize = 16;
     let inner = r.shrink2(vec2(0.0, MELT));
     if inner.top() <= q.top() && q.bottom() <= inner.bottom() {
         p.add(s);
         return;
     }
     let band = |ys: Rangef, k: f32| {
-        if ys.intersects(q.y_range()) {
+        if k > 0.0 && ys.intersects(q.y_range()) {
             let mut s = s.clone();
             s.opacity_factor *= k;
             p.with_clip_rect(Rect::from_x_y_ranges(r.x_range(), ys).intersect(p.clip_rect()))
@@ -370,7 +350,7 @@ fn melt(p: &Painter, r: Rect, q: Rect, s: egui::epaint::TextShape) {
     band(inner.y_range(), 1.0);
     let h = MELT / BANDS as f32;
     for i in 0..BANDS {
-        let k = (i as f32 + 0.5) / BANDS as f32;
+        let k = i as f32 / BANDS as f32;
         let k = k * k * (3.0 - 2.0 * k);
         let d = i as f32 * h;
         band(Rangef::new(r.top() + d, r.top() + d + h), k);
@@ -412,25 +392,33 @@ impl Verse {
         let i = sung.unwrap_or(0);
         let wrap = r.width() - 40.0;
         let song = Arc::as_ptr(ly) as usize;
-        if (self.cut.0, self.cut.1, self.cut.2.len()) != (song, wrap, ly.len()) {
+        let sung_at = sung.unwrap_or(usize::MAX);
+        if (self.cut.0, self.cut.1, self.cut.2, self.cut.3.len()) != (song, wrap, sung_at, ly.len())
+        {
             let cut = ly.iter().map(|l| verse(&p, l.1.trim(), wrap)).collect();
-            self.cut = (song, wrap, cut)
+            self.cut = (song, wrap, sung_at, cut)
         }
         let lines: Vec<_> = ly
             .iter()
-            .zip(&self.cut.2)
-            .map(|((_, s), w)| {
+            .enumerate()
+            .zip(&self.cut.3)
+            .map(|((n, (_, s)), w)| {
                 let s = s.trim();
-                (!s.is_empty()).then(|| p.layout(s.to_owned(), display(BIG), t.text, *w))
+                let font = if Some(n) == sung {
+                    display(BIG)
+                } else {
+                    semi(SMALL)
+                };
+                (!s.is_empty()).then(|| p.layout(s.to_owned(), font, t.text, *w))
             })
             .collect();
-        // Le haut de chaque ligne, sur toute la chanson. En retrait, une ligne prend moins de place qu'en grand.
+        // Le haut de chaque ligne : la chantée est plus grande, les autres restent à leur taille.
         let high = |n: usize| lines[n].as_ref().map_or(20.0, |g| g.size().y);
         let mut tops = Vec::with_capacity(lines.len());
         let mut y = 0.0;
         for n in 0..lines.len() {
             tops.push(y);
-            y += high(n) * if n == i { LIFT } else { SMALL } + GAP;
+            y += high(n) + GAP;
         }
         let fresh = self.song != song || self.lit.len() != ly.len();
         if fresh {
@@ -441,7 +429,7 @@ impl Verse {
                 .collect();
         }
         // La ligne chantée se tient un peu au-dessus du milieu : on lit surtout ce qui vient.
-        let rest = r.height() * 0.40 - tops[i] - high(i) * LIFT / 2.0;
+        let rest = r.height() * 0.40 - tops[i] - high(i) / 2.0;
         let turn = if ui.rect_contains_pointer(r) {
             ui.input(|i| i.smooth_scroll_delta().y)
         } else {
@@ -484,14 +472,10 @@ impl Verse {
             l.v /= 100.0;
             l.to /= 100.0;
             let k = l.x.clamp(0.0, 1.0);
-            let size = SMALL + (LIFT - SMALL) * k;
             let y = tops[n] + shift;
             let q = Rect::from_min_size(
                 r.min + vec2(20.0, y),
-                vec2(
-                    lines[n].as_ref().map_or(56.0, |g| g.size().x) * size,
-                    high(n) * size,
-                ),
+                vec2(lines[n].as_ref().map_or(56.0, |g| g.size().x), high(n)),
             );
             if q.bottom() < r.top() || q.top() > r.bottom() {
                 continue;
@@ -513,7 +497,7 @@ impl Verse {
                     hit = Some(ly[n].0)
                 }
             }
-            // Voisines lisibles, puis le reste s'efface : la profondeur vient de l'opacité, sans flou.
+            // Seule la phrase chantée reste nette : les autres s'effacent jusqu'à 0,15.
             let far = match sung {
                 Some(s) => n.abs_diff(s),
                 None => n + 1,
@@ -521,12 +505,15 @@ impl Verse {
             let back = if browse { 0.75 } else { depth(far) };
             let show = back + (1.0 - back) * k.max(over);
             if let Some(g) = &lines[n] {
-                let mut s =
-                    egui::epaint::TextShape::new(q.min, g.clone(), t.text.lerp_to_gamma(ink, k));
-                if (size - 1.0).abs() > 0.001 {
-                    let at = q.min.to_vec2();
-                    s.transform(egui::emath::TSTransform::new(at * (1.0 - size), size))
+                let color = t.text.lerp_to_gamma(ink, k);
+                // Loin de la phrase chantée, un décalage d'un demi-pixel adoucit sans flou coûteux.
+                if far >= 2 && !browse {
+                    let mut soft =
+                        egui::epaint::TextShape::new(q.min + vec2(0.5, 0.35), g.clone(), color);
+                    soft.opacity_factor *= show * 0.28;
+                    melt(&p, r, q, soft);
                 }
+                let mut s = egui::epaint::TextShape::new(q.min, g.clone(), color);
                 s.opacity_factor *= show;
                 melt(&p, r, q, s);
             } else {
@@ -560,8 +547,9 @@ impl Verse {
 fn depth(far: usize) -> f32 {
     match far {
         0 => 1.0,
-        1 => 0.45,
-        _ => 0.22,
+        1 => 0.26,
+        2 => 0.18,
+        _ => 0.15,
     }
 }
 /// « Masquer » au coin des paroles, sous la souris seulement. Plus rien ne part alors à LRCLIB.
@@ -601,8 +589,8 @@ mod tests {
     #[test]
     fn profondeur_des_paroles() {
         assert_eq!(depth(0), 1.0);
-        assert_eq!(depth(1), 0.45);
-        assert_eq!(depth(2), 0.22);
-        assert_eq!(depth(5), 0.22);
+        assert_eq!(depth(1), 0.26);
+        assert_eq!(depth(2), 0.18);
+        assert_eq!(depth(5), 0.15);
     }
 }

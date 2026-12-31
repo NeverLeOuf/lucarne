@@ -2226,15 +2226,20 @@ impl Shell {
             }
         }
         if self.has_back(what) {
+            // La musique garde le retour dans la marge de la pochette : pas de bande vide au-dessus.
+            let music = what == Open::Music;
+            let at = full.min + vec2(16.0, if music { 16.0 } else { 12.0 });
             if self.see().chip(
                 u,
-                Rect::from_min_size(full.min + vec2(16.0, 12.0), vec2(112.0, 28.0)),
+                Rect::from_min_size(at, vec2(112.0, 28.0)),
                 &format!("‹  {}", hub::TABS[self.pieces.hub.tab]),
                 "retour",
             ) {
                 self.go_back()
             }
-            full.min.y += BACK;
+            if !music {
+                full.min.y += BACK;
+            }
         }
         if foot > 0.0 && !above {
             full.max.y -= tips::TIP;
@@ -2278,7 +2283,11 @@ impl Shell {
             .map_or(vec2(10.0, H), |p| p.size(&self.see()))
             + vec2(
                 0.0,
-                if self.has_back(o) { BACK } else { 0.0 } + self.tip_h(o),
+                if self.has_back(o) && o != Open::Music {
+                    BACK
+                } else {
+                    0.0
+                } + self.tip_h(o),
             )
     }
 
