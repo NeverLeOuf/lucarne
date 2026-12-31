@@ -182,6 +182,12 @@ fn far(t: &str) -> bool {
     t.len() > 1 && t.chars().take(2).all(|c| c == '/' || c == '\\')
 }
 fn from_file_url(u: &str) -> Option<PathBuf> {
+    // Sous Windows, `file://C:\…` et `file://C:/…` n'ont pas d'hôte : la lettre de lecteur n'en est pas un.
+    #[cfg(windows)]
+    if drive_path(u) {
+        let path = crate::services::unescape(&u.replace('\\', "/"));
+        return Some(PathBuf::from(path));
+    }
     let slash = u.find('/')?;
     let host = &u[..slash];
     if !host.is_empty() && !host.eq_ignore_ascii_case("localhost") {
@@ -195,6 +201,11 @@ fn from_file_url(u: &str) -> Option<PathBuf> {
         .map(str::to_owned)
         .unwrap_or(path);
     Some(PathBuf::from(path))
+}
+#[cfg(windows)]
+fn drive_path(u: &str) -> bool {
+    let b = u.as_bytes();
+    b.len() >= 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && (b[2] == b'\\' || b[2] == b'/')
 }
 fn kept<'a>(paths: impl IntoIterator<Item = &'a Path>) -> Vec<PathBuf> {
     let mut out = Vec::new();
@@ -1460,6 +1471,15 @@ mod tests {
             from_clip(&ClipEntry::Text(format!("file://{}", a.display()))),
             std::slice::from_ref(&a)
         );
+        // La forme que Windows écrit vraiment : trois barres, et des barres obliques.
+        #[cfg(windows)]
+        {
+            let url = format!("file:///{}", a.display().to_string().replace('\\', "/"));
+            assert_eq!(
+                from_clip(&ClipEntry::Text(format!("[annie.json]({url})"))),
+                std::slice::from_ref(&a)
+            );
+        }
         let spaced = dir.join("nom avec espace.json");
         std::fs::write(&spaced, "{}").ok();
         let encoded = format!(
