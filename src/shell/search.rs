@@ -451,6 +451,7 @@ impl Search {
                     at: p.at,
                     end: p.end,
                 }),
+                crate::meant::Meant::Color { rgb, .. } => Do::Act(Action::Copy(rgb.clone())),
                 other => Do::Act(Action::Url(other.url().unwrap_or_default())),
             };
             return Some(Item::new(m.glyph(), title, sub, m.act(), run, 0));
@@ -3238,6 +3239,14 @@ mod tests {
         b.sh.s.get().picked = Some("12 rue de la Paix 75002 Paris".into());
         b.open();
         assert_eq!(b.sh.pieces.search.items[0].tag, "Itinéraire");
+        b.sh.set_open(Open::None);
+        b.sh.s.get().picked = Some("#3366FF".into());
+        b.open();
+        assert_eq!(b.sh.pieces.search.items[0].tag, "Copier le RGB");
+        b.sh.set_open(Open::None);
+        b.sh.s.get().picked = Some("localhost:3000".into());
+        b.open();
+        assert_eq!(b.sh.pieces.search.items[0].tag, "Ouvrir dans le navigateur");
         b.sh.set_open(Open::None);
         b.sh.s.get().picked = Some("une phrase à garder".into());
         b.open();

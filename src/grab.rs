@@ -34,6 +34,14 @@ impl Got {
         match &self.files[..] {
             [f] if pictured(f) => "Image copiée".into(),
             [f] if copied(f) => "Capture d'écran".into(),
+            [f] if self.dir => {
+                let path = f.to_string_lossy();
+                let name = f
+                    .file_name()
+                    .map(|n| n.to_string_lossy())
+                    .filter(|n| !n.is_empty());
+                short(name.as_deref().unwrap_or(path.as_ref()), 30)
+            }
             [f] => short(&f.file_name().unwrap_or_default().to_string_lossy(), 30),
             [_, ..] => format!(
                 "{} fichiers · {}",
@@ -81,6 +89,13 @@ pub fn offer(s: &S, files: Vec<PathBuf>) {
         true
     });
 }
+/// Un dossier copié : l'encoche propose de l'ouvrir, sans le prendre pour un fichier.
+pub fn offer_dir(s: &S, dir: PathBuf) {
+    s.update(|d| {
+        d.got = Some(Arc::new(held(d, vec![dir], true, Some(Do::Open))));
+        true
+    });
+}
 /// Assez pour une sélection, trop peu pour coller un dossier entier par accident.
 const LOT: usize = 32;
 /// Ce qu'une copie désigne encore sur ce disque : un fichier, ou tout un lot. Le reste ne demande rien.
@@ -90,6 +105,39 @@ pub fn from_clip(c: &ClipEntry) -> Vec<PathBuf> {
         ClipEntry::Files(v) => kept(v.iter().map(PathBuf::as_path)),
         ClipEntry::Image { .. } => vec![],
     }
+}
+/// Un seul dossier local encore là. Un mélange avec des fichiers garde les fichiers.
+pub fn folder_in(c: &ClipEntry) -> Option<PathBuf> {
+    match c {
+        ClipEntry::Text(t) => folder_text(t),
+        ClipEntry::Files(v) => match v.as_slice() {
+            [p] if local_dir(p) => Some(p.clone()),
+            _ => None,
+        },
+        ClipEntry::Image { .. } => None,
+    }
+}
+fn folder_text(text: &str) -> Option<PathBuf> {
+    if text.len() > 16 << 10 {
+        return None;
+    }
+    let mut found = None;
+    for line in text.lines() {
+        let line = line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        let line = linked(listed(line));
+        let p = resolve(line)?;
+        if !local_dir(&p) || found.is_some() {
+            return None;
+        }
+        found = Some(p);
+    }
+    found
+}
+fn local_dir(p: &Path) -> bool {
+    !far(&p.to_string_lossy()) && p.is_absolute() && p.is_dir()
 }
 /// Vrai si la main tient déjà chacun de ces fichiers : les reprendre ferait une boucle.
 pub fn already(g: &Got, files: &[PathBuf]) -> bool {
@@ -1522,6 +1570,17 @@ mod tests {
             std::slice::from_ref(&spaced)
         );
         assert!(from_clip(&ClipEntry::Text(dir.display().to_string())).is_empty());
+        assert_eq!(
+            folder_in(&ClipEntry::Text(dir.display().to_string())),
+            Some(dir.clone())
+        );
+        assert_eq!(
+            folder_in(&ClipEntry::Text(format!(
+                "- [themes](file://{})",
+                dir.display()
+            ))),
+            Some(dir.clone())
+        );
         assert!(from_clip(&ClipEntry::Text("\\\\serveur\\partage\\x.json".into())).is_empty());
         assert!(from_clip(&ClipEntry::Text("//serveur/partage/x.json".into())).is_empty());
         let home = dirs::home_dir().map(|h| h.join(".lucarne-lot-essai"));
@@ -1534,6 +1593,13 @@ mod tests {
             let _ = std::fs::remove_file(&p);
         }
         let s = Shared::demo();
+        s.copied(ClipEntry::Text(format!(
+            "- [dossier](file://{})",
+            dir.display()
+        )));
+        let g = s.get().got.clone().unwrap();
+        assert!(g.dir && g.act == Do::Open);
+        assert_eq!(g.files, std::slice::from_ref(&dir));
         s.copied(ClipEntry::Text(format!(
             "- {}\n- {}",
             a.display(),

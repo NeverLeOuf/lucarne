@@ -4994,6 +4994,43 @@ mod essais {
         );
         let _ = std::fs::remove_dir_all(&dir);
     }
+    /// Une couleur ou un port local copié se propose dans l'encoche.
+    #[test]
+    fn copier_couleur_et_port() {
+        let mut b = Banc::au_calme();
+        b.images(30, vec![]);
+        b.s.get().toast = None;
+        b.shell.pieces.pill.hush();
+        b.s.copied("#3366FF".into());
+        b.images(40, vec![]);
+        assert!(b.texts.iter().any(|t| t.0 == "Copier le RGB"));
+        assert!(b.texts.iter().any(|t| t.0.contains("#3366FF")));
+        b.shell.pieces.pill.hush();
+        b.s.get().plan = None;
+        b.s.copied("localhost:3000".into());
+        b.images(40, vec![]);
+        assert!(b.texts.iter().any(|t| t.0 == "Ouvrir dans le navigateur"));
+    }
+    /// Un chemin de dossier copié propose de l'ouvrir.
+    #[test]
+    fn copier_un_dossier() {
+        let mut b = Banc::au_calme();
+        b.images(30, vec![]);
+        b.s.get().toast = None;
+        b.shell.pieces.pill.hush();
+        let dir = std::env::temp_dir().join(format!("lucarne-dossier-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).ok();
+        b.s.copied(format!("- [themes](file://{})", dir.display()).into());
+        b.images(40, vec![]);
+        assert!(b.shell.pieces.pill.alert(), "le dossier est dans la main");
+        assert!(
+            b.texts.iter().any(|t| t.0 == "Ouvrir le dossier"),
+            "l'encoche propose d'ouvrir le dossier : {:?}",
+            b.texts.iter().map(|t| &t.0).collect::<Vec<_>>()
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
     /// Le × vide la main d'un clic.
     #[test]
     fn vider_la_main() {

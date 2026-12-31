@@ -902,7 +902,10 @@ impl Island for Pill {
                                     })
                                 }
                                 other => {
-                                    if let Some(u) = other.url() {
+                                    if let Some(rgb) = other.rgb() {
+                                        cx.s.act(Action::Copy(rgb.to_owned()));
+                                        cx.s.toast("RGB copié");
+                                    } else if let Some(u) = other.url() {
                                         cx.s.act(Action::Url(u))
                                     }
                                 }
@@ -1120,7 +1123,15 @@ impl Pill {
                 );
             }
             Mode::Plan(x) => {
-                ico(x.glyph(), t.accent);
+                if let crate::meant::Meant::Color { hex, .. } = &**x
+                    && let Some(c) = swatch(hex)
+                {
+                    let at = pos2(r.left() + 22.0, y);
+                    p.circle_filled(at, 9.0, t.line);
+                    p.circle_filled(at, 8.0, c);
+                } else {
+                    ico(x.glyph(), t.accent);
+                }
                 let (title, detail) = x.face(cx.clock);
                 let b = text(
                     &p,
@@ -1797,6 +1808,11 @@ impl Pill {
         }
         ui.set_opacity(base);
     }
+}
+fn swatch(hex: &str) -> Option<Color32> {
+    let h = hex.strip_prefix('#')?;
+    let n = u32::from_str_radix(h, 16).ok()?;
+    Some(Color32::from_rgb((n >> 16) as u8, (n >> 8) as u8, n as u8))
 }
 /// Ce que fait le clic quand un lien de double authentification vient d'être copié.
 const KEEP: &str = "Ajouter au coffre";
