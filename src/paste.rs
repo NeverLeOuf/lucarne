@@ -63,6 +63,16 @@ pub fn run(s: &S, what: ClipEntry, to: String) -> Result<(), String> {
         ClipEntry::Image { path, .. } => sys::copy_image(path)?,
         ClipEntry::Files(v) => sys::copy_files(v)?,
     }
+    wait(s, to);
+    Ok(())
+}
+/// Colle un code sans le laisser dans l'historique. Le presse-papiers l'oublie ensuite tout seul.
+pub fn secret(s: &S, code: crate::vault::Hush, to: String) -> Result<(), String> {
+    crate::vault::copy(code)?;
+    wait(s, to);
+    Ok(())
+}
+fn wait(s: &S, to: String) {
     let s = s.clone();
     spawn("coller", move || {
         let t0 = Instant::now();
@@ -87,7 +97,6 @@ pub fn run(s: &S, what: ClipEntry, to: String) -> Result<(), String> {
         }
         s.toast("Copié, prêt à coller")
     });
-    Ok(())
 }
 /// Colle si la bonne fenêtre a le clavier. Rien : pas encore. Faux : il ne faut plus essayer.
 fn aim(

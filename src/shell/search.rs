@@ -49,6 +49,7 @@ enum Do {
     PickColor,
     Rates,         // redemande les cours du jour
     Read(PathBuf), // le texte d'une image, lu à part
+    Code(String),  // un code du coffre, collé sans passer par l'historique
 }
 /// `key` désigne l'élément dans la mémoire des choix.
 #[derive(Clone)]
@@ -75,7 +76,7 @@ impl Item {
         self.key.is_some()
             || !matches!(
                 self.run,
-                Do::Fill(_) | Do::StopTimer | Do::Try(_) | Do::Rates
+                Do::Fill(_) | Do::StopTimer | Do::Try(_) | Do::Rates | Do::Code(_)
             )
     }
     fn new(
@@ -351,6 +352,7 @@ impl Search {
                 0,
             ));
         }
+        v.extend(Self::page_codes(cx));
         if let Some(g) = cx.v.got.as_ref().filter(|g| g.held()) {
             let mut i = Item::new(
                 ic::DOWNLOAD_SIMPLE,
@@ -393,6 +395,96 @@ impl Search {
             i.head = "Maintenant";
         }
         v
+    }
+    /// La page devant demande peut-être un code. Seulement quand on ouvre Alt+Espace, jamais dans l'encoche.
+    fn page_codes(cx: &Look) -> Vec<Item> {
+        match &cx.v.wanted {
+            crate::vault::Wanted::One(id) => {
+                cx.v.vault
+                    .get(id)
+                    .map(|a| Self::code_row(a, cx.v.veil, 0))
+                    .into_iter()
+                    .collect()
+            }
+            crate::vault::Wanted::Many(site) if !site.is_empty() => {
+                cx.v.vault
+                    .list
+                    .iter()
+                    .filter(|a| a.site == *site)
+                    .map(|a| Self::code_row(a, cx.v.veil, 0))
+                    .collect()
+            }
+            _ => vec![],
+        }
+    }
+    fn code_row(a: &crate::vault::Account, veil: bool, score: i32) -> Item {
+        let code = crate::vault::spaced(&a.code(crate::vault::now() as u64));
+        let shown = if veil {
+            "Masqué pendant le partage".into()
+        } else {
+            code
+        };
+        let sub = if a.login.is_empty() {
+            shown
+        } else {
+            format!("{} · {shown}", a.login)
+        };
+        Item::new(
+            ic::KEY,
+            a.site.clone(),
+            sub,
+            if veil { "Copier" } else { "Coller" },
+            Do::Code(a.id.clone()),
+            score,
+        )
+        .key(format!("code:{}", a.id))
+    }
+    /// « 2fa » montre tous les codes. Le nom d'un site montre le sien.
+    fn asked_codes(cx: &Look, q: &str) -> Vec<Item> {
+        let fold = index::fold(q.trim());
+        let all = matches!(fold.as_str(), "2fa" | "otp" | "totp" | "codes");
+        let vault = &cx.v.vault;
+        if all {
+            match vault.state {
+                crate::vault::State::Ready if vault.list.is_empty() => {
+                    return vec![Item::new(
+                        ic::KEY,
+                        "Aucun code pour l'instant",
+                        "Ajoute-en un depuis « Codes de connexion »",
+                        "",
+                        Do::Go(Open::Codes),
+                        11_000,
+                    )];
+                }
+                crate::vault::State::Locked | crate::vault::State::Bad(_) => {
+                    return vec![Item::new(
+                        ic::KEY,
+                        "Le trousseau est fermé",
+                        "Entrée pour l'ouvrir",
+                        "",
+                        Do::Go(Open::Codes),
+                        11_000,
+                    )];
+                }
+                crate::vault::State::Unread | crate::vault::State::Opening => {
+                    return vec![Item::new(
+                        ic::KEY,
+                        "Ouverture du trousseau…",
+                        "",
+                        "",
+                        Do::Go(Open::Codes),
+                        11_000,
+                    )];
+                }
+                _ => {}
+            }
+        }
+        vault
+            .list
+            .iter()
+            .filter(|a| all || launch::command(&a.site, &a.login, q).is_some())
+            .map(|a| Self::code_row(a, cx.v.veil, if all { 11_000 } else { 8_000 }))
+            .collect()
     }
     /// Titres visibles en même temps, au plus : la place à leur garder ne change pas en défilant.
     fn heads(&self) -> usize {
@@ -501,6 +593,7 @@ impl Panel for Search {
         spawn("index", move || reindex(&s));
         let s = cx.s.clone();
         spawn("fichiers", move || peek(&s));
+        crate::vault::open(cx.s, false);
     }
     /// Résultats, index emprunté et thread de recherche s'en vont.
     fn shut(&mut self) {
@@ -1191,7 +1284,13 @@ impl Search {
                 ^ d.status.mic_by.len()
                 ^ (d.store.timer.is_some() as usize) << 8
                 ^ d.clips.len() << 16
-                ^ d.agenda.len() << 24;
+                ^ d.agenda.len() << 24
+                ^ Arc::as_ptr(&d.vault) as usize
+                ^ (crate::vault::now() as u64 / 30) as usize
+                ^ d.windows
+                    .iter()
+                    .find(|w| w.active)
+                    .map_or(0, |w| w.title.len());
             (
                 d.index.clone(),
                 Arc::as_ptr(&d.known) as usize,
@@ -1447,6 +1546,7 @@ impl Search {
                 .get(k)
                 .map_or(0, |n| ((*n as f32 + 1.0).log2() * 14.0) as i32)
         };
+        v.extend(Self::asked_codes(cx, q));
         let ask = launch::ask(q);
         if ask.is_none()
             && let Some((n, from, to)) = query::money(q)
@@ -1974,6 +2074,22 @@ impl Search {
                 s.act(Action::Save);
                 s.toast("Minuteur arrêté");
                 cx.go(Open::None);
+                return;
+            }
+            Do::Code(id) => {
+                let code = s
+                    .get()
+                    .vault
+                    .get(id)
+                    .map(|a| crate::vault::Hush::new(a.code(crate::vault::now() as u64)));
+                cx.go(Open::None);
+                let Some(code) = code else { return };
+                if !cx.v.veil && cx.v.pastes() {
+                    let _ = crate::paste::secret(&s, code, cx.v.front.clone());
+                } else {
+                    s.act(Action::Secret(code));
+                    s.toast("Code copié");
+                }
                 return;
             }
             Do::Read(p) => {
@@ -2711,6 +2827,53 @@ mod tests {
         b.open();
         assert_eq!(b.first(), "Image copiée");
         assert_eq!(b.sh.pieces.search.items[0].tag, "Épingler");
+    }
+    /// Le code ne surgit plus tout seul. Alt+Espace le montre si on le demande, ou si la page le demande.
+    #[test]
+    fn codes_a_la_demande() {
+        let mut b = Bench::new();
+        {
+            let mut d = b.sh.s.get();
+            d.vault = std::sync::Arc::new(crate::vault::demo());
+            d.windows = vec![Win {
+                id: "page".into(),
+                app: "firefox".into(),
+                title: "Boîte de réception".into(),
+                active: true,
+                ..Default::default()
+            }];
+        }
+        b.sh.v.front = "page".into();
+        b.open();
+        assert_ne!(b.first(), "GitHub");
+        b.write("2fa");
+        assert!(
+            b.sh.pieces
+                .search
+                .items
+                .iter()
+                .any(|i| i.title == "GitHub" && matches!(i.run, Do::Code(_))),
+            "2fa montre les codes"
+        );
+        b.key(Key::Escape, Modifiers::NONE);
+        b.open();
+        b.write("github");
+        assert_eq!(b.first(), "GitHub");
+        b.enter();
+        assert!(b.sh.open == Open::None);
+        assert!(
+            b.asked().iter().any(|a| a.starts_with("Secret(")),
+            "le code se copie sans rester dans l'historique"
+        );
+
+        b.sh.s.get().windows[0].title = "Sign in to GitHub".into();
+        b.sh.s.update(|_| true);
+        b.open();
+        b.sh.v.asked = "Sign in to GitHub".into();
+        b.sh.v.wanted = b.sh.s.get().vault.wanted("Sign in to GitHub");
+        b.sh.pieces.search.last = None;
+        b.frame(vec![]);
+        assert_eq!(b.first(), "GitHub");
     }
     /// Entrée colle dans la fenêtre d'où l'on vient ; sans elle, le résultat reste copié.
     #[test]

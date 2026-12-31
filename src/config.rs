@@ -201,8 +201,8 @@ pub struct Config {
     pub clipboard: bool,
     pub share: bool, // échanges avec le téléphone ; éteint, rien n'écoute sur le réseau
     pub notifications: bool,
-    pub vault: bool,        // le coffre propose le code quand une page le demande
-    pub headset: bool,      // le son passe sur le casque Bluetooth qui se connecte
+    pub vault: bool, // ancien réglage, ignoré : le code ne se propose plus tout seul
+    pub headset: bool, // le son passe sur le casque Bluetooth qui se connecte
     pub agents_awake: bool, // pas de veille tant qu'un agent IA travaille
     pub pinned: Vec<String>,
     pub roots: Vec<PathBuf>,

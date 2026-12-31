@@ -211,14 +211,6 @@ pub fn all(c: &Config) -> Vec<Knob> {
         ),
         flip(
             U,
-            "vault",
-            "Code proposé à la connexion",
-            "2fa double authentification coffre otp totp",
-            ic::KEY,
-            |c| &mut c.vault,
-        ),
-        flip(
-            U,
             "headset",
             "Le son suit le casque Bluetooth",
             "écouteurs enceinte sortie audio airpods bascule",

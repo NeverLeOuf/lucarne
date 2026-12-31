@@ -1036,11 +1036,8 @@ impl Shell {
             .find(|w| w.active)
             // Nos panneaux prennent le clavier : la page d'avant compte encore.
             .or_else(|| d.windows.iter().find(|w| w.id == v.front))
-            .filter(|_| d.cfg.vault)
             .map_or("", |w| &w.title);
-        let mut unlock = turned && d.cfg.vault;
         if turned || v.asked != title || !Arc::ptr_eq(&v.vault, &d.vault) {
-            unlock |= v.asked != title && crate::vault::login_page(title);
             if v.asked != title {
                 v.asked = title.to_owned()
             }
@@ -1182,10 +1179,6 @@ impl Shell {
         }
         if turned {
             self.s.poke()
-        }
-        // Trouvé fermé au lancement : peut-être ouvert depuis. On regarde sans rien demander.
-        if unlock && self.lead {
-            crate::vault::open(&self.s, false)
         }
         if moved && let Some(i) = self.v.desks.iter().position(|x| x.2) {
             let s = self.v.desk_label(i);
@@ -4498,12 +4491,10 @@ mod essais {
         assert_eq!(b.shell.body[Slot::Status].back, f64::INFINITY);
         ON.set("");
     }
-    /// Une page demande un code : l'encoche le propose, un clic le copie sans trace, et il s'en va.
+    /// Une page de connexion ne fait plus surgir le code : trop de faux positifs.
     #[test]
     fn code_propose_a_la_connexion() {
         let mut b = Banc::new();
-        let (tx, rx) = std::sync::mpsc::channel();
-        *b.s.tx.lock().unwrap() = Some(tx);
         let page = |b: &mut Banc, title: &str| {
             {
                 let mut d = b.s.get();
@@ -4514,50 +4505,11 @@ mod essais {
         };
         b.s.get().vault = Arc::new(crate::vault::demo());
         page(&mut b, "Sign in to GitHub");
-        assert!(!b.shell.pieces.pill.alert(), "réglage éteint");
-        b.s.get().cfg.vault = true;
+        assert!(!b.shell.pieces.pill.alert() && b.shell.open == Open::None);
+        page(&mut b, "Connexion : comptes Google");
+        assert!(!b.shell.pieces.pill.alert() && b.shell.open == Open::None);
         page(&mut b, "Boîte de réception");
         assert!(!b.shell.pieces.pill.alert());
-        page(&mut b, "Sign in to GitHub");
-        assert!(b.shell.pieces.pill.alert() && b.shell.open == Open::None);
-        let click = |b: &mut Banc| {
-            let c = b.shell.body[Slot::Pill].rect.rect().center();
-            let press = |pressed| egui::Event::PointerButton {
-                pos: c,
-                button: PointerButton::Primary,
-                pressed,
-                modifiers: Modifiers::NONE,
-            };
-            b.images(1, vec![egui::Event::PointerMoved(c)]);
-            b.images(1, vec![press(true)]);
-            b.images(1, vec![press(false)]);
-            b.images(30, vec![])
-        };
-        click(&mut b);
-        let sent: Vec<Action> = rx.try_iter().collect();
-        assert!(
-            matches!(&sent[..], [Action::Secret(c)] if c.show().len() == 6),
-            "{sent:?}"
-        );
-        b.s.get().toast = None;
-        b.images(60, vec![]);
-        assert!(!b.shell.pieces.pill.alert(), "une fois copié, il s'en va");
-        // Deux comptes sur le même site : le coffre s'ouvre sur eux.
-        page(&mut b, "Connexion : comptes Google");
-        assert!(b.shell.pieces.pill.alert());
-        click(&mut b);
-        assert!(b.shell.open == Open::Codes);
-        let key = |key, pressed| egui::Event::Key {
-            key,
-            physical_key: None,
-            pressed,
-            repeat: false,
-            modifiers: Modifiers::NONE,
-        };
-        b.images(5, vec![key(Key::ArrowDown, true)]);
-        b.images(5, vec![key(Key::Enter, true)]);
-        assert!(matches!(rx.try_iter().last(), Some(Action::Secret(_))));
-        assert!(b.shell.open == Open::None);
     }
     /// Un panneau refermé rend ce qu'il gardait, après un court répit ; et la barre se rendort.
     #[test]

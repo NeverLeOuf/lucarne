@@ -506,15 +506,12 @@ impl Codes {
             Leave,
             Link,
             Paste,
-            Show,
         }
         let mut all = vec![(Do::Add, "Ajouter")];
         if self.key.is_empty() && cx.v.caught.is_some() {
             all.push((Do::Link, "Ajouter le lien copié"))
         } else if self.key.is_empty() && clip.is_some() {
             all.push((Do::Paste, "Coller la copie"))
-        } else if !back && !cx.v.cfg.vault {
-            all.push((Do::Show, "Activer dans l'encoche"))
         }
         if back {
             all.push((Do::Leave, "Annuler"))
@@ -546,7 +543,6 @@ impl Codes {
                 self.key = clip.unwrap_or_default();
                 self.err = None
             }
-            Some(Do::Show) => cx.s.set(|c| c.vault = true),
             None => {}
         }
     }

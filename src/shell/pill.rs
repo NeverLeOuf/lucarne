@@ -3,7 +3,7 @@ use super::*;
 use crate::agents::News;
 use crate::grab::{self, Got};
 use crate::twice::Twice;
-use crate::vault::{self, Hush, Wanted};
+use crate::vault::Hush;
 
 /// Un rappel laisse le temps de le lire et d'y aller.
 /// Ce que dure une notification à l'écran, et le temps qu'elle peut attendre qu'il se libère.
@@ -35,7 +35,6 @@ enum Mode {
     Headset(String, Option<u8>),
     Done(bool),
     Agent(Box<News>),
-    Code(Wanted),
     Key(String),  // un lien pour le coffre vient d'être copié
     Back(String), // ce qui s'est passé pendant une absence
     Twice(Box<Twice>),
@@ -84,8 +83,6 @@ impl Cell {
 /// Un contenu sort, puis l'autre entre : jamais deux textes l'un sur l'autre.
 const SWAP: f32 = 0.30;
 const OUT: f32 = 0.09;
-/// Un code reste proposé deux minutes : le temps de se connecter, pas celui d'oublier la page ouverte.
-const OFFER: f32 = 120.0;
 /// Un lien copié pour le coffre se propose une demi-minute ; le presse-papiers et le coffre le gardent un peu plus.
 const CATCH: f32 = 30.0;
 /// Largeur maximale de la pilule.
@@ -126,8 +123,6 @@ pub(super) struct Pill {
     pub cell: Option<Cell>,
     here: Vec<Cell>, // compartiments déjà montrés : un nouveau se glisse parmi eux
     pub hinge: Vec2, // l'heure dans la pilule, depuis le milieu de son bord
-    code_for: (String, Wanted), // la page qui demande un code, et lequel
-    code_at: Option<Instant>,
     trip: away::Away,
     paired: Option<Instant>,     // la double copie déjà traitée
     got: (u64, Option<Instant>), // le dernier téléchargement, et quand il s'est montré
@@ -165,8 +160,6 @@ impl Default for Pill {
             cell: None,
             here: vec![],
             hinge: vec2(0.0, H / 2.0),
-            code_for: Default::default(),
-            code_at: None,
             trip: Default::default(),
             paired: None,
             got: (0, None),
@@ -184,7 +177,7 @@ impl Pill {
     pub fn private(&self) -> bool {
         matches!(
             self.mode,
-            Mode::Notif | Mode::Code(_) | Mode::Key(_) | Mode::Twice(_) | Mode::Got(_)
+            Mode::Notif | Mode::Key(_) | Mode::Twice(_) | Mode::Got(_)
         )
     }
     /// Mérite d'apparaître même quand la barre est cachée.
@@ -197,7 +190,6 @@ impl Pill {
                     | Mode::Toast(..)
                     | Mode::Headset(..)
                     | Mode::Agent(_)
-                    | Mode::Code(_)
                     | Mode::Key(_)
                     | Mode::Back(_)
                     | Mode::Plan(_)
@@ -220,7 +212,6 @@ impl Pill {
             Mode::Notif
                 | Mode::Done(_)
                 | Mode::Agent(_)
-                | Mode::Code(_)
                 | Mode::Key(_)
                 | Mode::Back(_)
                 | Mode::Plan(_)
@@ -261,7 +252,7 @@ impl Pill {
     pub fn hush(&mut self) {
         (self.notif_at, self.notif_due, self.flash, self.vol_at) = (None, None, None, None);
         self.news_due = None;
-        (self.news.1, self.code_at, self.dev_at, self.done) = (None, None, None, None)
+        (self.news.1, self.dev_at, self.done) = (None, None, None)
     }
     /// On est allé voir le message.
     pub fn heard(&mut self) {
@@ -371,10 +362,6 @@ impl Pill {
             (self.news, self.news_due) = ((v.agents.seq, Some(Instant::now())), None)
         }
         self.seen.look(v);
-        if self.code_for.0 != v.asked || self.code_for.1 != v.wanted {
-            self.code_for = (v.asked.clone(), v.wanted.clone());
-            self.code_at = (v.wanted != Wanted::Nothing).then(Instant::now)
-        }
         match self.trip.follow(away, hall && !read, v, &self.seen, now) {
             away::Then::Nothing => {}
             away::Then::Alone if read => {}
@@ -465,11 +452,6 @@ impl Pill {
                 p.title.clone(),
                 crate::agendas::when(p.at, p.end, now),
             )))
-        } else if fresh(self.code_at, OFFER).is_some()
-            && fresh(self.vol_at, 1.4).is_none()
-            && fresh(self.light_at, 1.4).is_none()
-        {
-            Mode::Code(v.wanted.clone())
         } else if let Some((_, f)) = self.done.filter(|d| d.0.elapsed().as_secs_f32() < 60.0) {
             Mode::Done(f)
         } else if fresh(self.vol_at, 1.4).is_some() {
@@ -531,7 +513,6 @@ impl Pill {
             Mode::Time if seen && v.share.live().is_some_and(|x| x.1.is_some()) => Some(0.5),
             Mode::Time if soon => Some(20.0),
             Mode::Time => None,
-            Mode::Code(_) => Some(1.0 - vault::now().fract() as f32 + 0.01),
             Mode::Key(_) | Mode::Plan(_) | Mode::Back(_) => Some(1.0),
             _ => Some(0.25),
         };
@@ -627,8 +608,6 @@ impl Pill {
                     + 60.0
                     + key_room(p, cx)
             }
-            Mode::Code(Wanted::One(_)) => 300.0,
-            Mode::Code(k) => w(&which(k)) + 58.0,
             Mode::Key(s) => w(s) + width(p, KEEP, semi(12.0)) + 74.0,
         })
         .clamp(72.0, WIDE)
@@ -824,18 +803,7 @@ impl Island for Pill {
                     self.news.1 = None;
                     self.seen.go(&n.from, cx)
                 }
-                Mode::Code(k) => {
-                    self.code_at = None;
-                    if let Wanted::One(id) = &k
-                        && let Some(a) = cx.v.vault.get(id)
-                    {
-                        cx.s.act(Action::Secret(Hush::new(a.code(vault::now() as u64))));
-                        cx.s.toast("Code copié")
-                    } else {
-                        cx.go(Open::Codes)
-                    }
-                }
-                Mode::Key(_) => vault::accept(cx.s),
+                Mode::Key(_) => crate::vault::accept(cx.s),
                 _ => match self.cell {
                     Some(Cell::Agent) => match self.seen.say(cx.v).and_then(|s| s.one) {
                         Some(id) => self.seen.go(&id, cx),
@@ -910,7 +878,6 @@ impl Pill {
             Mode::Got(_) => self.got.1 = None,
             Mode::Plan(_) => self.dated = cx.v.plan.as_ref().map(|p| p.1),
             Mode::Key(_) => cx.s.get().caught = None,
-            Mode::Code(_) => self.code_at = None,
             Mode::Done(_) => self.done = None,
             Mode::Volume => self.vol_at = None,
             Mode::Light => self.light_at = None,
@@ -1262,52 +1229,6 @@ impl Pill {
                         room - w.width() - 8.0,
                     );
                 }
-            }
-            Mode::Code(Wanted::One(id)) => {
-                let Some(a) = cx.v.vault.get(id) else { return };
-                let at = vault::now();
-                ring(&p, lead, 8.0, a.left(at), 2.5, t.fill, t.raised);
-                let c = text(
-                    &p,
-                    pos2(tx, y),
-                    Align2::LEFT_CENTER,
-                    if cx.v.veil {
-                        piece::HIDDEN.into()
-                    } else {
-                        vault::spaced(&a.code(at as u64))
-                    },
-                    display(15.0),
-                    t.text,
-                );
-                let b = text(
-                    &p,
-                    pos2(r.right() - 16.0, y),
-                    Align2::RIGHT_CENTER,
-                    "Copier",
-                    semi(12.0),
-                    t.accent,
-                );
-                text_clip(
-                    &p,
-                    pos2(c.right() + 12.0, y),
-                    Align2::LEFT_CENTER,
-                    &a.site,
-                    regular(12.0),
-                    t.dim,
-                    b.left() - c.right() - 24.0,
-                );
-            }
-            Mode::Code(k) => {
-                ico(ic::KEY, t.accent);
-                text_clip(
-                    &p,
-                    pos2(tx, y),
-                    Align2::LEFT_CENTER,
-                    &which(k),
-                    semi(13.0),
-                    t.text,
-                    room,
-                );
             }
             Mode::Key(s) => {
                 ico(ic::KEY, t.accent);
@@ -1723,15 +1644,8 @@ impl Pill {
         ui.set_opacity(base);
     }
 }
-/// Le site est reconnu, pas le compte ; ou la page demande un code sans dire de quel site.
 /// Ce que fait le clic quand un lien de double authentification vient d'être copié.
 const KEEP: &str = "Ajouter au coffre";
-fn which(k: &Wanted) -> String {
-    match k {
-        Wanted::Many(s) if !s.is_empty() => format!("{s} : choisir le compte"),
-        _ => "Choisir un code de connexion".into(),
-    }
-}
 /// La place de la touche, à droite d'une annonce.
 fn key_room(p: &Painter, cx: &Look) -> f32 {
     match cx.v.go_key.as_str() {

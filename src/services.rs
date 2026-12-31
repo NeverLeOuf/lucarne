@@ -191,9 +191,7 @@ pub fn start(s: &S) {
     crate::guard::service("agents", move || crate::agents::run(&s2));
     let s2 = s.clone();
     crate::guard::service("telechargements", move || crate::grab::run(&s2));
-    if s.get().cfg.vault {
-        crate::vault::open(s, false)
-    }
+    crate::vault::open(s, false);
     let s2 = s.clone();
     crate::guard::service("partage", move || crate::share::run(&s2));
     let s2 = s.clone();
