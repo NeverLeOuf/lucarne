@@ -183,7 +183,7 @@ pub(crate) struct View {
     stuck: bool,  // elle attend que l'onglet du direct revienne
     media_pos: (f64, Option<Instant>),
     lyric: Option<String>,
-    lyrics: Arc<Vec<(f64, String)>>,
+    lyrics: Arc<Vec<crate::state::LyricLine>>,
     lyric_state: u8,
     notifs: Vec<Notif>,
     notif_seq: u64,
@@ -1020,9 +1020,9 @@ impl Shell {
         (v.live, v.waking, v.stuck) = (d.live(), d.waking, d.stuck());
         v.media_pos = d.media_pos;
         let pos = d.media_pos.0 + d.media_pos.1.map_or(0.0, |t| t.elapsed().as_secs_f64());
-        let i = d.lyrics.partition_point(|l| l.0 <= pos);
+        let i = d.lyrics.partition_point(|l| l.at <= pos);
         (v.lyrics, v.lyric_state) = (d.lyrics.clone(), d.lyric_state);
-        v.lyric = (i > 0).then(|| d.lyrics[i - 1].1.clone());
+        v.lyric = (i > 0).then(|| d.lyrics[i - 1].text.clone());
         v.veil = d.veiled();
         v.floor = d.floor;
         let same = |a: &Notif, b: &Notif| a.link == b.link;

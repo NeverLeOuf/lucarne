@@ -2038,29 +2038,6 @@ impl Cx<'_> {
             )
         }
     }
-    /// Lueur autour d'une pochette, à ses couleurs : la dominante en haut à gauche, la seconde en bas à droite. Elle respire avec
-    /// le son. `half` : jusqu'où elle porte. Une pochette grise n'en a pas.
-    pub fn aura(&mut self, p: &Painter, c: Pos2, half: Vec2, art: &str) {
-        let Some([one, two]) = self.img.hues(art) else {
-            return;
-        };
-        self.beat.step(p.ctx(), &self.look);
-        let (dark, k) = (self.t.dark, 0.45 + 0.55 * self.beat.glow);
-        // Deux taches séparées : fondues l'une dans l'autre, deux couleurs opposées donnent du gris.
-        let two = if two == one { None } else { Some(two) };
-        for (hue, side) in [(Some(one), -1.0), (two, 1.0)] {
-            if let Some(h) = hue {
-                let h = vivid(h, dark);
-                glow(
-                    p,
-                    c + half * vec2(0.34, 0.24) * side,
-                    half * 0.8,
-                    h,
-                    k * soft(h, &self.t),
-                )
-            }
-        }
-    }
 }
 /// La force d'une lueur : assez pour se voir, pas au point de gêner la lecture des mots posés dessus, même les plus discrets.
 pub(super) fn soft(h: Color32, t: &Theme) -> f32 {

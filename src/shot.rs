@@ -282,6 +282,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
                 "Clair de lune".into()
             },
             artist: "Claude Debussy".into(),
+            album: String::new(),
             playing: true,
             // « --sans-duree » : comme un film dont le lecteur tait la durée.
             len: if args.iter().any(|a| a == "--direct" || a == "--sans-duree") {
@@ -323,7 +324,11 @@ pub fn run(args: &[String]) -> Result<(), String> {
                 "Votre âme est un paysage choisi|Que vont charmant masques et bergamasques|Jouant du luth et dansant et quasi|Tristes sous leurs déguisements fantasques||Tout en chantant sur le mode mineur|L'amour vainqueur et la vie opportune|Ils n'ont pas l'air de croire à leur bonheur|Et leur chanson se mêle au clair de lune"
                     .split('|')
                     .enumerate()
-                    .map(|(i, l)| (100.0 + 6.0 * i as f64, l.to_owned()))
+                    .map(|(i, l)| crate::state::LyricLine {
+                        at: 100.0 + 6.0 * i as f64,
+                        text: l.to_owned(),
+                        words: Vec::new(),
+                    })
                     .collect(),
             );
         }

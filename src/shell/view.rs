@@ -275,9 +275,9 @@ impl View {
         let pos = self.media_at() + lead;
         let l = self
             .lyrics
-            .get(self.lyrics.partition_point(|l| l.0 <= pos))?;
+            .get(self.lyrics.partition_point(|l| l.at <= pos))?;
         let on = m.valid_len().is_none_or(|n| pos < n);
-        on.then_some((l.0 - pos) as f32 + 0.02)
+        on.then_some((l.at - pos) as f32 + 0.02)
     }
     /// Où en est le morceau, en secondes (toujours fini et borné).
     pub fn media_at(&self) -> f64 {
