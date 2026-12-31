@@ -924,12 +924,49 @@ fn thick(
 ) -> (Option<f32>, bool) {
     let id = ui.scope_id().with(id);
     let resp = ui.interact(r, id, Sense::click_and_drag());
-    let shown = glide(
-        ui.ctx(),
-        id.with("v"),
-        v,
-        if resp.dragged() { 0.0 } else { 0.12 },
-    );
+    let frame = ui.ctx().cumulative_frame_nr();
+    let seen = ui.ctx().data(|d| d.get_temp::<u64>(id.with("vu")));
+    // Absent une image : le curseur revient, sa jauge repart de vide.
+    let fresh = seen.is_none_or(|n| frame > n + 1);
+    ui.ctx().data_mut(|d| d.insert_temp(id.with("vu"), frame));
+    let mut arrive = ui
+        .ctx()
+        .data(|d| d.get_temp::<bool>(id.with("arrive")))
+        .unwrap_or(false);
+    if pace().kind == Motion::Off {
+        arrive = false;
+    } else if fresh && !resp.dragged() {
+        arrive = true;
+        ui.ctx().data_mut(|d| {
+            d.insert_temp(id.with("v"), (Spring::new(0.0), frame));
+        });
+    }
+    // Tant que la carte n'est pas encore visible, la jauge attend : elle se remplit à l'arrivée.
+    let held = arrive && ui.opacity() <= 0.02 && !resp.dragged();
+    if held {
+        ui.ctx().request_repaint();
+    }
+    let shown = if held {
+        0.0
+    } else {
+        glide(
+            ui.ctx(),
+            id.with("v"),
+            v,
+            if resp.dragged() {
+                0.0
+            } else if arrive {
+                0.34
+            } else {
+                0.12
+            },
+        )
+    };
+    if arrive && (resp.dragged() || (!held && (shown - v).abs() < 0.004)) {
+        arrive = false;
+    }
+    ui.ctx()
+        .data_mut(|d| d.insert_temp(id.with("arrive"), arrive));
     let p = ui.painter();
     rr(p, r, R_CARD, t.raised.gamma_multiply(0.7));
     let mut fill = r;
@@ -952,7 +989,7 @@ fn thick(
     let label = if muted {
         "Muet".to_owned()
     } else {
-        format!("{:.0} %", v * 100.0)
+        format!("{:.0} %", if arrive { shown } else { v } * 100.0)
     };
     text(
         p,
@@ -1452,5 +1489,66 @@ mod tests {
         assert_eq!(human(900), "900 o");
         assert_eq!(human(1536), "1,5 Ko");
         assert_eq!(human(5 << 30), "5,0 Go");
+    }
+    /// Au retour du curseur, la jauge repart de vide, rejoint sa valeur, puis se tait.
+    #[test]
+    fn jauge_se_remplit_a_larrivee() {
+        set_pace(Pace {
+            kind: Motion::Lively,
+            speed: 1.0,
+        });
+        let ctx = Context::default();
+        crate::fonts::wear(&ctx);
+        let t = Theme::from_seed(crate::theme::Seed::default(), true);
+        let r = Rect::from_min_size(pos2(20.0, 20.0), vec2(200.0, 40.0));
+        let draw = |time: f64, show: bool| {
+            let mut id = Id::NULL;
+            let mut out = ctx.run_ui(
+                RawInput {
+                    time: Some(time),
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(400.0, 200.0))),
+                    ..Default::default()
+                },
+                |ui| {
+                    id = ui.scope_id().with("vol");
+                    if show {
+                        slider(ui, r, 0.4, "♪", &t, "vol");
+                    }
+                },
+            );
+            out.textures_delta.clear();
+            let fill = ctx
+                .data(|d| d.get_temp::<(Spring, u64)>(id.with("v")))
+                .map(|s| s.0.x);
+            let arrive = ctx.data(|d| d.get_temp::<bool>(id.with("arrive")));
+            (fill, arrive)
+        };
+        for n in 0..40 {
+            draw(n as f64 / 60.0, true);
+        }
+        let (settled, arrive) = draw(40.0 / 60.0, true);
+        assert!(
+            settled.is_some_and(|x| (x - 40.0).abs() < 0.5),
+            "jauge posée {settled:?}"
+        );
+        assert_eq!(arrive, Some(false));
+        for n in 41..45 {
+            draw(n as f64 / 60.0, false);
+        }
+        let (again, arrive) = draw(45.0 / 60.0, true);
+        assert!(
+            again.is_some_and(|x| x < 2.0),
+            "retour, jauge encore vide {again:?}"
+        );
+        assert_eq!(arrive, Some(true));
+        for n in 46..90 {
+            draw(n as f64 / 60.0, true);
+        }
+        let (settled, arrive) = draw(90.0 / 60.0, true);
+        assert!(
+            settled.is_some_and(|x| (x - 40.0).abs() < 0.5),
+            "jauge revenue {settled:?}"
+        );
+        assert_eq!(arrive, Some(false));
     }
 }
