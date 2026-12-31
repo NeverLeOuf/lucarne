@@ -356,6 +356,8 @@ pub(super) fn windows(s: &S, json: &str) {
     if let Some(w) = quit {
         super::ended::left(&w)
     }
+    // Les services qui suivent le plein écran (énergie) dorment jusqu'à ce changement.
+    s.poke();
     // Une autre application devant : ses menus sont à lire.
     if front {
         s.poke()

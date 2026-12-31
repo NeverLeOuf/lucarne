@@ -274,7 +274,7 @@ pub const SKILLS: [Skill; 16] = {
         skill(
             "Fenêtres et son",
             "Régler le son au clavier",
-            "volume luminosité pourcent",
+            "volume luminosité économie performance pourcent",
             "volume 40",
             ic::SPEAKER_HIGH,
         ),

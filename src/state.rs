@@ -527,11 +527,44 @@ pub struct Status {
     pub bt_dev: Option<(String, Option<u8>)>,
     pub battery: Option<(f32, bool)>,
     pub brightness: Option<f32>,
+    pub pace: Option<Pace>,
     pub mic_by: Vec<String>,  // applications qui écoutent le micro
     pub cam_by: Vec<String>,  // et qui regardent par la caméra
     pub seen_by: Vec<String>, // et qui reçoivent l'écran : partage, enregistrement
     pub bt_off: bool,         // la puce Bluetooth est là, mais son service est arrêté
     pub night: Option<Night>,
+}
+/// Profil d'énergie du PC. Les mots sont ceux des Contrôles.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Pace {
+    Eco,
+    Balance,
+    Perf,
+}
+impl Pace {
+    pub const ALL: [Pace; 3] = [Pace::Eco, Pace::Balance, Pace::Perf];
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "power-saver" => Some(Self::Eco),
+            "balanced" => Some(Self::Balance),
+            "performance" => Some(Self::Perf),
+            _ => None,
+        }
+    }
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Eco => "power-saver",
+            Self::Balance => "balanced",
+            Self::Perf => "performance",
+        }
+    }
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Eco => "Économie",
+            Self::Balance => "Équilibré",
+            Self::Perf => "Performance",
+        }
+    }
 }
 /// Couleurs chaudes du soir, telles que KWin les annonce. `next` : prochain changement, en secondes ; 0 : aucun.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -807,6 +840,7 @@ pub enum Action {
     Wifi(bool),
     Bluetooth(bool),
     Brightness(f32),
+    Pace(Pace),
     Focus(String),
     Visit(String, Origin), // la fenêtre, et ce qui y mène au bon endroit
     CloseWin(String),
