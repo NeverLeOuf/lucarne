@@ -128,6 +128,7 @@ pub(super) struct Pill {
     got: (u64, Option<Instant>), // le dernier téléchargement, et quand il s'est montré
     got_due: Option<Instant>,    // il attend son tour
     got_pin: Option<Rect>,       // zone cliquable « Épingler » sur l'annonce d'une image
+    got_thumb: Option<Rect>,     // la miniature : un clic l'épingle
     held: bool,                  // il est au bout de la souris
     dated: Option<Instant>,      // la proposition de rendez-vous déjà traitée
     over: Option<Instant>,       // la dernière image où la souris était sur l'annonce
@@ -165,6 +166,7 @@ impl Default for Pill {
             got: (0, None),
             got_due: None,
             got_pin: None,
+            got_thumb: None,
             held: false,
             dated: None,
             over: None,
@@ -652,6 +654,7 @@ impl Island for Pill {
         }
         ui.set_opacity(base * e);
         self.got_pin = None;
+        self.got_thumb = None;
         self.show(
             ui,
             band.translate(vec2(0.0, far * (1.0 - e))),
@@ -759,12 +762,13 @@ impl Island for Pill {
                 }
                 Mode::Got(g) if g.busy => {}
                 Mode::Got(g) => {
-                    let pin_hit = resp
-                        .interact_pointer_pos()
-                        .is_some_and(|pt| self.got_pin.is_some_and(|q| q.contains(pt)));
+                    let pin_hit = resp.interact_pointer_pos().is_some_and(|pt| {
+                        self.got_pin.is_some_and(|q| q.contains(pt))
+                            || self.got_thumb.is_some_and(|q| q.contains(pt))
+                    });
                     if pin_hit && let Some(f) = g.image() {
                         self.got.1 = None;
-                        if let Some(q) = self.got_pin {
+                        if let Some(q) = self.got_pin.or(self.got_thumb) {
                             crate::pin::pin_here(cx.s, q, crate::config::UI_SCALE, cx.screen);
                         }
                         cx.s.act(Action::Pin(f.clone()));
@@ -1063,14 +1067,24 @@ impl Pill {
                 }
             }
             Mode::Got(g) => {
-                ico(
-                    match &g.files[..] {
-                        _ if cx.v.veil => ic::DOWNLOAD_SIMPLE,
-                        [f] => kind_icon(f, g.dir),
-                        _ => ic::DOWNLOAD_SIMPLE,
-                    },
-                    t.accent,
-                );
+                let thumb = (!cx.v.veil)
+                    .then(|| g.image())
+                    .flatten()
+                    .and_then(|f| cx.img.get(&format!("file:{}", f.to_string_lossy()), 64));
+                if let Some(img) = thumb {
+                    let q = Rect::from_center_size(lead, vec2(22.0, 22.0));
+                    cover(&p, q, R_CTRL, &img, ui.opacity());
+                    self.got_thumb = Some(q.expand(4.0));
+                } else {
+                    ico(
+                        match &g.files[..] {
+                            _ if cx.v.veil => ic::DOWNLOAD_SIMPLE,
+                            [f] => kind_icon(f, g.dir),
+                            _ => ic::DOWNLOAD_SIMPLE,
+                        },
+                        t.accent,
+                    );
+                }
                 let b = text(
                     &p,
                     pos2(r.right() - 16.0, y),

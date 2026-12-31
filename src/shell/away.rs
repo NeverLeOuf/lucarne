@@ -155,6 +155,15 @@ fn sum(
         1 => say.push("1 notification".into()),
         n => say.push(format!("{n} notifications")),
     }
+    if let Some(g) = v.got.as_ref().filter(|g| g.held() && !g.busy) {
+        say.push(match g.files.len() {
+            1 => format!("{} est arrivé", g.name()),
+            n => format!("{n} fichiers arrivés"),
+        });
+    }
+    if v.share.offer.is_some() {
+        say.push("un fichier attend ton oui".into());
+    }
     if !near {
         say.extend(meet)
     }
@@ -221,6 +230,12 @@ mod tests {
         let seen = agents::Seen::default();
         let go = |v: &View, long| sum(v, &seen, ago(10), now, long).map(|s| (s.words, s.goal));
         assert_eq!(go(&v, true), None, "rien à dire, rien à montrer");
+        v.got = Some(Arc::new(crate::grab::Got::sample(&["/tmp/photo.png"])));
+        assert_eq!(
+            go(&v, true).map(|s| s.0),
+            Some("Photo.png est arrivé".into())
+        );
+        v.got = None;
         // Seule, une notification se montre elle-même ; celle d'avant le départ ne compte pas.
         v.notifs = vec![note(3), note(30)];
         assert_eq!(go(&v, true), Some((String::new(), Goal::Notifs)));
