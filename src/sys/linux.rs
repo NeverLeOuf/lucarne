@@ -320,6 +320,10 @@ pub fn start(s: &S) {
     let c = s.clone();
     crate::guard::service("status", move || status_loop(&c));
     let c = s.clone();
+    crate::guard::service("lumiere-ecran", move || super::power::listen(&c));
+    let c = s.clone();
+    crate::guard::service("jeu-energie", move || super::power::follow_game(&c));
+    let c = s.clone();
     crate::guard::service("audio", move || super::sound::follow(&c));
     let c = s.clone();
     crate::guard::service("bluetooth", move || super::headset::follow(&c));
@@ -1030,12 +1034,16 @@ fn status_loop(s: &S) {
                 ))
             });
         let night = dusk.then(super::cycle::night);
-        let br = backlight()
+        let sys_br = backlight()
             .and_then(|(p, m)| Some(read(p.join("brightness"))?.parse::<f32>().ok()? / m));
+        // Écran de bureau : KDE tient la luminosité (DDC). On la lit, on ne la sonde pas toutes les 4 s.
+        let br = sys_br.or_else(super::power::brightness);
+        let pace = super::power::pace();
         let mut moved = false;
         s.update(|d| {
             let mut n = d.status.clone();
             (n.wifi, n.net_name, n.battery, n.brightness) = (wifi, name.clone(), bat, br);
+            n.pace = pace;
             // Pas relue, elle garde ce qu'un clic vient d'y mettre : KWin confirmera.
             if let Some(x) = night {
                 n.night = x
@@ -1049,7 +1057,7 @@ fn status_loop(s: &S) {
         if moved {
             s.poke()
         }
-        let slow = bat.is_none() && br.is_none();
+        let slow = bat.is_none() && sys_br.is_none();
         s.pause(
             Duration::from_secs(if open {
                 2
@@ -1944,26 +1952,30 @@ pub fn act(s: &S, a: Action) -> Result<(), String> {
             Ok(())
         }
         Action::Brightness(v) => {
-            let (p, m) = backlight().ok_or("Pas d'écran réglable")?;
-            let n = p
-                .file_name()
-                .unwrap_or_default()
-                .to_string_lossy()
-                .into_owned();
-            proxy(
-                system().ok_or("Le système ne répond pas")?,
-                "org.freedesktop.login1",
-                "/org/freedesktop/login1/session/auto",
-                "org.freedesktop.login1.Session",
-            )
-            .ok_or("Le système ne répond pas")?
-            .call_method(
-                "SetBrightness",
-                &("backlight", n, (v.clamp(0.02, 1.0) * m) as u32),
-            )
-            .map(|_| ())
-            .map_err(z)
+            if let Some((p, m)) = backlight() {
+                let n = p
+                    .file_name()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .into_owned();
+                proxy(
+                    system().ok_or("Le système ne répond pas")?,
+                    "org.freedesktop.login1",
+                    "/org/freedesktop/login1/session/auto",
+                    "org.freedesktop.login1.Session",
+                )
+                .ok_or("Le système ne répond pas")?
+                .call_method(
+                    "SetBrightness",
+                    &("backlight", n, (v.clamp(0.02, 1.0) * m) as u32),
+                )
+                .map(|_| ())
+                .map_err(z)
+            } else {
+                super::power::set_brightness(v)
+            }
         }
+        Action::Pace(p) => super::power::user_set(p),
         Action::Focus(id) => super::kwin::order(json!(["focus", id])),
         Action::Visit(id, l) => {
             let s = s.clone();

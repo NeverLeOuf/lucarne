@@ -35,6 +35,11 @@ pub(super) fn tall(cx: &Look) -> f32 {
         + 8.0
         + CHIP
         + 8.0
+        + if cx.v.st.pace.is_some() {
+            CHIP + 8.0
+        } else {
+            0.0
+        }
         + if cx.v.tray.is_empty() {
             0.0
         } else {
@@ -447,6 +452,39 @@ pub(super) fn draw(ui: &mut Ui, b: Rect, cx: &mut Cx) {
         cx.s.act(Action::Brightness(v))
     }
     y += LINE + 8.0;
+    if let Some(now) = cx.v.st.pace {
+        let n = crate::state::Pace::ALL.len() as f32;
+        let cw = (b.width() + 8.0) / n - 8.0;
+        for (i, p) in crate::state::Pace::ALL.into_iter().enumerate() {
+            let mut q =
+                Rect::from_min_size(pos2(b.left() + i as f32 * (cw + 8.0), y), vec2(cw, CHIP));
+            let (resp, h) = tap(ui, &mut q, p.label());
+            let on = p == now;
+            rr(
+                ui.painter(),
+                q,
+                R_CTRL,
+                if on {
+                    t.fill
+                } else {
+                    t.raised.lerp_to_gamma(t.line, h)
+                },
+            );
+            text(
+                ui.painter(),
+                q.center(),
+                Align2::CENTER_CENTER,
+                p.label(),
+                semi(12.0),
+                if on { t.on_accent } else { t.text },
+            );
+            if resp.clicked() && !on {
+                cx.s.get().status.pace = Some(p);
+                cx.s.act(Action::Pace(p));
+            }
+        }
+        y += CHIP + 8.0;
+    }
     // Ce qui se fait d'un clic. L'écran de l'iPhone n'est proposé que si le PC sait le recevoir.
     let mirror = cx.s.get().mirror.clone();
     let mut names = vec!["Capture", "Copies", "Verrouiller", OFF];

@@ -26,6 +26,9 @@ mod linux;
 #[path = "phone_linux.rs"]
 pub mod phone;
 #[cfg(target_os = "linux")]
+#[path = "power_linux.rs"]
+mod power;
+#[cfg(target_os = "linux")]
 #[path = "probe_linux.rs"]
 pub mod probe;
 #[cfg(target_os = "linux")]
