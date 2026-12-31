@@ -20,7 +20,6 @@ const TWICE: f32 = 10.0;
 const GRAB: f32 = 10.0;
 const JOT: &str = "Garder en note";
 const COPY_IT: &str = "Copier";
-const NOTE_IT: &str = "Ajouter à l'agenda";
 const READ_IT: &str = "Ouvrir le mail";
 const IN_MAIL: &str = "Code par mail";
 const UNDO: &str = "Annuler";
@@ -39,7 +38,7 @@ enum Mode {
     Back(String), // ce qui s'est passé pendant une absence
     Twice(Box<Twice>),
     Got(Arc<Got>),
-    Plan(Box<(String, String)>), // un rendez-vous copié : quoi, et quand
+    Plan(Box<crate::meant::Meant>), // une copie comprise : agenda, itinéraire ou colis
 }
 /// Compartiments de l'encoche : activités vivantes en priorité ; l'heure reste ici seulement si elle n'est pas à droite.
 #[derive(Clone, Copy, Debug, PartialEq, Hash)]
@@ -450,10 +449,7 @@ impl Pill {
         } else if let Some((p, _)) = (v.plan.as_ref())
             .filter(|p| p.1.elapsed().as_secs_f32() < PLAN && self.dated != Some(p.1))
         {
-            Mode::Plan(Box::new((
-                p.title.clone(),
-                crate::agendas::when(p.at, p.end, now),
-            )))
+            Mode::Plan(Box::new(p.clone()))
         } else if let Some((_, f)) = self.done.filter(|d| d.0.elapsed().as_secs_f32() < 60.0) {
             Mode::Done(f)
         } else if fresh(self.vol_at, 1.4).is_some() {
@@ -579,7 +575,10 @@ impl Pill {
             }
             Mode::Toast(s, true) => w(s) + 58.0 + w(UNDO) + 16.0,
             Mode::Toast(s, _) | Mode::Back(s) => w(s) + 58.0,
-            Mode::Plan(x) => w(&x.0).min(170.0) + width(p, &x.1, regular(12.0)) + w(NOTE_IT) + 86.0,
+            Mode::Plan(x) => {
+                let (title, detail) = x.face(cx.clock);
+                w(&title).min(170.0) + width(p, &detail, regular(12.0)) + w(x.act()) + 86.0
+            }
             Mode::Twice(x) => match &**x {
                 Twice::Sum { ask, say, .. } => {
                     width(p, ask, regular(13.0)).min(150.0)
@@ -794,13 +793,22 @@ impl Island for Pill {
                     }
                 }
                 Mode::Plan(_) => {
-                    if let Some((p, at)) = cx.v.plan.clone() {
+                    if let Some((m, at)) = cx.v.plan.clone() {
                         self.dated = Some(at);
-                        cx.apply(crate::query::Intent::Event {
-                            title: p.title,
-                            at: p.at,
-                            end: p.end,
-                        })
+                        match m {
+                            crate::meant::Meant::Agenda(p) => {
+                                cx.apply(crate::query::Intent::Event {
+                                    title: p.title,
+                                    at: p.at,
+                                    end: p.end,
+                                })
+                            }
+                            other => {
+                                if let Some(u) = other.url() {
+                                    cx.s.act(Action::Url(u))
+                                }
+                            }
+                        }
                     }
                 }
                 Mode::Agent(n) => {
@@ -1012,33 +1020,41 @@ impl Pill {
                 );
             }
             Mode::Plan(x) => {
-                ico(ic::CALENDAR_PLUS, t.accent);
+                ico(x.glyph(), t.accent);
+                let (title, detail) = x.face(cx.clock);
                 let b = text(
                     &p,
                     pos2(r.right() - 16.0, y),
                     Align2::RIGHT_CENTER,
-                    NOTE_IT,
+                    x.act(),
                     semi(13.0),
                     t.accent,
                 );
-                let at = width(&p, &x.1, regular(12.0));
+                let at = width(&p, &detail, regular(12.0));
+                let shown = if cx.v.veil {
+                    piece::HIDDEN
+                } else {
+                    title.as_str()
+                };
                 let a = text_clip(
                     &p,
                     pos2(tx, y),
                     Align2::LEFT_CENTER,
-                    if cx.v.veil { piece::HIDDEN } else { &x.0 },
+                    shown,
                     semi(13.0),
                     t.text,
                     b.left() - 24.0 - tx - at,
                 );
-                text(
-                    &p,
-                    pos2(a.right() + 8.0, y),
-                    Align2::LEFT_CENTER,
-                    &x.1,
-                    regular(12.0),
-                    t.dim,
-                );
+                if !detail.is_empty() {
+                    text(
+                        &p,
+                        pos2(a.right() + 8.0, y),
+                        Align2::LEFT_CENTER,
+                        &detail,
+                        regular(12.0),
+                        t.dim,
+                    );
+                }
             }
             Mode::Twice(x) => {
                 let (g, act) = match &**x {

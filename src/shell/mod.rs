@@ -190,7 +190,7 @@ pub(crate) struct View {
     vault: Arc<crate::vault::Vault>,
     wanted: crate::vault::Wanted, // le code que la fenêtre active demande
     asked: String,                // son titre, tel qu'il a été jugé
-    plan: Option<(crate::plan::Plan, Instant)>, // un rendez-vous lu dans ce qui vient d'être copié
+    plan: Option<(crate::meant::Meant, Instant)>, // ce que la dernière copie propose dans l'encoche
     twice: Option<(crate::twice::Twice, Instant)>, // copié deux fois de suite
     got: Option<Arc<crate::grab::Got>>, // un téléchargement fini
     go_key: String,
@@ -4887,6 +4887,30 @@ mod essais {
         // Déjà noté : la même phrase ne demande plus rien.
         presse(&mut b, m);
         b.s.copied("une phrase sans date".into());
+        assert!(b.s.get().plan.is_none());
+    }
+    /// Une adresse ou un colis copié : l'encoche propose d'y aller, sans rien ouvrir toute seule.
+    #[test]
+    fn copier_c_est_agir() {
+        let mut b = Banc::au_calme();
+        b.images(30, vec![]);
+        b.s.get().toast = None;
+        b.shell.pieces.pill.hush();
+        b.s.copied("12 rue de la Paix 75002 Paris".into());
+        b.images(40, vec![]);
+        assert!(b.shell.pieces.pill.alert(), "itinéraire proposé");
+        assert!(matches!(
+            b.s.get().plan.as_ref().map(|p| &p.0),
+            Some(crate::meant::Meant::Route { .. })
+        ));
+        b.s.copied("1Z999AA10123456784".into());
+        b.images(40, vec![]);
+        assert!(b.shell.pieces.pill.alert(), "suivi proposé");
+        assert!(matches!(
+            b.s.get().plan.as_ref().map(|p| &p.0),
+            Some(crate::meant::Meant::Parcel { who: "UPS", .. })
+        ));
+        b.s.copied("bonjour".into());
         assert!(b.s.get().plan.is_none());
     }
     /// Copier deux fois : un texte se propose en note, un lien descend en QR code, et le même geste le remonte.

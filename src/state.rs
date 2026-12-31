@@ -936,7 +936,7 @@ pub struct Data {
     pub clips: VecDeque<ClipEntry>,
     pub caught: Option<crate::vault::Caught>, // lien de double authentification copié, proposé au coffre
     pub share: Arc<crate::share::Share>,      // échanges avec le téléphone
-    pub plan: Option<(crate::plan::Plan, Instant)>, // un rendez-vous lu dans ce qui vient d'être copié
+    pub plan: Option<(crate::meant::Meant, Instant)>, // ce que la dernière copie propose : agenda, itinéraire, colis
     pub twice: Option<(crate::twice::Twice, Instant)>, // copié deux fois de suite : ce que l'encoche en fait
     pub last_copy: Option<Instant>,
     pub got: Option<Arc<crate::grab::Got>>, // ce qui vient de finir de se télécharger
@@ -1226,15 +1226,19 @@ impl Shared {
                 return true;
             }
             // Ce que Lucarne copie elle-même n'est pas une demande, et ce qui est déjà noté n'est plus à noter.
+            // Le même chemin sert une copie du PC et celle que KDE Connect pose depuis le téléphone.
             d.plan = c
                 .as_text()
                 .filter(|t| d.own_copy.as_deref() != Some(t))
-                .and_then(|t| crate::plan::read(t, Local::now()))
-                .filter(|p| {
-                    let mut all = d.store.events.iter().chain(d.agenda.iter());
-                    !all.any(|e| !e.all_day && e.at == p.at)
+                .and_then(|t| crate::meant::read(t, Local::now()))
+                .filter(|m| match m {
+                    crate::meant::Meant::Agenda(p) => {
+                        let mut all = d.store.events.iter().chain(d.agenda.iter());
+                        !all.any(|e| !e.all_day && e.at == p.at)
+                    }
+                    _ => true,
                 })
-                .map(|p| (p, Instant::now()));
+                .map(|m| (m, Instant::now()));
             // Ce que Lucarne vient de poser elle-même n'est pas une demande.
             let ours = c
                 .as_text()
