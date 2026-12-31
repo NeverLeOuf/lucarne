@@ -45,12 +45,39 @@ const HELP: &str = "lucarne                     lance la barre
 lucarne search|launcher|hub|quick|calendar|clip|desks|agents|codes|phone|prefs
                    |close|quit
                             pilote la barre en cours
+lucarne shelf <fichier>     met le fichier dans ta main (Dolphin : « Dans ta main »)
 lucarne tasks               moniteur (« tasks carte:memoire » : à cette page)
 lucarne settings            réglages
 lucarne agent …             suit un agent IA (détail : lucarne agent)
 lucarne remove              retire ce que l'AppImage a posé, garde notes et réglages
 lucarne --version           version
 lucarne restore             remet la barre du système, si Lucarne s'est arrêtée brutalement";
+
+/// Envoie des fichiers à la barre déjà lancée. Un chemin manquant le dit tout de suite.
+fn hold(args: &[String]) -> Result<(), String> {
+    if args.is_empty() {
+        return Err("Indique le fichier à prendre dans ta main".into());
+    }
+    let mut lines = Vec::new();
+    for a in args {
+        let p = std::path::Path::new(a);
+        let abs = if p.is_absolute() {
+            p.to_path_buf()
+        } else {
+            std::env::current_dir().map_err(|e| e.to_string())?.join(p)
+        };
+        if !abs.exists() {
+            return Err(format!("Ce fichier n'est plus là : {}", abs.display()));
+        }
+        lines.push(abs.to_string_lossy().into_owned());
+    }
+    let cmd = format!("shelf:{}", lines.join("\n"));
+    if sys::send(&cmd) {
+        Ok(())
+    } else {
+        Err("Lucarne ne tourne pas".into())
+    }
+}
 
 fn main() {
     // Deux réserves de mémoire au plus, au lieu d'une par thread.
@@ -98,6 +125,7 @@ fn main() {
                 .filter(|x| *x != "--rendre")
                 .map_or(Ok(()), |p| sys::open(std::path::Path::new(p)))
         }
+        Some("shelf") => hold(&a[1..]),
         Some("agent") => agents::command(&a[1..]),
         Some("settings") if sys::send("prefs") => Ok(()),
         Some(t @ ("tasks" | "settings")) => tools::run(t, a.get(1).map_or("", String::as_str)),

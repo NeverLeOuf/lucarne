@@ -130,6 +130,15 @@ struct Bus(S);
 #[zbus::interface(name = "org.lucarne.Shell")]
 impl Bus {
     fn command(&self, name: &str) {
+        if let Some(rest) = name.strip_prefix("shelf:") {
+            let files = rest
+                .split('\n')
+                .filter(|p| !p.is_empty())
+                .map(PathBuf::from)
+                .collect();
+            self.0.hold(files);
+            return;
+        }
         if let Some(c) = Cmd::parse(name) {
             self.0.order(c)
         }

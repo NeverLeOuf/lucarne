@@ -1192,6 +1192,26 @@ impl Shared {
             self.wake();
         }
     }
+    /// Un fichier choisi dans Dolphin ou tapé : l'encoche le prend comme un dépôt.
+    pub fn hold(self: &Arc<Self>, files: Vec<PathBuf>) {
+        if files.is_empty() {
+            return;
+        }
+        if files.iter().any(|p| !p.exists()) {
+            self.toast("Ce fichier n'est plus là");
+            return;
+        }
+        let one = files.clone();
+        self.update(|d| {
+            crate::shelf::put(self, d, one, None);
+            std::sync::Arc::make_mut(&mut d.shelf).call = true;
+            true
+        });
+        if files.len() == 1 && crate::grab::archive(&files[0]) {
+            crate::grab::offer(self, files);
+        }
+        self.poke();
+    }
     /// Un ordre venu d'un raccourci ou d'une autre Lucarne.
     pub fn order(self: &Arc<Self>, c: Cmd) {
         if c == Cmd::Stir {
