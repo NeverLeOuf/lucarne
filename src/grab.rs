@@ -33,7 +33,15 @@ impl Got {
         match &self.files[..] {
             [f] if copied(f) => "Capture d'écran".into(),
             [f] => short(&f.file_name().unwrap_or_default().to_string_lossy(), 30),
-            v => format!("{} fichiers", v.len()),
+            [first, ..] => {
+                let first = short(&first.file_name().unwrap_or_default().to_string_lossy(), 18);
+                format!(
+                    "{} fichiers · {}…",
+                    self.files.len(),
+                    first.trim_end_matches('…')
+                )
+            }
+            [] => String::new(),
         }
     }
     /// L'image unique de cette annonce, s'il s'agit bien d'une image épinglable.
@@ -73,6 +81,121 @@ pub fn offer(s: &S, files: Vec<PathBuf>) {
         d.got = Some(Arc::new(held(d, files, false, None)));
         true
     });
+}
+/// Assez pour une sélection, trop peu pour coller un dossier entier par accident.
+const LOT: usize = 32;
+/// Ce qu'une copie désigne encore sur ce disque : un fichier, ou tout un lot. Le reste ne demande rien.
+pub fn from_clip(c: &ClipEntry) -> Vec<PathBuf> {
+    match c {
+        ClipEntry::Text(t) => paths_in(t),
+        ClipEntry::Files(v) => kept(v.iter().map(PathBuf::as_path)),
+        ClipEntry::Image { .. } => vec![],
+    }
+}
+/// Vrai si la main tient déjà chacun de ces fichiers : les reprendre ferait une boucle.
+pub fn already(g: &Got, files: &[PathBuf]) -> bool {
+    g.held() && !files.is_empty() && files.iter().all(|f| g.files.iter().any(|h| h == f))
+}
+fn paths_in(text: &str) -> Vec<PathBuf> {
+    if text.len() > 16 << 10 {
+        return vec![];
+    }
+    let mut raw = Vec::new();
+    for line in text.lines() {
+        let line = line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        let line = listed(line);
+        match resolve(line) {
+            Some(p) => raw.push(p),
+            // Un chemin réseau, ou une ligne qui n'en est pas un : dans le second cas, ce n'est pas une liste de fichiers.
+            None if pathish(line) => {}
+            None => return vec![],
+        }
+        if raw.len() > LOT {
+            return vec![];
+        }
+    }
+    kept(raw.iter().map(PathBuf::as_path))
+}
+/// `- chemin` ou `* chemin` : la puce d'une liste, pas le début du nom.
+fn listed(line: &str) -> &str {
+    let t = line.trim();
+    t.strip_prefix("- ")
+        .or_else(|| t.strip_prefix("* "))
+        .or_else(|| t.strip_prefix("+ "))
+        .unwrap_or(t)
+        .trim()
+}
+fn unquote(t: &str) -> &str {
+    let b = t.as_bytes();
+    if b.len() >= 2
+        && ((b[0] == b'"' && b[b.len() - 1] == b'"') || (b[0] == b'\'' && b[b.len() - 1] == b'\''))
+    {
+        t[1..t.len() - 1].trim()
+    } else {
+        t
+    }
+}
+fn pathish(t: &str) -> bool {
+    let t = unquote(t);
+    far(t)
+        || t.starts_with('/')
+        || t.starts_with('~')
+        || t.starts_with("file:")
+        || t.as_bytes().get(1) == Some(&b':')
+}
+fn resolve(t: &str) -> Option<PathBuf> {
+    let t = unquote(t);
+    if t.is_empty() || t.len() > 512 || far(t) {
+        return None;
+    }
+    let p = if let Some(u) = t.strip_prefix("file://") {
+        from_file_url(u)?
+    } else if let Some(rest) = t.strip_prefix("~/").or_else(|| t.strip_prefix("~\\")) {
+        dirs::home_dir()?.join(rest)
+    } else if t == "~" {
+        return None;
+    } else {
+        PathBuf::from(t)
+    };
+    (!far(&p.to_string_lossy()) && p.is_absolute()).then_some(p)
+}
+/// `\\serveur\fichier` ou `//serveur/fichier` : le lire donnerait un mot de passe au réseau.
+fn far(t: &str) -> bool {
+    t.len() > 1 && t.chars().take(2).all(|c| c == '/' || c == '\\')
+}
+fn from_file_url(u: &str) -> Option<PathBuf> {
+    let slash = u.find('/')?;
+    let host = &u[..slash];
+    if !host.is_empty() && !host.eq_ignore_ascii_case("localhost") {
+        return None;
+    }
+    let path = crate::services::unescape(&u[slash..]);
+    #[cfg(windows)]
+    let path = path
+        .strip_prefix('/')
+        .filter(|w| w.as_bytes().get(1) == Some(&b':'))
+        .map(str::to_owned)
+        .unwrap_or(path);
+    Some(PathBuf::from(path))
+}
+fn kept<'a>(paths: impl IntoIterator<Item = &'a Path>) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    for p in paths {
+        if out.len() == LOT {
+            break;
+        }
+        if far(&p.to_string_lossy()) || !p.is_absolute() || !p.is_file() {
+            continue;
+        }
+        if out.iter().any(|h| h == p) {
+            continue;
+        }
+        out.push(p.to_path_buf());
+    }
+    out
 }
 /// Des arrivées rapprochées se prennent d'un seul geste.
 const TOGETHER: Duration = Duration::from_secs(10);
@@ -1294,12 +1417,64 @@ mod tests {
         assert_eq!(j.see(Ev::Written("neuf.txt".into())), None);
     }
     #[test]
+    fn un_lot_de_chemins_copies() {
+        let dir = std::env::temp_dir().join(format!("lucarne-lot-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).ok();
+        let a = dir.join("annie.json");
+        let b = dir.join("purple.json");
+        std::fs::write(&a, "{}").ok();
+        std::fs::write(&b, "{}").ok();
+        let text = format!(
+            "- {}\n* {}\n- {}\n- {}\n- \\\\serveur\\partage\\x.json\n- {}\n",
+            a.display(),
+            b.display(),
+            dir.display(),
+            dir.join("absent.json").display(),
+            a.display()
+        );
+        let got = from_clip(&ClipEntry::Text(text));
+        assert_eq!(got, [a.clone(), b.clone()]);
+        assert!(from_clip(&ClipEntry::Text(dir.display().to_string())).is_empty());
+        assert!(from_clip(&ClipEntry::Text("\\\\serveur\\partage\\x.json".into())).is_empty());
+        assert!(from_clip(&ClipEntry::Text("//serveur/partage/x.json".into())).is_empty());
+        let home = dirs::home_dir().map(|h| h.join(".lucarne-lot-essai"));
+        if let Some(p) = home {
+            std::fs::write(&p, "x").ok();
+            assert_eq!(
+                from_clip(&ClipEntry::Text("~/.lucarne-lot-essai".into())),
+                std::slice::from_ref(&p)
+            );
+            let _ = std::fs::remove_file(&p);
+        }
+        let s = Shared::demo();
+        s.copied(ClipEntry::Text(format!(
+            "- {}\n- {}",
+            a.display(),
+            b.display()
+        )));
+        let n = s.get().got.as_ref().map(|g| g.n);
+        assert_eq!(
+            s.get().got.as_ref().map(|g| g.files.clone()),
+            Some(vec![a.clone(), b.clone()])
+        );
+        s.copied(ClipEntry::Text(format!(
+            "- {}\n- {}",
+            a.display(),
+            b.display()
+        )));
+        assert_eq!(s.get().got.as_ref().map(|g| g.n), n, "déjà en main");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+    #[test]
     fn ce_qu_un_clic_fait() {
         let of = |v: &[&str]| Got::sample(v).act;
         assert_eq!(of(&["/d/a.pdf"]), Do::Open);
         assert_eq!(of(&["/d/a.TAR.gz"]), Do::Extract);
         assert_eq!(of(&["/d/facture.pdf.exe"]), Do::Show, "jamais lancé");
         assert_eq!(of(&["/d/a.zip", "/d/b.zip"]), Do::Show);
+        let pile = Got::sample(&["/d/annie.json", "/d/b.json", "/d/c.json"]).name();
+        assert_eq!(pile, "3 fichiers · annie.json…");
         // La vraie fin du nom se voit toujours.
         let n = Got::sample(&["/d/une facture au nom vraiment très long.pdf.exe"]).name();
         assert!(n.ends_with(".pdf.exe") && n.chars().count() <= 30, "{n}");
@@ -1358,7 +1533,11 @@ mod tests {
         put("prise.mkv");
         assert_eq!(put("prise.mp4"), (1, Do::Open, "prise.mp4".into()));
         assert_eq!(put("autre.mp4").0, 2);
-        assert_eq!(put("clip-intro.mp4").2, "3 fichiers", "un vrai fichier");
+        assert_eq!(
+            put("clip-intro.mp4").2,
+            "3 fichiers · prise.mp4…",
+            "un vrai fichier"
+        );
         std::fs::create_dir_all(session()).unwrap();
         let mem = |n: &str| {
             let p = session().join(format!("clip-{n}-{}.png", std::process::id()));

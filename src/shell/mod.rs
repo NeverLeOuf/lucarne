@@ -4913,6 +4913,40 @@ mod essais {
         b.s.copied("bonjour".into());
         assert!(b.s.get().plan.is_none());
     }
+    /// Des chemins copiés passent dans la main : un lot se glisse d'un coup, le même lot ne revient pas.
+    #[test]
+    fn copier_des_chemins() {
+        let mut b = Banc::au_calme();
+        b.images(30, vec![]);
+        b.s.get().toast = None;
+        b.shell.pieces.pill.hush();
+        let dir = std::env::temp_dir().join(format!("lucarne-copie-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).ok();
+        let a = dir.join("annie.json");
+        let c = dir.join("gray.json");
+        std::fs::write(&a, "{}").ok();
+        std::fs::write(&c, "{}").ok();
+        b.s.copied(format!("- {}\n- {}", a.display(), c.display()).into());
+        b.images(40, vec![]);
+        assert!(b.shell.pieces.pill.alert(), "le lot est dans la main");
+        assert!(
+            b.texts.iter().any(|t| t.0.contains("2 fichiers")),
+            "la pile se lit : {:?}",
+            b.texts.iter().map(|t| &t.0).collect::<Vec<_>>()
+        );
+        let m = b.shell.seen(Slot::Pill).center();
+        b.images(2, vec![egui::Event::PointerMoved(m)]);
+        b.image(vec![egui::Event::PointerButton {
+            pos: m,
+            button: PointerButton::Primary,
+            pressed: true,
+            modifiers: Modifiers::NONE,
+        }]);
+        b.images(3, vec![egui::Event::PointerMoved(m + vec2(0.0, 40.0))]);
+        assert_eq!(std::mem::take(&mut b.s.get().drag.out), [a, c]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
     /// Copier deux fois : un texte se propose en note, un lien descend en QR code, et le même geste le remonte.
     #[test]
     fn copier_deux_fois() {

@@ -596,7 +596,10 @@ impl Pill {
                 } else {
                     0.0
                 };
-                w(&g.name()).min(220.0) + w(todo(g)) + pin + 86.0
+                w(&g.name()).min(if g.files.len() > 1 { 280.0 } else { 220.0 })
+                    + w(todo(g))
+                    + pin
+                    + 86.0
             }
             Mode::Volume | Mode::Light => 220.0,
             Mode::Flash(_, s) => w(s) + 58.0,
@@ -1144,7 +1147,11 @@ impl Pill {
                     right_edge = pin_r.left();
                 }
                 let name = if cx.v.veil {
-                    "Un fichier est prêt".to_owned()
+                    if g.files.len() > 1 {
+                        format!("{} fichiers sont prêts", g.files.len())
+                    } else {
+                        "Un fichier est prêt".to_owned()
+                    }
                 } else {
                     g.name()
                 };

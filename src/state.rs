@@ -1236,10 +1236,13 @@ impl Shared {
     /// Une copie faite n'importe où entre dans l'historique, sauf une clé de connexion.
     pub fn copied(self: &Arc<Self>, c: ClipEntry) {
         let mut twice = None;
+        let mut caught = false;
+        let paths = c.clone();
         self.update(|d| {
             if let ClipEntry::Text(t) = &c
                 && (crate::vault::catch(self, d, t) || crate::agendas::catch(self, d, t))
             {
+                caught = true;
                 return true;
             }
             // Ce que Lucarne copie elle-même n'est pas une demande, et ce qui est déjà noté n'est plus à noter.
@@ -1275,6 +1278,35 @@ impl Shared {
         if let Some((t, dated)) = twice {
             crate::twice::ask(self, t, dated)
         }
+        // Un chemin copié, c'est déjà le fichier : il passe dans la main, prêt à glisser.
+        if !caught {
+            self.take_paths(&paths);
+        }
+    }
+    /// Les fichiers d'une copie, s'ils sont encore là. Un dossier, un chemin réseau ou un lot déjà en main ne change rien.
+    fn take_paths(self: &Arc<Self>, c: &ClipEntry) {
+        let ours = c
+            .as_text()
+            .is_some_and(|t| self.get().own_copy.as_deref() == Some(t));
+        if ours {
+            return;
+        }
+        let files = crate::grab::from_clip(c);
+        if files.is_empty() {
+            return;
+        }
+        let held = self.get().got.clone();
+        if held
+            .as_ref()
+            .is_some_and(|g| crate::grab::already(g, &files))
+        {
+            return;
+        }
+        self.update(|d| {
+            d.plan = None;
+            true
+        });
+        crate::grab::offer(self, files);
     }
     /// Lucarne montre ces notifications, ou la personne les range : leur bulle ne reste pas à l'écran en double.
     pub fn unbubble(&self, asked: bool, which: impl Fn(&Notif) -> bool) {
