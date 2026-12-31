@@ -1313,7 +1313,11 @@ fn media_loop(s: &S) {
             let info = x.GetPlaybackInfo()?;
             let playing = info.PlaybackStatus()? == Playback::Playing;
             let can = info.Controls().ok();
-            let (title, artist) = (p.Title()?.to_string_lossy(), p.Artist()?.to_string_lossy());
+            let (title, artist, album) = (
+                p.Title()?.to_string_lossy(),
+                p.Artist()?.to_string_lossy(),
+                p.AlbumTitle()?.to_string_lossy(),
+            );
             let key = format!("{artist}\n{title}");
             if key != art.0 {
                 if let Some(old) = art.1.strip_prefix("file:") {
@@ -1364,6 +1368,7 @@ fn media_loop(s: &S) {
                     track_id: String::new(),
                     title,
                     artist,
+                    album,
                     playing,
                     len,
                     art: art.1.clone(),

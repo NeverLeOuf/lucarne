@@ -336,6 +336,7 @@ pub struct Media {
     pub track_id: String, // mpris:trackid (Linux) pour SetPosition absolu
     pub title: String,
     pub artist: String,
+    pub album: String,
     pub playing: bool,
     pub len: f64,
     pub art: String,   // URL ou chemin
@@ -343,6 +344,20 @@ pub struct Media {
     pub no_prev: bool, // le lecteur le dit lui-même : rien avant, ou rien après
     pub no_next: bool,
     pub no_seek: bool, // ni choisir où l'on en est
+}
+/// Un mot chanté, avec le début et la fin en secondes.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct LyricWord {
+    pub at: f64,
+    pub end: f64,
+    pub text: String,
+}
+/// Une ligne de paroles. Les mots sont vides quand seule la ligne est datée.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct LyricLine {
+    pub at: f64,
+    pub text: String,
+    pub words: Vec<LyricWord>,
 }
 impl Media {
     /// Plus de 24 h : un compteur qui déborde, pas une durée.
@@ -933,7 +948,7 @@ pub struct Data {
     pub wish: Option<Wish>,
     pub waking: bool, // la lecture demandée se fait attendre
     pub media_pos: (f64, Option<Instant>),
-    pub lyrics: Arc<Vec<(f64, String)>>,
+    pub lyrics: Arc<Vec<LyricLine>>,
     pub lyric_state: u8, // 1 recherche, 2 introuvables, 3 pas de réponse
     pub status: Status,
     pub streams: Vec<Stream>,

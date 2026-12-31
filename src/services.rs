@@ -1025,7 +1025,7 @@ fn web(s: &S) {
         let media = s.get().sung().cloned();
         let key = media
             .as_ref()
-            .map(|m| format!("{}\n{}", m.artist, m.title))
+            .map(|m| format!("{}\n{}\n{}", m.artist, m.title, m.album))
             .unwrap_or_default();
         let new = key != song;
         if new || again.is_some_and(|t| t <= Instant::now()) {
@@ -1050,9 +1050,9 @@ fn web(s: &S) {
                 }
                 s.update(|d| {
                     // Un autre morceau, ou les paroles coupées entre-temps : celles-ci ne valent plus.
-                    let still = d
-                        .sung()
-                        .is_some_and(|n| (&n.artist, &n.title) == (&m.artist, &m.title));
+                    let still = d.sung().is_some_and(|n| {
+                        (&n.artist, &n.title, &n.album) == (&m.artist, &m.title, &m.album)
+                    });
                     if !still {
                         d.lyric_state = 0;
                         return true;
@@ -1075,7 +1075,7 @@ fn web(s: &S) {
         s.pause(wait, |d| {
             let key = d
                 .sung()
-                .map(|m| format!("{}\n{}", m.artist, m.title))
+                .map(|m| format!("{}\n{}\n{}", m.artist, m.title, m.album))
                 .unwrap_or_default();
             key != song
                 || wkey
@@ -1215,14 +1215,78 @@ fn weather(ag: &ureq::Agent, city: &str) -> Result<Weather, String> {
         days,
     })
 }
-/// D'abord le titre exact, puis une recherche sur un titre nettoyé (« Artiste - Titre (Official Video) »).
-fn lyrics(ag: &ureq::Agent, m: &Media) -> Result<Vec<(f64, String)>, String> {
+/// D'abord Better Lyrics, mot à mot ; sinon LRCLIB, ligne à ligne.
+fn lyrics(ag: &ureq::Agent, m: &Media) -> Result<Vec<LyricLine>, String> {
     let (artist, title) = clean_song(&m.artist, &m.title);
+    if let Some(lines) = better_lyrics(ag, &artist, &title, &m.album, m.len) {
+        return Ok(lines);
+    }
+    lrclib(ag, m, &artist, &title)
+}
+/// Paroles Apple Music, avec le temps de chaque mot. Sans clé, seuls les titres déjà en cache répondent.
+fn better_lyrics(
+    ag: &ureq::Agent,
+    artist: &str,
+    title: &str,
+    album: &str,
+    len: f64,
+) -> Option<Vec<LyricLine>> {
+    if title.is_empty() {
+        return None;
+    }
+    let dur = if len > 0.0 {
+        (len.round() as i64).to_string()
+    } else {
+        String::new()
+    };
+    // Le cache public est rangé par album. Certains titres n'y sont que sous l'édition deluxe.
+    let mut albums = vec![album.to_owned()];
+    if !album.is_empty() {
+        albums.push(String::new());
+        if !album.to_lowercase().contains("deluxe") {
+            albums.push(format!("{album} (Deluxe)"));
+        }
+    }
+    albums
+        .into_iter()
+        .find_map(|al| better_once(ag, artist, title, &al, &dur))
+}
+fn better_once(
+    ag: &ureq::Agent,
+    artist: &str,
+    title: &str,
+    album: &str,
+    dur: &str,
+) -> Option<Vec<LyricLine>> {
+    let mut req = ag
+        .get("https://api.betterlyrics.org/getLyrics")
+        .query("s", title)
+        .query("a", artist)
+        .query("al", album)
+        .query("d", dur);
+    // Une clé personnelle, jamais écrite dans le dépôt : sans elle, un titre absent du cache passe à LRCLIB.
+    if let Ok(key) = std::env::var("BETTER_LYRICS_API_KEY")
+        && !key.is_empty()
+    {
+        req = req.header("X-API-Key", &key);
+    }
+    let mut resp = req.call().ok()?;
+    let v: serde_json::Value = resp.body_mut().read_json().ok()?;
+    let lines = parse_ttml(v["ttml"].as_str()?);
+    (!lines.is_empty()).then_some(lines)
+}
+/// D'abord le titre exact, puis une recherche sur un titre nettoyé (« Artiste - Titre (Official Video) »).
+fn lrclib(
+    ag: &ureq::Agent,
+    m: &Media,
+    artist: &str,
+    title: &str,
+) -> Result<Vec<LyricLine>, String> {
     if !artist.is_empty()
         && let Ok(v) = get(
             ag,
             "https://lrclib.net/api/get",
-            &[("track_name", &title), ("artist_name", &artist)],
+            &[("track_name", title), ("artist_name", artist)],
         )
         && let Some(l) = v["syncedLyrics"].as_str()
         && (m.len <= 0.0 || (v["duration"].as_f64().unwrap_or(m.len) - m.len).abs() < 6.0)
@@ -1235,7 +1299,7 @@ fn lyrics(ag: &ureq::Agent, m: &Media) -> Result<Vec<(f64, String)>, String> {
         &[("q", format!("{artist} {title}").trim())],
     )?;
     let fold = crate::index::fold;
-    let (ft, fa) = (fold(&title), fold(&artist));
+    let (ft, fa) = (fold(title), fold(artist));
     // Même titre, artiste compatible, durée la plus proche : sinon mieux vaut rien que les mauvaises paroles.
     let best = v
         .as_array()
@@ -1323,20 +1387,160 @@ pub fn clean_song(artist: &str, title: &str) -> (String, String) {
     }
     (a, t.split_whitespace().collect::<Vec<_>>().join(" "))
 }
-pub fn parse_lrc(s: &str) -> Vec<(f64, String)> {
-    let mut v: Vec<_> = s
-        .lines()
-        .filter_map(|l| {
-            let (t, x) = l.strip_prefix('[')?.split_once(']')?;
-            let (m, sec) = t.split_once(':')?;
-            Some((
-                m.parse::<f64>().ok()? * 60.0 + sec.parse::<f64>().ok()?,
-                x.trim().to_string(),
-            ))
-        })
-        .collect();
-    v.sort_by(|a, b| a.0.total_cmp(&b.0));
+pub fn parse_lrc(s: &str) -> Vec<LyricLine> {
+    let mut v = Vec::new();
+    for line in s.lines() {
+        let mut rest = line.trim();
+        let mut stamps = Vec::new();
+        // Plusieurs dates sur la même ligne : `[00:12.00][00:48.00]Encore`.
+        while let Some(body) = rest.strip_prefix('[') {
+            let Some((stamp, tail)) = body.split_once(']') else {
+                break;
+            };
+            let Some(at) = lrc_time(stamp) else {
+                break;
+            };
+            stamps.push(at);
+            rest = tail;
+        }
+        if stamps.is_empty() {
+            continue;
+        }
+        let (text, words) = lrc_words(rest);
+        let origin = stamps[0];
+        for at in stamps {
+            let words = words
+                .iter()
+                .map(|w| LyricWord {
+                    at: at + (w.at - origin),
+                    end: at + (w.end - origin),
+                    text: w.text.clone(),
+                })
+                .collect();
+            v.push(LyricLine {
+                at,
+                text: text.clone(),
+                words,
+            });
+        }
+    }
+    v.sort_by(|a, b| a.at.total_cmp(&b.at));
     v
+}
+/// `[mm:ss.xx]`, rien d'autre : une étiquette comme `[ar:]` n'est pas une date.
+fn lrc_time(s: &str) -> Option<f64> {
+    let (m, sec) = s.split_once(':')?;
+    Some(m.parse::<f64>().ok()? * 60.0 + sec.parse::<f64>().ok()?)
+}
+/// Texte visible, et les mots datés s'il y en a (`<00:12.00>mot`).
+fn lrc_words(s: &str) -> (String, Vec<LyricWord>) {
+    let mut words = Vec::new();
+    let mut text = String::new();
+    let mut rest = s;
+    let mut pending = None;
+    while let Some(i) = rest.find('<') {
+        let before = &rest[..i];
+        text.push_str(before);
+        if let Some(at) = pending.take() {
+            let piece = before.trim();
+            if !piece.is_empty() {
+                words.push(LyricWord {
+                    at,
+                    end: at,
+                    text: piece.to_owned(),
+                });
+            }
+        }
+        let Some((stamp, tail)) = rest[i + 1..].split_once('>') else {
+            text.push_str(&rest[i..]);
+            rest = "";
+            break;
+        };
+        pending = lrc_time(stamp);
+        rest = tail;
+    }
+    text.push_str(rest);
+    if let Some(at) = pending {
+        let piece = rest.trim();
+        if !piece.is_empty() {
+            words.push(LyricWord {
+                at,
+                end: at,
+                text: piece.to_owned(),
+            });
+        }
+    }
+    for i in 0..words.len() {
+        words[i].end = words.get(i + 1).map_or(words[i].at + 0.35, |w| w.at);
+    }
+    (text.split_whitespace().collect::<Vec<_>>().join(" "), words)
+}
+/// TTML Better Lyrics : une ligne par `<p>`, un mot par `<span>`.
+pub fn parse_ttml(s: &str) -> Vec<LyricLine> {
+    let Ok(doc) = roxmltree::Document::parse(s) else {
+        return Vec::new();
+    };
+    let mut lines = Vec::new();
+    for p in doc.descendants().filter(|n| n.has_tag_name("p")) {
+        let Some(at) = p.attribute("begin").and_then(ttml_time) else {
+            continue;
+        };
+        let end = p.attribute("end").and_then(ttml_time).unwrap_or(at);
+        let mut words = Vec::new();
+        let mut text = String::new();
+        let mut prev_end = None;
+        for n in p.descendants().filter(|n| n.has_tag_name("span")) {
+            let piece = n.text().unwrap_or("").trim();
+            if piece.is_empty() {
+                continue;
+            }
+            // « car » + « eers » restent un seul mot : l'espace ne vient que s'il est dans le fichier.
+            if let Some(end) = prev_end
+                && s.get(end..n.range().start)
+                    .is_some_and(|gap| gap.chars().any(char::is_whitespace))
+            {
+                text.push(' ');
+            }
+            text.push_str(piece);
+            prev_end = Some(n.range().end);
+            let start = n.attribute("begin").and_then(ttml_time).unwrap_or(at);
+            let stop = n.attribute("end").and_then(ttml_time).unwrap_or(end);
+            words.push(LyricWord {
+                at: start,
+                end: stop.max(start),
+                text: piece.to_owned(),
+            });
+        }
+        if text.is_empty() {
+            text = p
+                .text()
+                .unwrap_or("")
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ");
+        }
+        if text.is_empty() {
+            continue;
+        }
+        lines.push(LyricLine { at, text, words });
+    }
+    lines.sort_by(|a, b| a.at.total_cmp(&b.at));
+    lines
+}
+/// `8.142`, `00:08.142` ou `00:00:08.142`.
+fn ttml_time(s: &str) -> Option<f64> {
+    let s = s.trim().trim_end_matches('s');
+    let parts: Vec<_> = s.split(':').collect();
+    match parts.as_slice() {
+        [sec] => sec.parse().ok(),
+        [min, sec] => Some(min.parse::<f64>().ok()? * 60.0 + sec.parse::<f64>().ok()?),
+        [hour, min, sec] => Some(
+            hour.parse::<f64>().ok()? * 3600.0
+                + min.parse::<f64>().ok()? * 60.0
+                + sec.parse::<f64>().ok()?,
+        ),
+        _ => None,
+    }
 }
 
 pub fn day_short(d: chrono::Weekday) -> &'static str {
@@ -2312,9 +2516,43 @@ mod tests {
     #[test]
     fn lrc() {
         assert_eq!(
-            parse_lrc("[ar:x]\n[00:12.50] Salut\n[01:02.00]Toi"),
-            vec![(12.5, "Salut".into()), (62.0, "Toi".into())]
+            parse_lrc("[ar:x]\n[00:12.50] Salut\n[01:02.00]Toi\n[00:20.00][00:40.00]Encore"),
+            vec![
+                LyricLine {
+                    at: 12.5,
+                    text: "Salut".into(),
+                    words: vec![],
+                },
+                LyricLine {
+                    at: 20.0,
+                    text: "Encore".into(),
+                    words: vec![],
+                },
+                LyricLine {
+                    at: 40.0,
+                    text: "Encore".into(),
+                    words: vec![],
+                },
+                LyricLine {
+                    at: 62.0,
+                    text: "Toi".into(),
+                    words: vec![],
+                },
+            ]
         );
+        let ttml = r#"<tt xmlns="http://www.w3.org/ns/ttml"><body><div>
+            <p begin="8.142" end="10.984"><span begin="8.142" end="8.719">Sun's</span> <span begin="8.719" end="8.929">up</span></p>
+        </div></body></tt>"#;
+        let lines = parse_ttml(ttml);
+        assert_eq!(lines.len(), 1);
+        assert_eq!(lines[0].text, "Sun's up");
+        assert_eq!(lines[0].words.len(), 2);
+        assert!((lines[0].words[1].at - 8.719).abs() < 0.001);
+        let glued = parse_ttml(
+            r#"<tt><body><div><p begin="1:08.190" end="1:09.000"><span begin="1:08.190" end="1:08.400">car</span><span begin="1:08.400" end="1:08.900">eers</span> <span begin="1:08.900" end="1:09.000">now</span></p></div></body></tt>"#,
+        );
+        assert_eq!(glued[0].text, "careers now");
+        assert_eq!(glued[0].words.len(), 3);
     }
     #[test]
     fn uri() {

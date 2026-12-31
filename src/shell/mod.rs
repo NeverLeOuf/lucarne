@@ -183,7 +183,7 @@ pub(crate) struct View {
     stuck: bool,  // elle attend que l'onglet du direct revienne
     media_pos: (f64, Option<Instant>),
     lyric: Option<String>,
-    lyrics: Arc<Vec<(f64, String)>>,
+    lyrics: Arc<Vec<crate::state::LyricLine>>,
     lyric_state: u8,
     notifs: Vec<Notif>,
     notif_seq: u64,
@@ -1020,9 +1020,9 @@ impl Shell {
         (v.live, v.waking, v.stuck) = (d.live(), d.waking, d.stuck());
         v.media_pos = d.media_pos;
         let pos = d.media_pos.0 + d.media_pos.1.map_or(0.0, |t| t.elapsed().as_secs_f64());
-        let i = d.lyrics.partition_point(|l| l.0 <= pos);
+        let i = d.lyrics.partition_point(|l| l.at <= pos);
         (v.lyrics, v.lyric_state) = (d.lyrics.clone(), d.lyric_state);
-        v.lyric = (i > 0).then(|| d.lyrics[i - 1].1.clone());
+        v.lyric = (i > 0).then(|| d.lyrics[i - 1].text.clone());
         v.veil = d.veiled();
         v.floor = d.floor;
         let same = |a: &Notif, b: &Notif| a.link == b.link;
@@ -2226,15 +2226,20 @@ impl Shell {
             }
         }
         if self.has_back(what) {
+            // La musique garde le retour dans la marge de la pochette : pas de bande vide au-dessus.
+            let music = what == Open::Music;
+            let at = full.min + vec2(16.0, if music { 16.0 } else { 12.0 });
             if self.see().chip(
                 u,
-                Rect::from_min_size(full.min + vec2(16.0, 12.0), vec2(112.0, 28.0)),
+                Rect::from_min_size(at, vec2(112.0, 28.0)),
                 &format!("‹  {}", hub::TABS[self.pieces.hub.tab]),
                 "retour",
             ) {
                 self.go_back()
             }
-            full.min.y += BACK;
+            if !music {
+                full.min.y += BACK;
+            }
         }
         if foot > 0.0 && !above {
             full.max.y -= tips::TIP;
@@ -2278,7 +2283,11 @@ impl Shell {
             .map_or(vec2(10.0, H), |p| p.size(&self.see()))
             + vec2(
                 0.0,
-                if self.has_back(o) { BACK } else { 0.0 } + self.tip_h(o),
+                if self.has_back(o) && o != Open::Music {
+                    BACK
+                } else {
+                    0.0
+                } + self.tip_h(o),
             )
     }
 

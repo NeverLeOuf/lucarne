@@ -1358,6 +1358,7 @@ fn media_loop(s: &S) {
                 track_id: g("mpris:trackid"),
                 title: g("xesam:title"),
                 artist: g("xesam:artist"),
+                album: g("xesam:album"),
                 art: g("mpris:artUrl"),
                 url: g("xesam:url"),
                 playing: state.as_deref() == Some("Playing"),
