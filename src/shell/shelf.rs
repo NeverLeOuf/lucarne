@@ -215,12 +215,15 @@ fn magnet(ui: &mut Ui, r: Rect, cx: &mut Cx) -> Vec<(Rect, String)> {
         0.14,
     );
     let empty = !live(d);
+    let phone = cx.v.share.handset.as_ref().map(|h| h.line());
     let (g, say, sub) = match d.kind {
         _ if d.due.is_some() => (ic::TRAY, "Bien reçu", "Un instant…"),
         _ if empty => (
             ic::TRAY,
             "Glisse quelque chose ici",
-            "Un fichier, une image ou du texte",
+            phone
+                .as_deref()
+                .unwrap_or("Un fichier, une image ou du texte"),
         ),
         Kind::Image => (
             ic::IMAGE,
@@ -528,6 +531,9 @@ impl Shelf {
             if pin {
                 names.push("Épingler");
             }
+            if cx.v.share.handset.is_some() {
+                names.push("Envoyer à l'iPhone");
+            }
             names.extend(["Ouvrir", "Montrer"]);
             let hit = acts(ui, row(y), &names, false, cx).and_then(|i| names.get(i).copied());
             match hit {
@@ -559,6 +565,20 @@ impl Shelf {
                     );
                     cx.s.act(Action::Pin(f.clone()));
                     cx.go(Open::None)
+                }
+                Some("Envoyer à l'iPhone") => {
+                    if let Some(h) = cx.v.share.handset.clone() {
+                        if h.near {
+                            crate::share::send(cx.s, &h.id, x.files.clone());
+                            cx.go(Open::Phone);
+                        } else {
+                            cx.s.toast(format!(
+                                "{} est absent. Même Wi-Fi, et Lucarne ouvert sur le téléphone.",
+                                h.name
+                            ));
+                            cx.go(Open::Phone);
+                        }
+                    }
                 }
                 Some("Ouvrir") => cx.s.act(Action::Open(f.clone())),
                 Some("Montrer") => cx.s.act(Action::Reveal(f.clone())),

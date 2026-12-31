@@ -20,6 +20,25 @@ pub enum Kind {
     Phone,
     Computer,
 }
+/// Le téléphone associé, même s'il n'est pas à portée. Pas de Handoff ni d'iMessage : KDE Connect seulement.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Handset {
+    pub id: String,
+    pub name: String,
+    pub near: bool,
+    pub charge: Option<u8>,
+    pub charging: bool,
+}
+impl Handset {
+    pub fn line(&self) -> String {
+        match (self.near, self.charge) {
+            (true, Some(n)) if self.charging => format!("{} · {} % en charge", self.name, n),
+            (true, Some(n)) => format!("{} · {} %", self.name, n),
+            (true, None) => format!("{} · à portée", self.name),
+            (false, _) => format!("{} · absent", self.name),
+        }
+    }
+}
 /// Un appareil à portée.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Peer {
@@ -97,6 +116,7 @@ pub struct Job {
 pub struct Share {
     pub net: Net,
     pub peers: Vec<Peer>,
+    pub handset: Option<Handset>,
     pub offer: Option<Offer>,
     pub jobs: Vec<Job>,       // le plus récent d'abord
     pub shut: Option<String>, // un pare-feu nous cache : ce qui l'ouvrirait
