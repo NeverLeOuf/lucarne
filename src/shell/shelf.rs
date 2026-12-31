@@ -535,7 +535,7 @@ impl Shelf {
                     crate::pin::pin_here(
                         cx.s,
                         btn(row(y), names.len(), 1),
-                        cx.v.cfg.zoom(),
+                        crate::config::UI_SCALE,
                         cx.screen,
                     );
                     cx.s.act(Action::Pin(f.clone()));
@@ -754,7 +754,7 @@ impl Shelf {
                         crate::pin::pin_here(
                             cx.s,
                             btn(row(y + 40.0), names.len(), 1),
-                            cx.v.cfg.zoom(),
+                            crate::config::UI_SCALE,
                             cx.screen,
                         );
                         cx.s.act(Action::Pin(v[0].clone()));

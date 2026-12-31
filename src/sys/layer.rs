@@ -337,7 +337,6 @@ struct Host {
     pins_rev: u64,
     pins_veil: bool,
     count: usize, // barres créées depuis le lancement : leur numéro ne ressert pas
-    multi: bool,  // une barre par écran
     sync: Option<Instant>, // quand revoir quelles barres il faut
     drag: usize,  // barre que survole ou a reçu un fichier
     fx: Option<ExtBackgroundEffectManagerV1>,
@@ -401,14 +400,12 @@ pub fn run(s: S) -> Result<(), String> {
                 .get_proc_address(&format!("eglSwapBuffersWithDamage{k}"))
         })
         .map(|f| unsafe { std::mem::transmute::<extern "system" fn(), SwapDamage>(f) });
-    let multi = s.get().cfg.screens;
     let mut h = Host {
         bars: vec![],
         pins: vec![],
         pins_rev: 0,
         pins_veil: false,
         count: 0,
-        multi,
         sync: Some(Instant::now()),
         drag: 0,
         fx: globals
@@ -624,27 +621,22 @@ impl Host {
     fn of(&mut self, s: &WlSurface) -> Option<&mut Bar> {
         self.bars.iter_mut().find(|b| b.layer.wl_surface() == s)
     }
-    /// Les barres qu'il faut, ni plus ni moins : une par écran, ou une seule.
+    /// Les barres qu'il faut, ni plus ni moins : une par écran branché, sans rien à régler.
     fn arrange(&mut self, qh: &QueueHandle<Host>) {
         self.sync = None;
-        self.multi = self.s.get().cfg.screens;
         let mut want: Vec<Option<WlOutput>> = vec![];
-        if self.multi {
-            let mut seen = vec![];
-            for o in self.outputs.outputs() {
-                let Some(i) = self.outputs.info(&o) else {
-                    continue;
-                };
-                // Deux écrans qui montrent la même image n'ont besoin que d'une barre.
-                let at = i.logical_position.zip(i.logical_size);
-                if at.is_some() && seen.contains(&at) {
-                    continue;
-                }
-                seen.push(at);
-                want.push(Some(o));
+        let mut seen = vec![];
+        for o in self.outputs.outputs() {
+            let Some(i) = self.outputs.info(&o) else {
+                continue;
+            };
+            // Deux écrans qui montrent la même image n'ont besoin que d'une barre.
+            let at = i.logical_position.zip(i.logical_size);
+            if at.is_some() && seen.contains(&at) {
+                continue;
             }
-        } else {
-            want.push(None)
+            seen.push(at);
+            want.push(Some(o));
         }
         for i in (0..self.bars.len()).rev() {
             if !want.contains(&self.bars[i].on) {
@@ -665,8 +657,8 @@ impl Host {
             let c = &d.cfg;
             (
                 c.mode == Show::Fixed,
-                c.zoom(),
-                (c.band(true) * c.zoom()) as i32,
+                crate::config::UI_SCALE,
+                (c.band(true) * crate::config::UI_SCALE) as i32,
             )
         };
         // « dock » : KWin la garde quand on affiche le bureau
@@ -1039,15 +1031,12 @@ impl Host {
     }
     fn draw(&mut self, i: usize, qh: &QueueHandle<Host>) -> Result<(), String> {
         let lead = self.lead() == i;
-        if self.multi != self.s.get().cfg.screens {
-            self.sync = Some(Instant::now())
-        }
         let b = &mut self.bars[i];
         b.shell.lead = lead;
         if b.fresh {
             b.resize(&self.gfx)?
         }
-        let z = self.s.get().cfg.zoom();
+        let z = crate::config::UI_SCALE;
         let band = (self.s.get().cfg.band(true) * z) as i32;
         if (z, band) != (b.zoom, b.band) {
             (b.zoom, b.band) = (z, band);

@@ -64,7 +64,7 @@ impl eframe::App for Win {
             t.apply(ui.ctx())
         }
         // Seulement quand le réglage change : Ctrl + et Ctrl - restent libres dans chaque fenêtre.
-        let z = self.s.get().cfg.zoom();
+        let z = crate::config::UI_SCALE;
         if z != self.z {
             self.z = z;
             ui.ctx().set_zoom_factor(z)
@@ -124,7 +124,7 @@ pub fn run(name: &str, arg: &str) -> Result<(), String> {
     };
     crate::guard::install(|| {});
     let s = Shared::new();
-    let z = s.get().cfg.zoom();
+    let z = crate::config::UI_SCALE;
     let size = [(size[0] * z).min(1500.0), (size[1] * z).min(920.0)];
     // Bonne palette dès la première image.
     let look = s.clone();

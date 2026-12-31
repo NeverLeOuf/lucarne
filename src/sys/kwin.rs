@@ -368,7 +368,7 @@ pub(super) fn windows(s: &S, json: &str) {
 }
 /// Suit les fenêtres ; la bande surveillée a la hauteur réelle de la barre.
 pub(super) fn watch(c: &Config, zen: bool, screens: &[String]) {
-    let z = c.zoom();
+    let z = crate::config::UI_SCALE;
     let side = |low: bool| json!({ "top": !low, "on": c.band(low) > 0.0, "always": zen, "fixed": c.show(low) == crate::config::Show::Fixed, "band": (c.band(low) * z).round() });
     let mut conf = json!({ "bars": screens, "sides": [side(false), side(true)] });
     let on = {

@@ -1043,8 +1043,8 @@ fn win_loop(s: &S) {
         let (bt, bb) = {
             let g = s.get();
             (
-                g.cfg.band(false) * g.cfg.zoom(),
-                g.cfg.band(true) * g.cfg.zoom(),
+                g.cfg.band(false) * crate::config::UI_SCALE,
+                g.cfg.band(true) * crate::config::UI_SCALE,
             )
         };
         let (bt, bb) = ((bt * main.dpi) as i32, (bb * main.dpi) as i32);

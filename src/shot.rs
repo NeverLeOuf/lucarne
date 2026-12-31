@@ -253,7 +253,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
     let mouse = opt("--mouse=")
         .and_then(|m| m.split_once(','))
         .and_then(|(x, y)| Some(pos2(x.parse().ok()?, y.parse().ok()?)));
-    let z = s.get().cfg.zoom();
+    let z = crate::config::UI_SCALE;
     // Un fond neutre, pour juger l'interface et rien d'autre ; « --fond » : celui du bureau.
     let wall = if args.iter().any(|a| a == "--fond") {
         crate::sys::wallpaper()

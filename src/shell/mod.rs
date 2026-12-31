@@ -380,9 +380,7 @@ impl Shell {
     pub(crate) fn target(s: &S) -> Theme {
         let t = Self::solid(s);
         let d = s.get();
-        if !d.cfg.frost {
-            return t;
-        }
+        // Verre dépoli d'office : si le compositeur ne sait pas flouter, la densité rend le fond presque plein.
         t.frost_over(Self::density(d.blur, t.dark), 0.5)
     }
     /// Toujours assez dense pour lire dessus ; sans flou derrière, le fond devient presque plein.
@@ -395,7 +393,7 @@ impl Shell {
     }
     /// Fond d'un îlot ou d'un panneau : uni, ou en verre que le bureau floute derrière.
     fn plate(&mut self, p: &Painter, r: Rect, radius: f32, skin: &Theme, lift: f32) {
-        if self.v.cfg.frost && p.opacity() > 0.3 {
+        if p.opacity() > 0.3 {
             self.panes.push((r, radius.min(r.height() / 2.0)))
         }
         island(p, r, radius, skin, lift)
@@ -1385,7 +1383,7 @@ impl Shell {
         let hb = self.v.bar_h();
         self.width = screen.width();
         // À côté de la barre des tâches, le bas de l'écran s'arrête à elle.
-        let floor = self.v.floor / self.v.cfg.zoom();
+        let floor = self.v.floor / crate::config::UI_SCALE;
         self.high = screen.height() - floor;
         self.headset_tick(&ctx);
         self.beam_tick(&ctx);
@@ -1444,7 +1442,7 @@ impl Shell {
         // Devant un navigateur, l'alerte flotte sous les onglets et l'adresse au lieu de les couvrir.
         if self.vis_of(Slot::Pill).hidden && keep && self.over_tabs(self.low(Slot::Pill)) {
             closed[Slot::Pill] =
-                mk(plan.pill, (Y, H)).translate(vec2(0.0, 96.0 / self.v.cfg.zoom()))
+                mk(plan.pill, (Y, H)).translate(vec2(0.0, 96.0 / crate::config::UI_SCALE))
         }
         let mut targets = Slots(closed.0);
         // Dès que la souris arrive, l'encoche s'étire vers elle : on sent qu'elle va s'ouvrir.
@@ -1616,9 +1614,7 @@ impl Shell {
         });
         for (r, low) in self.strips() {
             let r = self.on(r, low);
-            if self.v.cfg.frost {
-                self.panes.push((r, 0.0))
-            }
+            self.panes.push((r, 0.0));
             root.painter().rect_filled(r, 0.0, self.t.bg);
             root.painter().hline(
                 r.x_range(),
@@ -1973,9 +1969,7 @@ impl Shell {
         }
         let mut skin = self.t;
         // Un panneau porte du texte : son fond est plus dense que celui de la barre.
-        if self.v.cfg.frost {
-            skin.bg = skin.bg.lerp_to_gamma(Self::solid(&self.s).bg, 0.35 * k)
-        }
+        skin.bg = skin.bg.lerp_to_gamma(Self::solid(&self.s).bg, 0.35 * k);
         // Sur une barre pleine, l'encoche fermée n'a pas de fond à elle ; il vient quand elle s'ouvre.
         let fused = i == Slot::Pill && !self.strips().is_empty();
         if i == Slot::Pill && self.notched() && self.body[Slot::Pill].rect.rect().top() < 1.5 {
@@ -1986,7 +1980,7 @@ impl Shell {
             let shadow = Color32::from_black_alpha((shadow * lift) as u8);
             let c = if fused {
                 // Posée sur la barre des menus, elle s'en détache par un ton plus sombre ; ouverte, c'est un panneau.
-                if self.v.cfg.frost && k > 0.0 {
+                if k > 0.0 {
                     self.panes
                         .push((r.with_min_y(r.top() - radius), radius.min(r.height() / 2.0)))
                 }
@@ -1997,15 +1991,11 @@ impl Shell {
                 };
                 skin.bg = skin.bg.gamma_multiply((k * 5.0).min(1.0));
                 skin.bg.lerp_to_gamma(mark, (1.0 - k * 5.0).max(0.0))
-            } else if self.v.cfg.frost {
+            } else {
                 // Le flou déborde de l'écran : les deux coins du bord restent droits.
                 self.panes
                     .push((r.with_min_y(r.top() - radius), radius.min(r.height() / 2.0)));
                 skin.bg
-            } else if self.t.dark {
-                self.t.bg.lerp_to_gamma(Color32::BLACK, 0.55 * (1.0 - k))
-            } else {
-                self.t.bg
             };
             extras::notch_shape(root.painter(), r, radius, c, shadow, self.low(i));
         } else if !(self.strips().iter().any(|s| s.1 == self.low(i)) && neighbour) {
@@ -3185,7 +3175,7 @@ mod essais {
             d.windows.clear();
         }
         b.images(90, vec![]);
-        let edge = 900.0 - 48.0 / b.s.get().cfg.zoom();
+        let edge = 900.0 - 48.0 / crate::config::UI_SCALE;
         let r = b.shell.seen(Slot::Dock);
         assert!((r.bottom() + 6.0 - edge).abs() < 1.0, "{r:?}");
         b.s.get().zen = true;

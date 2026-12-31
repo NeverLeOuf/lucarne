@@ -617,7 +617,7 @@ impl Panel for Clip {
                     );
                 }
                 if rp.clicked() {
-                    crate::pin::pin_here(cx.s, p_r, cx.v.cfg.zoom(), cx.screen);
+                    crate::pin::pin_here(cx.s, p_r, crate::config::UI_SCALE, cx.screen);
                     cx.s.act(Action::Pin(p_img));
                     cx.go(Open::None);
                     return;

@@ -2002,7 +2002,7 @@ impl Search {
     /// L'image naît de la ligne choisie, au clavier comme à la souris.
     fn pin_from(&self, i: usize, cx: &Cx) {
         if let Some((_, q)) = self.shown.iter().find(|(j, _)| *j == i) {
-            crate::pin::pin_here(cx.s, *q, cx.v.cfg.zoom(), cx.screen);
+            crate::pin::pin_here(cx.s, *q, crate::config::UI_SCALE, cx.screen);
         }
     }
     /// Exécute un choix. `key` : ce qui a été choisi, à retenir pour cette frappe.

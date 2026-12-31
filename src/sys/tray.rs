@@ -88,14 +88,7 @@ pub fn start(s: &S) {
     spawn("panneau", move || {
         let key = |g: &Config, zen: bool, on: &[String]| {
             (
-                format!(
-                    "{} {:?} {:?} {:?} {:?}",
-                    g.zoom(),
-                    g.style,
-                    g.edge,
-                    g.mode,
-                    g.pill_mode
-                ),
+                format!("{:?} {:?} {:?} {:?}", g.style, g.edge, g.mode, g.pill_mode),
                 zen,
                 on.join("/"),
             )

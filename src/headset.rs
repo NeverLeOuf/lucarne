@@ -59,7 +59,7 @@ struct Turn {
 }
 impl Turn {
     /// La sortie à choisir maintenant, s'il y en a une.
-    fn step(&mut self, now: Instant, heads: &[Headset], outs: &[Out], on: bool) -> Option<String> {
+    fn step(&mut self, now: Instant, heads: &[Headset], outs: &[Out]) -> Option<String> {
         let here = |id: &str| heads.iter().any(|h| h.id == id);
         let owner = |o: &str| heads.iter().find(|h| h.owns(o)).map(|h| h.id.as_str());
         let of = |id: &str| outs.iter().find(|o| owner(&o.0) == Some(id));
@@ -110,7 +110,6 @@ impl Turn {
         }
         if let Some(o) = self.waiting.as_ref().and_then(|w| of(&w.0))
             && let Some((dev, _)) = self.waiting.take()
-            && on
         {
             self.taken = Some(Taken {
                 dev,
@@ -134,19 +133,19 @@ pub fn same(a: &Option<Arc<Vec<Headset>>>, b: &Option<Arc<Vec<Headset>>>) -> boo
 pub fn follow(s: &S) {
     let mut t = Turn::default();
     loop {
-        let (heads, outs, on) = {
+        let (heads, outs) = {
             let d = s.get();
-            (d.headsets.clone(), d.outputs.clone(), d.cfg.headset)
+            (d.headsets.clone(), d.outputs.clone())
         };
         // Avant la première liste de sorties, on ne sait pas encore où est le son.
         if !outs.is_empty()
             && let Some(heads) = &heads
-            && let Some(o) = t.step(Instant::now(), heads, &outs, on)
+            && let Some(o) = t.step(Instant::now(), heads, &outs)
         {
             s.act(Action::Output(o))
         }
         s.pause(Duration::from_secs(3600), |d| {
-            !same(&d.headsets, &heads) || d.outputs != outs || d.cfg.headset != on
+            !same(&d.headsets, &heads) || d.outputs != outs
         });
     }
 }
@@ -185,133 +184,101 @@ mod tests {
             .collect()
     }
     /// Déroule les étapes ; chacune dit combien de casques, quelles sorties, laquelle est en cours, et ce qu'on attend.
-    fn play(on: bool, v: &[(usize, &[&str], &str, Option<&str>)]) {
+    fn play(v: &[(usize, &[&str], &str, Option<&str>)]) {
         let (mut t, now) = (Turn::default(), Instant::now());
         for (i, (n, all, cur, want)) in v.iter().enumerate() {
-            let got = t.step(now, &heads(*n), &outs(all, cur), on);
+            let got = t.step(now, &heads(*n), &outs(all, cur));
             assert_eq!(got.as_deref(), *want, "étape {i}");
         }
     }
     #[test]
     fn aller_et_retour() {
-        play(
-            true,
-            &[
-                (0, &[PC, TV], PC, None),
-                (1, &[PC, TV], PC, None), // connecté, sa sortie arrive après
-                (1, &[PC, TV, BT], PC, Some(BT)),
-                (1, &[PC, TV, BT], PC, None), // l'ordre est en route
-                (1, &[PC, TV, BT], BT, None),
-                (0, &[PC, TV], TV, Some(PC)), // le serveur a choisi la télé : on revient au PC
-                (0, &[PC, TV], PC, None),
-            ],
-        );
+        play(&[
+            (0, &[PC, TV], PC, None),
+            (1, &[PC, TV], PC, None), // connecté, sa sortie arrive après
+            (1, &[PC, TV, BT], PC, Some(BT)),
+            (1, &[PC, TV, BT], PC, None), // l'ordre est en route
+            (1, &[PC, TV, BT], BT, None),
+            (0, &[PC, TV], TV, Some(PC)), // le serveur a choisi la télé : on revient au PC
+            (0, &[PC, TV], PC, None),
+        ]);
     }
     #[test]
     fn le_serveur_passe_devant() {
         // La sortie du casque est déjà en cours avant même l'annonce de sa connexion.
-        play(
-            true,
-            &[
-                (0, &[PC, TV], TV, None),
-                (0, &[PC, TV, BT], BT, None),
-                (1, &[PC, TV, BT], BT, None),
-                (0, &[PC, TV, BT], BT, Some(TV)),
-            ],
-        );
+        play(&[
+            (0, &[PC, TV], TV, None),
+            (0, &[PC, TV, BT], BT, None),
+            (1, &[PC, TV, BT], BT, None),
+            (0, &[PC, TV, BT], BT, Some(TV)),
+        ]);
     }
     #[test]
     fn un_choix_a_la_main_reste() {
-        play(
-            true,
-            &[
-                (0, &[PC, TV], PC, None),
-                (1, &[PC, TV, BT], PC, Some(BT)),
-                (1, &[PC, TV, BT], BT, None),
-                (1, &[PC, TV, BT], TV, None), // la télé, choisie pendant que le casque est là
-                (0, &[PC, TV], TV, None),
-            ],
-        );
+        play(&[
+            (0, &[PC, TV], PC, None),
+            (1, &[PC, TV, BT], PC, Some(BT)),
+            (1, &[PC, TV, BT], BT, None),
+            (1, &[PC, TV, BT], TV, None), // la télé, choisie pendant que le casque est là
+            (0, &[PC, TV], TV, None),
+        ]);
     }
     #[test]
     fn un_appel_n_est_pas_un_choix() {
-        play(
-            true,
-            &[
-                (0, &[PC], PC, None),
-                (1, &[PC, BT], PC, Some(BT)),
-                (1, &[PC, BT], BT, None),
-                (1, &[PC], PC, None),
-                (1, &[PC, BT], PC, None),
-                (1, &[PC, BT], BT, None),
-                (0, &[PC, BT], BT, Some(PC)),
-            ],
-        );
+        play(&[
+            (0, &[PC], PC, None),
+            (1, &[PC, BT], PC, Some(BT)),
+            (1, &[PC, BT], BT, None),
+            (1, &[PC], PC, None),
+            (1, &[PC, BT], PC, None),
+            (1, &[PC, BT], BT, None),
+            (0, &[PC, BT], BT, Some(PC)),
+        ]);
     }
     #[test]
-    fn deja_la_ou_coupe() {
-        play(
-            true,
-            &[
-                (1, &[PC, BT], PC, None),
-                (1, &[PC, BT], BT, None),
-                (0, &[PC], PC, None),
-            ],
-        );
-        play(
-            false,
-            &[
-                (0, &[PC], PC, None),
-                (1, &[PC, BT], PC, None),
-                (0, &[PC], PC, None),
-            ],
-        );
+    fn deja_la() {
+        play(&[
+            (1, &[PC, BT], PC, None),
+            (1, &[PC, BT], BT, None),
+            (0, &[PC], PC, None),
+        ]);
         // La sortie d'avant a disparu entre-temps : le serveur choisit.
-        play(
-            true,
-            &[
-                (0, &[PC, TV], TV, None),
-                (1, &[PC, TV, BT], BT, None),
-                (0, &[PC], PC, None),
-            ],
-        );
+        play(&[
+            (0, &[PC, TV], TV, None),
+            (1, &[PC, TV, BT], BT, None),
+            (0, &[PC], PC, None),
+        ]);
     }
     #[test]
     fn deux_casques() {
         const B2: &str = "bluez_output.11:22:33:44:55:66.1";
-        play(
-            true,
-            &[
-                (0, &[PC], PC, None),
-                (1, &[PC, BT], PC, Some(BT)),
-                (1, &[PC, BT], BT, None),
-                (2, &[PC, BT, B2], BT, Some(B2)),
-                (2, &[PC, BT, B2], B2, None),
-                (1, &[PC, BT], PC, Some(BT)),
-            ],
-        );
+        play(&[
+            (0, &[PC], PC, None),
+            (1, &[PC, BT], PC, Some(BT)),
+            (1, &[PC, BT], BT, None),
+            (2, &[PC, BT, B2], BT, Some(B2)),
+            (2, &[PC, BT, B2], B2, None),
+            (1, &[PC, BT], PC, Some(BT)),
+        ]);
     }
     #[test]
     fn coupure_d_un_instant() {
-        play(
-            true,
-            &[
-                (0, &[PC, TV], PC, None),
-                (1, &[PC, TV, BT], PC, Some(BT)),
-                (1, &[PC, TV, BT], BT, None),
-                (0, &[PC, TV, BT], BT, Some(PC)),
-                (1, &[PC, TV, BT], BT, None),
-                (0, &[PC, TV], TV, Some(PC)),
-            ],
-        );
+        play(&[
+            (0, &[PC, TV], PC, None),
+            (1, &[PC, TV, BT], PC, Some(BT)),
+            (1, &[PC, TV, BT], BT, None),
+            (0, &[PC, TV, BT], BT, Some(PC)),
+            (1, &[PC, TV, BT], BT, None),
+            (0, &[PC, TV], TV, Some(PC)),
+        ]);
     }
     #[test]
     fn trop_tard() {
         let (mut t, now) = (Turn::default(), Instant::now());
-        t.step(now, &heads(0), &outs(&[PC], PC), true);
-        t.step(now, &heads(1), &outs(&[PC], PC), true);
+        t.step(now, &heads(0), &outs(&[PC], PC));
+        t.step(now, &heads(1), &outs(&[PC], PC));
         let late = now + Duration::from_secs(31);
-        assert_eq!(t.step(late, &heads(1), &outs(&[PC, BT], PC), true), None);
+        assert_eq!(t.step(late, &heads(1), &outs(&[PC, BT], PC)), None);
     }
     #[test]
     fn ecouteur_le_plus_bas() {

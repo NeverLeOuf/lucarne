@@ -765,7 +765,7 @@ impl Island for Pill {
                     if pin_hit && let Some(f) = g.image() {
                         self.got.1 = None;
                         if let Some(q) = self.got_pin {
-                            crate::pin::pin_here(cx.s, q, cx.v.cfg.zoom(), cx.screen);
+                            crate::pin::pin_here(cx.s, q, crate::config::UI_SCALE, cx.screen);
                         }
                         cx.s.act(Action::Pin(f.clone()));
                     } else {
