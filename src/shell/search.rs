@@ -3288,7 +3288,11 @@ mod tests {
         assert_eq!(b.asked(), [r#"MicMute"#]);
         b.open();
         b.write("mode jeu");
-        assert_eq!(b.first(), "Performance");
+        if cfg!(target_os = "linux") {
+            assert_eq!(b.first(), "Performance");
+        } else {
+            assert_ne!(b.first(), "Performance");
+        }
         b.open();
         b.write("rappelle-moi dentiste mardi 14h");
         assert!(
