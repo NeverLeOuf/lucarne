@@ -9,7 +9,7 @@ impl Panel for Bluetooth {
             return vec2(320.0, 208.0);
         }
         let toggle = if cx.v.st.bt.is_some() { 56.0 } else { 0.0 };
-        vec2(320.0, 232.0 + toggle)
+        vec2(320.0, 176.0 + toggle)
     }
     fn draw(&mut self, ui: &mut Ui, r: Rect, cx: &mut Cx) {
         let (t, st) = (cx.t, cx.v.st.clone());
@@ -184,15 +184,6 @@ impl Panel for Bluetooth {
                 cx.go(Open::None);
                 cx.s.act(Action::SystemSettings("bluetooth"));
             }
-        }
-        y += 56.0;
-
-        // Option simple : bascule automatique du son sur le casque.
-        let follow = cx.v.cfg.headset;
-        let row = Rect::from_min_size(pos2(l, y), vec2(w, 44.0));
-        let say = "Le son suit le casque";
-        if switch_row(ui, row, None, say, follow, &t, "suivre casque") {
-            cx.s.set(|c| c.headset = !follow);
         }
         y += 56.0;
 

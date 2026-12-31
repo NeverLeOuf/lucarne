@@ -263,7 +263,6 @@ mod tests {
     #[ignore]
     fn casque_reel() {
         let s = crate::state::Shared::demo();
-        s.get().cfg.headset = true;
         let (tx, rx) = std::sync::mpsc::channel();
         *s.tx.lock().unwrap() = Some(tx);
         for f in [

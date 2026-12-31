@@ -13,6 +13,11 @@ use std::{
     time::{Duration, Instant, SystemTime},
 };
 
+/// Densité de dessin de Lucarne, pas un réglage : les mesures du code sont pensées à cette taille, et l'échelle du
+/// système s'y ajoute toujours (scaling fractionnaire Wayland, DPI Windows). La retirer d'un coup rétrécirait toute
+/// l'interface ; la changer est un choix de design, pas une préférence à exposer.
+pub const UI_SCALE: f32 = 1.2;
+
 /// Un îlot de la barre.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Slot {
@@ -188,11 +193,8 @@ pub struct Config {
     pub pill_mode: Show, // l'encoche, et ce qui l'entoure
     pub theme: Shade,
     pub palette: Colors,
-    pub frost: bool, // verre dépoli au lieu d'un fond uni
     pub sounds: bool,
-    pub zoom: f32,          // taille de toute l'interface
     pub hide_taskbar: bool, // faux au départ : Lucarne se pose à côté, on la remplace d'un clic
-    pub screens: bool,      // une barre sur chaque écran (Linux)
     pub desks_auto: bool,   // un bureau vide toujours prêt, les vides de trop retirés
     pub city: String,
     pub weather: bool,
@@ -202,7 +204,6 @@ pub struct Config {
     pub share: bool, // échanges avec le téléphone ; éteint, rien n'écoute sur le réseau
     pub notifications: bool,
     pub vault: bool, // ancien réglage, ignoré : le code ne se propose plus tout seul
-    pub headset: bool, // le son passe sur le casque Bluetooth qui se connecte
     pub agents_awake: bool, // pas de veille tant qu'un agent IA travaille
     pub pinned: Vec<String>,
     pub roots: Vec<PathBuf>,
@@ -219,11 +220,8 @@ impl Default for Config {
             pill_mode: Show::Dodge,
             theme: Shade::Auto,
             palette: Colors::Wall,
-            frost: true,
             sounds: true,
-            zoom: 1.2,
             hide_taskbar: false,
-            screens: true,
             desks_auto: false,
             city: String::new(),
             weather: false,
@@ -233,7 +231,6 @@ impl Default for Config {
             share: false,
             notifications: true,
             vault: false,
-            headset: true,
             agents_awake: true,
             pinned: vec![],
             roots: vec![],
@@ -351,13 +348,6 @@ impl Config {
     pub fn tip_due(&self, t: Tip) -> bool {
         self.learned.get(&t).is_none_or(|n| *n < Tip::ENOUGH)
     }
-    pub fn zoom(&self) -> f32 {
-        if self.zoom.is_finite() {
-            self.zoom.clamp(0.8, 2.0)
-        } else {
-            1.0
-        }
-    }
     pub fn roots(&self) -> Vec<PathBuf> {
         if self.roots.is_empty() {
             dirs::home_dir().into_iter().collect()
@@ -371,7 +361,7 @@ impl Config {
 use serde_json::Value;
 pub type Fields = serde_json::Map<String, Value>;
 /// Une étape par version du fichier ; en ajouter une suffit.
-const STEPS: [fn(&mut Fields); 7] = [
+const STEPS: [fn(&mut Fields); 8] = [
     // 0 → 3 : elles posaient les valeurs d'origine de barres qu'on composait soi-même. La dernière étape n'en a plus besoin.
     |_| {},
     |m| {
@@ -417,7 +407,17 @@ const STEPS: [fn(&mut Fields); 7] = [
             m.remove(k);
         }
     },
+    // 7 → 8 : quatre réglages deviennent des comportements déduits du système (une barre par écran, le son suit le
+    // casque, verre dépoli si le compositeur floute, taille selon l'échelle du système). Leurs anciennes valeurs
+    // sont lues puis ignorées : elles quittent le fichier.
+    |m| {
+        for k in LEFT_AT_8 {
+            m.remove(k);
+        }
+    },
 ];
+/// Partis avec la version 8, déduits du système plutôt que réglés.
+const LEFT_AT_8: [&str; 4] = ["screens", "headset", "frost", "zoom"];
 /// Partis avec la version 7.
 const LEFT_AT_7: [&str; 7] = [
     "notch",
@@ -741,6 +741,23 @@ mod tests {
             assert!(mine.get(k).is_none(), "{k} sert encore")
         }
     }
+    /// Une config 0.39 (version 7) avec les quatre anciens réglages se charge sans erreur, garde le reste,
+    /// et les quatre clés quittent le fichier : ces comportements sont déduits du système.
+    #[test]
+    fn quatre_reglages_partis_a_la_8() {
+        let mut m = json(
+            r#"{"version":7,"city":"Lille","screens":false,"headset":false,"frost":false,"zoom":1.6}"#,
+        );
+        let c = read(&m);
+        assert!(c.city == "Lille");
+        migrate(&mut m);
+        assert!(LEFT_AT_8.iter().all(|k| !m.contains_key(*k)), "{m:?}");
+        assert_eq!(m["version"], 8);
+        let mine = serde_json::to_value(Config::default()).unwrap();
+        for k in LEFT_AT_8 {
+            assert!(mine.get(k).is_none(), "{k} sert encore")
+        }
+    }
     #[test]
     fn trois_styles() {
         for (style, show, places) in [
@@ -751,7 +768,6 @@ mod tests {
             let mut c = Config {
                 pinned: vec!["a".into()],
                 theme: Shade::Light,
-                zoom: 1.4,
                 city: "Lille".into(),
                 ..Default::default()
             };
@@ -766,9 +782,7 @@ mod tests {
                 let empty = c.band(!low) == 0.0;
                 assert!(c.band(low) > 0.0 && empty == (style == Style::Pro));
             }
-            assert!(
-                c.pinned == ["a"] && c.theme == Shade::Light && c.zoom == 1.4 && c.city == "Lille"
-            );
+            assert!(c.pinned == ["a"] && c.theme == Shade::Light && c.city == "Lille");
         }
     }
     fn dossier(n: &str) -> PathBuf {
@@ -797,7 +811,7 @@ mod tests {
     #[test]
     fn mots_du_fichier() {
         let m = json(
-            r#"{"version":7,"style":"mac","theme":"sombre","palette":"encre","mode":"esquive","pill_mode":"fixe","frost":false,"sounds":false}"#,
+            r#"{"version":8,"style":"mac","theme":"sombre","palette":"encre","mode":"esquive","pill_mode":"fixe","sounds":false}"#,
         );
         let c = read(&m);
         assert!(
@@ -805,7 +819,7 @@ mod tests {
                 == (Style::Mac, Shade::Dark, Show::Dodge, Show::Fixed)
         );
         assert!(c.palette.id() == "encre");
-        assert!(!c.frost && !c.sounds);
+        assert!(!c.sounds);
         let out = fields(&c);
         for (k, v) in &m {
             assert_eq!(out.get(k), Some(v), "{k}")
@@ -814,10 +828,10 @@ mod tests {
     #[test]
     fn valeur_inconnue_ne_coute_qu_elle() {
         let c = read(&json(
-            r#"{"version":6,"mode":"flottante","palette":"nord","zoom":null,"city":"Lille","frost":false}"#,
+            r#"{"version":6,"mode":"flottante","palette":"nord","city":"Lille"}"#,
         ));
-        assert!(c.mode == Show::Dodge && c.palette == Colors::Wall && c.zoom == 1.2);
-        assert!(c.city == "Lille" && !c.frost);
+        assert!(c.mode == Show::Dodge && c.palette == Colors::Wall);
+        assert!(c.city == "Lille");
     }
     #[test]
     fn migration() {
@@ -876,7 +890,7 @@ mod tests {
         f.push(
             &c,
             &Config {
-                frost: false,
+                sounds: false,
                 ..c.clone()
             },
         );
@@ -895,14 +909,14 @@ mod tests {
         a.push(
             &c,
             &Config {
-                frost: false,
+                sounds: false,
                 ..c.clone()
             },
         );
         let held = b.lock(Duration::ZERO).unwrap();
         assert!(!a.write() && !p.exists());
         drop(held);
-        assert!(a.write() && !read(&disque(&p)).frost);
+        assert!(a.write() && !read(&disque(&p)).sounds);
         a.push(
             &c,
             &Config {
@@ -939,18 +953,18 @@ mod tests {
         a.push(
             &c,
             &Config {
-                frost: false,
+                sounds: false,
                 ..c.clone()
             },
         );
         let (turn, m) = a.read();
-        assert!(!a.merge(turn, m.clone()).unwrap().frost);
+        assert!(!a.merge(turn, m.clone()).unwrap().sounds);
         assert!(a.write() && a.merge(turn, m).is_none());
         // À moitié tapé dans un éditeur : on garde ce qu'on avait, et l'écriture suivante met la moitié de côté.
-        std::fs::write(&p, r#"{"frost": tr"#).unwrap();
+        std::fs::write(&p, r#"{"sounds": tr"#).unwrap();
         let (turn, m) = a.read();
         let c = a.merge(turn, m).unwrap();
-        assert!(!c.frost && c.pinned == ["firefox"]);
+        assert!(!c.sounds && c.pinned == ["firefox"]);
         a.push(
             &c,
             &Config {
@@ -1021,9 +1035,9 @@ mod tests {
         let base = Config::default();
         let change: [fn(&mut Config); 8] = [
             |c| c.vault = true,
-            |c| c.headset = false,
-            |c| c.frost = false,
-            |c| c.zoom = 1.4,
+            |c| c.share = true,
+            |c| c.sounds = false,
+            |c| c.notifications = false,
             |c| c.sounds = false,
             |c| c.lyrics = true,
             |c| c.weather = true,

@@ -224,7 +224,9 @@ Un autre outil peut se signaler avec `lucarne agent start|wait|done|end "Nom" "d
 
 Une page, un aperçu en direct. **Trois styles** : Lucarne (une encoche flottante et une barre d'icônes, qui s'effacent devant une fenêtre et reviennent au bord), Dock (menus de l'application, encoche et état du PC sur une fine
 barre en haut, grand dock en bas), Îlots flottants (trois îlots de verre décollés du bord, en bas ou en haut : applications, encoche, état du PC). **Trois
-thèmes**, chacun clair et sombre, la taille, le verre dépoli, et les **sons** : oui ou non. Le style décide du reste, et les animations suivent le réglage du système.
+thèmes**, chacun clair et sombre, et les **sons** : oui ou non. Le style décide du reste, et les animations suivent le réglage du système. La taille suit
+l'échelle du système, le verre dépoli vient quand le bureau sait flouter (sinon le fond se densifie tout seul), chaque écran branché porte sa barre sous
+Linux, et le son suit le casque Bluetooth qui se connecte, en revenant où il était quand il s'en va : rien de tout ça ne se règle.
 Les paroles d'une chanson s'allument et se coupent dans le lecteur de musique.
 
 **Au premier lancement**, Lucarne se pose à côté de ta barre habituelle, sans y toucher. « Remplacer la barre », dans l'accueil, au clic droit ou en haut des réglages, lui donne la place. Une installation
@@ -271,6 +273,12 @@ Free code signing provided by [SignPath.io](https://about.signpath.io), certific
 **Ton antivirus bloque Lucarne ?** Vérifie d'abord le fichier comme ci-dessus, puis envoie-le à [Microsoft](https://www.microsoft.com/wdsi/filesubmission) (« Software developer », « Incorrectly detected ») ; ouvre aussi une [demande ici](https://github.com/NeverLeOuf/lucarne/issues) avec le nom donné par l'antivirus.
 
 ## Limites connues
+
+**0.40.0** (quatre réglages en moins) : pas encore publiée. « Une barre sur chaque écran », « Le son suit le casque Bluetooth », « Verre dépoli » et
+« Taille de l'interface » quittent les réglages et Alt+Espace : ces comportements sont déduits du système. Une ancienne configuration se charge sans
+erreur et ses quatre clés sont retirées du fichier. La taille garde la densité de dessin actuelle, multipliée par l'échelle du système (scaling
+fractionnaire sous KDE, DPI sous Windows) ; elle ne se choisit plus. Sous Windows, la barre reste sur l'écran principal : une barre par écran n'y est
+pas encore faite. Pas encore revérifiée à l'écran sur un vrai PC, ni sous Windows.
 
 **Pas encore dans une version publiée.** Alt+Espace rend le clavier à la fenêtre d'où l'on vient. Entrée colle le résultat ; Échap ferme sans coller. À vide, la palette montre le fichier encore dans ta main, la dernière image copiée, ou un seul geste du moment : couper le micro, arrêter le minuteur, rejoindre la visio. L'encoche ne s'aimante plus pour un glisser interne, comme une pochette Steam. Le code 2FA ne surgit plus tout seul : Alt+Espace le propose, sur la page ou en tapant `2fa`. Windows : compilé, jamais vu sur un vrai PC.
 

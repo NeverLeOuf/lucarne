@@ -203,7 +203,7 @@ impl Target_Impl {
             let _ = ScreenToClient(h, &mut m);
             GetDpiForWindow(h).max(96) as f32 / 96.0
         };
-        egui::pos2(m.x as f32, m.y as f32) / (dpi * self.s.get().cfg.zoom())
+        egui::pos2(m.x as f32, m.y as f32) / (dpi * crate::config::UI_SCALE)
     }
     fn say(&self, e: *mut DROPEFFECT, ok: bool) {
         // Copier, jamais déplacer : l'original reste où il est.

@@ -473,42 +473,6 @@ fn shade_tiles(ui: &mut Ui, t: &Theme, seed: Seed, c: &mut Config) {
         }
     });
 }
-const SIZES: [(f32, &str); 4] = [
-    (1.0, "Petite"),
-    (1.2, "Normale"),
-    (1.4, "Grande"),
-    (1.6, "Très grande"),
-];
-/// La taille, montrée par la taille.
-fn size_tiles(ui: &mut Ui, t: &Theme, c: &mut Config) {
-    let w = (ui.available_width() - 24.0) / 4.0;
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 8.0;
-        for (i, (z, name)) in SIZES.into_iter().enumerate() {
-            let r = tile(
-                ui,
-                t,
-                vec2(w, 82.0),
-                ("taille", i),
-                name,
-                (c.zoom - z).abs() < 0.05,
-                |p, q| {
-                    text(
-                        p,
-                        pos2(q.center().x, q.top() + 30.0),
-                        Align2::CENTER_CENTER,
-                        "Aa",
-                        display([13.0, 15.0, 20.0, 28.0][i]),
-                        t.text,
-                    );
-                },
-            );
-            if r.clicked() {
-                c.zoom = z
-            }
-        }
-    });
-}
 /// Les thèmes, chacun montré en clair et en sombre.
 fn theme_tiles(ui: &mut Ui, t: &Theme, seed: Seed, c: &mut Config) {
     let n = 3;
@@ -616,7 +580,7 @@ impl Settings {
     pub fn body(&mut self, ui: &mut Ui, panel: bool) {
         self.bar = panel;
         let mut t = theme(&self.s);
-        if panel && self.s.get().cfg.frost {
+        if panel {
             t = Theme {
                 bg: t.bg,
                 ..crate::shell::Shell::target(&self.s)
@@ -823,18 +787,6 @@ impl Settings {
         });
         card(ui, t, "Couleurs", |ui| {
             theme_tiles(ui, t, seed, &mut self.c);
-            line(
-                ui,
-                t,
-                "Verre dépoli",
-                "Le bureau se devine derrière, flouté. Sinon, un fond uni.",
-                |ui| {
-                    toggle(ui, &mut self.c.frost, t);
-                },
-            );
-        });
-        card(ui, t, "Taille", |ui| {
-            size_tiles(ui, t, &mut self.c);
         });
         card(ui, t, "Sons", |ui| {
             line(
@@ -887,19 +839,6 @@ impl Settings {
                 toggle(ui, &mut self.c.hide_taskbar, t);
             });
             if cfg!(target_os = "linux") {
-                line(
-                    ui,
-                    t,
-                    "Une barre sur chaque écran",
-                    if self.c.screens {
-                        "Chacune s'efface selon les fenêtres de son écran."
-                    } else {
-                        "Une seule, sur l'écran actif au lancement."
-                    },
-                    |ui| {
-                        toggle(ui, &mut self.c.screens, t);
-                    },
-                );
                 line(
                     ui,
                     t,
@@ -1307,15 +1246,6 @@ impl Settings {
                 "Fichiers et liens par LocalSend ou KDE Connect, sur ton réseau seulement. Éteint, Lucarne y est invisible.",
                 |ui| {
                     toggle(ui, &mut self.c.share, t);
-                },
-            );
-            line(
-                ui,
-                t,
-                "Le son suit le casque Bluetooth",
-                "Il y passe quand le casque se connecte, et revient où il était quand il s'en va. Un choix fait à la main reste.",
-                |ui| {
-                    toggle(ui, &mut self.c.headset, t);
                 },
             );
             line(

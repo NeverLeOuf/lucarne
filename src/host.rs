@@ -30,7 +30,7 @@ impl eframe::App for Host {
     }
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
-        let z = self.s.get().cfg.zoom();
+        let z = crate::config::UI_SCALE;
         if ctx.zoom_factor() != z {
             ctx.set_zoom_factor(z);
             self.placed = false

@@ -159,29 +159,6 @@ pub fn all(c: &Config) -> Vec<Knob> {
                 .map(|(n, p)| way(n, c.palette == p, &|c| c.palette = p))
                 .collect(),
         ),
-        knob(
-            A,
-            "zoom",
-            "Taille de l'interface",
-            "zoom texte grand petit échelle",
-            ic::TEXT_AA,
-            [
-                ("Petite", 1.0),
-                ("Normale", 1.2),
-                ("Grande", 1.4),
-                ("Très grande", 1.6),
-            ]
-            .map(|(n, z)| way(n, (c.zoom - z).abs() < 0.05, &|c| c.zoom = z))
-            .into(),
-        ),
-        flip(
-            A,
-            "frost",
-            "Verre dépoli",
-            "transparence flou fond matière",
-            ic::DROP,
-            |c| &mut c.frost,
-        ),
         flip(
             A,
             "sounds",
@@ -209,34 +186,16 @@ pub fn all(c: &Config) -> Vec<Knob> {
             ic::COFFEE,
             |c| &mut c.agents_awake,
         ),
-        flip(
-            U,
-            "headset",
-            "Le son suit le casque Bluetooth",
-            "écouteurs enceinte sortie audio airpods bascule",
-            ic::HEADPHONES,
-            |c| &mut c.headset,
-        ),
     ]);
     if linux {
-        v.extend([
-            flip(
-                U,
-                "screens",
-                "Une barre sur chaque écran",
-                "moniteurs multi",
-                ic::DESKTOP,
-                |c| &mut c.screens,
-            ),
-            flip(
-                U,
-                "desks",
-                "Bureaux automatiques",
-                "virtuels vide",
-                ic::DESKTOP,
-                |c| &mut c.desks_auto,
-            ),
-        ])
+        v.extend([flip(
+            U,
+            "desks",
+            "Bureaux automatiques",
+            "virtuels vide",
+            ic::DESKTOP,
+            |c| &mut c.desks_auto,
+        )])
     }
     v.push(flip(
         U,
