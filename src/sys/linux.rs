@@ -2106,6 +2106,7 @@ pub fn act(s: &S, a: Action) -> Result<(), String> {
             )
             .map(|_| ())
             .map_err(z),
+        Action::Pace(p) => super::power::choose(s, p),
         Action::SystemSettings(p) => {
             let (cmd, arg) = if have("systemsettings") {
                 (

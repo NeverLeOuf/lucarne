@@ -439,6 +439,126 @@ impl Search {
         )
         .key(format!("code:{}", a.id))
     }
+    /// Nom exact d'une application : elle passe devant, même si un code 2FA porte le même nom.
+    /// Une fenêtre déjà ouverte de cette application passe avant de la relancer.
+    fn prefer_app(q: &str, v: &mut Vec<Item>, cx: &Look) {
+        let f = index::fold(q.trim());
+        if f.is_empty() {
+            return;
+        }
+        let app =
+            cx.v.apps
+                .iter()
+                .find(|a| index::fold(&a.name) == f || index::fold(&a.id) == f);
+        let window_of = |it: &Item, id: &str| {
+            it.win.as_ref().is_some_and(|wid| {
+                cx.v.windows.iter().any(|w| {
+                    w.id == *wid && find_app(&cx.v.apps, &w.app).is_some_and(|x| x.id == id)
+                })
+            })
+        };
+        let at = if let Some(a) = app {
+            v.iter().position(|i| window_of(i, &a.id)).or_else(|| {
+                v.iter()
+                    .position(|i| i.pin.as_deref() == Some(a.id.as_str()))
+            })
+        } else {
+            v.iter()
+                .position(|i| i.win.is_some() && index::fold(&i.title) == f)
+        };
+        if let Some(i) = at.filter(|i| *i > 0) {
+            let it = v.remove(i);
+            v.insert(0, it);
+        }
+        // Alt+2 colle le code, une fois l'application (ou sa fenêtre) en tête.
+        let headed = v.first().is_some_and(|it| {
+            app.is_some_and(|a| it.pin.as_deref() == Some(a.id.as_str()) || window_of(it, &a.id))
+                || (it.win.is_some() && index::fold(&it.title) == f)
+        });
+        if headed
+            && let Some(i) = v
+                .iter()
+                .position(|it| matches!(it.run, Do::Code(_)) && index::fold(&it.title) == f)
+                .filter(|i| *i > 1)
+        {
+            let it = v.remove(i);
+            v.insert(1, it);
+        }
+    }
+    /// La ligne d'état reste en tête, même après qu'on a déjà choisi un profil.
+    fn prefer_energy(q: &str, v: &mut Vec<Item>) {
+        if !Self::asks_energy(q) {
+            return;
+        }
+        if let Some(i) = v
+            .iter()
+            .position(|it| it.title.starts_with("Énergie : "))
+            .filter(|i| *i > 0)
+        {
+            let it = v.remove(i);
+            v.insert(0, it);
+        }
+    }
+    fn asks_energy(q: &str) -> bool {
+        let f = index::fold(q.trim());
+        f == "alimentation" || f == "energie" || f.starts_with("aliment") || f.starts_with("energ")
+    }
+    /// « alimentation » ou « énergie » : le profil en cours, et de quoi en changer.
+    fn energy_rows(cx: &Look, q: &str) -> Vec<Item> {
+        if !Self::asks_energy(q) {
+            return vec![];
+        }
+        let Some(now) = cx.v.st.pace else {
+            let why = if cfg!(windows) {
+                "Les profils d'énergie se changent sous Linux"
+            } else {
+                "Le profil n'est pas encore connu"
+            };
+            return vec![Item::new(
+                ic::GAUGE,
+                "Énergie indisponible",
+                why,
+                "",
+                Do::Fill("énergie".into()),
+                12_000,
+            )];
+        };
+        let row =
+            |title: String, sub: &str, tag: &'static str, pace: crate::state::Pace, score: i32| {
+                let mut i = Item::new(
+                    ic::GAUGE,
+                    title,
+                    sub,
+                    tag,
+                    Do::Act(Action::Pace(pace)),
+                    score,
+                )
+                .key(format!("pace:{}", pace.id()));
+                i.on = Some((Mode::One, pace == now));
+                i
+            };
+        let mut v = vec![row(
+            format!("Énergie : {}", now.said()),
+            "Entrée passe au suivant",
+            "Changer",
+            now.next(),
+            12_000,
+        )];
+        for p in [
+            crate::state::Pace::Balance,
+            crate::state::Pace::Perf,
+            crate::state::Pace::Eco,
+        ] {
+            v.push(row(
+                p.said().into(),
+                "",
+                if p == now { "En cours" } else { "Choisir" },
+                p,
+                11_900,
+            ));
+        }
+        v
+    }
     /// « 2fa » montre tous les codes. Le nom d'un site montre le sien.
     fn asked_codes(cx: &Look, q: &str) -> Vec<Item> {
         let fold = index::fold(q.trim());
@@ -1290,7 +1410,8 @@ impl Search {
                 ^ d.windows
                     .iter()
                     .find(|w| w.active)
-                    .map_or(0, |w| w.title.len());
+                    .map_or(0, |w| w.title.len())
+                ^ d.status.pace.map_or(0, |p| p as usize + 1);
             (
                 d.index.clone(),
                 Arc::as_ptr(&d.known) as usize,
@@ -1522,6 +1643,8 @@ impl Search {
             }
             v.sort_by_key(|i| std::cmp::Reverse(i.score));
             v.truncate(80);
+            Self::prefer_app(&q, &mut v, cx);
+            Self::prefer_energy(&q, &mut v);
             if all {
                 // Chercher sur le web reste sur la première page.
                 if launch::ask(&q).is_none() && !q.starts_with('>') {
@@ -1547,6 +1670,7 @@ impl Search {
                 .map_or(0, |n| ((*n as f32 + 1.0).log2() * 14.0) as i32)
         };
         v.extend(Self::asked_codes(cx, q));
+        v.extend(Self::energy_rows(cx, q));
         let ask = launch::ask(q);
         if ask.is_none()
             && let Some((n, from, to)) = query::money(q)
@@ -2066,6 +2190,17 @@ impl Search {
             }
             Do::Way(id, n) => {
                 s.set(|c| knobs::apply(c, id, *n));
+                self.last = None;
+                return;
+            }
+            // Le profil change sous les yeux : la liste reste, pour enchaîner ou revenir.
+            Do::Act(Action::Pace(p)) => {
+                let p = *p;
+                s.update(|d| {
+                    d.status.pace = Some(p);
+                    true
+                });
+                s.act(Action::Pace(p));
                 self.last = None;
                 return;
             }
@@ -2874,6 +3009,97 @@ mod tests {
         b.sh.pieces.search.last = None;
         b.frame(vec![]);
         assert_eq!(b.first(), "GitHub");
+    }
+    /// Le nom exact d'une application passe devant son code 2FA.
+    #[test]
+    fn application_avant_le_code() {
+        let mut b = Bench::new();
+        {
+            let mut d = b.sh.s.get();
+            d.vault = std::sync::Arc::new(crate::vault::demo());
+            let mut apps = (*d.apps).clone();
+            apps.push(App {
+                id: "discord".into(),
+                name: "Discord".into(),
+                hint: String::new(),
+                exec: "discord".into(),
+                icon: String::new(),
+                class: String::new(),
+                terminal: false,
+                acts: vec![],
+            });
+            d.apps = Arc::new(apps);
+        }
+        b.open();
+        b.write("discord");
+        assert_eq!(b.first(), "Discord");
+        assert!(
+            matches!(
+                b.sh.pieces.search.items.first().map(|i| &i.run),
+                Some(Do::Act(Action::Launch(_)))
+            ),
+            "Entrée ouvre l'application"
+        );
+        assert!(
+            b.sh.pieces
+                .search
+                .items
+                .get(1)
+                .is_some_and(|i| i.title == "Discord" && matches!(i.run, Do::Code(_))),
+            "le code reste juste derrière"
+        );
+        // Déjà ouverte : Entrée bascule dessus, le code reste en deuxième.
+        b.sh.set_open(Open::None);
+        b.sh.s.get().windows = vec![Win {
+            id: "disc".into(),
+            app: "discord".into(),
+            title: "Amis — Discord".into(),
+            ..Default::default()
+        }];
+        b.open();
+        b.write("discord");
+        assert!(
+            matches!(
+                b.sh.pieces.search.items.first().map(|i| &i.run),
+                Some(Do::Act(Action::Focus(_)))
+            ),
+            "Entrée revient à la fenêtre déjà ouverte"
+        );
+        assert!(
+            b.sh.pieces
+                .search
+                .items
+                .get(1)
+                .is_some_and(|i| i.title == "Discord" && matches!(i.run, Do::Code(_))),
+            "le code reste juste derrière la fenêtre"
+        );
+    }
+    /// « énergie » montre le profil, Entrée passe au suivant, sans fermer.
+    #[test]
+    fn energie_a_la_demande() {
+        let mut b = Bench::new();
+        b.sh.s.get().status.pace = Some(crate::state::Pace::Balance);
+        b.sh.v.st.pace = Some(crate::state::Pace::Balance);
+        b.open();
+        b.write("énergie");
+        assert_eq!(b.first(), "Énergie : Équilibré");
+        b.enter();
+        assert!(b.sh.open == Open::Search, "on peut enchaîner");
+        assert!(
+            b.asked().iter().any(|a| a.contains("Pace")),
+            "le profil demandé part au système"
+        );
+        assert_eq!(b.first(), "Énergie : Performance");
+        assert!(
+            b.sh.pieces
+                .search
+                .items
+                .iter()
+                .any(|i| i.title == "Économie"),
+            "on peut aussi choisir directement"
+        );
+        b.write("alimentation");
+        assert_eq!(b.first(), "Énergie : Performance");
     }
     /// Entrée colle dans la fenêtre d'où l'on vient ; sans elle, le résultat reste copié.
     #[test]

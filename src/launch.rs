@@ -209,7 +209,7 @@ const fn skill(
     }
 }
 /// Dans l'ordre où on les propose : les plus utiles au quotidien d'abord.
-pub const SKILLS: [Skill; 17] = {
+pub const SKILLS: [Skill; 18] = {
     use crate::icons as ic;
     [
         skill(
@@ -285,6 +285,16 @@ pub const SKILLS: [Skill; 17] = {
             "volume 40",
             ic::SPEAKER_HIGH,
         ),
+        Skill {
+            linux: true,
+            ..skill(
+                "Fenêtres et son",
+                "Voir et changer l'énergie",
+                "alimentation énergie performance équilibré économie profil",
+                "énergie",
+                ic::GAUGE,
+            )
+        },
         skill(
             "Organiser",
             "Ajouter une tâche",
@@ -425,7 +435,14 @@ mod tests {
         for s in &SKILLS {
             let ok = ask(s.ask).is_some()
                 || crate::query::parse(s.ask, Local::now()).is_some()
-                || ["Presse-papiers", "Fenêtre à gauche", "Couper le son", "/"].contains(&s.ask);
+                || [
+                    "Presse-papiers",
+                    "Fenêtre à gauche",
+                    "Couper le son",
+                    "/",
+                    "énergie",
+                ]
+                .contains(&s.ask);
             assert!(ok, "{}", s.ask);
         }
     }
