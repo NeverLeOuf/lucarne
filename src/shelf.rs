@@ -408,10 +408,11 @@ pub fn start(s: &S, job: Job) {
             Ok(Out::Files(v, _)) => v.clone(),
             _ => vec![],
         };
+        let chain = matches!(job, Job::Light | Job::Webp | Job::Blur) && !made.is_empty();
         s.update(|d| {
             // Le résultat rejoint la réserve, même si un autre dépôt a pris la place entre-temps.
-            for f in made {
-                d.store.keep(f)
+            for f in &made {
+                d.store.keep(f.clone())
             }
             let ok = d.shelf.n == n;
             if ok {
@@ -420,6 +421,9 @@ pub fn start(s: &S, job: Job) {
             }
             true
         });
+        if chain && s.get().shelf.n == n {
+            crate::grab::keep(&s, made);
+        }
         crate::services::tidy();
     });
 }
@@ -467,6 +471,9 @@ pub fn blur_region(s: &S, norm: [f32; 4]) {
         });
         if !made.is_empty() {
             s.toast("Zone floutée enregistrée à côté de l'original");
+            if s.get().shelf.n == n {
+                crate::grab::keep(&s, made);
+            }
         }
         crate::services::tidy();
     });

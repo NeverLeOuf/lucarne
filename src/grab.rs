@@ -24,6 +24,8 @@ pub struct Got {
     pub dir: bool, // un dossier qu'on vient d'extraire
     pub act: Do,
     pub busy: bool, // extraction en cours
+    /// Capture arrivée pendant qu'un outil de création visuelle était devant : Épingler passe devant.
+    pub pin: bool,
     at: Instant,
 }
 impl Got {
@@ -68,14 +70,7 @@ pub fn offer(s: &S, files: Vec<PathBuf>) {
         return;
     }
     s.update(|d| {
-        d.got = Some(Arc::new(Got {
-            n: turn(),
-            act: best(&files),
-            dir: false,
-            busy: false,
-            at: Instant::now(),
-            files,
-        }));
+        d.got = Some(Arc::new(held(d, files, false, None)));
         true
     });
 }
@@ -152,6 +147,45 @@ fn best(v: &[PathBuf]) -> Do {
         [f] if !program(f) => Do::Open,
         _ => Do::Show,
     }
+}
+/// Outil où l'on a souvent besoin de revoir la capture sans quitter le geste.
+pub fn visual(app: &str) -> bool {
+    let a = app.to_ascii_lowercase();
+    ["blender", "krita", "gimp", "figma", "inkscape", "kdenlive"]
+        .iter()
+        .any(|n| {
+            a.split(|c: char| !c.is_ascii_alphanumeric())
+                .any(|p| p == *n)
+        })
+}
+fn pin_now(d: &Data, files: &[PathBuf]) -> bool {
+    let [f] = files else {
+        return false;
+    };
+    capture(f) && d.windows.iter().any(|w| w.active && visual(&w.app))
+}
+fn held(d: &Data, files: Vec<PathBuf>, dir: bool, act: Option<Do>) -> Got {
+    let act = act.unwrap_or_else(|| best(&files));
+    Got {
+        n: turn(),
+        pin: !dir && pin_now(d, &files),
+        act,
+        dir,
+        busy: false,
+        at: Instant::now(),
+        files,
+    }
+}
+/// Le fichier transformé reprend la main, prêt à glisser ou à copier.
+pub fn keep(s: &S, files: Vec<PathBuf>) {
+    if files.is_empty() {
+        return;
+    }
+    s.update(|d| {
+        crate::shelf::put(s, d, files.clone(), None);
+        d.got = Some(Arc::new(held(d, files, false, None)));
+        true
+    });
 }
 
 /// Une capture seulement copiée : elle attend en mémoire vive, sous un nom qui ne dit rien à personne.
@@ -315,9 +349,12 @@ fn landed(s: &S, v: Vec<PathBuf>) {
         return;
     }
     s.update(|d| {
-        let old = d.got.as_ref();
         let n = turn();
-        if let Some(g) = old.filter(|g| !g.dir && !g.busy && g.at.elapsed() < TOGETHER) {
+        if let Some(g) = d
+            .got
+            .as_ref()
+            .filter(|g| !g.dir && !g.busy && g.at.elapsed() < TOGETHER)
+        {
             let mut all = g.files.clone();
             // OBS récrit son .mkv en .mp4 : c'est le même film. Et une capture copiée chasse la précédente.
             let same = |a: &Path, b: &Path| {
@@ -327,14 +364,9 @@ fn landed(s: &S, v: Vec<PathBuf>) {
             all.append(&mut v);
             v = all
         }
-        d.got = Some(Arc::new(Got {
-            n,
-            act: best(&v),
-            files: std::mem::take(&mut v),
-            dir: false,
-            busy: false,
-            at: Instant::now(),
-        }));
+        let mut g = held(d, std::mem::take(&mut v), false, None);
+        g.n = n;
+        d.got = Some(Arc::new(g));
         true
     })
 }
@@ -354,7 +386,7 @@ fn gone(s: &S, p: &Path) {
             d.got = None
         } else {
             let g = Arc::make_mut(g);
-            (g.act, g.files) = (best(&v), v)
+            (g.act, g.files, g.pin) = (best(&v), v, false)
         }
         true
     })
@@ -1046,15 +1078,10 @@ pub fn extract(s: &S, g: &Got) {
     let s = s.clone();
     spawn("extraire", move || match unpack(&f) {
         Ok(dir) => {
+            let folder = dir.is_dir();
             s.update(|d| {
-                d.got = Some(Arc::new(Got {
-                    n: turn(),
-                    dir: dir.is_dir(),
-                    act: Do::Open,
-                    files: vec![dir],
-                    busy: false,
-                    at: Instant::now(),
-                }));
+                d.got = Some(Arc::new(held(d, vec![dir.clone()], folder, Some(Do::Open))));
+                crate::shelf::put(&s, d, vec![dir], None);
                 true
             });
         }
@@ -1229,6 +1256,7 @@ impl Got {
             files,
             dir: false,
             busy: false,
+            pin: false,
             at: Instant::now(),
         }
     }
@@ -1345,6 +1373,22 @@ mod tests {
         assert_eq!(best(&["/i/Captures d'écran/x.png".into()]), Do::Edit);
         assert_eq!(best(&["/i/Screenshot_1.jpg".into()]), Do::Edit);
         assert_eq!(best(&["/i/affiche.png".into()]), Do::Open);
+        assert!(visual("org.kde.krita"));
+        assert!(visual("blender"));
+        assert!(!visual("firefox"));
+        let s = Shared::demo();
+        s.get().windows = vec![Win {
+            id: "k".into(),
+            app: "org.kde.krita".into(),
+            title: "Toile".into(),
+            active: true,
+            ..Default::default()
+        }];
+        let p = session().join(format!("clip-pin-{}.png", std::process::id()));
+        std::fs::write(&p, "abc").unwrap();
+        landed(&s, vec![p.clone()]);
+        let _ = std::fs::remove_file(&p);
+        assert!(s.get().got.as_ref().is_some_and(|g| g.pin));
         let _ = std::fs::remove_dir_all(&d);
     }
     /// La place qui manque se dit une fois par prise, même si le micro s'ouvre après le film. Un simple export n'en dit rien.

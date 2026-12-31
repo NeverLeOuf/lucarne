@@ -534,7 +534,17 @@ impl Shelf {
             if cx.v.share.handset.is_some() {
                 names.push("Envoyer à l'iPhone");
             }
-            names.extend(["Ouvrir", "Montrer"]);
+            let open = if cx
+                .v
+                .got
+                .as_ref()
+                .is_some_and(|g| g.dir && g.files.first() == Some(f))
+            {
+                "Ouvrir le dossier"
+            } else {
+                "Ouvrir"
+            };
+            names.extend([open, "Montrer"]);
             let hit = acts(ui, row(y), &names, false, cx).and_then(|i| names.get(i).copied());
             match hit {
                 Some("Extraire") => {
@@ -547,7 +557,6 @@ impl Shelf {
                             crate::grab::extract(cx.s, &g);
                         }
                     }
-                    cx.go(Open::None)
                 }
                 Some("Copier l'image") => {
                     cx.s.act(Action::CopyImage(f.clone()));
@@ -580,7 +589,7 @@ impl Shelf {
                         }
                     }
                 }
-                Some("Ouvrir") => cx.s.act(Action::Open(f.clone())),
+                Some("Ouvrir") | Some("Ouvrir le dossier") => cx.s.act(Action::Open(f.clone())),
                 Some("Montrer") => cx.s.act(Action::Reveal(f.clone())),
                 _ => {}
             }

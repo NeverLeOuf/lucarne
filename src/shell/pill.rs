@@ -592,7 +592,7 @@ impl Pill {
             },
             Mode::Got(g) => {
                 let pin = if !cx.v.veil && !g.busy && g.image().is_some() {
-                    w("Épingler") + 24.0
+                    w(side(g)) + 24.0
                 } else {
                     0.0
                 };
@@ -765,7 +765,19 @@ impl Island for Pill {
                         self.got_pin.is_some_and(|q| q.contains(pt))
                             || self.got_thumb.is_some_and(|q| q.contains(pt))
                     });
+                    let pin_now = g.pin && g.act == grab::Do::Edit;
                     if pin_hit && let Some(f) = g.image() {
+                        self.got.1 = None;
+                        if pin_now {
+                            crate::shelf::put(cx.s, &mut cx.s.get(), g.files.clone(), None);
+                            cx.go(Open::Shelf)
+                        } else {
+                            if let Some(q) = self.got_pin.or(self.got_thumb) {
+                                crate::pin::pin_here(cx.s, q, crate::config::UI_SCALE, cx.screen);
+                            }
+                            cx.s.act(Action::Pin(f.clone()));
+                        }
+                    } else if pin_now && let Some(f) = g.image() {
                         self.got.1 = None;
                         if let Some(q) = self.got_pin.or(self.got_thumb) {
                             crate::pin::pin_here(cx.s, q, crate::config::UI_SCALE, cx.screen);
@@ -1111,7 +1123,8 @@ impl Pill {
                 );
                 let mut right_edge = b.left();
                 if !cx.v.veil && !g.busy && g.image().is_some() {
-                    let pw = width(&p, "Épingler", semi(12.0)) + 16.0;
+                    let chip = side(g);
+                    let pw = width(&p, chip, semi(12.0)) + 16.0;
                     let pin_r =
                         Rect::from_min_size(pos2(b.left() - 12.0 - pw, y - 12.0), vec2(pw, 24.0));
                     let over = ui
@@ -1123,7 +1136,7 @@ impl Pill {
                         &p,
                         pin_r.center(),
                         Align2::CENTER_CENTER,
-                        "Épingler",
+                        chip,
                         semi(12.0),
                         t.text.lerp_to_gamma(t.accent, h),
                     );
@@ -1696,10 +1709,20 @@ fn line(s: &str) -> String {
 fn todo(g: &Got) -> &'static str {
     match g.act {
         _ if g.busy => "Extraction…",
+        _ if g.pin && g.act == grab::Do::Edit => "Épingler",
         grab::Do::Extract => "Extraire",
+        grab::Do::Open if g.dir => "Ouvrir le dossier",
         grab::Do::Open => "Ouvrir",
         grab::Do::Edit => "Retoucher",
         grab::Do::Show => "Voir le dossier",
+    }
+}
+/// Le geste secondaire, à côté de l'action principale.
+fn side(g: &Got) -> &'static str {
+    if g.pin && g.act == grab::Do::Edit {
+        "Retoucher"
+    } else {
+        "Épingler"
     }
 }
 fn date_label(now: DateTime<Local>) -> String {
