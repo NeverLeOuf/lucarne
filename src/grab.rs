@@ -15,7 +15,7 @@ pub enum Do {
     Open,
     Extract,
     Edit, // une capture : cacher un nom, alléger, avant de l'envoyer
-    Show, // un programme ne se lance pas d'un clic distrait ; plusieurs fichiers se voient ensemble
+    Show, // un programme ne se lance pas d'un clic distrait ; plusieurs fichiers se copient ensemble
 }
 #[derive(Clone, Debug, PartialEq)]
 pub struct Got {
@@ -106,7 +106,7 @@ fn paths_in(text: &str) -> Vec<PathBuf> {
         if line.is_empty() {
             continue;
         }
-        let line = listed(line);
+        let line = linked(listed(line));
         match resolve(line) {
             Some(p) => raw.push(p),
             // Un chemin réseau, ou une ligne qui n'en est pas un : dans le second cas, ce n'est pas une liste de fichiers.
@@ -118,6 +118,21 @@ fn paths_in(text: &str) -> Vec<PathBuf> {
         }
     }
     kept(raw.iter().map(PathBuf::as_path))
+}
+/// `[nom](file:///chemin)` : le chemin réel, pas le libellé.
+fn linked(line: &str) -> &str {
+    let t = line.trim();
+    let Some(rest) = t.strip_prefix('[') else {
+        return t;
+    };
+    let Some(i) = rest.find("](") else {
+        return t;
+    };
+    rest[i + 2..]
+        .strip_suffix(')')
+        .map(str::trim)
+        .filter(|u| !u.is_empty())
+        .unwrap_or(t)
 }
 /// `- chemin` ou `* chemin` : la puce d'une liste, pas le début du nom.
 fn listed(line: &str) -> &str {
@@ -1435,6 +1450,26 @@ mod tests {
         );
         let got = from_clip(&ClipEntry::Text(text));
         assert_eq!(got, [a.clone(), b.clone()]);
+        let md = format!(
+            "- [annie.json](file://{})\n* [purple.json](file://{})\n",
+            a.display(),
+            b.display()
+        );
+        assert_eq!(from_clip(&ClipEntry::Text(md)), [a.clone(), b.clone()]);
+        assert_eq!(
+            from_clip(&ClipEntry::Text(format!("file://{}", a.display()))),
+            std::slice::from_ref(&a)
+        );
+        let spaced = dir.join("nom avec espace.json");
+        std::fs::write(&spaced, "{}").ok();
+        let encoded = format!(
+            "[nom](file://{})",
+            spaced.display().to_string().replace(' ', "%20")
+        );
+        assert_eq!(
+            from_clip(&ClipEntry::Text(encoded)),
+            std::slice::from_ref(&spaced)
+        );
         assert!(from_clip(&ClipEntry::Text(dir.display().to_string())).is_empty());
         assert!(from_clip(&ClipEntry::Text("\\\\serveur\\partage\\x.json".into())).is_empty());
         assert!(from_clip(&ClipEntry::Text("//serveur/partage/x.json".into())).is_empty());

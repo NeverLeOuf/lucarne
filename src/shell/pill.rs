@@ -827,6 +827,10 @@ impl Island for Pill {
                                     crate::shelf::put(cx.s, &mut cx.s.get(), g.files.clone(), None);
                                     cx.go(Open::Shelf)
                                 }
+                                (grab::Do::Show, _) if g.files.len() > 1 => {
+                                    self.got.1 = None;
+                                    cx.s.act(Action::CopyFiles(g.files.clone()));
+                                }
                                 (a, Some(f)) => {
                                     self.got.1 = None;
                                     cx.s.act(if a == grab::Do::Open {
@@ -1766,6 +1770,7 @@ fn todo(g: &Got) -> &'static str {
         grab::Do::Open if g.dir => "Ouvrir le dossier",
         grab::Do::Open => "Ouvrir",
         grab::Do::Edit => "Retoucher",
+        grab::Do::Show if g.files.len() > 1 => "Copier",
         grab::Do::Show => "Voir le dossier",
     }
 }

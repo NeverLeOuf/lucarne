@@ -4933,13 +4933,24 @@ mod essais {
         let c = dir.join("gray.json");
         std::fs::write(&a, "{}").ok();
         std::fs::write(&c, "{}").ok();
-        b.s.copied(format!("- {}\n- {}", a.display(), c.display()).into());
+        b.s.copied(
+            format!(
+                "- [annie.json](file://{})\n- [gray.json](file://{})",
+                a.display(),
+                c.display()
+            )
+            .into(),
+        );
         b.images(40, vec![]);
         assert!(b.shell.pieces.pill.alert(), "le lot est dans la main");
         assert!(
             b.texts.iter().any(|t| t.0.contains("2 fichiers")),
             "la pile se lit : {:?}",
             b.texts.iter().map(|t| &t.0).collect::<Vec<_>>()
+        );
+        assert!(
+            b.texts.iter().any(|t| t.0 == "Copier"),
+            "le lot se copie pour être collé"
         );
         let m = b.shell.seen(Slot::Pill).center();
         b.images(2, vec![egui::Event::PointerMoved(m)]);
@@ -4950,7 +4961,28 @@ mod essais {
             modifiers: Modifiers::NONE,
         }]);
         b.images(3, vec![egui::Event::PointerMoved(m + vec2(0.0, 40.0))]);
-        assert_eq!(std::mem::take(&mut b.s.get().drag.out), [a, c]);
+        assert_eq!(
+            std::mem::take(&mut b.s.get().drag.out),
+            [a.clone(), c.clone()]
+        );
+        b.images(
+            8,
+            vec![egui::Event::PointerButton {
+                pos: m + vec2(0.0, 40.0),
+                button: PointerButton::Primary,
+                pressed: false,
+                modifiers: Modifiers::NONE,
+            }],
+        );
+        let (tx, rx) = std::sync::mpsc::channel();
+        *b.s.tx.lock().unwrap() = Some(tx);
+        let copier = mot(&b, "Copier");
+        presse(&mut b, copier);
+        assert!(
+            rx.try_iter()
+                .any(|x| matches!(x, Action::CopyFiles(v) if v == [a.clone(), c.clone()])),
+            "Copier pose les vrais fichiers"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
     /// Pendant une annonce, un clic hors du mot d'action ouvre l'encoche.
