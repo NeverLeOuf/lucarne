@@ -559,6 +559,22 @@ impl Pace {
             Self::Perf => "performance",
         }
     }
+    /// Le mot montré : Équilibré, Performance, Économie.
+    pub fn said(self) -> &'static str {
+        match self {
+            Self::Eco => "Économie",
+            Self::Balance => "Équilibré",
+            Self::Perf => "Performance",
+        }
+    }
+    /// Équilibré, puis Performance, puis Économie, puis on recommence.
+    pub fn next(self) -> Self {
+        match self {
+            Self::Balance => Self::Perf,
+            Self::Perf => Self::Eco,
+            Self::Eco => Self::Balance,
+        }
+    }
 }
 /// Couleurs chaudes du soir, telles que KWin les annonce. `next` : prochain changement, en secondes ; 0 : aucun.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -875,6 +891,7 @@ pub enum Action {
     Power(&'static str), // promptShutDown | promptReboot | promptLogout ; reboot | shutdown sous Windows, sans rien demander
     NightLight,
     SystemSettings(&'static str),
+    Pace(Pace),
 }
 
 #[derive(Default)]

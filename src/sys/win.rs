@@ -2348,6 +2348,7 @@ pub fn act(s: &S, a: Action) -> Result<(), String> {
         }
         Action::Screenshot => shell_open("ms-screenclip:", None),
         Action::NightLight => shell_open("ms-settings:nightlight", None),
+        Action::Pace(_) => Err("Les profils d'énergie se changent sous Linux".into()),
         Action::SystemSettings(p) => shell_open(
             match p {
                 "wifi" => "ms-settings:network-status",

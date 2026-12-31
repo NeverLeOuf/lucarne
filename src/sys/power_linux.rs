@@ -16,6 +16,10 @@ static HEAVY: AtomicBool = AtomicBool::new(false);
 static PIDS: std::sync::LazyLock<Mutex<HashSet<u32>>> =
     std::sync::LazyLock::new(|| Mutex::new(HashSet::new()));
 static WATCH: Mutex<Option<S>> = Mutex::new(None);
+/// Un choix fait dans Alt+Espace : tenu jusqu'à ce que le contexte (jeu, charge, batterie) change.
+static HOLD: Mutex<Option<(Pace, Pace)>> = Mutex::new(None);
+/// Un seul geste à la fois : le choix dans Alt+Espace et l'automatisme n'écrivent pas le profil ensemble.
+static PACE: Mutex<()> = Mutex::new(());
 
 fn displays() -> Vec<String> {
     session()
@@ -103,6 +107,18 @@ pub fn set_pace(pace: Pace) -> Result<(), String> {
     let p = profiles().ok_or("Les profils d'énergie ne sont pas là")?;
     p.set_property("ActiveProfile", pace.id())
         .map_err(|e| e.to_string())
+}
+/// Choix explicite : on le pose, et l'automatisme attend le prochain vrai changement de contexte.
+pub fn choose(s: &S, pace: Pace) -> Result<(), String> {
+    let _g = PACE.lock().unwrap_or_else(|e| e.into_inner());
+    *HOLD.lock().unwrap_or_else(|e| e.into_inner()) = Some((pace, aim(s)));
+    if let Err(e) = set_pace(pace) {
+        *HOLD.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        tell_pace(s);
+        return Err(e);
+    }
+    tell_pace(s);
+    Ok(())
 }
 
 /// Écoute luminosité et profil, et prévient la barre. Dort entre deux signaux.
@@ -408,11 +424,24 @@ fn aim(s: &S) -> Pace {
 }
 
 fn apply(s: &S) {
-    if pace().is_none() {
+    let _g = PACE.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(now) = pace() else {
         return;
-    }
+    };
     let want = aim(s);
-    if pace() != Some(want) {
+    let held = {
+        let mut h = HOLD.lock().unwrap_or_else(|e| e.into_inner());
+        match *h {
+            Some((p, then)) if then == want => Some(p),
+            Some(_) => {
+                *h = None;
+                None
+            }
+            None => None,
+        }
+    };
+    let want = held.unwrap_or(want);
+    if now != want {
         let _ = set_pace(want);
     }
     tell_pace(s);
