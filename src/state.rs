@@ -1193,6 +1193,7 @@ impl Shared {
         }
     }
     /// Un fichier choisi dans Dolphin ou tapé : l'encoche le prend comme un dépôt.
+    #[cfg_attr(windows, allow(dead_code))]
     pub fn hold(self: &Arc<Self>, files: Vec<PathBuf>) {
         if files.is_empty() {
             return;
