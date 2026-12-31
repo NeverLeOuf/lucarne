@@ -4812,6 +4812,13 @@ mod essais {
         }
     }
     /// Un clic au milieu de l'encoche.
+    fn mot(b: &Banc, s: &str) -> Pos2 {
+        b.texts
+            .iter()
+            .find(|t| t.0 == s)
+            .map(|t| t.1)
+            .unwrap_or_else(|| panic!("mot absent : {s}"))
+    }
     fn presse(b: &mut Banc, m: Pos2) {
         for pressed in [true, false] {
             b.image(vec![
@@ -4879,13 +4886,12 @@ mod essais {
         b.images(40, vec![]);
         assert!(b.shell.pieces.pill.alert(), "proposé");
         assert_eq!(b.s.get().store.events.len(), n, "rien sans un oui");
-        let m = b.shell.seen(Slot::Pill).center();
+        let m = mot(&b, "Ajouter à l'agenda");
         presse(&mut b, m);
         assert_eq!(b.s.get().store.events.len(), n + 1);
         assert!(b.s.get().undoable());
         assert!(b.s.undo() && b.s.get().store.events.len() == n);
         // Déjà noté : la même phrase ne demande plus rien.
-        presse(&mut b, m);
         b.s.copied("une phrase sans date".into());
         assert!(b.s.get().plan.is_none());
     }
@@ -4947,6 +4953,22 @@ mod essais {
         assert_eq!(std::mem::take(&mut b.s.get().drag.out), [a, c]);
         let _ = std::fs::remove_dir_all(&dir);
     }
+    /// Pendant une annonce, un clic hors du mot d'action ouvre l'encoche.
+    #[test]
+    fn encoche_pendant_une_annonce() {
+        let mut b = Banc::au_calme();
+        b.images(30, vec![]);
+        b.s.get().toast = None;
+        b.shell.pieces.pill.hush();
+        b.s.get().got = Some(Arc::new(crate::grab::Got::sample(&["/tmp/a.pdf"])));
+        b.images(40, vec![]);
+        assert!(b.shell.pieces.pill.alert());
+        let pill = b.shell.seen(Slot::Pill);
+        presse(&mut b, pos2(pill.left() + 28.0, pill.center().y));
+        b.images(20, vec![]);
+        assert_eq!(b.shell.open, Open::Hub, "l'encoche s'ouvre");
+        assert!(b.s.get().got.is_some(), "le fichier reste dans la main");
+    }
     /// Copier deux fois : un texte se propose en note, un lien descend en QR code, et le même geste le remonte.
     #[test]
     fn copier_deux_fois() {
@@ -4967,7 +4989,7 @@ mod essais {
         assert!(b.shell.pieces.pill.alert());
         let notes = |b: &Banc| b.s.get().store.notes.clone().unwrap_or_default();
         assert!(notes(&b).is_empty(), "rien sans un clic");
-        let m = b.shell.seen(Slot::Pill).center();
+        let m = mot(&b, "Garder en note");
         presse(&mut b, m);
         assert_eq!(notes(&b), ["un texte"]);
         assert!(b.s.undo() && notes(&b).is_empty());
