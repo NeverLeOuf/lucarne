@@ -20,6 +20,8 @@ const TWICE: f32 = 10.0;
 /// « Garder en note » s'efface vite : l'encoche doit rester ouvrable.
 const JOT_HOLD: f32 = 4.0;
 const GRAB: f32 = 10.0;
+/// Celle d'un téléchargement : le survol n'ouvre pas le panneau pendant ce temps, elle reste donc courte.
+const DOWNLOAD: f32 = 15.0;
 const JOT: &str = "Garder en note";
 const COPY_IT: &str = "Copier";
 const READ_IT: &str = "Ouvrir le mail";
@@ -262,6 +264,15 @@ impl Pill {
         self.cell == Some(Cell::Mic)
     }
     #[cfg(test)]
+    pub fn shows_file(&self) -> bool {
+        matches!(self.mode, Mode::Got(_))
+    }
+    /// L'annonce du fichier date d'il y a `secs` secondes de plus.
+    #[cfg(test)]
+    pub fn age_file(&mut self, secs: u64) {
+        self.got.1 = self.got.1.map(|t| t - Duration::from_secs(secs))
+    }
+    #[cfg(test)]
     pub fn on_soon(&self) -> bool {
         self.cell == Some(Cell::Soon)
     }
@@ -430,7 +441,11 @@ impl Pill {
         }
         let told = v.agents.news.is_some() && fresh(self.news.1, NEWS).is_some();
         let told = told || self.trip.say().is_some();
-        if (blind || noted || told) && fresh(self.got.1, GRAB).is_some() {
+        let grab = match &v.got {
+            Some(g) if g.download => DOWNLOAD,
+            _ => GRAB,
+        };
+        if (blind || noted || told) && fresh(self.got.1, grab).is_some() {
             self.got_due = self.got.1.take()
         } else if !(blind || noted || told)
             && let Some(t) = self.got_due.take()
@@ -444,7 +459,7 @@ impl Pill {
             self.got.1 = None
         }
         let got = v.got.as_ref().filter(|g| {
-            g.busy && self.got.1.is_some() || self.held || fresh(self.got.1, GRAB).is_some()
+            g.busy && self.got.1.is_some() || self.held || fresh(self.got.1, grab).is_some()
         });
         let m = if let Some(x) = twice {
             Mode::Twice(Box::new(x))

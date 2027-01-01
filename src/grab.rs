@@ -27,6 +27,8 @@ pub struct Got {
     /// Capture arrivée pendant qu'un outil de création visuelle était devant : Épingler passe devant.
     pub pin: bool,
     pub bytes: u64, // poids du lot, lu hors du fil de l'interface
+    /// Un téléchargement : son annonce dure un peu plus longtemps.
+    pub download: bool,
     at: Instant,
 }
 impl Got {
@@ -372,6 +374,7 @@ fn held(d: &Data, files: Vec<PathBuf>, dir: bool, act: Option<Do>) -> Got {
             .iter()
             .filter_map(|p| p.metadata().ok().map(|m| m.len()))
             .sum(),
+        download: false,
         at: Instant::now(),
         files,
     }
@@ -562,6 +565,10 @@ pub fn ours(p: &Path) {
 }
 /// Des fichiers semblent finis. Ils se proposent s'ils sont encore là, et pleins.
 fn landed(s: &S, v: Vec<PathBuf>) {
+    landed_in(s, v, dirs::download_dir().as_deref())
+}
+/// `down` : le dossier des téléchargements.
+fn landed_in(s: &S, v: Vec<PathBuf>, down: Option<&Path>) {
     let mut v: Vec<PathBuf> = v
         .into_iter()
         .filter(|p| {
@@ -593,6 +600,7 @@ fn landed(s: &S, v: Vec<PathBuf>) {
         }
         let mut g = held(d, std::mem::take(&mut v), false, None);
         g.n = n;
+        g.download = g.files.iter().any(|f| f.parent() == down);
         d.got = Some(Arc::new(g));
         true
     })
@@ -1485,6 +1493,7 @@ impl Got {
             busy: false,
             pin: false,
             bytes: 0,
+            download: false,
             at: Instant::now(),
         }
     }
@@ -1779,6 +1788,100 @@ mod tests {
         assert_eq!(s.get().got.as_ref().map(|g| g.act), Some(Do::Extract));
         gone(&s, Path::new("/d/b.zip"));
         assert!(s.get().got.is_none());
+    }
+    /// Téléchargements, avec le vrai système : ce qui finit d'être écrit passe dans la main, le reste non.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn telechargements_en_main() {
+        let d = std::env::temp_dir().join(format!("lucarne-dl-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(d.join("sous")).unwrap();
+        let at = |n: &str| d.join(n);
+        let put = |n: &str| std::fs::write(at(n), "abc").unwrap();
+        put("vieux.zip");
+        let s = Shared::demo();
+        let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let (dir, shared, count) = (d.clone(), s.clone(), calls.clone());
+        std::thread::spawn(move || {
+            follow(
+                &[(dir.clone(), 0)],
+                &|v| {
+                    count.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    landed_in(&shared, v, Some(&dir))
+                },
+                &|p| gone(&shared, &p),
+                &|_| {},
+            )
+        });
+        let rest = || std::thread::sleep(Duration::from_millis(700));
+        let held = || {
+            let g = s.get().got.clone();
+            let mut v: Vec<String> = g.iter().flat_map(|g| &g.files).map(|p| low(p)).collect();
+            v.sort();
+            v
+        };
+        rest();
+        assert!(held().is_empty(), "déjà là au démarrage");
+        // Firefox : un fichier vide au nom définitif, le contenu à côté, puis le renommage.
+        std::fs::write(at("film.mp4"), "").unwrap();
+        put("film.mp4.part");
+        rest();
+        assert!(held().is_empty(), "ni le vide ni le .part");
+        std::fs::rename(at("film.mp4.part"), at("film.mp4")).unwrap();
+        rest();
+        assert_eq!(held(), ["film.mp4"]);
+        assert!(s.get().got.as_ref().is_some_and(|g| g.download && g.held()));
+        // Chromium : .crdownload, puis renommé. Les fichiers cachés et temporaires ne comptent pas.
+        s.get().got = None;
+        put("page.pdf.crdownload");
+        put(".cache");
+        put("brouillon.tmp");
+        put("sous/dedans.txt");
+        rest();
+        assert!(held().is_empty());
+        std::fs::rename(at("page.pdf.crdownload"), at("page.pdf")).unwrap();
+        rest();
+        assert_eq!(held(), ["page.pdf"]);
+        // Un fichier d'ailleurs arrivé juste après ne fait pas oublier le téléchargement.
+        landed_in(&s, vec![at("sous/dedans.txt")], Some(&d));
+        assert_eq!(held(), ["dedans.txt", "page.pdf"]);
+        assert!(s.get().got.as_ref().is_some_and(|g| g.download));
+        // Encore ouvert en écriture : il attend d'être refermé.
+        s.get().got = None;
+        let mut open = std::fs::File::create(at("gros.iso")).unwrap();
+        std::io::Write::write_all(&mut open, b"abc").unwrap();
+        rest();
+        assert!(held().is_empty(), "encore en cours d'écriture");
+        drop(open);
+        rest();
+        assert_eq!(held(), ["gros.iso"]);
+        // Récrit, il ne s'empile pas et ne se réannonce pas.
+        let n = s.get().got.as_ref().map(|g| g.n);
+        put("gros.iso");
+        put("vieux.zip");
+        rest();
+        assert_eq!(held(), ["gros.iso"]);
+        assert_eq!(s.get().got.as_ref().map(|g| g.n), n);
+        // Une archive dépliée ici : une seule annonce pour tout.
+        s.get().got = None;
+        let before = calls.load(std::sync::atomic::Ordering::Relaxed);
+        for i in 0..40 {
+            put(&format!("photo-{i:02}.jpg"));
+        }
+        rest();
+        assert_eq!(held().len(), 40);
+        assert_eq!(calls.load(std::sync::atomic::Ordering::Relaxed), before + 1);
+        // Supprimé ou rangé ailleurs entre-temps : il quitte la main.
+        for i in 0..38 {
+            std::fs::remove_file(at(&format!("photo-{i:02}.jpg"))).unwrap();
+        }
+        std::fs::rename(at("photo-38.jpg"), at("sous/photo-38.jpg")).unwrap();
+        rest();
+        assert_eq!(held(), ["photo-39.jpg"]);
+        std::fs::remove_file(at("photo-39.jpg")).unwrap();
+        rest();
+        assert!(s.get().got.is_none());
+        let _ = std::fs::remove_dir_all(&d);
     }
     /// Le vrai dossier, le vrai système : un fichier fini se propose, une archive se déplie sans rien remplacer.
     #[cfg(target_os = "linux")]

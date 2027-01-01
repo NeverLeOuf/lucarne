@@ -5063,6 +5063,27 @@ mod essais {
         assert_eq!(b.shell.open, Open::Hub, "l'encoche s'ouvre");
         assert!(b.s.get().got.is_some(), "le fichier reste dans la main");
     }
+    /// L'annonce d'un téléchargement dure quinze secondes, celle du reste dix ; ensuite le survol rouvre l'encoche.
+    #[test]
+    fn telechargement_quinze_secondes() {
+        let mut b = Banc::au_calme();
+        b.images(30, vec![]);
+        b.s.get().toast = None;
+        b.shell.pieces.pill.hush();
+        let mut passe = |n, download, secs| {
+            let mut g = crate::grab::Got::sample(&["/tmp/a.zip"]);
+            (g.n, g.download) = (n, download);
+            b.s.get().got = Some(Arc::new(g));
+            b.images(40, vec![]);
+            assert!(b.shell.pieces.pill.shows_file() && b.shell.pieces.pill.alert());
+            b.shell.pieces.pill.age_file(secs);
+            b.images(40, vec![]);
+            b.shell.pieces.pill.shows_file()
+        };
+        assert!(passe(1, true, 12), "encore annoncé à douze secondes");
+        assert!(!passe(2, true, 16), "parti passé quinze");
+        assert!(!passe(3, false, 12), "le reste ne dure que dix secondes");
+    }
     /// Copier deux fois : un texte se propose en note, un lien descend en QR code, et le même geste le remonte.
     #[test]
     fn copier_deux_fois() {
