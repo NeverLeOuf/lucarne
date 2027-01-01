@@ -415,29 +415,30 @@ pub(super) fn draw(ui: &mut Ui, b: Rect, cx: &mut Cx) {
         pos2(b.left(), y),
         vec2(if light.is_some() { half } else { b.width() }, LINE),
     );
+    // Même cascade que les tuiles : le son, puis la luminosité, arrivent juste après.
+    let (r, _) = cx.rise(ui, base, r, 6);
     volume_row(ui, r.with_max_x(r.right() - 32.0), cx);
     if further(ui, r, "son", &t) {
         cx.go(Open::Sound)
     }
-    if let Some(l) = light
-        && let Some(v) = slider(
+    if let Some(l) = light {
+        let (q, _) = cx.rise(
             ui,
+            base,
             Rect::from_min_size(pos2(b.left() + half + 8.0, y), vec2(half, LINE)),
-            l,
-            ic::SUN,
-            &t,
-            "lum",
-        )
-    {
-        cx.s.get().status.brightness = Some(v);
-        cx.s.act(Action::Brightness(v))
+            7,
+        );
+        if let Some(v) = slider(ui, q, l, ic::SUN, &t, "lum") {
+            cx.s.get().status.brightness = Some(v);
+            cx.s.act(Action::Brightness(v))
+        }
     }
     y += LINE + 16.0;
     let (q, _) = cx.rise(
         ui,
         base,
         Rect::from_min_size(pos2(b.left(), y), vec2(b.width(), LINE)),
-        6,
+        7 + light.is_some() as usize,
     );
     let (g, say, bad) = health(cx);
     if line_state(ui, q, "état du PC", g, &say, bad, &t) {
@@ -450,7 +451,7 @@ pub(super) fn draw(ui: &mut Ui, b: Rect, cx: &mut Cx) {
             ui,
             base,
             Rect::from_min_size(pos2(b.left(), y), vec2(b.width(), LINE)),
-            7,
+            8 + light.is_some() as usize,
         );
         let near =
             cx.v.share

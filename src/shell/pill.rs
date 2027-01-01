@@ -81,6 +81,14 @@ impl Cell {
         }
     }
 }
+/// La bulle du volume : la longueur de la jauge, puis le chiffre écrit à côté.
+fn levels(ctx: &Context, light: bool, v: f32, mute: bool) -> (f32, f32) {
+    let to = if mute { 0.0 } else { v };
+    let bar = glide(ctx, Id::unique(("osd", light)), to, 0.1);
+    // Son coupé, le chiffre dit toujours le niveau qu'on retrouvera.
+    let number = glide(ctx, Id::unique(("osd chiffre", light)), v, 0.1);
+    (bar, number)
+}
 /// Un contenu sort, puis l'autre entre : jamais deux textes l'un sur l'autre.
 const SWAP: f32 = 0.30;
 const OUT: f32 = 0.09;
@@ -101,7 +109,8 @@ pub(super) struct Around {
 pub(super) struct Pill {
     mode: Mode,
     prev: Option<Mode>,
-    mix: f32,
+    mix: Spring,
+    left: f32, // ce que le contenu qui part avait déjà perdu quand il s'est mis à partir
     notif_seq: u64,
     notif_at: Option<Instant>,
     notif_due: Option<Instant>, // arrivée pendant qu'on ne pouvait pas la voir : elle attend son tour, depuis quand
@@ -140,7 +149,8 @@ impl Default for Pill {
         Self {
             mode: Mode::Time,
             prev: None,
-            mix: 1.0,
+            mix: Spring::new(100.0),
+            left: 0.0,
             notif_seq: 0,
             notif_at: None,
             notif_due: None,
@@ -490,16 +500,10 @@ impl Pill {
             Mode::Time
         };
         if m != self.mode {
-            self.prev = Some(std::mem::replace(&mut self.mode, m));
-            self.mix = 0.0;
+            self.turn(m)
         }
         let dt = ctx.input(|i| i.stable_dt).min(0.05);
-        if self.mix < 1.0 {
-            self.mix = if pace().kind == Motion::Off {
-                1.0
-            } else {
-                (self.mix + dt * pace().speed / SWAP).min(1.0)
-            };
+        if !self.mix.rest(dt, 4.7 / SWAP, 1.0, 5.0, 100.0) {
             ctx.request_repaint()
         } else {
             self.prev = None
@@ -531,6 +535,34 @@ impl Pill {
         if self.mode == Mode::Time && seen && self.seen.say(v).is_some_and(|s| s.beats()) {
             agents::beat_next(ctx)
         }
+    }
+    /// Opacité et décalage vertical : du contenu qui part, puis de celui qui arrive.
+    fn looks(&self) -> [(f32, f32); 2] {
+        const FAR: f32 = 8.0;
+        let k = (self.mix.x / 100.0).clamp(0.0, 1.0);
+        let out = (k * SWAP / OUT).min(1.0);
+        let e = ease((k * SWAP - OUT) / (SWAP - OUT));
+        // Il repart de la hauteur où il était, et finit toujours au même endroit.
+        let gone = (out - self.left) / (1.0 - self.left).max(0.001);
+        let up = FAR * (self.left - (1.0 + self.left) * gone);
+        [(1.0 - out, up), (e, FAR * (1.0 - e))]
+    }
+    /// Change de contenu.
+    fn turn(&mut self, m: Mode) {
+        let k = (self.mix.x / 100.0).clamp(0.0, 1.0);
+        // Rien n'est encore entré : l'ancien finit de partir, seul celui qu'on attend change.
+        if !self.mix.done() && k * SWAP <= OUT {
+            self.mode = m;
+            return;
+        }
+        // Le contenu qui arrive devient celui qui part, à l'opacité qu'il avait déjà.
+        self.prev = Some(std::mem::replace(&mut self.mode, m));
+        // Au repos `k` vaut 1 : il est entier, et s'efface depuis là.
+        let shown = ease((k * SWAP - OUT) / (SWAP - OUT));
+        self.left = 1.0 - shown;
+        self.mix.x = (self.left * OUT / SWAP).clamp(0.0, 1.0) * 100.0;
+        self.mix.v = 0.0;
+        self.mix.to = 100.0;
     }
     pub fn note(&mut self, g: &'static str, s: String) {
         self.flash = Some((Instant::now(), g, s))
@@ -646,24 +678,13 @@ impl Island for Pill {
                 .then(|| resp.interact_pointer_pos())
                 .flatten()
         });
-        let k = self.mix;
-        let (out, e) = (
-            (k * SWAP / OUT).min(1.0),
-            ease((k * SWAP - OUT) / (SWAP - OUT)),
-        );
-        let far = 8.0;
+        let [(gone, up), (e, down)] = self.looks();
         let base = ui.opacity();
         if let Some(m) = self.prev.clone()
-            && out < 1.0
+            && gone > 0.0
         {
-            ui.set_opacity(base * (1.0 - out));
-            self.show(
-                ui,
-                band.translate(vec2(0.0, -far * out)),
-                (hit, ptr),
-                &m,
-                cx,
-            );
+            ui.set_opacity(base * gone);
+            self.show(ui, band.translate(vec2(0.0, up)), (hit, ptr), &m, cx);
         }
         ui.set_opacity(base * e);
         self.got_pin = None;
@@ -671,7 +692,7 @@ impl Island for Pill {
         self.act_hit = None;
         self.show(
             ui,
-            band.translate(vec2(0.0, far * (1.0 - e))),
+            band.translate(vec2(0.0, down)),
             (hit, ptr),
             &self.mode.clone(),
             cx,
@@ -1250,12 +1271,7 @@ impl Pill {
                 ico(if light { ic::SUN } else { vol_icon(v, mute) }, t.accent);
                 let bar = Rect::from_min_max(pos2(tx, y - 3.0), pos2(r.right() - 46.0, y + 3.0));
                 rr(&p, bar, FULL, t.raised);
-                let v2 = glide(
-                    ui.ctx(),
-                    Id::unique(("osd", light)),
-                    if mute { 0.0 } else { v },
-                    0.1,
-                );
+                let (v2, shown) = levels(ui.ctx(), light, v, mute);
                 rr(
                     &p,
                     bar.with_max_x(lerp(bar.left()..=bar.right(), v2.min(1.0))),
@@ -1266,7 +1282,7 @@ impl Pill {
                     &p,
                     pos2(r.right() - 16.0, y),
                     Align2::RIGHT_CENTER,
-                    format!("{:.0}", v * 100.0),
+                    format!("{:.0}", shown * 100.0),
                     semi(12.0),
                     t.text,
                 );
@@ -2141,5 +2157,98 @@ mod serre {
             wide.iter().map(|c| c.1).sum::<f32>() <= WIDE,
             "« Rejoindre » tient dans l'encoche"
         );
+    }
+}
+
+#[cfg(test)]
+mod passage {
+    use super::*;
+
+    fn run(p: &mut Pill, secs: f32) {
+        for _ in 0..(secs * 360.0).round() as usize {
+            p.mix.rest(1.0 / 360.0, 4.7 / SWAP, 1.0, 5.0, 100.0);
+        }
+    }
+    /// Opacité à laquelle un contenu est dessiné.
+    fn seen(p: &Pill, m: &Mode) -> f32 {
+        let [(gone, _), (e, _)] = p.looks();
+        if p.mode == *m {
+            e
+        } else if p.prev.as_ref() == Some(m) {
+            gone
+        } else {
+            0.0
+        }
+    }
+    #[test]
+    fn au_repos_lancien_contenu_sefface_sans_disparaitre_dun_coup() {
+        let mut p = Pill::default();
+        p.turn(Mode::Volume);
+        let left = seen(&p, &Mode::Time);
+        assert!(left > 0.99, "ancien contenu à {left}");
+    }
+    #[test]
+    fn interrompu_pendant_la_sortie_rien_ne_saute() {
+        let mut p = Pill::default();
+        p.turn(Mode::Volume);
+        run(&mut p, 0.03);
+        let before = seen(&p, &Mode::Time);
+        p.turn(Mode::Light);
+        let after = seen(&p, &Mode::Time);
+        assert!((before - after).abs() < 0.01, "{before} puis {after}");
+    }
+    /// Décalage vertical d'un contenu.
+    fn at(p: &Pill, m: &Mode) -> f32 {
+        let [(_, up), (_, down)] = p.looks();
+        if p.mode == *m { down } else { up }
+    }
+    #[test]
+    fn interrompu_pendant_lentree_rien_ne_change_de_place() {
+        let mut p = Pill::default();
+        p.turn(Mode::Volume);
+        run(&mut p, 0.1);
+        let before = at(&p, &Mode::Volume);
+        p.turn(Mode::Light);
+        let after = at(&p, &Mode::Volume);
+        assert!((before - after).abs() < 0.5, "{before} px puis {after} px");
+    }
+    #[test]
+    fn son_coupe_la_jauge_se_vide_et_le_chiffre_reste() {
+        let ctx = Context::default();
+        let mut time = 0.0;
+        let mut draw = |mute: bool| {
+            time += 1.0 / 60.0;
+            let mut got = (0.0, 0.0);
+            let input = RawInput {
+                time: Some(time),
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| got = levels(ui.ctx(), false, 0.6, mute));
+            out.textures_delta.clear();
+            got
+        };
+        draw(false);
+        for _ in 0..60 {
+            let (_, number) = draw(true);
+            assert!((number - 0.6).abs() < 0.005, "son coupé : {number}");
+        }
+        assert_eq!(draw(true).0, 0.0);
+        for _ in 0..60 {
+            let (_, number) = draw(false);
+            assert!((number - 0.6).abs() < 0.005, "son rétabli : {number}");
+        }
+        assert!((draw(false).0 - 0.6).abs() < 0.005);
+    }
+    #[test]
+    fn le_passage_cesse_de_redessiner_en_trois_dixiemes() {
+        let mut p = Pill::default();
+        p.turn(Mode::Volume);
+        let mut n = 0;
+        while !p.mix.done() && n < 1000 {
+            run(&mut p, 1.0 / 360.0);
+            n += 1;
+        }
+        println!("images à 360 Hz : {n}");
+        assert!(n <= 111, "{n} images");
     }
 }
