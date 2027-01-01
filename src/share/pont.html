@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#0a0a0a">
+<title>Lucarne</title>
+<style>
+@font-face{font-family:Inter;src:url("{{BASE}}/inter.ttf") format("truetype");font-weight:100 900;font-display:swap}
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:#0a0a0a;color:#fafafa;font:16px/1.5 Inter,system-ui,sans-serif;font-variant-numeric:tabular-nums;
+padding:max(24px,env(safe-area-inset-top)) 16px max(32px,env(safe-area-inset-bottom));max-width:480px;margin:0 auto}
+header{padding:0 8px 24px}
+h1{font-size:24px;font-weight:700;letter-spacing:-.02em;overflow-wrap:anywhere}
+header p,.hint,small{color:#a3a3a3;font-size:14px}
+section{background:#171717;border-radius:16px;padding:16px;margin-bottom:16px}
+h2{font-size:14px;font-weight:600;color:#a3a3a3;padding-bottom:8px}
+img{display:block;width:100%;max-height:320px;object-fit:contain;border-radius:12px;background:#0a0a0a;margin:8px 0}
+.row{display:flex;align-items:center;gap:12px;min-height:56px}
+.what{flex:1;min-width:0}
+.what b{display:block;font-weight:600;font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.btn{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:8px 16px;border:0;border-radius:12px;
+background:#262626;color:#fafafa;font:600 15px Inter,system-ui,sans-serif;text-decoration:none;text-align:center;cursor:pointer}
+.main{background:#fafafa;color:#0a0a0a}
+.wide{display:flex;width:100%;min-height:56px;margin-top:8px;font-size:17px}
+.btn:active{opacity:.7}
+input[type=file]{position:absolute;width:1px;height:1px;opacity:0}
+input:focus-visible+label{outline:2px solid #fafafa;outline-offset:2px}
+.hint{padding-top:8px;text-align:center}
+.bar{height:4px;border-radius:2px;background:#262626;overflow:hidden;margin-top:4px}
+.bar i{display:block;height:100%;width:0;background:#fafafa;transition:width .2s}
+#say{padding-top:12px;font-weight:600;text-align:center}
+#say.bad{color:#ff6166}
+[hidden]{display:none!important}
+@media (prefers-reduced-motion:reduce){.bar i{transition:none}}
+</style>
+</head>
+<body>
+<header>
+<h1>{{PC}}</h1>
+<p>Échange direct sur ton Wi-Fi. Rien à installer.</p>
+</header>
+<main>
+{{FILES}}
+<section>
+<input id="pick" type="file" multiple>
+<label for="pick" id="go" class="btn main wide">Envoyer {{FROM}}</label>
+<div id="list"></div>
+<p id="say" role="status" aria-live="polite" hidden></p>
+<button id="again" class="btn wide" hidden>Réessayer</button>
+</section>
+</main>
+<script>
+"use strict";
+const BASE="{{BASE}}",FREE={{FREE}};
+const pick=document.getElementById("pick"),go=document.getElementById("go"),list=document.getElementById("list"),
+say=document.getElementById("say"),again=document.getElementById("again");
+let left=[],busy=false;
+function tell(text,bad){say.textContent=text;say.className=bad?"bad":"";say.hidden=false}
+function size(n){const u=["o","Ko","Mo","Go","To"];let i=0;while(n>=1000&&i<4){n/=1000;i++}
+return (i&&n<10?n.toFixed(1).replace(".",","):Math.round(n))+" "+u[i]}
+function row(f){const d=document.createElement("div");d.className="row";
+const w=document.createElement("div");w.className="what";
+const b=document.createElement("b"),s=document.createElement("small"),bar=document.createElement("div"),i=document.createElement("i");
+b.textContent=f.name;s.textContent=size(f.size);bar.className="bar";bar.append(i);w.append(b,s,bar);d.append(w);list.append(d);
+return {bar:i,note:s}}
+function post(f,q,seen){return new Promise((ok,ko)=>{const x=new XMLHttpRequest();
+x.open("POST",BASE+"/envoi?"+q);
+x.upload.onprogress=e=>{if(e.lengthComputable)seen(e.loaded/e.total)};
+x.onload=()=>x.status===200?ok():ko(x.status);
+x.onerror=x.onabort=x.ontimeout=()=>ko(0);
+x.send(f)})}
+async function send(files){
+if(!files.length||busy)return;
+const total=files.reduce((n,f)=>n+f.size,0);
+again.hidden=true;list.textContent="";
+if(files.length>500){tell("500 fichiers à la fois au plus. Envoie-les en plusieurs fois.",true);return}
+if(total>FREE){tell("Pas assez de place sur le PC pour "+size(total)+".",true);return}
+busy=true;go.hidden=true;
+const lot=Math.random().toString(36).slice(2,12)+Date.now().toString(36);
+const rows=files.map(row);
+let i=0;
+try{
+for(;i<files.length;i++){
+tell("Envoi "+(i+1)+" sur "+files.length+"… Garde cette page ouverte.");
+const f=files[i],r=rows[i];
+await post(f,"lot="+lot+"&n="+files.length+"&total="+total+"&nom="+encodeURIComponent(f.name),
+k=>{r.bar.style.width=(k*100)+"%"});
+r.bar.style.width="100%";r.note.textContent=size(f.size)+" · arrivé"}
+left=[];
+tell(files.length>1?files.length+" fichiers arrivés sur le PC":"Arrivé sur le PC")
+}catch(code){
+left=files.slice(i);
+tell(code===413?"Pas assez de place sur le PC."
+:code===409?"L'envoi a été arrêté depuis le PC."
+:"L'envoi a été coupé. Si le PC a fermé « Téléphone », rouvre-le et scanne le nouveau code.",true);
+again.hidden=false}
+busy=false;go.hidden=false}
+pick.addEventListener("change",()=>{const f=[...pick.files];pick.value="";send(f)});
+again.addEventListener("click",()=>send(left));
+</script>
+</body>
+</html>

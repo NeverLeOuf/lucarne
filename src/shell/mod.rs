@@ -573,7 +573,7 @@ impl Shell {
             | Open::Card
             | Open::Beam
             | Open::Link => true,
-            Open::Phone => self.pieces.phone.auto,
+            Open::Phone => self.pieces.phone.auto || self.pieces.phone.moving,
             _ => false,
         };
         !free || self.by_key
@@ -661,6 +661,10 @@ impl Shell {
             }
         }
         self.open = o;
+        // Le code à viser disparaît : le pont ferme avec lui.
+        if o != Open::Phone {
+            (self.pieces.phone.bridge, self.pieces.phone.moving) = (None, false)
+        }
         // La palette rend le clavier à la fenêtre d'où l'on vient. Échap s'arrête là ; Entrée colle ensuite.
         if left_search {
             let id = self.v.front.clone();
@@ -1253,6 +1257,35 @@ impl Shell {
         }
     }
 
+    /// Le pont par QR code vit exactement le temps du code à l'écran, dans un panneau ouvert à la main.
+    fn bridge_tick(&mut self) {
+        let shown = !self.pieces.phone.apps || !self.v.share.peers.is_empty();
+        let wanted = self.open == Open::Phone
+            && !self.pieces.phone.auto
+            && shown
+            && self.v.cfg.share
+            && !self.v.locked;
+        let phone = &mut self.pieces.phone;
+        if !wanted {
+            phone.bridge = None
+        } else {
+            let files = phone.picked(&self.v);
+            match &phone.bridge {
+                Some(b) => b.offer(files),
+                None => phone.bridge = Some(crate::share::Pont::open(&self.s, files)),
+            }
+        }
+        let moving = phone
+            .bridge
+            .as_ref()
+            .is_some_and(|b| b.asking() || self.v.share.jobs.iter().any(|j| j.stage.live()));
+        if moving != phone.moving {
+            phone.moving = moving;
+            // Le clavier est rendu puis repris : ce n'est pas un départ.
+            self.focus_seen = false
+        }
+    }
+
     /// Le téléphone envoie quelque chose : l'encoche descend le dire, dès que rien d'autre n'est ouvert.
     fn phone_calls(&mut self) {
         let x = &self.v.share;
@@ -1393,6 +1426,7 @@ impl Shell {
         self.high = screen.height() - floor;
         self.headset_tick(&ctx);
         self.beam_tick(&ctx);
+        self.bridge_tick();
         let full = self.fullscreen_here();
         let around = pill::Around {
             busy: self.open != Open::None,
@@ -4570,6 +4604,49 @@ mod essais {
             b.shell.pieces.phone.picked(&b.shell.v),
             [std::path::PathBuf::from("/x/ancien.pdf")]
         );
+    }
+    /// « Dans ta main » depuis l'explorateur, puis « Téléphone » : les fichiers sont déjà prêts à partir.
+    #[test]
+    fn le_depot_part_avec_le_telephone() {
+        let mut b = Banc::new();
+        b.s.get().cfg.welcomed = true;
+        let v: Vec<std::path::PathBuf> = vec!["/x/a.jpg".into(), "/x/b.pdf".into()];
+        b.s.get().store.stash = vec!["/x/ancien.pdf".into()];
+        b.s.get().shelf = Arc::new(crate::shelf::Shelf {
+            files: v.clone(),
+            ..Default::default()
+        });
+        b.images(60, vec![]);
+        b.shell.set_open(Open::Phone);
+        b.images(5, vec![]);
+        assert_eq!(b.shell.pieces.phone.picked(&b.shell.v), v);
+    }
+    /// Le pont n'existe que code à l'écran, et le mot de passe du pare-feu ne le ferme pas.
+    #[test]
+    fn le_pont_suit_le_code() {
+        let mut b = Banc::new();
+        b.s.get().cfg.welcomed = true;
+        b.s.get().cfg.share = true;
+        b.s.get().windows = vec![Default::default()];
+        b.images(60, vec![]);
+        assert!(b.shell.pieces.phone.bridge.is_none());
+        b.shell.set_open(Open::Phone);
+        b.images(5, vec![]);
+        let bridge = b.shell.pieces.phone.bridge.as_ref();
+        bridge.expect("un code").pretend_asking(true);
+        b.images(3, vec![]);
+        // La fenêtre du mot de passe prend la main : le panneau reste.
+        b.s.get().windows[0].active = true;
+        b.images(3, vec![]);
+        assert_eq!(b.shell.open, Open::Phone);
+        let bridge = b.shell.pieces.phone.bridge.as_ref();
+        bridge.expect("le même code").pretend_asking(false);
+        b.images(3, vec![]);
+        // Partir vers une autre fenêtre ferme le panneau, et le pont avec.
+        b.s.get().windows[0].id = "autre".into();
+        b.images(3, vec![]);
+        assert_eq!(b.shell.open, Open::None);
+        assert!(b.shell.pieces.phone.bridge.is_none());
     }
     /// Un lien `otpauth://` copié : l'encoche le propose, un clic suffit.
     #[test]

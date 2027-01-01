@@ -207,15 +207,16 @@ pub fn send(id: &str, paths: &[PathBuf]) -> Result<(), String> {
 fn opened() -> PathBuf {
     data_dir().join("pare-feu")
 }
+fn active(service: &str) -> bool {
+    std::process::Command::new("systemctl")
+        .args(["is-active", "--quiet", service])
+        .stderr(std::process::Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success())
+}
 /// Un pare-feu actif, et de quoi y ouvrir le partage aux adresses privées seulement.
 pub fn shut(port: u16) -> Option<String> {
-    let how = commands(port, |s| {
-        std::process::Command::new("systemctl")
-            .args(["is-active", "--quiet", s])
-            .stderr(std::process::Stdio::null())
-            .status()
-            .is_ok_and(|s| s.success())
-    })?;
+    let how = commands(port, active)?;
     (std::fs::read_to_string(opened()).ok().as_ref() != Some(&how)).then_some(how)
 }
 fn commands(port: u16, active: impl Fn(&str) -> bool) -> Option<String> {
@@ -238,14 +239,58 @@ fn commands(port: u16, active: impl Fn(&str) -> bool) -> Option<String> {
         each(&|n, p, d| format!("firewall-cmd --permanent --add-rich-rule='rule family=ipv4 source address={n} port port={d} protocol={p} accept'")) + " && firewall-cmd --reload"
     })
 }
+/// Les ports du pont par QR code quand un pare-feu veille : une seule autorisation vaut pour toutes les fois.
+const BRIDGE: (u16, u16) = (53320, 53339);
+/// La plage où ouvrir le pont, si un pare-feu est actif.
+pub fn fenced() -> Option<(u16, u16)> {
+    bridge_commands(active).map(|_| BRIDGE)
+}
+/// Un pare-feu garde le pont fermé : ce qui l'ouvrirait.
+pub fn bridge_shut() -> Option<String> {
+    let how = bridge_commands(active)?;
+    let done = std::fs::read_to_string(bridged()).is_ok_and(|s| s == how)
+        || std::fs::read_to_string("/etc/ufw/user.rules").is_ok_and(|r| allowed(&r));
+    (!done).then_some(how)
+}
+/// La règle est déjà là, posée à la main : rien à demander.
+fn allowed(rules: &str) -> bool {
+    let (a, b) = BRIDGE;
+    rules
+        .lines()
+        .any(|l| l.starts_with(&format!("### tuple ### allow tcp {a}:{b} ")))
+}
+fn bridge_commands(active: impl Fn(&str) -> bool) -> Option<String> {
+    let (a, b) = BRIDGE;
+    let nets = ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"];
+    if active("ufw") {
+        let v = nets
+            .map(|n| format!("ufw allow proto tcp from {n} to any port {a}:{b} comment Lucarne"));
+        return Some(v.join(" && "));
+    }
+    active("firewalld").then(|| {
+        let v = nets.map(|n| {
+            format!("firewall-cmd --permanent --add-rich-rule='rule family=ipv4 source address={n} port port={a}-{b} protocol=tcp accept'")
+        });
+        v.join(" && ") + " && firewall-cmd --reload"
+    })
+}
+fn bridged() -> PathBuf {
+    data_dir().join("pare-feu-qr")
+}
+pub fn unlock_bridge(how: &str) -> Result<(), String> {
+    allow(how, bridged())
+}
 pub fn unlock(how: &str) -> Result<(), String> {
+    allow(how, opened())
+}
+fn allow(how: &str, mark: PathBuf) -> Result<(), String> {
     let o = std::process::Command::new("pkexec")
         .args(["sh", "-c", how])
         .output()
         .map_err(|_| "Ce bureau ne sait pas demander le mot de passe")?;
     if o.status.success() {
         let _ = std::fs::create_dir_all(data_dir());
-        let _ = std::fs::write(opened(), how);
+        let _ = std::fs::write(mark, how);
         return Ok(());
     }
     if let Some(126 | 127) = o.status.code() {
@@ -262,6 +307,19 @@ pub fn unlock(how: &str) -> Result<(), String> {
 mod tests {
     use super::*;
     use crate::share::Stage;
+    #[test]
+    fn pont_par_qr() {
+        let c = bridge_commands(|s| s == "ufw").unwrap();
+        assert_eq!(c.matches("ufw allow proto tcp").count(), 3);
+        assert!(c.contains("192.168.0.0/16 to any port 53320:53339"));
+        assert!(bridge_commands(|_| false).is_none());
+        assert!(allowed(
+            "### tuple ### allow tcp 53320:53339 0.0.0.0/0 any 192.168.0.0/16 in"
+        ));
+        assert!(!allowed(
+            "### tuple ### allow tcp 53317 0.0.0.0/0 any 192.168.0.0/16 in"
+        ));
+    }
     #[test]
     fn pare_feu() {
         let c = commands(53318, |s| s == "ufw").unwrap();

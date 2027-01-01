@@ -531,9 +531,11 @@ impl Shelf {
             if pin {
                 names.push("Épingler");
             }
-            if cx.v.share.handset.is_some() {
-                names.push("Envoyer à l'iPhone");
-            }
+            names.push(if cx.v.share.handset.is_some() {
+                "Envoyer à l'iPhone"
+            } else {
+                "Téléphone"
+            });
             let open = if cx
                 .v
                 .got
@@ -581,14 +583,12 @@ impl Shelf {
                             crate::share::send(cx.s, &h.id, x.files.clone());
                             cx.go(Open::Phone);
                         } else {
-                            cx.s.toast(format!(
-                                "{} est absent. Même Wi-Fi, et Lucarne ouvert sur le téléphone.",
-                                h.name
-                            ));
-                            cx.go(Open::Phone);
+                            cx.s.toast(format!("{} est absent : vise le code.", h.name));
+                            cx.s.order(Cmd::Send(x.files.clone()));
                         }
                     }
                 }
+                Some("Téléphone") => cx.s.order(Cmd::Send(x.files.clone())),
                 Some("Ouvrir") | Some("Ouvrir le dossier") => cx.s.act(Action::Open(f.clone())),
                 Some("Montrer") => cx.s.act(Action::Reveal(f.clone())),
                 _ => {}

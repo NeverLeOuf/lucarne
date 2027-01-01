@@ -13,3 +13,12 @@ pub fn shut(_: u16) -> Option<String> {
 pub fn unlock(_: &str) -> Result<(), String> {
     Ok(())
 }
+pub fn fenced() -> Option<(u16, u16)> {
+    None
+}
+pub fn bridge_shut() -> Option<String> {
+    None
+}
+pub fn unlock_bridge(_: &str) -> Result<(), String> {
+    Ok(())
+}
