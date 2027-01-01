@@ -2,7 +2,7 @@
 use egui::{Context, FontData, FontDefinitions, FontFamily, epaint::text::VariationCoords};
 use std::sync::Arc;
 
-static INTER: &[u8] = include_bytes!("../assets/InterVariable.ttf");
+pub(crate) static INTER: &[u8] = include_bytes!("../assets/InterVariable.ttf");
 
 // ---------- composer ----------
 /// Les graisses de l'interface : texte, demi-gras, titre ; et la taille optique d'Inter pour chacune.

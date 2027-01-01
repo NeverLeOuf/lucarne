@@ -2662,7 +2662,7 @@ fn commands() -> Vec<(&'static str, &'static str, &'static str, Do)> {
         ),
         (
             "Téléphone",
-            "partage envoyer recevoir fichier photo iphone android airdrop localsend kde connect",
+            "partage envoyer recevoir fichier photo iphone android airdrop localsend kde connect qr code",
             ic::DEVICE_MOBILE,
             Do::Go(Open::Phone),
         ),

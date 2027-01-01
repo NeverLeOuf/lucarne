@@ -210,6 +210,9 @@ Pour les versions publiées, ce sont deux secrets du dépôt GitHub, aux mêmes 
 
 ## Téléphone
 
+- **Sans rien installer** : ouvre « Téléphone » et vise le code avec l'appareil photo, sur le même Wi-Fi. La page qui s'ouvre envoie des photos et des fichiers vers ce PC : ils arrivent dans
+  Téléchargements, puis dans ta main. Dans l'autre sens, ce que tu as dans la main s'y télécharge. « Envoyer à l'iPhone » ouvre le même code quand LocalSend n'est pas là.
+  Le code ne vit que le temps du panneau : fermé, ou cinq minutes sans visite, plus rien n'écoute. Un pare-feu actif demande une autorisation, une seule fois (« Autoriser »).
 - **Fichiers, photos, liens**, sur le même Wi-Fi, sans câble ni compte : installe [LocalSend](https://localsend.org) sur le téléphone. Sous Linux, KDE Connect marche aussi.
   Rien n'est écrit sans « Recevoir ».
 - **Écran de l'iPhone** (Linux) : si [UxPlay](https://github.com/FDH2/UxPlay) est installé, un bouton apparaît dans les Contrôles. Sur l'iPhone : Centre de contrôle, « Recopie de
@@ -252,6 +255,7 @@ L'encoche garde ce qui se passe maintenant et ses trois onglets.
 
 ## Vie privée
 
+- Le code à viser de « Téléphone » ouvre une page sur ton réseau local seulement, protégée par un jeton présent dans le code. Elle n'appelle aucun site et s'éteint avec le panneau.
 - Sous Linux, aucune connexion par défaut. Sous Windows, une demande par jour à GitHub pour les mises à jour (réglable). Météo (Open-Meteo), paroles (Better Lyrics, sinon LRCLIB), monnaies (Frankfurter)
   et agendas ne se connectent que si tu t'en sers.
 - Les images reçues ou déposées sont lues sur place pour y chercher un QR code 2FA. Rien ne quitte le PC.
@@ -278,6 +282,11 @@ Free code signing provided by [SignPath.io](https://about.signpath.io), certific
 **Ton antivirus bloque Lucarne ?** Vérifie d'abord le fichier comme ci-dessus, puis envoie-le à [Microsoft](https://www.microsoft.com/wdsi/filesubmission) (« Software developer », « Incorrectly detected ») ; ouvre aussi une [demande ici](https://github.com/NeverLeOuf/lucarne/issues) avec le nom donné par l'antivirus.
 
 ## Limites connues
+
+**0.44.0** (transfert par code à viser) : **pas encore installée ni publiée.** La page est en HTTP, sans chiffrement : le temps d'un échange, quelqu'un qui écoute le même réseau peut lire les
+fichiers et le jeton. Réserve-la à ton réseau, pas à un Wi-Fi public. Avec un pare-feu actif (UFW ou firewalld), le code utilise un port entre 53320 et 53339 et « Autoriser » ajoute la règle,
+pour les adresses privées seulement ; elle reste ensuite. Si le PC change d'adresse pendant que le code est affiché, ferme et rouvre « Téléphone ». Fermer le panneau coupe la page ; il reste
+ouvert tant qu'un envoi est en route. Essayé depuis ce PC seulement : jamais avec l'appareil photo ni le Safari d'un vrai iPhone, ni sous Windows (compilé, pas exécuté).
 
 **0.40.0** (quatre réglages en moins) : publiée. « Une barre sur chaque écran », « Le son suit le casque Bluetooth », « Verre dépoli » et
 « Taille de l'interface » quittent les réglages et Alt+Espace : ces comportements sont déduits du système. Une ancienne configuration se charge sans

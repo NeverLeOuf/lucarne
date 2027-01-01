@@ -536,25 +536,13 @@ impl Host {
             let _ = f.set_modified(d.into());
         }
         drop(f);
-        let to = free(&to)?;
-        crate::grab::ours(&to);
-        if let Err(e) = std::fs::rename(&part.0, &to) {
-            let _ = std::fs::remove_file(&to);
-            return Err(e);
-        }
-        // Windows prévient avant d'ouvrir un programme venu d'ailleurs, si on le lui dit.
-        #[cfg(windows)]
-        {
-            let mut z = to.clone().into_os_string();
-            z.push(":Zone.Identifier");
-            let _ = std::fs::write(z, "[ZoneTransfer]\r\nZoneId=3\r\n");
-        }
+        let to = settle(&part.0, &to)?;
         count.mine = 0;
         Ok(to)
     }
 }
 /// Un fichier en cours d'écriture, effacé s'il n'aboutit pas.
-struct Part(PathBuf);
+pub(super) struct Part(pub(super) PathBuf);
 impl Drop for Part {
     fn drop(&mut self) {
         let _ = std::fs::remove_file(&self.0);
@@ -585,7 +573,7 @@ impl Drop for Count {
 
 // ---------- être là ----------
 /// Les adresses de ce PC, avec la taille de leur réseau.
-fn nets() -> Vec<(Ipv4Addr, u8)> {
+pub(super) fn nets() -> Vec<(Ipv4Addr, u8)> {
     let mut v: Vec<(Ipv4Addr, u8)> = sysinfo::Networks::new_with_refreshed_list()
         .iter()
         .flat_map(|n| n.iter())
@@ -600,7 +588,7 @@ fn nets() -> Vec<(Ipv4Addr, u8)> {
     v
 }
 /// Le réseau de la maison, pas Internet : une adresse privée, ou voisine d'une des nôtres.
-fn near(ip: IpAddr, nets: &[(Ipv4Addr, u8)]) -> bool {
+pub(super) fn near(ip: IpAddr, nets: &[(Ipv4Addr, u8)]) -> bool {
     let IpAddr::V4(a) = ip else { return false };
     let same = |(b, n): &(Ipv4Addr, u8)| {
         *n > 0 && (a.to_bits() ^ b.to_bits()).leading_zeros() >= *n as u32
@@ -838,7 +826,7 @@ fn listen(h: &Host, k: UdpSocket) {
 
 // ---------- envoyer ----------
 /// Les fichiers à envoyer, dossiers dépliés : chemin, nom chez l'autre, taille.
-fn list(paths: &[PathBuf]) -> Vec<(PathBuf, String, u64)> {
+pub(super) fn list(paths: &[PathBuf]) -> Vec<(PathBuf, String, u64)> {
     let mut v = vec![];
     let mut todo: Vec<(PathBuf, String)> = paths
         .iter()
@@ -884,7 +872,7 @@ fn list(paths: &[PathBuf]) -> Vec<(PathBuf, String, u64)> {
     }
     v
 }
-fn mime(name: &str) -> &'static str {
+pub(super) fn mime(name: &str) -> &'static str {
     match name
         .rsplit('.')
         .next()

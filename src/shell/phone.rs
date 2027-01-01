@@ -6,6 +6,9 @@ const HEAD: f32 = 48.0;
 const ROW: f32 = 48.0;
 const PHOTO: f32 = 152.0; // la photo qui vient d'arriver, et l'espace sous elle
 const TITLE: f32 = 32.0;
+const QR: f32 = 160.0;
+const CARD: f32 = QR + 24.0; // le code à viser, et sa marge
+const LINK: f32 = 32.0; // le passage vers les applications, et retour
 /// Ouvert tout seul, il s'en va de même, un moment après la fin.
 const STAY: f64 = 8.0;
 
@@ -18,6 +21,12 @@ pub(super) struct Phone {
     skip: Vec<std::path::PathBuf>,  // fichiers de la réserve à ne pas envoyer
     given: Vec<std::path::PathBuf>, // choisis dans Fichiers : ils passent avant la réserve
     app_tab: usize,                 // 0 = LocalSend, 1 = KDE Connect
+    /// Le pont du QR code : il ne vit qu'avec le panneau.
+    pub bridge: Option<share::Pont>,
+    /// Un échange par ce pont est en route, ou le mot de passe est demandé : cliquer ailleurs ne le coupe pas.
+    pub moving: bool,
+    bare: bool,     // « Montrer quand même »
+    pub apps: bool, // le guide des applications, à la place du code
     qr_local: Option<crate::qr::Qr>,
     qr_kde: Option<crate::qr::Qr>,
 }
@@ -30,6 +39,10 @@ impl Default for Phone {
             skip: vec![],
             given: vec![],
             app_tab: 0,
+            bridge: None,
+            moving: false,
+            bare: false,
+            apps: false,
             qr_local: crate::qr::encode("https://localsend.org/download"),
             qr_kde: crate::qr::encode("https://kdeconnect.kde.org/download.html"),
         }
@@ -401,6 +414,147 @@ impl Phone {
             );
         }
     }
+    /// Une ligne discrète qui change de façon de faire.
+    fn switch(&self, ui: &mut Ui, l: f32, y: f32, w: f32, label: &str, cx: &Look) -> bool {
+        let t = cx.t;
+        let p = ui.painter().clone();
+        let q = Rect::from_min_size(pos2(l + 8.0, y), vec2(w - 16.0, LINK));
+        let (resp, h) = hot(ui, q, "tel-autre-facon");
+        rr(&p, q, R_CTRL, t.raised.gamma_multiply(h * 0.7));
+        text(
+            &p,
+            q.center(),
+            Align2::CENTER_CENTER,
+            label,
+            semi(12.0),
+            t.dim.lerp_to_gamma(t.text, h),
+        );
+        resp.clicked()
+    }
+    /// Le code à viser avec l'appareil photo, et ce qu'il faut savoir à côté.
+    fn code(&mut self, ui: &mut Ui, r: Rect, files: &[std::path::PathBuf], cx: &mut Cx) {
+        use share::PontState as S;
+        let t = cx.t;
+        let p = ui.painter().clone();
+        rr(&p, r, R_CARD, t.surface);
+        let q = Rect::from_min_size(r.min + vec2(12.0, 12.0), Vec2::splat(QR));
+        let x = q.right() + 16.0;
+        let w = (r.right() - 12.0 - x).max(100.0);
+        let state = match &self.bridge {
+            Some(b) => b.state(),
+            None => S::Starting,
+        };
+        let seen = self.bridge.as_ref().is_some_and(|b| b.seen());
+        let hide = cx.v.veil && !self.bare;
+        let off = !cx.v.cfg.share;
+        let what = match files {
+            [] => "Tu pourras envoyer tes photos d'ici vers ce PC.".to_owned(),
+            [f] => format!("Il pourra aussi récupérer « {} ».", name(f)),
+            _ => format!("Il pourra aussi récupérer {} fichiers.", files.len()),
+        };
+        let (head, sub, act) = match &state {
+            _ if off => (
+                "Partage éteint",
+                "Allume-le pour échanger avec ton téléphone.".to_owned(),
+                Some("Allumer"),
+            ),
+            S::Starting => ("Préparation du code…", String::new(), None),
+            S::Ready { .. } if hide => (
+                "Code masqué",
+                "Ton écran est partagé.".to_owned(),
+                Some("Montrer quand même"),
+            ),
+            S::Ready { shut, .. } => (
+                "Vise avec l'appareil photo",
+                "Sur le même Wi-Fi que ce PC. Rien à installer.".to_owned(),
+                shut.as_ref().filter(|_| !seen).map(|_| "Autoriser"),
+            ),
+            S::Expired => (
+                "Ce code a expiré",
+                "Rien depuis 5 minutes.".to_owned(),
+                Some("Nouveau code"),
+            ),
+            S::Failed(e) => ("Pas de code pour l'instant", e.clone(), Some("Réessayer")),
+        };
+        match &state {
+            S::Ready { qr, .. } if !off && !hide => crate::qr::draw(&p, q, qr),
+            _ => {
+                rr(&p, q, R_CARD, t.raised);
+                text(
+                    &p,
+                    q.center(),
+                    Align2::CENTER_CENTER,
+                    ic::DEVICE_MOBILE,
+                    icon(28.0),
+                    t.dim,
+                );
+            }
+        }
+        text_clip(
+            &p,
+            pos2(x, r.top() + 24.0),
+            Align2::LEFT_CENTER,
+            head,
+            semi(15.0),
+            t.text,
+            w,
+        );
+        let g = p.layout(sub, regular(12.0), t.dim, w);
+        let mut y = r.top() + 40.0;
+        let tall = g.size().y;
+        p.galley(pos2(x, y), g, t.dim);
+        y += tall + 8.0;
+        let ready = matches!(state, S::Ready { .. }) && !off && !hide;
+        if ready {
+            let g = p.layout(what, regular(12.0), t.text, w);
+            p.galley(pos2(x, y), g, t.text);
+            let (foot, col) = if seen {
+                ("Téléphone connecté", t.accent)
+            } else if act.is_some() {
+                ("Le pare-feu peut le bloquer.", t.warn)
+            } else {
+                ("", t.dim)
+            };
+            let at = if act.is_some() { 52.0 } else { 20.0 };
+            text_clip(
+                &p,
+                pos2(x, r.bottom() - at),
+                Align2::LEFT_CENTER,
+                foot,
+                semi(12.0),
+                col,
+                w,
+            );
+        }
+        let Some(label) = act else { return };
+        let b = Rect::from_min_size(pos2(x, r.bottom() - 40.0), vec2(w, 28.0));
+        let mut u = ui.new_child(
+            UiBuilder::new()
+                .max_rect(b)
+                .layout(Layout::left_to_right(Align::Center)),
+        );
+        if !button(&mut u, "", label, true, &t).clicked() {
+            return;
+        }
+        match state {
+            _ if off => cx.s.set(|c| c.share = true),
+            S::Ready { .. } if hide => self.bare = true,
+            S::Ready {
+                shut: Some(how), ..
+            } => {
+                if let Some(b) = &self.bridge {
+                    b.unlock(how);
+                    // Dès cette image : la fenêtre du mot de passe ne doit pas refermer le panneau.
+                    self.moving = true
+                }
+            }
+            S::Expired | S::Failed(_) => {
+                self.bridge = None;
+                cx.s.wake()
+            }
+            _ => {}
+        }
+    }
     fn send_h(&self, v: &View) -> f32 {
         match self.listed(v).1 {
             0 => 0.0,
@@ -635,20 +789,32 @@ impl Panel for Phone {
             h += PHOTO
         }
         if x.offer.is_none() {
-            h += if x.peers.is_empty() {
+            let empty = if self.listed(cx.v).1 == 0 { 44.0 } else { 0.0 };
+            let peers = TITLE + x.peers.len().min(5) as f32 * ROW;
+            h += if !x.peers.is_empty() {
+                peers + self.send_h(cx.v) + empty + if self.auto { 0.0 } else { CARD + 8.0 }
+            } else if self.auto {
                 268.0
+            } else if self.apps {
+                LINK + 268.0
             } else {
-                let empty_stash = if self.listed(cx.v).1 == 0 { 44.0 } else { 0.0 };
-                TITLE + x.peers.len().min(5) as f32 * ROW + self.send_h(cx.v) + empty_stash
+                self.send_h(cx.v) + empty + CARD + 8.0 + LINK
             }
         }
         vec2(448.0, h.min(cx.high - 2.0 * cx.band - BACK))
     }
     fn open(&mut self, cx: &mut Cx) {
         (self.auto, self.calm) = (false, None);
-        // Un seul fichier part d'office, le dernier posé : jamais toute la réserve par surprise.
-        self.skip = cx.v.stash.iter().skip(1).cloned().collect();
-        self.given.clear();
+        (self.bare, self.apps) = (false, false);
+        // Ce qu'on a dans la main part d'abord (le fichier qui vient d'arriver, sinon le dépôt) ;
+        // sinon le dernier posé, seul : jamais toute la réserve par surprise.
+        let hand = cx.v.got.as_ref().filter(|g| g.held()).map(|g| &g.files);
+        self.given = hand.unwrap_or(&cx.v.shelf.files).clone();
+        self.skip = if self.given.is_empty() {
+            cx.v.stash.iter().skip(1).cloned().collect()
+        } else {
+            vec![]
+        };
         share::look(cx.s)
     }
     fn draw(&mut self, ui: &mut Ui, r: Rect, cx: &mut Cx) {
@@ -670,13 +836,6 @@ impl Panel for Phone {
             Net::On(_) => ("Wi-Fi actif", t.accent),
             Net::Broken(_) => ("Erreur", t.warn),
             Net::Off => ("En pause", t.dim),
-        };
-        // Personne à qui les donner encore : on dit que les fichiers choisis attendent.
-        let waits = format!("{} à envoyer", count(self.given.len(), 0));
-        let (badge, bcol) = if self.given.is_empty() || !x.peers.is_empty() {
-            (badge, bcol)
-        } else {
-            (waits.as_str(), t.accent)
         };
         let bw = width(&p, badge, semi(12.0)) + 16.0;
         let br = Rect::from_center_size(
@@ -737,8 +896,16 @@ impl Panel for Phone {
         if x.offer.is_some() {
             return;
         }
-        if x.peers.is_empty() {
+        let alone = x.peers.is_empty();
+        if alone && self.auto {
             self.draw_guide(ui, l, y, w, &x, cx);
+            return;
+        }
+        if alone && self.apps {
+            if self.switch(ui, l, y, w, "‹  Sans application, avec un code à viser", cx) {
+                self.apps = false
+            }
+            self.draw_guide(ui, l, y + LINK, w, &x, cx);
             return;
         }
         let files = self.picked(cx.v);
@@ -824,6 +991,17 @@ impl Panel for Phone {
                 });
             }
             y += 44.0;
+        }
+        if !self.auto {
+            let q = Rect::from_min_size(pos2(l + 8.0, y + 4.0), vec2(w - 16.0, CARD));
+            self.code(ui, q, &files, cx);
+            y += CARD + 8.0
+        }
+        if alone {
+            if !self.auto && self.switch(ui, l, y, w, "Avec LocalSend ou KDE Connect  ›", cx) {
+                self.apps = true
+            }
+            return;
         }
         title(
             &p,

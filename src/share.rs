@@ -2,7 +2,9 @@
 //! Deux chemins : LocalSend, que Lucarne parle elle-même, et KDE Connect, à qui elle s'adresse sous Linux.
 //! Éteint, rien n'écoute sur le réseau. Allumé, rien n'est écrit sur ce PC sans un oui.
 mod localsend;
+mod pont;
 mod wire;
+pub use pont::{Pont, State as PontState};
 
 use crate::state::*;
 use std::{
@@ -539,6 +541,24 @@ fn free(p: &Path) -> std::io::Result<PathBuf> {
         }
     }
     Err(std::io::ErrorKind::AlreadyExists.into())
+}
+
+/// Un fichier reçu en entier prend son nom, sans rien écraser.
+fn settle(part: &Path, to: &Path) -> std::io::Result<PathBuf> {
+    let to = free(to)?;
+    crate::grab::ours(&to);
+    if let Err(e) = std::fs::rename(part, &to) {
+        let _ = std::fs::remove_file(&to);
+        return Err(e);
+    }
+    // Windows prévient avant d'ouvrir un programme venu d'ailleurs, si on le lui dit.
+    #[cfg(windows)]
+    {
+        let mut z = to.clone().into_os_string();
+        z.push(":Zone.Identifier");
+        let _ = std::fs::write(z, "[ZoneTransfer]\r\nZoneId=3\r\n");
+    }
+    Ok(to)
 }
 
 #[cfg(test)]
