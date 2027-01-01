@@ -896,6 +896,8 @@ impl Panel for Search {
         spawn("fichiers", move || peek(&s));
         crate::vault::open(cx.s, false);
         if !cfg!(test) {
+            // Le surlignage d'avant n'est peut-être plus là : rien tant que le nouveau n'est pas lu.
+            cx.s.get().picked = None;
             let s = cx.s.clone();
             spawn("selection", move || {
                 let t = crate::sys::primary(Duration::from_millis(250));

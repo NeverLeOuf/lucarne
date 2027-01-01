@@ -9,7 +9,7 @@ use serde_json::json;
 use std::{
     collections::{HashMap, HashSet},
     path::{Path, PathBuf},
-    process::{Command, Stdio},
+    process::Command,
     sync::OnceLock,
     time::{Duration, Instant},
 };
@@ -2392,6 +2392,7 @@ pub fn copy(t: &str) -> Result<(), String> {
     }
     x_clip(|c| c.set_text(t))
 }
+pub(super) const OURS: &str = "application/x-lucarne";
 pub fn copy_image(p: &Path) -> Result<(), String> {
     use wl_clipboard_rs::copy::{MimeSource, MimeType, Options, Source};
     let bytes = std::fs::read(p).map_err(|e| format!("Image introuvable : {e}"))?;
@@ -2418,6 +2419,8 @@ pub fn copy_image(p: &Path) -> Result<(), String> {
         }
     }
     all.push((bytes, mime));
+    // La marque de Lucarne : sa propre copie ne revient pas s'annoncer dans la main.
+    all.push((vec![], OURS));
     let all = all.into_iter().map(|(b, m)| MimeSource {
         source: Source::Bytes(b.into()),
         mime_type: MimeType::Specific(m.into()),
@@ -2475,46 +2478,14 @@ pub fn paste(limit: Duration) -> Option<String> {
 }
 /// Le texte surligné à la souris, sans passer par Ctrl+C. À lire hors du fil de l'interface.
 pub fn primary(limit: Duration) -> Option<String> {
+    use arboard::{GetExtLinux, LinuxClipboardKind};
     use wl_clipboard_rs::paste::{ClipboardType, Error, MimeType, Seat, get_contents};
     match get_contents(ClipboardType::Primary, Seat::Unspecified, MimeType::Text) {
-        Ok((r, _)) => read_by(r, 8 << 10, limit)
-            .map(|b| String::from_utf8_lossy(&b).into_owned())
-            .filter(|t| !t.trim().is_empty()),
-        Err(
-            Error::ClipboardEmpty
-            | Error::NoMimeType
-            | Error::NoSeats
-            | Error::PrimarySelectionUnsupported,
-        ) => x_primary(limit),
-        Err(_) => x_primary(limit),
+        Ok((r, _)) => read_by(r, 8 << 10, limit).map(|b| String::from_utf8_lossy(&b).into_owned()),
+        Err(Error::ClipboardEmpty | Error::NoMimeType | Error::NoSeats) => None,
+        Err(_) => x_clip(|c| c.get().clipboard(LinuxClipboardKind::Primary).text()).ok(),
     }
-}
-fn x_primary(limit: Duration) -> Option<String> {
-    let mut c = Command::new(
-        if have("wl-paste") && std::env::var_os("WAYLAND_DISPLAY").is_none() {
-            "wl-paste"
-        } else if have("xclip") {
-            "xclip"
-        } else {
-            return None;
-        },
-    );
-    if c.get_program() == "xclip" {
-        c.args(["-selection", "primary", "-o"]);
-    } else {
-        c.args(["--primary", "--no-newline"]);
-    }
-    let mut child = c
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .ok()?;
-    let out = child.stdout.take()?;
-    let text = read_by(out, 8 << 10, limit)?;
-    let _ = child.kill();
-    let t = String::from_utf8_lossy(&text).into_owned();
-    (!t.trim().is_empty()).then_some(t)
+    .filter(|t| !t.trim().is_empty())
 }
 /// Pourquoi un tube n'a pas été lu.
 #[derive(Debug, PartialEq)]
