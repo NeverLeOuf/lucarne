@@ -295,7 +295,7 @@ impl Hub {
             return;
         }
         for (_, c) in m.visits.drain(..) {
-            let _ = c.shutdown(Shutdown::Both);
+            cut(&c)
         }
         for l in m.lots.values() {
             l.flow.stop.store(true, Relaxed)
@@ -790,6 +790,18 @@ fn refuse(c: &mut TcpStream, code: u16, rest: u64) -> io::Result<()> {
     let _ = c.shutdown(Shutdown::Write);
     c.set_read_timeout(Some(Duration::from_secs(2)))?;
     io::copy(&mut c.take(rest.min(32 << 20)), &mut io::sink()).map(drop)
+}
+/// Coupe une visite. Sous Windows, couper ne réveille pas une lecture déjà en attente (le fichier à moitié reçu
+/// resterait) : il faut aussi l'annuler, et après la coupure pour qu'aucune autre ne reparte.
+fn cut(c: &TcpStream) {
+    let _ = c.shutdown(Shutdown::Both);
+    #[cfg(windows)]
+    {
+        use std::os::windows::io::AsRawSocket;
+        use windows::Win32::{Foundation::HANDLE, System::IO::CancelIoEx};
+        // Rien en attente répond aussi par une erreur : rien à en faire.
+        let _ = unsafe { CancelIoEx(HANDLE(c.as_raw_socket() as usize as *mut _), None) };
+    }
 }
 fn secret(n: usize) -> String {
     let mut b = vec![0; n];

@@ -41,6 +41,7 @@ fn pc(name: &str, idle: Duration, files: &[(&str, &[u8])]) -> Pc {
         pont: Some(pont),
     }
 }
+#[track_caller]
 fn until<T>(mut f: impl FnMut() -> Option<T>) -> T {
     let t = Instant::now();
     loop {
@@ -89,11 +90,11 @@ impl Pc {
 
 #[test]
 fn aller_et_retour() {
-    let pc = pc("retour", IDLE, &[("été <1>.txt", b"depuis le PC")]);
+    let pc = pc("retour", IDLE, &[("été & 1.txt", b"depuis le PC")]);
     let (code, page) = pc.get("");
     let page = String::from_utf8(page).unwrap();
     assert_eq!(code, 200);
-    assert!(page.contains("été &lt;1&gt;.txt"), "le nom, sans balise");
+    assert!(page.contains("été &amp; 1.txt"), "le nom, échappé");
     assert!(page.contains("Envoyer depuis l'iPhone"));
     assert!(!page.contains("{{"), "tout est rempli");
     assert_eq!(pc.get("/inter.ttf").1.len(), crate::fonts::INTER.len());
