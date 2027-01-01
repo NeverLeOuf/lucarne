@@ -29,6 +29,8 @@ until s=$(find "$d" -name 'wayland-*' -type s | head -n 1) && [ -n "$s" ]; do
   sleep 0.1
 done
 export WAYLAND_DISPLAY="${s##*/}"
-"$@" -- --ignored --exact sys::clip_wl::tests::un_code_ne_laisse_pas_de_trace 2>&1 | tee "$d/dit"
+# Un seul presse-papiers : un essai après l'autre.
+"$@" -- --ignored --exact --test-threads=1 sys::clip_wl::tests::un_code_ne_laisse_pas_de_trace \
+  sys::clip_wl::tests::une_image_copiee_par_lucarne_ne_sannonce_pas 2>&1 | tee "$d/dit"
 # Un test renommé ne passerait plus, mais ne raterait pas non plus.
-grep -q '1 passed' "$d/dit"
+grep -q '2 passed' "$d/dit"

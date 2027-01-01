@@ -136,8 +136,10 @@ macro_rules! protocol { ($m:ident, $v:literal, { $($u:tt)* }) => { mod $m {
                             drop(w);
                             let _ = c.flush();
                             let s = st.s.clone();
-                            // La marque de l'outil de capture de KDE. Une image copiée d'une page n'a rien à faire dans l'encoche.
+                            // La marque de l'outil de capture de KDE. Une image de page passe aussi dans la main.
                             let shot = m.iter().any(|m| m == "x-kde-force-image-copy");
+                            let page = matches!(ext_hint, "png" | "jpg" | "webp")
+                                && !m.iter().any(|m| m == crate::sys::OURS);
                             spawn("clip-img", move || {
                                 if let Some(b) = super::fetch(&s, r, PICTURE)
                                     && let Some((path, w, h)) = save_clip_image(&b, ext_hint)
@@ -145,6 +147,8 @@ macro_rules! protocol { ($m:ident, $v:literal, { $($u:tt)* }) => { mod $m {
                                     push_entry(&s, ClipEntry::Image { path: path.clone(), w, h });
                                     if shot {
                                         crate::grab::captured(&s, path)
+                                    } else if page {
+                                        crate::grab::pictured_offer(&s, path)
                                     }
                                 }
                             });
@@ -223,6 +227,50 @@ mod tests {
         assert_eq!(
             s.get().clips.front().and_then(|c| c.as_text()),
             Some("bonjour")
+        );
+    }
+    /// Une image que Lucarne copie ne revient pas s'annoncer dans la main. Celle d'une page, si.
+    #[test]
+    #[ignore = "demande un bureau jetable : packaging/essai-copie.sh"]
+    fn une_image_copiee_par_lucarne_ne_sannonce_pas() {
+        use wl_clipboard_rs::copy::{MimeType, Options, Source};
+        assert!(
+            std::env::var_os("LUCARNE_COPIE").is_some(),
+            "à lancer par packaging/essai-copie.sh"
+        );
+        let (s, nap) = (Shared::demo(), || {
+            std::thread::sleep(Duration::from_millis(500))
+        });
+        let png = |side| {
+            let mut b = std::io::Cursor::new(vec![]);
+            image::RgbaImage::new(side, side)
+                .write_to(&mut b, image::ImageFormat::Png)
+                .unwrap();
+            b.into_inner()
+        };
+        s.get().cfg.clipboard = true;
+        start(&s);
+        nap();
+        let file = std::env::temp_dir().join(format!("lucarne-copie-{}.png", std::process::id()));
+        std::fs::write(&file, png(4)).unwrap();
+        crate::sys::copy_image(&file).unwrap();
+        nap();
+        let _ = std::fs::remove_file(&file);
+        assert!(
+            matches!(s.get().clips.front(), Some(ClipEntry::Image { w: 4, .. })),
+            "dans l'historique"
+        );
+        assert!(s.get().got.is_none(), "sa propre copie ne s'annonce pas");
+        Options::new()
+            .copy(
+                Source::Bytes(png(5).into()),
+                MimeType::Specific("image/png".into()),
+            )
+            .unwrap();
+        nap();
+        assert!(
+            s.get().got.is_some(),
+            "l'image d'une page passe dans la main"
         );
     }
 }

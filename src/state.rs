@@ -982,6 +982,8 @@ pub struct Data {
     pub unveil: bool, // « Montrer quand même », jusqu'à la fin de ce partage
     pub picked_color: Option<(u8, u8, u8)>, // dernière couleur capturée via /couleur
     pub own_copy: Option<String>,
+    /// Texte surligné à la souris, lu à l'ouverture d'Alt+Espace.
+    pub picked: Option<String>,
     pub apps: Arc<Vec<App>>,
     pub index: Arc<Index>,
     pub index_at: Option<Instant>,
@@ -1298,7 +1300,8 @@ impl Shared {
             self.take_paths(&paths);
         }
     }
-    /// Les fichiers d'une copie, s'ils sont encore là. Un dossier, un chemin réseau ou un lot déjà en main ne change rien.
+    /// Les fichiers d'une copie, s'ils sont encore là. Un chemin réseau ou un lot déjà en main ne change rien.
+    /// Un dossier seul propose de l'ouvrir.
     fn take_paths(self: &Arc<Self>, c: &ClipEntry) {
         let ours = c
             .as_text()
@@ -1308,6 +1311,21 @@ impl Shared {
         }
         let files = crate::grab::from_clip(c);
         if files.is_empty() {
+            let Some(dir) = crate::grab::folder_in(c) else {
+                return;
+            };
+            let held = self.get().got.clone();
+            if held
+                .as_ref()
+                .is_some_and(|g| crate::grab::already(g, std::slice::from_ref(&dir)))
+            {
+                return;
+            }
+            self.update(|d| {
+                d.plan = None;
+                true
+            });
+            crate::grab::offer_dir(self, dir);
             return;
         }
         let held = self.get().got.clone();

@@ -26,21 +26,28 @@ pub struct Got {
     pub busy: bool, // extraction en cours
     /// Capture arrivée pendant qu'un outil de création visuelle était devant : Épingler passe devant.
     pub pin: bool,
+    pub bytes: u64, // poids du lot, lu hors du fil de l'interface
     at: Instant,
 }
 impl Got {
     pub fn name(&self) -> String {
         match &self.files[..] {
+            [f] if pictured(f) => "Image copiée".into(),
             [f] if copied(f) => "Capture d'écran".into(),
-            [f] => short(&f.file_name().unwrap_or_default().to_string_lossy(), 30),
-            [first, ..] => {
-                let first = short(&first.file_name().unwrap_or_default().to_string_lossy(), 18);
-                format!(
-                    "{} fichiers · {}…",
-                    self.files.len(),
-                    first.trim_end_matches('…')
-                )
+            [f] if self.dir => {
+                let path = f.to_string_lossy();
+                let name = f
+                    .file_name()
+                    .map(|n| n.to_string_lossy())
+                    .filter(|n| !n.is_empty());
+                short(name.as_deref().unwrap_or(path.as_ref()), 30)
             }
+            [f] => short(&f.file_name().unwrap_or_default().to_string_lossy(), 30),
+            [_, ..] => format!(
+                "{} fichiers · {}",
+                self.files.len(),
+                crate::ui::human(self.bytes)
+            ),
             [] => String::new(),
         }
     }
@@ -82,6 +89,13 @@ pub fn offer(s: &S, files: Vec<PathBuf>) {
         true
     });
 }
+/// Un dossier copié : l'encoche propose de l'ouvrir, sans le prendre pour un fichier.
+pub fn offer_dir(s: &S, dir: PathBuf) {
+    s.update(|d| {
+        d.got = Some(Arc::new(held(d, vec![dir], true, Some(Do::Open))));
+        true
+    });
+}
 /// Assez pour une sélection, trop peu pour coller un dossier entier par accident.
 const LOT: usize = 32;
 /// Ce qu'une copie désigne encore sur ce disque : un fichier, ou tout un lot. Le reste ne demande rien.
@@ -91,6 +105,39 @@ pub fn from_clip(c: &ClipEntry) -> Vec<PathBuf> {
         ClipEntry::Files(v) => kept(v.iter().map(PathBuf::as_path)),
         ClipEntry::Image { .. } => vec![],
     }
+}
+/// Un seul dossier local encore là. Un mélange avec des fichiers garde les fichiers.
+pub fn folder_in(c: &ClipEntry) -> Option<PathBuf> {
+    match c {
+        ClipEntry::Text(t) => folder_text(t),
+        ClipEntry::Files(v) => match v.as_slice() {
+            [p] if local_dir(p) => Some(p.clone()),
+            _ => None,
+        },
+        ClipEntry::Image { .. } => None,
+    }
+}
+fn folder_text(text: &str) -> Option<PathBuf> {
+    if text.len() > 16 << 10 {
+        return None;
+    }
+    let mut found = None;
+    for line in text.lines() {
+        let line = line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        let line = linked(listed(line));
+        let p = resolve(line)?;
+        if !local_dir(&p) || found.is_some() {
+            return None;
+        }
+        found = Some(p);
+    }
+    found
+}
+fn local_dir(p: &Path) -> bool {
+    !far(&p.to_string_lossy()) && p.is_absolute() && p.is_dir()
 }
 /// Vrai si la main tient déjà chacun de ces fichiers : les reprendre ferait une boucle.
 pub fn already(g: &Got, files: &[PathBuf]) -> bool {
@@ -321,6 +368,10 @@ fn held(d: &Data, files: Vec<PathBuf>, dir: bool, act: Option<Do>) -> Got {
         act,
         dir,
         busy: false,
+        bytes: files
+            .iter()
+            .filter_map(|p| p.metadata().ok().map(|m| m.len()))
+            .sum(),
         at: Instant::now(),
         files,
     }
@@ -340,6 +391,33 @@ pub fn keep(s: &S, files: Vec<PathBuf>) {
 /// Une capture seulement copiée : elle attend en mémoire vive, sous un nom qui ne dit rien à personne.
 pub fn copied(p: &Path) -> bool {
     low(p).starts_with("clip-") && p.parent() == Some(&session())
+}
+/// Une image venue d'une page, pas d'un outil de capture.
+pub fn pictured(p: &Path) -> bool {
+    PAGE.lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .iter()
+        .any(|f| f == p)
+}
+static PAGE: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+/// « Copier l'image » : le fichier de session passe dans la main, prêt à épingler, retoucher ou glisser.
+pub fn pictured_offer(s: &S, p: PathBuf) {
+    {
+        let mut v = PAGE.lock().unwrap_or_else(|e| e.into_inner());
+        if !v.iter().any(|f| f == &p) {
+            v.push(p.clone());
+        }
+        let n = v.len().saturating_sub(32);
+        v.drain(..n);
+    }
+    let held = s.get().got.clone();
+    if held
+        .as_ref()
+        .is_some_and(|g| already(g, std::slice::from_ref(&p)))
+    {
+        return;
+    }
+    offer(s, vec![p]);
 }
 /// Ce qui ne vaut que pour cette session : en mémoire vive, vidé à la fermeture.
 pub fn session() -> PathBuf {
@@ -1406,6 +1484,7 @@ impl Got {
             dir: false,
             busy: false,
             pin: false,
+            bytes: 0,
             at: Instant::now(),
         }
     }
@@ -1491,6 +1570,17 @@ mod tests {
             std::slice::from_ref(&spaced)
         );
         assert!(from_clip(&ClipEntry::Text(dir.display().to_string())).is_empty());
+        assert_eq!(
+            folder_in(&ClipEntry::Text(dir.display().to_string())),
+            Some(dir.clone())
+        );
+        assert_eq!(
+            folder_in(&ClipEntry::Text(format!(
+                "- [themes](file://{})",
+                dir.display()
+            ))),
+            Some(dir.clone())
+        );
         assert!(from_clip(&ClipEntry::Text("\\\\serveur\\partage\\x.json".into())).is_empty());
         assert!(from_clip(&ClipEntry::Text("//serveur/partage/x.json".into())).is_empty());
         let home = dirs::home_dir().map(|h| h.join(".lucarne-lot-essai"));
@@ -1503,6 +1593,13 @@ mod tests {
             let _ = std::fs::remove_file(&p);
         }
         let s = Shared::demo();
+        s.copied(ClipEntry::Text(format!(
+            "- [dossier](file://{})",
+            dir.display()
+        )));
+        let g = s.get().got.clone().unwrap();
+        assert!(g.dir && g.act == Do::Open);
+        assert_eq!(g.files, std::slice::from_ref(&dir));
         s.copied(ClipEntry::Text(format!(
             "- {}\n- {}",
             a.display(),
@@ -1522,6 +1619,22 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
     #[test]
+    fn une_image_copiee_passe_dans_la_main() {
+        let dir = session();
+        let _ = std::fs::create_dir_all(&dir);
+        let p = dir.join(format!("clip-essai-{}.png", std::process::id()));
+        std::fs::write(&p, b"png").unwrap();
+        let s = Shared::demo();
+        pictured_offer(&s, p.clone());
+        let g = s.get().got.clone().unwrap();
+        assert_eq!(g.files, std::slice::from_ref(&p));
+        assert_eq!(g.name(), "Image copiée");
+        assert_eq!(g.act, Do::Edit);
+        pictured_offer(&s, p.clone());
+        assert_eq!(s.get().got.as_ref().map(|g| g.n), Some(g.n), "déjà en main");
+        let _ = std::fs::remove_file(&p);
+    }
+    #[test]
     fn ce_qu_un_clic_fait() {
         let of = |v: &[&str]| Got::sample(v).act;
         assert_eq!(of(&["/d/a.pdf"]), Do::Open);
@@ -1529,7 +1642,7 @@ mod tests {
         assert_eq!(of(&["/d/facture.pdf.exe"]), Do::Show, "jamais lancé");
         assert_eq!(of(&["/d/a.zip", "/d/b.zip"]), Do::Show);
         let pile = Got::sample(&["/d/annie.json", "/d/b.json", "/d/c.json"]).name();
-        assert_eq!(pile, "3 fichiers · annie.json…");
+        assert_eq!(pile, "3 fichiers · 0 o");
         // La vraie fin du nom se voit toujours.
         let n = Got::sample(&["/d/une facture au nom vraiment très long.pdf.exe"]).name();
         assert!(n.ends_with(".pdf.exe") && n.chars().count() <= 30, "{n}");
@@ -1590,7 +1703,7 @@ mod tests {
         assert_eq!(put("autre.mp4").0, 2);
         assert_eq!(
             put("clip-intro.mp4").2,
-            "3 fichiers · prise.mp4…",
+            "3 fichiers · 9 o",
             "un vrai fichier"
         );
         std::fs::create_dir_all(session()).unwrap();

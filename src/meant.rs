@@ -1,4 +1,5 @@
 //! Copier, c'est agir : une date devient un rendez-vous, une adresse un itinéraire, un colis son suivi.
+//! Une couleur `#RRGGBB` se montre, un port local s'ouvre dans le navigateur.
 //! Tout se lit sur place. Au moindre doute, Lucarne se tait : une proposition de trop lasse plus qu'une de moins.
 use crate::plan::{self, Plan};
 use chrono::{DateTime, Local};
@@ -8,6 +9,8 @@ pub enum Meant {
     Agenda(Plan),
     Route { place: String },
     Parcel { who: &'static str, code: String },
+    Color { hex: String, rgb: String },
+    Local { shown: String, url: String },
 }
 
 impl Meant {
@@ -17,6 +20,8 @@ impl Meant {
             Self::Agenda(_) => "Ajouter à l'agenda",
             Self::Route { .. } => "Itinéraire",
             Self::Parcel { .. } => "Suivre le colis",
+            Self::Color { .. } => "Copier le RGB",
+            Self::Local { .. } => "Ouvrir dans le navigateur",
         }
     }
     pub fn glyph(&self) -> &'static str {
@@ -24,6 +29,8 @@ impl Meant {
             Self::Agenda(_) => crate::icons::CALENDAR_PLUS,
             Self::Route { .. } => crate::icons::MAP_PIN,
             Self::Parcel { .. } => crate::icons::DOWNLOAD_SIMPLE,
+            Self::Color { .. } => crate::icons::PALETTE,
+            Self::Local { .. } => crate::icons::GLOBE,
         }
     }
     /// Ce qui se lit à gauche, et le détail à côté s'il y en a un.
@@ -32,6 +39,8 @@ impl Meant {
             Self::Agenda(p) => (p.title.clone(), crate::agendas::when(p.at, p.end, now)),
             Self::Route { place } => (place.clone(), String::new()),
             Self::Parcel { who, code } => (code.clone(), (*who).into()),
+            Self::Color { hex, rgb } => (hex.clone(), rgb.clone()),
+            Self::Local { shown, .. } => (shown.clone(), String::new()),
         }
     }
     /// La page à ouvrir, seulement pour un itinéraire ou un colis. L'agenda se note ici.
@@ -43,6 +52,14 @@ impl Meant {
                 crate::caldav::percent(place)
             )),
             Self::Parcel { who, code } => Some(track(who, code)),
+            Self::Color { .. } => None,
+            Self::Local { url, .. } => Some(url.clone()),
+        }
+    }
+    pub fn rgb(&self) -> Option<&str> {
+        match self {
+            Self::Color { rgb, .. } => Some(rgb),
+            _ => None,
         }
     }
 }
@@ -53,6 +70,12 @@ pub fn read(text: &str, now: DateTime<Local>) -> Option<Meant> {
     if t.is_empty() || t.len() > 600 {
         return None;
     }
+    if let Some(c) = color(t) {
+        return Some(c);
+    }
+    if let Some(l) = local(t) {
+        return Some(l);
+    }
     if let Some(p) = plan::read(t, now) {
         return Some(Meant::Agenda(p));
     }
@@ -60,6 +83,42 @@ pub fn read(text: &str, now: DateTime<Local>) -> Option<Meant> {
         return None;
     }
     parcel(t).or_else(|| route(t))
+}
+/// `#RRGGBB` seulement : six chiffres, rien d'autre.
+fn color(t: &str) -> Option<Meant> {
+    let h = t.strip_prefix('#')?;
+    if h.len() != 6 || !h.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    let n = u32::from_str_radix(h, 16).ok()?;
+    let (r, g, b) = ((n >> 16) as u8, (n >> 8) as u8, n as u8);
+    Some(Meant::Color {
+        hex: format!("#{:02X}{:02X}{:02X}", r, g, b),
+        rgb: format!("rgb({r}, {g}, {b})"),
+    })
+}
+/// `localhost:3000` ou `127.0.0.1:3000`, avec ou sans `http://`.
+fn local(t: &str) -> Option<Meant> {
+    let (scheme, rest) = if let Some(r) = t.strip_prefix("https://") {
+        ("https", r)
+    } else if let Some(r) = t.strip_prefix("http://") {
+        ("http", r)
+    } else {
+        ("http", t)
+    };
+    let (hostport, path) = rest
+        .split_once('/')
+        .map(|(h, p)| (h, format!("/{p}")))
+        .unwrap_or((rest, String::new()));
+    let (host, port) = hostport.rsplit_once(':')?;
+    if !host.eq_ignore_ascii_case("localhost") && host != "127.0.0.1" {
+        return None;
+    }
+    let port: u16 = port.parse().ok().filter(|p| *p > 0)?;
+    Some(Meant::Local {
+        shown: format!("{host}:{port}"),
+        url: format!("{scheme}://{host}:{port}{path}"),
+    })
 }
 
 fn track(who: &str, code: &str) -> String {
@@ -316,6 +375,22 @@ mod tests {
             of("Place de la République 75011 Paris"),
             Some(Meant::Route { .. })
         ));
+    }
+
+    #[test]
+    fn une_couleur_et_un_port_local() {
+        let c = of("#0a0B0c").unwrap();
+        assert_eq!(c.act(), "Copier le RGB");
+        assert_eq!(c.rgb(), Some("rgb(10, 11, 12)"));
+        assert!(of("#fff").is_none());
+        let l = of("localhost:3000").unwrap();
+        assert_eq!(l.act(), "Ouvrir dans le navigateur");
+        assert_eq!(l.url().as_deref(), Some("http://localhost:3000"));
+        assert_eq!(
+            of("127.0.0.1:8080/app").unwrap().url().as_deref(),
+            Some("http://127.0.0.1:8080/app")
+        );
+        assert!(of("example.com:3000").is_none());
     }
 
     #[test]

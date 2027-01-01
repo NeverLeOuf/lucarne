@@ -2392,6 +2392,7 @@ pub fn copy(t: &str) -> Result<(), String> {
     }
     x_clip(|c| c.set_text(t))
 }
+pub(super) const OURS: &str = "application/x-lucarne";
 pub fn copy_image(p: &Path) -> Result<(), String> {
     use wl_clipboard_rs::copy::{MimeSource, MimeType, Options, Source};
     let bytes = std::fs::read(p).map_err(|e| format!("Image introuvable : {e}"))?;
@@ -2418,6 +2419,8 @@ pub fn copy_image(p: &Path) -> Result<(), String> {
         }
     }
     all.push((bytes, mime));
+    // La marque de Lucarne : sa propre copie ne revient pas s'annoncer dans la main.
+    all.push((vec![], OURS));
     let all = all.into_iter().map(|(b, m)| MimeSource {
         source: Source::Bytes(b.into()),
         mime_type: MimeType::Specific(m.into()),
@@ -2472,6 +2475,17 @@ pub fn paste(limit: Duration) -> Option<String> {
         Err(Error::ClipboardEmpty | Error::NoMimeType | Error::NoSeats) => None,
         Err(_) => x_clip(|c| c.get_text()).ok(),
     }
+}
+/// Le texte surligné à la souris, sans passer par Ctrl+C. À lire hors du fil de l'interface.
+pub fn primary(limit: Duration) -> Option<String> {
+    use arboard::{GetExtLinux, LinuxClipboardKind};
+    use wl_clipboard_rs::paste::{ClipboardType, Error, MimeType, Seat, get_contents};
+    match get_contents(ClipboardType::Primary, Seat::Unspecified, MimeType::Text) {
+        Ok((r, _)) => read_by(r, 8 << 10, limit).map(|b| String::from_utf8_lossy(&b).into_owned()),
+        Err(Error::ClipboardEmpty | Error::NoMimeType | Error::NoSeats) => None,
+        Err(_) => x_clip(|c| c.get().clipboard(LinuxClipboardKind::Primary).text()).ok(),
+    }
+    .filter(|t| !t.trim().is_empty())
 }
 /// Pourquoi un tube n'a pas été lu.
 #[derive(Debug, PartialEq)]
