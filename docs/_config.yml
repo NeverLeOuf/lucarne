@@ -1,0 +1,6 @@
+# Si GitHub Pages publie ce dossier : la page seule, sans les notes de dessin ni les images du README.
+exclude:
+  - design
+  - aimant.png
+  - hub.png
+  - search.png

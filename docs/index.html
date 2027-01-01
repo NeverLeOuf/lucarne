@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>Lucarne : ce que tu viens de créer arrive dans ta main</title>
+<meta name="description" content="Une encoche pour Linux (KDE Plasma) et Windows 11. Une capture, un export, un téléchargement : elle te le tend.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect x='3' y='3' width='58' height='58' rx='17' fill='%23241a1c'/%3E%3Cpath d='M16 50V31a16 16 0 0 1 32 0v19z' fill='%23f7a99c'/%3E%3Cpath d='M32 15v35M16 34h32' stroke='%23241a1c' stroke-width='4'/%3E%3C/svg%3E">
+<style>
+@font-face { font-family: Inter; src: url(inter.woff2) format("woff2"); font-weight: 400 700; font-display: swap; }
+:root { --fond: #0a0a0a; --carte: #171717; --haut: #262626; --texte: #fafafa; --second: #a3a3a3; }
+* { box-sizing: border-box; margin: 0; }
+html { scroll-behavior: smooth; }
+@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+body { background: var(--fond); color: var(--texte); font: 400 16px/1.55 Inter, system-ui, sans-serif; }
+main, footer { max-width: 720px; margin: 0 auto; padding: 0 16px; }
+header { text-align: center; padding: 48px 0 32px; }
+.nom { color: var(--second); font-weight: 700; margin-bottom: 16px; }
+h1 { font-size: clamp(30px, 7vw, 48px); line-height: 1.12; letter-spacing: -0.02em; text-wrap: balance; }
+h2 { font-size: 22px; margin-bottom: 16px; }
+p.sous { color: var(--second); margin-top: 16px; text-wrap: balance; }
+.choix { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; margin-top: 24px; }
+a { color: var(--texte); text-underline-offset: 3px; }
+a.bouton { display: inline-block; min-height: 44px; padding: 10px 20px; border-radius: 999px; background: var(--haut); font-weight: 700; text-decoration: none; }
+a.plein { background: var(--texte); color: var(--fond); }
+a:focus-visible { outline: 2px solid var(--texte); outline-offset: 3px; }
+.petit { font-size: 14px; color: var(--second); margin-top: 12px; }
+figure { background: #000; border: 1px solid var(--haut); border-radius: 16px; padding: 8px 8px 16px; text-align: center; }
+figure img { display: block; margin: 0 auto; width: 100%; max-width: 502px; height: auto; }
+figcaption { color: var(--second); font-size: 14px; margin-top: 16px; }
+.guide { display: none; background: var(--carte); border-radius: 16px; padding: 24px; margin-top: 32px; scroll-margin-top: 16px; }
+.guide:target { display: block; }
+ol { padding-left: 20px; }
+li { margin-bottom: 16px; padding-left: 4px; }
+li > p { margin-top: 8px; }
+code { display: block; background: var(--haut); border-radius: 8px; padding: 8px 12px; margin-top: 8px; font-size: 13px; white-space: pre-wrap; overflow-wrap: anywhere; }
+footer { color: var(--second); font-size: 14px; padding-top: 48px; padding-bottom: 48px; text-align: center; }
+footer a { color: var(--second); }
+</style>
+</head>
+<body>
+<main>
+<header>
+<p class="nom">Lucarne</p>
+<h1>Ce que tu viens de créer arrive dans ta main.</h1>
+<p class="sous">Une capture, un export, un téléchargement&nbsp;: l'encoche te le tend. Pour Linux et Windows&nbsp;11, sans compte ni télémétrie.</p>
+<nav class="choix" aria-label="Télécharger">
+<a class="bouton plein" href="#linux">Télécharger pour Linux</a>
+<a class="bouton plein" href="#windows">Télécharger pour Windows</a>
+</nav>
+<p class="petit"><a href="https://github.com/NeverLeOuf/lucarne/releases/latest/download/SHA256SUMS">SHA256SUMS</a> : les empreintes de la dernière version</p>
+</header>
+
+<!-- Le trailer de 30 s prendra la place de cette capture. -->
+<figure>
+<img src="capture.webp" width="1004" height="155" alt="L'encoche affiche «&nbsp;affiche.png&nbsp;» et sa miniature, avec les boutons «&nbsp;Épingler&nbsp;» et «&nbsp;Ouvrir&nbsp;».">
+<figcaption>Capture réelle : un fichier vient d'arriver dans Téléchargements.</figcaption>
+</figure>
+
+<section class="guide" id="linux">
+<h2>Sur Linux, en trois étapes</h2>
+<ol>
+<li><strong>Télécharge.</strong>
+<p><a class="bouton plein" href="https://github.com/NeverLeOuf/lucarne/releases/latest/download/Lucarne-x86_64.AppImage">Lucarne-x86_64.AppImage</a></p>
+<p>Pour vérifier le fichier, mets <a href="https://github.com/NeverLeOuf/lucarne/releases/latest/download/SHA256SUMS">SHA256SUMS</a> à côté, puis :</p>
+<code>sha256sum -c SHA256SUMS --ignore-missing</code></li>
+<li><strong>Ouvre-le.</strong>
+<code>chmod +x Lucarne-x86_64.AppImage
+./Lucarne-x86_64.AppImage</code></li>
+<li><strong>C'est posé, sans rien remplacer.</strong> Lucarne s'installe à côté de ta barre. Pour revenir en arrière :
+<code>./Lucarne-x86_64.AppImage remove</code></li>
+</ol>
+<p class="petit">64 bits, glibc 2.35 au moins. Les fenêtres et les miniatures demandent KDE Plasma.</p>
+</section>
+
+<section class="guide" id="windows">
+<h2>Sur Windows, en trois étapes</h2>
+<ol>
+<li><strong>Télécharge.</strong>
+<p><a class="bouton plein" href="https://github.com/NeverLeOuf/lucarne/releases/latest/download/Lucarne-Setup.exe">Lucarne-Setup.exe</a></p>
+<p>Pour vérifier, compare avec la ligne du fichier dans <a href="https://github.com/NeverLeOuf/lucarne/releases/latest/download/SHA256SUMS">SHA256SUMS</a> :</p>
+<code>Get-FileHash .\Lucarne-Setup.exe</code>
+<p>L'attestation GitHub prouve qu'il sort de notre dépôt (<a href="https://cli.github.com">GitHub CLI</a>, connecté à un compte) :</p>
+<code>gh attestation verify Lucarne-Setup.exe -R NeverLeOuf/lucarne</code></li>
+<li><strong>Ouvre-le.</strong> Lucarne n'est pas encore signée, Windows peut donc s'en méfier.
+<p>«&nbsp;Windows a protégé votre ordinateur&nbsp;» (SmartScreen) : «&nbsp;Informations complémentaires&nbsp;», puis «&nbsp;Exécuter quand même&nbsp;».</p>
+<p>Blocage par Smart App Control : il n'y a pas de bouton pour passer outre. Ne le désactive pas. Attends-toi à ce qu'il bloque Lucarne tant qu'elle n'est pas signée.</p></li>
+<li><strong>C'est posé, sans droits d'administrateur.</strong> Lucarne se met à côté de ta barre des tâches, sans y toucher. Pour la retirer : Paramètres, Applications installées.</li>
+</ol>
+<p class="petit">Windows : essayée seulement sur les machines de GitHub, jamais sur un vrai PC.</p>
+</section>
+</main>
+<footer>
+<p><a href="https://github.com/NeverLeOuf/lucarne">Code source et mode d'emploi</a> · <a href="https://github.com/NeverLeOuf/lucarne/blob/main/LICENSE">Licence MIT</a> · <a href="Inter-LICENSE.txt">Police Inter</a></p>
+</footer>
+</body>
+</html>
