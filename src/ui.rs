@@ -40,6 +40,8 @@ impl Spring {
             self.x = self.to + e * (d * c + b * s);
             self.v = e * ((b * w - z * k * d) * c - (d * w + z * k * b) * s);
         }
+        // Dès que l'écart ne se voit plus, le ressort est posé : plus rien à redessiner.
+        self.settle(0.02, 0.5);
         self.x
     }
     pub fn done(&self) -> bool {
@@ -53,6 +55,14 @@ impl Spring {
         if self.near(gap, speed) {
             (self.x, self.v) = (self.to, 0.0)
         }
+    }
+    /// Avance, puis pose. Vrai quand plus aucune image n'est utile.
+    pub fn rest(&mut self, dt: f32, k: f32, z: f32, gap: f32, speed: f32) -> bool {
+        if !self.done() {
+            self.step(dt, k, z);
+            self.settle(gap, speed);
+        }
+        self.done()
     }
 }
 
@@ -989,7 +999,7 @@ fn thick(
     let label = if muted {
         "Muet".to_owned()
     } else {
-        format!("{:.0} %", if arrive { shown } else { v } * 100.0)
+        format!("{:.0} %", shown * 100.0)
     };
     text(
         p,
